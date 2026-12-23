@@ -187,7 +187,11 @@ public final class LedgerWebPortal: @unchecked Sendable {
     let monitor = NWPathMonitor()
     monitor.pathUpdateHandler = { [weak self] path in
       guard let self else { return }
-      let interfaces = path.availableInterfaces.map(\.name).sorted().joined(separator: ",")
+      // Wi-Fi and Ethernet only: AirDrop (awdl), VPN (utun) and other links come and go on
+      // their own and don't change which network the view is on.
+      let interfaces = path.availableInterfaces
+        .filter { $0.type == .wifi || $0.type == .wiredEthernet }
+        .map(\.name).sorted().joined(separator: ",")
       let gateways = path.gateways.map { "\($0)" }.sorted().joined(separator: ",")
       self.networkDidChange(
         to: "\(path.status)|\(interfaces)|\(gateways)|\(self.homeAddress() ?? "none")")

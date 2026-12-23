@@ -92,6 +92,13 @@ private func pair(_ gate: LedgerWebGate) async -> String {
   let next = await gate.respond(to: request("/pair?k=\(gate.pairingKey)")) { _ in samplePage }
   #expect(next.response.status == 303, "the new key pairs the next device")
   #expect(gate.sessionCount == 2)
+
+  let cookie = String((first.response.headers["Set-Cookie"] ?? "").split(separator: ";").first ?? "")
+  let reopened = await gate.respond(to: request("/pair?k=\(used)", cookie: cookie)) { _ in samplePage }
+  #expect(reopened.response.status == 303, "a paired device reopening the spent link goes to its pages")
+  #expect(reopened.response.headers["Location"] == "/")
+  #expect(reopened.response.headers["Set-Cookie"] == nil)
+  #expect(gate.sessionCount == 2)
 }
 
 @Test func pagesNeedAPairedSession() async {

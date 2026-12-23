@@ -116,6 +116,10 @@ public final class LedgerWebGate: @unchecked Sendable {
     if components.path == "/pair" {
       let offered = components.queryItems?.first { $0.name == "k" }?.value ?? ""
       guard let session = redeem(offered) else {
+        // A paired device reopening a spent link just goes to its pages.
+        if isPaired(cookieHeader: parsed.cookie) {
+          return (Response(status: 303, headers: ["Location": "/"]), includeBody)
+        }
         return (Self.html(401, LedgerWebHTML.notPaired()), includeBody)
       }
       return (
