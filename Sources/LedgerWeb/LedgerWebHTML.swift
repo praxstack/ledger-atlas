@@ -27,7 +27,7 @@ public enum LedgerWebHTML {
       title: "Pair with your Mac", tab: nil, header: nil,
       body: #"""
         <section class="card empty"><h2>Pair with your Mac</h2>
-        <p>On your Mac, open Ledger Atlas, go to Phone &amp; iPad, and scan the code or open the address it shows. Pairing ends when the Mac locks, sleeps, opens another ledger, or nobody looks for 15 minutes.</p></section>
+        <p>On your Mac, open Ledger Atlas, go to Phone &amp; iPad, and scan the code or open the address it shows. Each code pairs one device, so scan the new one for the next device. Pairing ends when the Mac locks, sleeps, opens another ledger, or nobody looks for 15 minutes.</p></section>
         """#)
   }
 

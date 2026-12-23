@@ -39,6 +39,10 @@ public final class LedgerWebPortal: @unchecked Sendable {
 
   /// Biggest request head read. GET requests from a browser are a few hundred bytes.
   static let maximumRequestBytes = 16 * 1024
+  /// Most connections open at once; more are dropped. A phone opens a handful.
+  static let maximumConnections = 16
+  /// A connection that hasn't been answered by then is dropped.
+  static let connectionDeadline: TimeInterval = 10
 
   private let queue = DispatchQueue(label: "com.praxstack.ledgeratlas.web-portal")
   private let idleTimeout: TimeInterval
@@ -50,6 +54,9 @@ public final class LedgerWebPortal: @unchecked Sendable {
   private var gate: LedgerWebGate?
   private var source: LedgerWebPageSource?
   private var endpointURL: URL?
+  private var connections: [ObjectIdentifier: NWConnection] = [:]
+  private var pathMonitor: NWPathMonitor?
+  private var networkFingerprint: String?
 
   public init(
     idleTimeout: TimeInterval = 900,
@@ -72,8 +79,11 @@ public final class LedgerWebPortal: @unchecked Sendable {
   /// The pairing address while running: open it (or scan it) to pair a device.
   public var url: URL? { lock.withLock { endpointURL } }
 
-  /// Called after the portal stops for any reason: a request, sleep, or the idle timeout.
+  /// Called after the portal stops for any reason: a request, sleep, a network change, or the
+  /// idle timeout.
   public var onStop: (@Sendable () -> Void)?
+  /// Called with the new pairing address after a device pairs: each key pairs one device.
+  public var onPairingChange: (@Sendable (URL) -> Void)?
 
   @MainActor
   public func start(scope: LedgerWebPortalScope, pages: @escaping LedgerWebPageSource) async throws -> URL {
@@ -113,6 +123,7 @@ public final class LedgerWebPortal: @unchecked Sendable {
             self.endpointURL = web.pairingURL
           }
           self.armIdleTimer()
+          if scope == .homeNetwork { self.watchNetwork() }
           continuation.resume(returning: web.pairingURL)
         case .failed, .cancelled:
           // Cancelled covers a stop() that lands before the listener is ready.
@@ -137,6 +148,11 @@ public final class LedgerWebPortal: @unchecked Sendable {
       listener = nil
       idleWork?.cancel()
       idleWork = nil
+      pathMonitor?.cancel()
+      pathMonitor = nil
+      networkFingerprint = nil
+      for connection in connections.values { connection.cancel() }
+      connections.removeAll()
       endpointURL = nil
       gate?.forgetSessions()
       gate = nil
@@ -164,17 +180,67 @@ public final class LedgerWebPortal: @unchecked Sendable {
     }
   }
 
+  /// Home network only: the view stops when the Mac's network changes (another Wi-Fi, a cable
+  /// pulled, a new address), so it never keeps serving on a network it wasn't started on,
+  /// even one that hands out the same address.
+  private func watchNetwork() {
+    let monitor = NWPathMonitor()
+    monitor.pathUpdateHandler = { [weak self] path in
+      guard let self else { return }
+      let interfaces = path.availableInterfaces.map(\.name).sorted().joined(separator: ",")
+      let gateways = path.gateways.map { "\($0)" }.sorted().joined(separator: ",")
+      self.networkDidChange(
+        to: "\(path.status)|\(interfaces)|\(gateways)|\(self.homeAddress() ?? "none")")
+    }
+    lock.withLock { pathMonitor = monitor }
+    monitor.start(queue: queue)
+  }
+
+  /// The first fingerprint is the network the view started on; any different one stops it.
+  func networkDidChange(to fingerprint: String) {
+    let changed: Bool = lock.withLock {
+      guard listener != nil else { return false }
+      guard let started = networkFingerprint else {
+        networkFingerprint = fingerprint
+        return false
+      }
+      return started != fingerprint
+    }
+    if changed { stop() }
+  }
+
   private func accept(_ connection: NWConnection) {
-    // Only this Mac and private home-network addresses get an answer.
-    guard let peer = Self.peerAddress(connection.endpoint), LedgerWebAddress.isLocalPeer(peer) else {
+    // Only this Mac and private home-network addresses get an answer, a few at a time.
+    let id = ObjectIdentifier(connection)
+    let admitted: Bool = lock.withLock {
+      guard listener != nil, connections.count < Self.maximumConnections,
+        let peer = Self.peerAddress(connection.endpoint), LedgerWebAddress.isLocalPeer(peer)
+      else { return false }
+      connections[id] = connection
+      return true
+    }
+    guard admitted else {
       connection.cancel()
       return
     }
     connection.stateUpdateHandler = { [weak self, weak connection] state in
-      guard let self, let connection else { return }
-      if case .ready = state { self.receive(on: connection, buffered: Data()) }
+      switch state {
+      case .ready:
+        guard let self, let connection else { return }
+        self.receive(on: connection, buffered: Data())
+      case .failed:
+        connection?.cancel()
+      case .cancelled:
+        guard let self else { return }
+        self.lock.withLock { _ = self.connections.removeValue(forKey: id) }
+      default:
+        break
+      }
     }
     connection.start(queue: queue)
+    queue.asyncAfter(deadline: .now() + Self.connectionDeadline) { [weak connection] in
+      connection?.cancel()
+    }
   }
 
   private func receive(on connection: NWConnection, buffered: Data) {
@@ -199,12 +265,23 @@ public final class LedgerWebPortal: @unchecked Sendable {
       Task {
         let answer = await gate.respond(to: text, page: source)
         let reply = answer.response.serialized(includeBody: answer.includeBody)
+        if answer.response.status == 303 { self.pairingDidChange(gate) }
         connection.send(content: reply, completion: .contentProcessed { [weak self, weak connection] _ in
           connection?.cancel()
           if answer.response.status == 200 { self?.armIdleTimer() }
         })
       }
     }
+  }
+
+  /// A device paired, so the key changed: show the next one.
+  private func pairingDidChange(_ gate: LedgerWebGate) {
+    let url: URL? = lock.withLock {
+      guard self.gate === gate else { return nil }
+      endpointURL = gate.pairingURL
+      return endpointURL
+    }
+    if let url { onPairingChange?(url) }
   }
 
   private func armIdleTimer() {

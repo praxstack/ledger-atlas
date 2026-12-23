@@ -69,17 +69,19 @@ public final class LedgerWebGate: @unchecked Sendable {
     "X-Frame-Options": "DENY",
   ]
 
-  /// The key in the pairing address.
-  public let pairingKey: String
+  /// The key in the pairing address. It works once: a successful pair replaces it, so a link
+  /// left in a browser's history or a chat can't pair another device.
+  public var pairingKey: String { lock.withLock { key } }
   /// `host:port` the listener is bound to; requests naming anything else are refused.
   public let authority: String
 
   private let lock = NSLock()
   private var sessions: [String] = []
+  private var key: String
 
   public init(authority: String, pairingKey: String = LedgerWebGate.randomKey()) {
     self.authority = authority.lowercased()
-    self.pairingKey = pairingKey
+    self.key = pairingKey
   }
 
   /// The address a device opens to pair: shown on the Mac and in its QR code.
@@ -112,11 +114,10 @@ public final class LedgerWebGate: @unchecked Sendable {
     }
 
     if components.path == "/pair" {
-      let key = components.queryItems?.first { $0.name == "k" }?.value ?? ""
-      guard Self.constantTimeEquals(key, pairingKey) else {
+      let offered = components.queryItems?.first { $0.name == "k" }?.value ?? ""
+      guard let session = redeem(offered) else {
         return (Self.html(401, LedgerWebHTML.notPaired()), includeBody)
       }
-      let session = addSession()
       return (
         Response(
           status: 303,
@@ -149,13 +150,18 @@ public final class LedgerWebGate: @unchecked Sendable {
 
   // MARK: Sessions
 
-  private func addSession() -> String {
+  /// Checks the offered pairing key and, when it matches, replaces the key and opens a
+  /// session, in one step so two requests can't both use one key.
+  private func redeem(_ offered: String) -> String? {
     let session = Self.randomKey()
-    lock.withLock {
+    let next = Self.randomKey()
+    return lock.withLock {
+      guard Self.constantTimeEquals(offered, key) else { return nil }
+      key = next
       sessions.append(session)
       if sessions.count > Self.maximumSessions { sessions.removeFirst(sessions.count - Self.maximumSessions) }
+      return session
     }
-    return session
   }
 
   private func isPaired(cookieHeader: String?) -> Bool {

@@ -37,6 +37,7 @@ private struct Fixture {
   let snapshot: LedgerStore.LedgerReadSnapshot
   let bank: LedgerAccount
   let wallet: LedgerAccount
+  let hidden: LedgerAccount
 
   init() throws {
     bank = try LedgerAccount(
@@ -45,6 +46,9 @@ private struct Fixture {
     wallet = try LedgerAccount(
       id: StableLedgerID.account(origin: origin, localKey: key("b")), name: "Wallet <cash>",
       currencyUnit: "INR", origin: origin)
+    hidden = try LedgerAccount(
+      id: StableLedgerID.account(origin: origin, localKey: key("c")), name: "Old card",
+      currencyUnit: "INR", origin: origin, hidden: true)
     let food = try LedgerCategory(
       id: StableLedgerID.category(origin: origin, localKey: key("f")), name: "Food", kind: .expense,
       origin: origin)
@@ -58,7 +62,7 @@ private struct Fixture {
       try entry("4", bank, .increase, "100000", kind: .income, month: 11, day: 1, note: "Salary"),
     ]
     snapshot = LedgerStore.LedgerReadSnapshot(
-      accounts: [bank, wallet], transactions: transactions,
+      accounts: [bank, wallet, hidden], transactions: transactions,
       revisionHistory: transactions.map(\.currentRevision), undisplayedImportedEventCount: 0,
       categories: [food, rent])
   }
@@ -150,6 +154,12 @@ private struct Fixture {
     for: .entries(day: nil, accountID: "not-an-account", query: nil), input: fixture.input())
   else { return }
   #expect(unknownAccount.accountID == nil, "an unknown account shows everything")
+
+  guard case let .entries(hiddenAccount) = LedgerWebPages.page(
+    for: .entries(day: "2026-11-10", accountID: fixture.hidden.id, query: nil), input: fixture.input())
+  else { return }
+  #expect(hiddenAccount.accountID == nil, "a hidden account can't be picked by address")
+  #expect(!hiddenAccount.accounts.map(\.id).contains(fixture.hidden.id))
 }
 
 @Test func insightsPageAddsUpTheMonth() throws {
@@ -212,6 +222,13 @@ private func freshSession() -> URLSession {
   let phone = freshSession()
   let (paired, overview) = try await fetch(url, session: phone)  // follows the redirect to /
   #expect(paired == 200)
+  // The key worked once: the Mac now shows a new one, and the old link pairs nobody else.
+  let next = try #require(portal.url)
+  #expect(next != url)
+  let (reused, _) = try await fetch(url, session: freshSession())
+  #expect(reused == 401)
+  let (iPad, _) = try await fetch(next, session: freshSession())
+  #expect(iPad == 200)
   #expect(overview.contains("Everyday Bank"))
   #expect(overview.contains("Net worth"))
   let (entriesStatus, entries) = try await fetch(
@@ -247,4 +264,16 @@ private func freshSession() -> URLSession {
     LedgerWebPortal.peerAddress(.hostPort(host: .ipv4(.init("192.168.1.9")!), port: 4000)) == "192.168.1.9")
   #expect(LedgerWebPortal.peerAddress(.hostPort(host: .ipv6(.loopback), port: 4000)) == "::1")
   #expect(LedgerWebPortal.peerAddress(.hostPort(host: .name("example.com", nil), port: 80)) == nil)
+}
+
+@MainActor
+@Test func aNetworkChangeStopsTheView() async throws {
+  let portal = LedgerWebPortal(idleTimeout: 30)
+  _ = try await portal.start(scope: .thisMac) { _ in .unavailable(message: "") }
+  defer { portal.stop() }
+  portal.networkDidChange(to: "satisfied|en0|192.168.1.1|192.168.1.20")
+  portal.networkDidChange(to: "satisfied|en0|192.168.1.1|192.168.1.20")
+  #expect(portal.url != nil, "the same network keeps the view on")
+  portal.networkDidChange(to: "satisfied|en0|10.0.0.1|192.168.1.20")
+  #expect(portal.url == nil, "a different network stops it")
 }

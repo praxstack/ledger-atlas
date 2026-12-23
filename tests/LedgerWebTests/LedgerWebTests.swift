@@ -75,6 +75,25 @@ private func pair(_ gate: LedgerWebGate) async -> String {
   #expect(gate.pairingKey.count == 64)
 }
 
+@Test func aPairingKeyWorksOnce() async {
+  let gate = LedgerWebGate(authority: authority)
+  let used = gate.pairingKey
+  let first = await gate.respond(to: request("/pair?k=\(used)")) { _ in samplePage }
+  #expect(first.response.status == 303)
+  #expect(gate.pairingKey != used, "a successful pair replaces the key")
+  #expect(gate.pairingURL.absoluteString.hasSuffix(gate.pairingKey))
+  let again = await gate.respond(to: request("/pair?k=\(used)")) { _ in samplePage }
+  #expect(again.response.status == 401, "the old key no longer pairs")
+  #expect(again.response.headers["Set-Cookie"] == nil)
+  #expect(gate.sessionCount == 1)
+  let wrong = gate.pairingKey
+  _ = await gate.respond(to: request("/pair?k=nope")) { _ in samplePage }
+  #expect(gate.pairingKey == wrong, "a wrong key leaves the current one alone")
+  let next = await gate.respond(to: request("/pair?k=\(gate.pairingKey)")) { _ in samplePage }
+  #expect(next.response.status == 303, "the new key pairs the next device")
+  #expect(gate.sessionCount == 2)
+}
+
 @Test func pagesNeedAPairedSession() async {
   let gate = LedgerWebGate(authority: authority)
   let unpaired = await gate.respond(to: request("/")) { _ in samplePage }

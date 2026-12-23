@@ -37,7 +37,7 @@ struct LocalAccessSurface: View {
   }
 
   static let explanation =
-    "See your balances, entries and insights on your phone or iPad. Your Mac serves the page itself over your home Wi-Fi; nothing goes to the internet, and nothing can be changed from it. It stops when Ledger Atlas locks, the Mac sleeps, another ledger opens, or after 15 minutes with no visits."
+    "See your balances, entries and insights on your phone or iPad. Your Mac serves the page itself over your home Wi-Fi; nothing goes to the internet, and nothing can be changed from it. It stops when Ledger Atlas locks, the Mac sleeps or changes network, another ledger opens, or after 15 minutes with no visits."
 
   static let homeNetworkCaution =
     "Use this on your own home Wi-Fi, not on public or office Wi-Fi. The page is not encrypted on the network, and anyone who gets the pairing link can read your ledger while the view is on."
@@ -99,7 +99,7 @@ struct LocalAccessSurface: View {
           .accessibilityElement(children: .combine)
           Text(portal.scope == .thisMac
             ? "Open this link in a browser on this Mac."
-            : "Scan the code with your phone or iPad camera, or send it the link. The device must be on the same Wi-Fi as this Mac.")
+            : "Scan the code with your phone or iPad camera, or send it the link. The device must be on the same Wi-Fi as this Mac. Each code pairs one device, then a new one appears for the next.")
             .font(LedgerTheme.Typeface.secondary)
             .foregroundStyle(LedgerTheme.inkSecondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -167,7 +167,7 @@ struct LocalAccessSurface: View {
     switch reason {
     case .locked: "View stopped because Ledger Atlas locked."
     case .ledgerChanged: "View stopped because a different ledger opened."
-    case .stoppedByPortal: "View stopped after sleep or 15 minutes with no visits."
+    case .stoppedByPortal: "View stopped after sleep, a network change, or 15 minutes with no visits."
     case .requested, nil: "View is stopped."
     }
   }

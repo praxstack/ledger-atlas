@@ -85,7 +85,8 @@ enum LedgerWebPages {
     let period = try InsightsReport.period(.month, containing: shownDay, rule: context.rule)
     let visibleAccounts = AccountsView.sortedAccounts(
       snapshot.accounts.filter { $0.lifecycle == .active && !$0.hidden })
-    let account = accountID.flatMap { id in snapshot.accounts.first { $0.id == id }?.id }
+    // Only an account the picker offers (open and not hidden); anything else shows every entry.
+    let account = accountID.flatMap { id in visibleAccounts.first { $0.id == id }?.id }
     let categoryNames = Dictionary(
       snapshot.categories.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
     let accountNames = Dictionary(

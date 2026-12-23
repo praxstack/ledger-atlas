@@ -5,7 +5,7 @@ import Observation
 /// Owns the phone and iPad view (the read-only web portal) for the whole app, so the app, not a
 /// view that may or may not be on screen, decides when it stops. It stops when the app locks,
 /// when a different ledger opens or the ledger closes, and when the person stops it. The portal
-/// itself also stops on sleep and after the idle timeout. While locked it cannot start.
+/// itself also stops on sleep, on a home-network change and after the idle timeout. While locked it cannot start.
 @MainActor
 @Observable
 public final class LedgerPortalController {
@@ -36,6 +36,9 @@ public final class LedgerPortalController {
     self.portal = portal
     portal.onStop = { [weak self] in
       Task { @MainActor in self?.portalDidStop() }
+    }
+    portal.onPairingChange = { [weak self] next in
+      Task { @MainActor in self?.pairingDidChange(next) }
     }
   }
 
@@ -77,6 +80,12 @@ public final class LedgerPortalController {
   public func ledgerDidChange(to ledger: URL?) {
     guard url != nil, ledger?.standardizedFileURL != servedLedger else { return }
     stop(.ledgerChanged)
+  }
+
+  /// A device paired, so the code on screen moves on to a fresh key for the next device.
+  private func pairingDidChange(_ next: URL) {
+    guard url != nil, portal.url == next else { return }
+    url = next
   }
 
   private func portalDidStop() {
