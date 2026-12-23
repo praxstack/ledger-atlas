@@ -162,6 +162,20 @@ private struct Fixture {
   #expect(!hiddenAccount.accounts.map(\.id).contains(fixture.hidden.id))
 }
 
+@Test func customMonthStartsShowTheirDates() throws {
+  let fixture = try Fixture()
+  let input = LedgerWebPages.Input(
+    snapshot: fixture.snapshot, ledgerName: "Home",
+    settings: LedgerProductSettings(
+      localeIdentifier: "en_IN", timeZoneIdentifier: "Asia/Kolkata", periodStartDay: 25),
+    now: fixture.input().now)
+  guard case let .insights(page) = LedgerWebPages.page(for: .insights(day: "2026-11-10"), input: input) else {
+    Issue.record("not insights")
+    return
+  }
+  #expect(page.period.title.contains("–"), "a 25th-to-24th month shows its dates: \(page.period.title)")
+}
+
 @Test func insightsPageAddsUpTheMonth() throws {
   let fixture = try Fixture()
   guard case let .insights(page) = LedgerWebPages.page(for: .insights(day: "2026-11-01"), input: fixture.input())

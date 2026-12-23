@@ -66,7 +66,7 @@ enum LedgerWebPages {
       netWorthChange: model.monthChange.map {
         LedgerWebAmount(format.parts($0, sign: .always).text, tone: $0.amount.isPositive ? .positive : .plain)
       },
-      monthTitle: format.monthTitle(model.month.period.start),
+      monthTitle: model.month.title(format),
       month: cashFlow(model.month.statistics, context),
       spending: model.spending.map { line in
         LedgerWebBar(
@@ -289,7 +289,8 @@ enum LedgerWebPages {
       .map { $0.currentRevision.draft.occurredAt.localDateTime.date }
       .min() ?? context.today
     return LedgerWebPeriod(
-      title: context.formatter.monthTitle(period.start),
+      // The dates themselves when months start on another day, as on the Mac's Insights.
+      title: InsightsReport.title(of: period, kind: .month, context.formatter),
       day: iso(period.start),
       previousDay: previous.end > oldest ? iso(previous.start) : nil,
       nextDay: next.start <= latest ? iso(next.start) : nil)

@@ -109,6 +109,14 @@ public struct InsightsReport: Equatable, Sendable {
 
   /// "Nov 2026" style for a month that starts on the 1st, the date range otherwise, or the year.
   public func title(_ formatter: LedgerDisplayFormatter) -> String {
+    Self.title(of: period, kind: kind, formatter)
+  }
+
+  /// "November 2026" for a calendar month, the dates for a month that starts on another day
+  /// (the period-start setting), and the year for a year.
+  static func title(
+    of period: LedgerStatisticsPeriod, kind: InsightsPeriodKind, _ formatter: LedgerDisplayFormatter
+  ) -> String {
     switch kind {
     case .year:
       return String(period.start.year)
