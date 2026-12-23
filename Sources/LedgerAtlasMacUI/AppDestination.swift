@@ -73,7 +73,7 @@ public enum AppDestination: String, CaseIterable, Hashable, Identifiable, Sendab
     case .recurrence: "Recurring"
     case .onboarding: "Get Started"
     case .backupRestore: "Backup & Restore"
-    case .localAccess: "Local Access"
+    case .localAccess: "Phone & iPad"
     default: title
     }
   }
@@ -111,7 +111,7 @@ public enum AppDestination: String, CaseIterable, Hashable, Identifiable, Sendab
     case .receipts:
       "Import receipt images and review local OCR suggestions without changing financial truth."
     case .localAccess:
-      "Start a temporary read-only loopback status view for this Mac."
+      "Read your ledger on a phone or iPad on your home Wi-Fi: balances, entries and insights, read-only."
     case .categories:
       "Show canonical categories."
     case .tags:
@@ -152,7 +152,7 @@ public enum AppDestination: String, CaseIterable, Hashable, Identifiable, Sendab
     case .receipts:
       "doc.text.image"
     case .localAccess:
-      "network"
+      "iphone"
     case .categories:
       "tag"
     case .tags:
@@ -193,7 +193,7 @@ public enum AppDestination: String, CaseIterable, Hashable, Identifiable, Sendab
     case .receipts:
       "Receipt images stay private. OCR suggestions require explicit review and never write automatically."
     case .localAccess:
-      "The portal is loopback-only, token-protected, and contains no mutation endpoint."
+      "The view is read-only, opens only with a pairing link, and stops when the Mac locks or sleeps."
     case .categories:
       "Canonical categories are listed from the opened ledger."
     case .tags:

@@ -10,6 +10,7 @@ let package = Package(
     .library(name: "MMImport", targets: ["MMImport"]),
     .library(name: "MMFixtures", targets: ["MMFixtures"]),
     .library(name: "LedgerAtlasMacUI", targets: ["LedgerAtlasMacUI"]),
+    .library(name: "LedgerWeb", targets: ["LedgerWeb"]),
     .executable(name: "mmctl", targets: ["mmctl"]),
     .executable(name: "LedgerAtlasMac", targets: ["LedgerAtlasMac"]),
   ],
@@ -29,8 +30,10 @@ let package = Package(
       name: "MMImport",
       dependencies: ["CSQLite", "LedgerCore", "LedgerStore", "LedgerAdapterSemantics"]),
     .target(name: "MMFixtures", dependencies: ["LedgerCore"]),
+    // The phone and iPad view's pages and HTTP rules. Foundation only, no networking.
+    .target(name: "LedgerWeb"),
     .target(
-      name: "LedgerAtlasMacUI", dependencies: ["MMImport", "LedgerStore", "CSQLite"],
+      name: "LedgerAtlasMacUI", dependencies: ["MMImport", "LedgerStore", "CSQLite", "LedgerWeb"],
       linkerSettings: [
         .linkedFramework("ImageIO"), .linkedFramework("LocalAuthentication"),
         .linkedFramework("Network"),
@@ -53,8 +56,9 @@ let package = Package(
       // Read from disk by path, not bundled.
       exclude: ["Fixtures"]),
     .testTarget(name: "MMFixturesTests", dependencies: ["MMFixtures"]),
+    .testTarget(name: "LedgerWebTests", dependencies: ["LedgerWeb"]),
     .testTarget(
       name: "LedgerAtlasMacUITests",
-      dependencies: ["CSQLite", "LedgerCore", "LedgerStore", "MMImport", "LedgerAtlasMacUI"]),
+      dependencies: ["CSQLite", "LedgerCore", "LedgerStore", "MMImport", "LedgerAtlasMacUI", "LedgerWeb"]),
   ]
 )
