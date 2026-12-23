@@ -156,6 +156,8 @@ struct LocalAccessSurface: View {
         message = "This Mac isn't on a home Wi-Fi or Ethernet network. Join one, or choose This Mac only."
       } catch LedgerPortalController.Error.locked {
         message = "Unlock Ledger Atlas to start the view."
+      } catch LedgerPortalController.Error.ledgerChanged {
+        message = "A different ledger opened while the view was starting. Start it again."
       } catch {
         message = "The view could not start."
       }

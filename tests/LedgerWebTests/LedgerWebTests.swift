@@ -65,14 +65,15 @@ private func pair(_ gate: LedgerWebGate) async -> String {
 
 @Test func pairingSetsAStrictHttpOnlyCookieAndLeavesTheKeyBehind() async throws {
   let gate = LedgerWebGate(authority: authority)
-  let (response, _) = await gate.respond(to: request("/pair?k=\(gate.pairingKey)")) { _ in samplePage }
+  let redeemed = gate.pairingKey
+  let (response, _) = await gate.respond(to: request("/pair?k=\(redeemed)")) { _ in samplePage }
   #expect(response.status == 303)
   #expect(response.headers["Location"] == "/")
   let cookie = try #require(response.headers["Set-Cookie"])
   #expect(cookie.hasPrefix("\(LedgerWebGate.cookieName)="))
   #expect(cookie.contains("HttpOnly"))
   #expect(cookie.contains("SameSite=Strict"))
-  #expect(!cookie.contains(gate.pairingKey), "the session is not the pairing key")
+  #expect(!cookie.contains(redeemed), "the session is not the pairing key")
   #expect(gate.sessionCount == 1)
   #expect(gate.pairingURL.absoluteString == "http://\(authority)/pair?k=\(gate.pairingKey)")
   #expect(gate.pairingKey.count == 64)

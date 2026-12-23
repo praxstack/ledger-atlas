@@ -18,6 +18,8 @@ public final class LedgerPortalController {
 
   public enum Error: Swift.Error, Equatable, Sendable {
     case locked
+    /// A different ledger opened while the view was starting.
+    case ledgerChanged
   }
 
   /// The pairing address while running.
@@ -31,6 +33,9 @@ public final class LedgerPortalController {
 
   @ObservationIgnored private let portal: LedgerWebPortal
   @ObservationIgnored private var servedLedger: URL?
+  /// Bumped when a start in progress must not go live (the ledger changed under it).
+  @ObservationIgnored private var startGeneration = 0
+  @ObservationIgnored private var isStarting = false
 
   public init(portal: LedgerWebPortal = LedgerWebPortal()) {
     self.portal = portal
@@ -51,11 +56,19 @@ public final class LedgerPortalController {
   ) async throws -> URL {
     guard !isLocked else { throw Error.locked }
     servedLedger = ledger?.standardizedFileURL
+    startGeneration += 1
+    let generation = startGeneration
+    isStarting = true
+    defer { isStarting = false }
     let started = try await portal.start(scope: scope, pages: pages)
-    // The app may have locked while the listener was coming up.
+    // The app may have locked, or opened another ledger, while the listener was coming up.
     guard !isLocked else {
       stop(.locked)
       throw Error.locked
+    }
+    guard generation == startGeneration else {
+      stop(.ledgerChanged)
+      throw Error.ledgerChanged
     }
     url = started
     self.scope = scope
@@ -78,7 +91,9 @@ public final class LedgerPortalController {
   }
 
   public func ledgerDidChange(to ledger: URL?) {
-    guard url != nil, ledger?.standardizedFileURL != servedLedger else { return }
+    guard ledger?.standardizedFileURL != servedLedger else { return }
+    if isStarting { startGeneration += 1 }
+    guard url != nil else { return }
     stop(.ledgerChanged)
   }
 

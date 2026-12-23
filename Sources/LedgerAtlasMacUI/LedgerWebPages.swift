@@ -292,8 +292,10 @@ enum LedgerWebPages {
       // The dates themselves when months start on another day, as on the Mac's Insights.
       title: InsightsReport.title(of: period, kind: .month, context.formatter),
       day: iso(period.start),
-      previousDay: previous.end > oldest ? iso(previous.start) : nil,
-      nextDay: next.start <= latest ? iso(next.start) : nil)
+      // Only months the address can carry (LedgerWebRoute.years), so every link opens its month.
+      previousDay: previous.end > oldest && LedgerWebRoute.years.contains(previous.start.year)
+        ? iso(previous.start) : nil,
+      nextDay: next.start <= latest && LedgerWebRoute.years.contains(next.start.year) ? iso(next.start) : nil)
   }
 
   private static func budget(from line: OverviewModel.BudgetLine, _ context: Context) -> LedgerWebBudget {

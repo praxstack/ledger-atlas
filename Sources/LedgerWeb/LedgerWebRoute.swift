@@ -66,11 +66,11 @@ public enum LedgerWebRoute: Equatable, Sendable {
   /// do unbounded work.
   static let maximumValueLength = 200
 
-  /// `text` when it is a real calendar day written `YYYY-MM-DD`.
   /// Years a page can show. The report arithmetic steps a few months either side of the
   /// asked-for day, so the far ends of the calendar (year 1, year 9999) are refused here.
-  static let years = 1900...2200
+  public static let years = 1900...2200
 
+  /// `text` when it is a real calendar day written `YYYY-MM-DD` in `years`.
   static func validDay(_ text: String) -> String? {
     let parts = text.split(separator: "-", omittingEmptySubsequences: false)
     guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,

@@ -130,34 +130,52 @@ private struct Fixture {
 
   guard case let .entries(wallet) = LedgerWebPages.page(
     for: .entries(day: "2026-11-10", accountID: fixture.wallet.id, query: nil), input: fixture.input())
-  else { return }
+  else {
+    Issue.record("not an entries page")
+    return
+  }
   #expect(wallet.matchCount == 1)
   #expect(wallet.accountID == fixture.wallet.id)
 
   guard case let .entries(search) = LedgerWebPages.page(
     for: .entries(day: "2026-11-10", accountID: nil, query: "SAMOSA"), input: fixture.input())
-  else { return }
+  else {
+    Issue.record("not an entries page")
+    return
+  }
   #expect(search.matchCount == 1)
   guard case let .entries(byCategory) = LedgerWebPages.page(
     for: .entries(day: "2026-11-10", accountID: nil, query: "rent"), input: fixture.input())
-  else { return }
+  else {
+    Issue.record("not an entries page")
+    return
+  }
   #expect(byCategory.matchCount == 1)
 
   guard case let .entries(october) = LedgerWebPages.page(
     for: .entries(day: "2026-10-05", accountID: nil, query: nil), input: fixture.input())
-  else { return }
+  else {
+    Issue.record("not an entries page")
+    return
+  }
   #expect(october.matchCount == 1)
   #expect(october.period.previousDay == nil, "nothing before the first entry")
   #expect(october.period.nextDay == "2026-11-01")
 
   guard case let .entries(unknownAccount) = LedgerWebPages.page(
     for: .entries(day: nil, accountID: "not-an-account", query: nil), input: fixture.input())
-  else { return }
+  else {
+    Issue.record("not an entries page")
+    return
+  }
   #expect(unknownAccount.accountID == nil, "an unknown account shows everything")
 
   guard case let .entries(hiddenAccount) = LedgerWebPages.page(
     for: .entries(day: "2026-11-10", accountID: fixture.hidden.id, query: nil), input: fixture.input())
-  else { return }
+  else {
+    Issue.record("not an entries page")
+    return
+  }
   #expect(hiddenAccount.accountID == nil, "a hidden account can't be picked by address")
   #expect(!hiddenAccount.accounts.map(\.id).contains(fixture.hidden.id))
 }
