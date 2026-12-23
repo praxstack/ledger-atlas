@@ -55,6 +55,8 @@ public final class LedgerPortalController {
     scope: LedgerWebPortalScope, ledger: URL?, pages: @escaping LedgerWebPageSource
   ) async throws -> URL {
     guard !isLocked else { throw Error.locked }
+    // One start at a time, so a second one can't overtake the first.
+    guard !isStarting else { throw LedgerWebPortal.Error.alreadyRunning }
     servedLedger = ledger?.standardizedFileURL
     startGeneration += 1
     let generation = startGeneration
