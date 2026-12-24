@@ -170,6 +170,7 @@ private enum NetWorthRange: Int, CaseIterable, Identifiable {
 private struct NetWorthHero: View {
   let model: OverviewModel
   @State private var range: NetWorthRange = .year
+  @Environment(\.ledgerReduceMotion) private var reduceMotion
   @Environment(\.ledgerFormatter) private var formatter
 
   var body: some View {
@@ -216,6 +217,7 @@ private struct NetWorthHero: View {
       }
       NetWorthChart(points: Array(model.history.suffix(range.rawValue)), unitCode: model.unitCode)
         .frame(height: 220)
+        .animation(MotionPolicy.valueAnimation(reduceMotion: reduceMotion), value: range)
       Divider().overlay(LedgerTheme.hairlineSoft)
       HStack(alignment: .top, spacing: 0) {
         figure(
@@ -360,12 +362,7 @@ private struct NetWorthChart: View {
         MoneyText(amount, size: .row, negativeIsAlert: true)
       }
     }
-    .padding(.horizontal, LedgerTheme.Space.m)
-    .padding(.vertical, LedgerTheme.Space.s)
-    .background(LedgerTheme.card, in: .rect(cornerRadius: LedgerTheme.Radius.group))
-    .overlay {
-      RoundedRectangle(cornerRadius: LedgerTheme.Radius.group).strokeBorder(LedgerTheme.hairline)
-    }
+    .modifier(LedgerChartReadout())
   }
 
   private var summary: String {

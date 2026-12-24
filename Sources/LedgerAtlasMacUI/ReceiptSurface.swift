@@ -24,6 +24,7 @@ struct ReceiptSurface: View {
   @State private var submissionID = UUID().uuidString
   @State private var status: String?
   @State private var isWorking = false
+  @State private var isDropTarget = false
 
   private var selected: LedgerReceiptAttachment? {
     receipts.first { $0.id == selectedID }
@@ -79,6 +80,14 @@ struct ReceiptSurface: View {
         .padding(.vertical, LedgerTheme.Space.m)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    // The whole screen takes a dropped file, with or without receipts in it already.
+    .dropDestination(for: URL.self) { files, _ in
+      guard journey.isEditing, let file = files.first else { return false }
+      add(file)
+      return true
+    } isTargeted: {
+      isDropTarget = $0 && journey.isEditing
+    }
     .ledgerCanvas()
     .navigationTitle("Receipts")
     .task(id: journey.snapshotGeneration) { reload() }
@@ -104,21 +113,27 @@ struct ReceiptSurface: View {
       LedgerEmptyState(
         "No receipts yet", systemImage: "receipt",
         message: journey.isEditing
-          ? "Add a photo or PDF of a receipt, then link it to a transaction or record an expense from it."
-          : "Open a ledger for editing to add or link receipts."
+          ? "Drop a photo or PDF here, then link it to a transaction or record an expense from it."
+          : "Keep the photo or PDF beside the expense it belongs to. Begin editing to add one."
       ) {
         if journey.isEditing {
           Button("Add receipt…", action: chooseReceipt)
             .buttonStyle(LedgerPrimaryButtonStyle())
             .disabled(isWorking)
             .accessibilityLabel("Add receipt")
+        } else if journey.snapshot != nil {
+          Button("Begin editing") { try? journey.performBeginEditing() }
+            .buttonStyle(LedgerSecondaryButtonStyle())
+            .accessibilityLabel("Begin editing receipts")
         }
         progress
       }
       .background(LedgerTheme.recessed, in: .rect(cornerRadius: LedgerTheme.Radius.card))
       .overlay {
         RoundedRectangle(cornerRadius: LedgerTheme.Radius.card)
-          .strokeBorder(LedgerTheme.hairline, style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+          .strokeBorder(
+            isDropTarget ? LedgerTheme.accent : LedgerTheme.hairline,
+            style: StrokeStyle(lineWidth: isDropTarget ? 2 : 1, dash: [5, 4]))
       }
       .listRowSeparator(.hidden)
       .listRowBackground(Color.clear)
@@ -357,23 +372,42 @@ struct ReceiptSurface: View {
     panel.allowsMultipleSelection = false
     panel.canChooseDirectories = false
     guard panel.runModal() == .OK, let source = panel.url else { return }
+    add(source)
+  }
+
+  private func add(_ source: URL) {
+    let result = Self.add(source, linkedTo: nil, journey: journey)
+    status = result.message
+    if let id = result.receiptID {
+      reload()
+      selectedID = id
+    }
+  }
+
+  /// Keeps a picked or dropped file in the ledger, linked to `transactionID` when there is one.
+  /// Says what happened either way.
+  static func add(_ source: URL, linkedTo transactionID: String?, journey: LedgerJourney)
+    -> (receiptID: String?, message: String)
+  {
     let scoped = source.startAccessingSecurityScopedResource()
     defer { if scoped { source.stopAccessingSecurityScopedResource() } }
     do {
-      let receipt = try journey.addReceipt(from: source, createdAt: Self.now)
-      reload()
-      selectedID = receipt.id
-      status = "Receipt added to the ledger."
+      let receipt = try journey.addReceipt(from: source, linkedTo: transactionID, createdAt: now)
+      return (
+        receipt.id,
+        transactionID == nil
+          ? "Receipt added to the ledger." : "Receipt added and linked to this transaction."
+      )
     } catch ReceiptAttachmentError.sourceIsTooLarge {
-      status = "The receipt is larger than the 25 MB limit."
+      return (nil, "The receipt is larger than the 25 MB limit.")
     } catch ReceiptAttachmentError.sourceIsNotRegularFile {
-      status = "Choose a receipt file, not a folder or alias."
+      return (nil, "Choose a receipt file, not a folder or alias.")
     } catch LedgerStore.Error.unsupportedReceipt, ReceiptAttachmentError.unsupportedImage {
-      status = "That file isn't a JPEG, PNG, HEIC or PDF receipt."
+      return (nil, "That file isn't a JPEG, PNG, HEIC or PDF receipt.")
     } catch LedgerStore.Error.receiptRemoved {
-      status = "This receipt was removed from the ledger earlier and can't be added again."
+      return (nil, "This receipt was removed from the ledger earlier and can't be added again.")
     } catch {
-      status = "The receipt could not be added. Nothing was changed."
+      return (nil, "The receipt could not be added. Nothing was changed.")
     }
   }
 

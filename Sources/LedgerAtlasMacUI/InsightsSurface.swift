@@ -423,12 +423,7 @@ struct InsightsSurface: View {
       .font(LedgerTheme.Typeface.caption)
       .foregroundStyle(LedgerTheme.inkTertiary)
     }
-    .padding(.horizontal, LedgerTheme.Space.m)
-    .padding(.vertical, LedgerTheme.Space.s)
-    .background(LedgerTheme.card, in: .rect(cornerRadius: LedgerTheme.Radius.group))
-    .overlay {
-      RoundedRectangle(cornerRadius: LedgerTheme.Radius.group).strokeBorder(LedgerTheme.hairline)
-    }
+    .modifier(LedgerChartReadout())
   }
 
   @ViewBuilder
