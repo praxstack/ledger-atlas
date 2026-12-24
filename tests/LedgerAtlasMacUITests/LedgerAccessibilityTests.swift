@@ -571,7 +571,8 @@ func inProcessAccessibilityTree(of window: NSWindow) -> [SpokenElement] {
         linkedTitle: linked.map { inProcessText($0, "accessibilityValue") } ?? ""))
     // The title bar's close, minimise and zoom button cells have no children worth reading,
     // and on macOS 27 the zoom cell throws when asked for them.
-    let isTitleBarButtonCell = NSStringFromClass(type(of: element)).contains("WidgetCell")
+    let className = NSStringFromClass(type(of: element))
+    let isTitleBarButtonCell = className.hasPrefix("_NSTheme") && className.hasSuffix("WidgetCell")
     let children = isTitleBarButtonCell ? [] : inProcessProperty(element, "accessibilityChildren") as? [NSObject] ?? []
     for child in children {
       visit(child, depth: depth + 1)
@@ -1009,9 +1010,10 @@ final class FullSizeTestWindow: NSWindow {
 
   /// What plain `NSWindow` answers for a Bool getter, called the way AppKit itself would.
   private nonisolated func windowAnswer(_ getter: Selector) -> Bool {
-    typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
+    // `ObjCBool`, because Objective-C's BOOL is a signed char on Intel, not a Swift `Bool`.
+    typealias Getter = @convention(c) (AnyObject, Selector) -> ObjCBool
     guard let implementation = class_getMethodImplementation(NSWindow.self, getter) else { return false }
-    return unsafeBitCast(implementation, to: Getter.self)(self, getter)
+    return unsafeBitCast(implementation, to: Getter.self)(self, getter).boolValue
   }
 }
 
