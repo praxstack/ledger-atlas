@@ -1,0 +1,211 @@
+import Foundation
+import LedgerCore
+
+/// The figures behind the planning and tag screens: spending day by day against the budgets, the
+/// next budget worth setting, what is left to pay on installments, and what each tag adds up to.
+/// Pure reads of the ledger; amounts in different currencies are never added together.
+enum PlanningInsights {
+  // MARK: Spending day by day
+
+  struct SpendingDay: Identifiable, Equatable, Sendable {
+    let date: SourceLocalDate
+    /// Place in the period, from 1.
+    let number: Int
+    let spent: ExactDecimal
+    var id: Int { number }
+  }
+
+  /// One entry per day from `start` through `end` with what the categories cost in `unit`.
+  /// Empty when the period is longer than `maximumDays` (a yearly budget has no readable
+  /// day-by-day chart) or a sum cannot be made.
+  static func spendingByDay(
+    categoryIDs: Set<String>, unit: String, from start: SourceLocalDate, through end: SourceLocalDate,
+    transactions: [LedgerTransactionSnapshot], maximumDays: Int = 31
+  ) -> [SpendingDay] {
+    let first = LedgerPeriodRule.days(from: start)
+    let count = LedgerPeriodRule.days(from: end) - first + 1
+    guard count > 0, count <= maximumDays, let zero = try? ExactDecimal("0") else { return [] }
+    var sums = [ExactDecimal](repeating: zero, count: count)
+    for transaction in transactions {
+      guard let expense = expense(of: transaction), let categoryID = expense.categoryID,
+        categoryIDs.contains(categoryID)
+      else { continue }
+      let index = LedgerPeriodRule.days(from: expense.day) - first
+      guard sums.indices.contains(index) else { continue }
+      for amount in expense.amounts where amount.unitCode == unit {
+        guard let sum = try? sums[index].adding(amount.amount) else { return [] }
+        sums[index] = sum
+      }
+    }
+    return sums.enumerated().map { offset, spent in
+      SpendingDay(date: LedgerPeriodRule.date(fromDays: first + offset), number: offset + 1, spent: spent)
+    }
+  }
+
+  // MARK: The next budget
+
+  struct BudgetSuggestion: Equatable, Sendable {
+    let categoryID: String
+    let categoryName: String
+    /// What the category cost in an average month, rounded up to a whole unit.
+    let monthly: CurrencyAmount
+  }
+
+  /// The category without a budget that costs the most in an average month, over the three
+  /// calendar months before `today`'s. It must show up in at least two of them, so a one-off
+  /// purchase is never suggested.
+  static func budgetSuggestion(
+    budgets: [LedgerBudget], categories: [LedgerCategory], transactions: [LedgerTransactionSnapshot],
+    unit: String, today: SourceLocalDate
+  ) -> BudgetSuggestion? {
+    let budgeted = Set(budgets.filter { $0.lifecycle == .active }.map(\.categoryID))
+    let candidates = Dictionary(
+      categories.filter { $0.lifecycle == .active && !$0.hidden && !budgeted.contains($0.id) }
+        .map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+    let thisMonth = today.year * 12 + today.month
+    var totals: [String: Double] = [:]
+    var months: [String: Set<Int>] = [:]
+    for transaction in transactions {
+      guard let expense = expense(of: transaction), let categoryID = expense.categoryID,
+        candidates[categoryID] != nil
+      else { continue }
+      let month = expense.day.year * 12 + expense.day.month
+      guard (thisMonth - 3..<thisMonth).contains(month) else { continue }
+      for amount in expense.amounts where amount.unitCode == unit {
+        totals[categoryID, default: 0] += Double(amount.amount.description) ?? 0
+        months[categoryID, default: []].insert(month)
+      }
+    }
+    let regular = totals.filter { (months[$0.key]?.count ?? 0) >= 2 && $0.value > 0 }
+    // Equal totals fall back to the identifier, so the suggestion never flickers.
+    guard let top = regular.max(by: { ($0.value, $1.key) < ($1.value, $0.key) }),
+      let name = candidates[top.key]
+    else { return nil }
+    let monthly = (top.value / 3).rounded(.up)
+    guard monthly >= 1, monthly < 1e15, let whole = try? ExactDecimal(String(Int(monthly))),
+      let amount = try? CurrencyAmount(unitCode: unit, amount: whole)
+    else { return nil }
+    return BudgetSuggestion(categoryID: top.key, categoryName: name, monthly: amount)
+  }
+
+  // MARK: Installments
+
+  struct InstallmentProgress: Equatable, Sendable {
+    /// Payments dated today or earlier, or the count the plan itself carries when that is higher.
+    let paid: Int
+    let total: Int
+    /// The payments still to come; nil when the plan's entries are not all in the ledger.
+    let left: CurrencyAmount?
+    let nextDate: SourceLocalDate?
+
+    var fraction: Double { total > 0 ? min(Double(paid) / Double(total), 1) : 0 }
+  }
+
+  /// Where each plan stands on `today`, read from the dated entries the plan created.
+  static func installmentProgress(
+    plans: [LedgerInstallmentPlan], transactions: [LedgerTransactionSnapshot], today: SourceLocalDate
+  ) -> [String: InstallmentProgress] {
+    var entries: [String: [(day: SourceLocalDate, amounts: [CurrencyAmount])]] = [:]
+    for transaction in transactions {
+      guard let expense = expense(of: transaction) else { continue }
+      for literal in transaction.currentRevision.draft.sourceLiterals
+      where literal.field == "installment.planID" {
+        entries[literal.literal, default: []].append((expense.day, expense.amounts))
+      }
+    }
+    var result: [String: InstallmentProgress] = [:]
+    for plan in plans {
+      let own = entries[plan.id] ?? []
+      let coming = own.filter { $0.day > today }
+      var left: CurrencyAmount?
+      if own.count == plan.occurrenceCount, var sum = try? ExactDecimal("0") {
+        var complete = true
+        for amount in coming.flatMap(\.amounts) {
+          guard amount.unitCode == plan.principal.unitCode, let next = try? sum.adding(amount.amount) else {
+            complete = false
+            break
+          }
+          sum = next
+        }
+        if complete { left = try? CurrencyAmount(unitCode: plan.principal.unitCode, amount: sum) }
+      }
+      result[plan.id] = InstallmentProgress(
+        paid: min(max(own.count - coming.count, plan.completedCount), plan.occurrenceCount),
+        total: plan.occurrenceCount, left: left, nextDate: coming.map(\.day).min())
+    }
+    return result
+  }
+
+  /// What is left across the active plans in the currency most of them use; nil when any of
+  /// those plans has no figure, so a partial sum is never shown as the whole.
+  static func installmentsLeft(
+    plans: [LedgerInstallmentPlan], progress: [String: InstallmentProgress]
+  ) -> CurrencyAmount? {
+    let active = plans.filter { $0.lifecycle == .active }
+    let byUnit = Dictionary(grouping: active, by: \.principal.unitCode)
+    guard let lead = byUnit.max(by: { ($0.value.count, $1.key) < ($1.value.count, $0.key) }),
+      var sum = try? ExactDecimal("0")
+    else { return nil }
+    for plan in lead.value {
+      guard let left = progress[plan.id]?.left, let next = try? sum.adding(left.amount) else { return nil }
+      sum = next
+    }
+    return try? CurrencyAmount(unitCode: lead.key, amount: sum)
+  }
+
+  // MARK: Tags
+
+  struct TagSpending: Equatable, Sendable {
+    /// What the tag's expenses add up to in the currency tagged expenses use most.
+    let spent: CurrencyAmount
+    /// Its size next to the largest tag, 0...1.
+    let share: Double
+  }
+
+  /// What each tag's live expenses cost. An expense with two tags counts under both, so these
+  /// figures are never added up. Tags with no expense in the shared currency are left out.
+  static func tagSpending(
+    transactions: [LedgerTransactionSnapshot], revisionTags: [String: LedgerTagLinks]
+  ) -> [String: TagSpending] {
+    var sums: [String: [String: ExactDecimal]] = [:]
+    var uses: [String: Int] = [:]
+    for transaction in transactions {
+      let tagIDs = revisionTags[transaction.currentRevision.id]?.tagIDs ?? []
+      guard !tagIDs.isEmpty, let expense = expense(of: transaction) else { continue }
+      for amount in expense.amounts {
+        uses[amount.unitCode, default: 0] += 1
+        for tagID in tagIDs {
+          guard let running = sums[tagID]?[amount.unitCode] else {
+            sums[tagID, default: [:]][amount.unitCode] = amount.amount
+            continue
+          }
+          guard let sum = try? running.adding(amount.amount) else { return [:] }
+          sums[tagID, default: [:]][amount.unitCode] = sum
+        }
+      }
+    }
+    guard let unit = uses.max(by: { ($0.value, $1.key) < ($1.value, $0.key) })?.key else { return [:] }
+    let spent = sums.compactMapValues { $0[unit] }
+    let largest = spent.values.map { Double($0.description) ?? 0 }.max() ?? 0
+    guard largest > 0 else { return [:] }
+    return spent.compactMapValues { value in
+      (try? CurrencyAmount(unitCode: unit, amount: value)).map {
+        TagSpending(spent: $0, share: (Double(value.description) ?? 0) / largest)
+      }
+    }
+  }
+
+  // MARK: Reading an expense
+
+  /// A live expense's day, category and outgoing amounts; nil for anything else.
+  private static func expense(of transaction: LedgerTransactionSnapshot)
+    -> (day: SourceLocalDate, categoryID: String?, amounts: [CurrencyAmount])?
+  {
+    let revision = transaction.currentRevision
+    guard revision.lifecycle == .active, revision.draft.kind == .expense else { return nil }
+    return (
+      revision.draft.occurredAt.localDay, revision.draft.categoryID,
+      revision.draft.effects.filter { $0.direction == .decrease }.map(\.amount)
+    )
+  }
+}

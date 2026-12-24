@@ -73,6 +73,35 @@ struct LedgerHoverReader<Content: View>: View {
   }
 }
 
+/// The small card a chart shows beside the pointer. Solid, so its figures stay sharp over the
+/// marks and the backdrop.
+struct LedgerChartReadout: ViewModifier {
+  func body(content: Content) -> some View {
+    content
+      .padding(.horizontal, LedgerTheme.Space.m)
+      .padding(.vertical, LedgerTheme.Space.s)
+      .background(LedgerTheme.card, in: .rect(cornerRadius: LedgerTheme.Radius.group))
+      .overlay {
+        RoundedRectangle(cornerRadius: LedgerTheme.Radius.group).strokeBorder(LedgerTheme.hairline)
+      }
+  }
+}
+
+/// A card that is one row of a `List`: the list keeps its rows for the keyboard and VoiceOver,
+/// and draws no separators or fill of its own.
+struct LedgerCardRow: ViewModifier {
+  func body(content: Content) -> some View {
+    content
+      .ledgerCard(padding: LedgerTheme.Space.l)
+      .listRowSeparator(.hidden)
+      .listRowBackground(Color.clear)
+      .listRowInsets(
+        EdgeInsets(
+          top: LedgerTheme.Space.xs, leading: LedgerTheme.Space.xl, bottom: LedgerTheme.Space.xs,
+          trailing: LedgerTheme.Space.xl))
+  }
+}
+
 /// A soft fill under a view while the pointer is over it. The fill appears at once and has no
 /// animation, so it needs no Reduce Motion branch. A disabled control shows none.
 struct LedgerHoverHighlight: ViewModifier {
@@ -164,6 +193,18 @@ struct LedgerGlassModifier: ViewModifier {
   }
 }
 
+/// A filled button gives a little under the pointer while it is held down.
+struct LedgerPressFeedback: ViewModifier {
+  let isPressed: Bool
+  @Environment(\.ledgerReduceMotion) private var reduceMotion
+
+  func body(content: Content) -> some View {
+    content
+      .scaleEffect(isPressed && !reduceMotion ? 0.97 : 1)
+      .animation(MotionPolicy.pressAnimation(reduceMotion: reduceMotion), value: isPressed)
+  }
+}
+
 /// The one primary action on a surface: accent fill, white label.
 public struct LedgerPrimaryButtonStyle: ButtonStyle {
   public var large: Bool
@@ -181,6 +222,7 @@ public struct LedgerPrimaryButtonStyle: ButtonStyle {
         in: .rect(cornerRadius: large ? 9 : LedgerTheme.Radius.control)
       )
       .contentShape(.rect)
+      .modifier(LedgerPressFeedback(isPressed: configuration.isPressed))
   }
 }
 
@@ -199,6 +241,7 @@ public struct LedgerSecondaryButtonStyle: ButtonStyle {
         configuration.isPressed ? LedgerTheme.fieldFillPressed : LedgerTheme.fieldFill,
         in: .rect(cornerRadius: LedgerTheme.Radius.control)
       )
+      .modifier(LedgerPressFeedback(isPressed: configuration.isPressed))
       .contentShape(.rect)
   }
 }
@@ -219,6 +262,7 @@ public struct LedgerDestructiveButtonStyle: ButtonStyle {
         configuration.isPressed ? LedgerTheme.fieldFillPressed : LedgerTheme.fieldFill,
         in: .rect(cornerRadius: LedgerTheme.Radius.control)
       )
+      .modifier(LedgerPressFeedback(isPressed: configuration.isPressed))
       .modifier(LedgerFocusRing(radius: LedgerTheme.Radius.control))
       .contentShape(.rect)
   }
@@ -352,6 +396,7 @@ public struct LedgerProgressRing: View {
   let tint: Color
   let diameter: CGFloat
   let lineWidth: CGFloat
+  @Environment(\.ledgerReduceMotion) private var reduceMotion
 
   public init(fraction: Double, tint: Color = LedgerTheme.ink, diameter: CGFloat = 52, lineWidth: CGFloat = 6) {
     self.fraction = fraction
@@ -371,6 +416,7 @@ public struct LedgerProgressRing: View {
         )
         .rotationEffect(.degrees(-90))
     }
+    .animation(MotionPolicy.valueAnimation(reduceMotion: reduceMotion), value: fraction)
     .padding(lineWidth / 2)
     .frame(width: diameter, height: diameter)
     .accessibilityHidden(true)
@@ -382,6 +428,7 @@ public struct LedgerProgressTrack: View {
   let fraction: Double
   let tint: Color
   let height: CGFloat
+  @Environment(\.ledgerReduceMotion) private var reduceMotion
 
   public init(fraction: Double, tint: Color = LedgerTheme.ink, height: CGFloat = 6) {
     self.fraction = fraction
@@ -402,6 +449,7 @@ public struct LedgerProgressTrack: View {
         }
       }
     }
+    .animation(MotionPolicy.valueAnimation(reduceMotion: reduceMotion), value: fraction)
     .frame(height: height)
     .accessibilityHidden(true)
   }

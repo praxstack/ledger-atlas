@@ -25,6 +25,12 @@ public struct LedgerAtlasRootView: View {
   @State private var journey = LedgerJourney()
   @State private var portal = LedgerPortalController()
   @State private var productSettings: LedgerProductSettings
+  /// Today for the planning screens, in the Mac's time zone; captures set their own.
+  private var planningToday: SourceLocalDate? {
+    todayOverride?()
+      ?? (try? LedgerJourney.localDate(
+        for: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()), in: .current))
+  }
   /// macOS Reduce Motion, or always on when Settings says so.
   private var effectiveReduceMotion: Bool {
     productSettings.reduceMotion(systemReduceMotion: reduceMotion)
@@ -168,6 +174,13 @@ public struct LedgerAtlasRootView: View {
       LedgerAppearance.apply(productSettings.appearance)
     }
     .environment(\.ledgerFormatter, LedgerDisplayFormatter(settings: productSettings))
+    .environment(\.ledgerReduceMotion, effectiveReduceMotion)
+    .environment(
+      \.ledgerAttachReceipt,
+      journey.isEditing
+        ? { [journey] source, transactionID in
+          ReceiptSurface.add(source, linkedTo: transactionID, journey: journey).message
+        } : nil)
     .environment(\.ledgerAmountColors, productSettings.amountColors)
     .focusedSceneValue(\.ledgerHidesAmounts, $productSettings.hidesAmounts)
     .onChange(of: productSettings.hidesAmounts) { productSettings.save() }
@@ -1872,7 +1885,9 @@ public struct LedgerAtlasRootView: View {
       InstallmentsView(
         state: session.state,
         plans: journey.snapshot?.installmentPlans ?? [], accounts: journey.snapshot?.accounts ?? [],
-        categories: journey.snapshot?.categories ?? [], isEditing: journey.isEditing,
+        categories: journey.snapshot?.categories ?? [],
+        transactions: journey.snapshot?.transactions ?? [], today: planningToday,
+        isEditing: journey.isEditing,
         lastFailure: lifecycleMessage ?? journey.lastFailure,
         beginEditing: { try? journey.performBeginEditing() },
         onCreate: { plan, occurredAt in
@@ -1893,10 +1908,7 @@ public struct LedgerAtlasRootView: View {
         state: session.state, budgets: journey.snapshot?.budgets ?? [],
         categories: journey.snapshot?.categories ?? [], accounts: journey.snapshot?.accounts ?? [],
         transactions: journey.snapshot?.transactions ?? [],
-        today: todayOverride?()
-          ?? (try? LedgerJourney.localDate(
-            for: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
-            in: .current)),
+        today: planningToday,
         isEditing: journey.isEditing, lastFailure: lifecycleMessage ?? journey.lastFailure,
         beginEditing: { try? journey.performBeginEditing() },
         onCreate: { budget in

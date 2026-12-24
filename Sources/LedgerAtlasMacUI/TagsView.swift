@@ -264,25 +264,34 @@ struct TagsView: View {
         message: isEditing ? "Create a tag to label transactions across categories." : "Begin editing to create tags.")
     } else {
       let counts = AnnotationPresentation.usageCounts(transactions: transactions, revisionTags: revisionTags)
+      let spending = PlanningInsights.tagSpending(transactions: transactions, revisionTags: revisionTags)
       List(ordered, id: \.id) { tag in
         let count = counts[tag.id, default: 0]
-        let detail = "\(count) transaction\(count == 1 ? "" : "s")\(tag.lifecycle == .active ? "" : " · retired")"
+        let used = "\(count) transaction\(count == 1 ? "" : "s")"
+        let spent = spending[tag.id]
+        let detail = [
+          used, spent.map { "\(formatter.parts($0.spent, sign: .never).text) spent" },
+          tag.lifecycle == .active ? nil : "retired",
+        ].compactMap { $0 }.joined(separator: " · ")
         HStack(spacing: LedgerTheme.Space.m) {
-          LedgerIconTile(.symbol("number"), swatch: LedgerTheme.swatch(for: tag.name))
-          Text(tag.name)
-            .font(LedgerTheme.Typeface.bodyEmphasis)
-            .foregroundStyle(tag.lifecycle == .active ? LedgerTheme.ink : LedgerTheme.inkTertiary)
-          Spacer(minLength: LedgerTheme.Space.s)
-          if tag.lifecycle != .active { LedgerBadge("Retired", systemImage: "archivebox") }
-          // How often the tag is used, as the row's figure.
-          VStack(alignment: .trailing, spacing: 0) {
-            Text(count.formatted())
-              .font(LedgerTheme.Typeface.bodyEmphasis)
-              .foregroundStyle(count == 0 ? LedgerTheme.inkTertiary : LedgerTheme.ink)
-              .monospacedDigit()
-            Text(count == 1 ? "transaction" : "transactions")
-              .font(LedgerTheme.Typeface.caption)
-              .foregroundStyle(LedgerTheme.inkTertiary)
+          LedgerIconTile(.symbol("number"), swatch: LedgerTheme.swatch(for: tag.name), size: 36)
+          VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
+            HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.s) {
+              Text(tag.name)
+                .font(LedgerTheme.Typeface.bodyEmphasis)
+                .foregroundStyle(tag.lifecycle == .active ? LedgerTheme.ink : LedgerTheme.inkTertiary)
+                .lineLimit(1)
+              Text(used)
+                .font(LedgerTheme.Typeface.caption)
+                .foregroundStyle(LedgerTheme.inkTertiary)
+              Spacer(minLength: LedgerTheme.Space.s)
+              if tag.lifecycle != .active { LedgerBadge("Retired", systemImage: "archivebox") }
+              // What the tag's expenses add up to, as the row's figure.
+              if let spent { MoneyText(spent.spent, size: .figure, sign: .never, tone: .neutral) }
+            }
+            if let spent {
+              LedgerProgressTrack(fraction: spent.share, tint: LedgerTheme.paletteColor(for: tag.name))
+            }
           }
           if tag.lifecycle == .active {
             Menu {
@@ -298,7 +307,10 @@ struct TagsView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(tag.name), \(detail)")
+        .modifier(LedgerCardRow())
       }
+      .listStyle(.plain)
+      .scrollContentBackground(.hidden)
     }
   }
 
@@ -314,7 +326,7 @@ struct TagsView: View {
           template, accounts: accounts, categories: categories, formatter: formatter)
         let tagNames = AnnotationPresentation.tagNames(template.tags, in: tags)
         HStack(spacing: LedgerTheme.Space.m) {
-          LedgerIconTile(.symbol("doc.on.doc"), swatch: LedgerTheme.swatch(for: template.name))
+          LedgerIconTile(.symbol("doc.on.doc"), swatch: LedgerTheme.swatch(for: template.name), size: 36)
           VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
             Text(template.name).font(LedgerTheme.Typeface.bodyEmphasis).foregroundStyle(LedgerTheme.ink)
             Text(summary).font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkTertiary)
@@ -343,7 +355,10 @@ struct TagsView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(template.name), \(summary)")
+        .modifier(LedgerCardRow())
       }
+      .listStyle(.plain)
+      .scrollContentBackground(.hidden)
     }
   }
 
@@ -357,7 +372,7 @@ struct TagsView: View {
       List(active, id: \.id) { memo in
         let date = formatter.date(memo.date)
         HStack(alignment: .top, spacing: LedgerTheme.Space.m) {
-          LedgerIconTile(.symbol("note.text"), swatch: LedgerTheme.swatch(for: date))
+          LedgerIconTile(.symbol("note.text"), swatch: LedgerTheme.swatch(for: date), size: 36)
           VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
             Text(date)
               .font(LedgerTheme.Typeface.captionEmphasis)
@@ -378,7 +393,10 @@ struct TagsView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Memo on \(date): \(AnnotationPresentation.firstLine(memo.body))")
+        .modifier(LedgerCardRow())
       }
+      .listStyle(.plain)
+      .scrollContentBackground(.hidden)
     }
   }
 }

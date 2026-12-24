@@ -1,3 +1,4 @@
+import Charts
 import CryptoKit
 import Foundation
 import LedgerCore
@@ -316,6 +317,8 @@ struct InstallmentsView: View {
   let plans: [LedgerInstallmentPlan]
   let accounts: [LedgerAccount]
   let categories: [LedgerCategory]
+  let transactions: [LedgerTransactionSnapshot]
+  let today: SourceLocalDate?
   let isEditing: Bool
   let lastFailure: String?
   let beginEditing: () -> Void
@@ -332,51 +335,29 @@ struct InstallmentsView: View {
           message: "Split one purchase into exact monthly entries that add up to the price.",
           state: state, isEditing: isEditing, failure: lastFailure, open: open)
       } else {
-        List(plans, id: \.id) { plan in
-          let accountName = accounts.first(where: { $0.id == plan.accountID })?.name ?? "Unknown account"
-          let categoryName = categories.first(where: { $0.id == plan.categoryID })
-            .map { CategoryPresentation.label($0, in: categories) }
-          let progress = plan.occurrenceCount > 0 ? Double(plan.completedCount) / Double(plan.occurrenceCount) : 0
-          HStack(spacing: LedgerTheme.Space.m) {
-            LedgerIconTile(.symbol("calendar.badge.clock"), swatch: LedgerTheme.swatch(for: categoryName ?? accountName))
-            VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
-              HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.s) {
-                Text(categoryName ?? accountName)
-                  .font(LedgerTheme.Typeface.bodyEmphasis)
-                  .foregroundStyle(plan.lifecycle == .active ? LedgerTheme.ink : LedgerTheme.inkTertiary)
-                  .strikethrough(plan.lifecycle == .cancelled)
-                Spacer(minLength: LedgerTheme.Space.s)
-                MoneyText(plan.principal, size: .row, sign: .never, tone: plan.lifecycle == .active ? .neutral : .secondary)
-              }
-              LedgerProgressTrack(fraction: progress, tint: LedgerTheme.ink, height: 4)
-              Text(
-                [
-                  "\(plan.completedCount) of \(plan.occurrenceCount) monthly entries",
-                  categoryName == nil ? nil : accountName,
-                ].compactMap { $0 }.joined(separator: " · ")
-              )
-              .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkTertiary)
-            }
-            if plan.lifecycle != .active {
-              LedgerBadge(plan.lifecycle.rawValue.capitalized, systemImage: "archivebox")
-            }
-            if isEditing {
-              Button(plan.lifecycle == .active ? "Cancel" : "Restore") {
-                guard let revised = try? LedgerInstallmentPlan(
-                  id: plan.id, origin: plan.origin, accountID: plan.accountID, categoryID: plan.categoryID,
-                  principal: plan.principal, occurrenceCount: plan.occurrenceCount,
-                  completedCount: plan.completedCount,
-                  lifecycle: plan.lifecycle == .active ? .cancelled : .active)
-                else { return }
-                onUpdate(revised)
-              }
-              .buttonStyle(LedgerSecondaryButtonStyle())
+        let progress = today.map {
+          PlanningInsights.installmentProgress(plans: plans, transactions: transactions, today: $0)
+        } ?? [:]
+        if let left = PlanningInsights.installmentsLeft(plans: plans, progress: progress) {
+          VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
+            Text("Left to pay")
+              .font(LedgerTheme.Typeface.captionEmphasis)
+              .foregroundStyle(LedgerTheme.inkSecondary)
+              .accessibilityAddTraits(.isHeader)
+            ViewThatFits(in: .horizontal) {
+              MoneyText(left, size: .hero, sign: .never, tone: .neutral)
+              MoneyText(left, size: .large, sign: .never, tone: .neutral)
             }
           }
-          .padding(.vertical, LedgerTheme.Space.xs)
           .accessibilityElement(children: .combine)
-          .accessibilityLabel("Installment plan, \(formatter.amount(plan.principal))")
+          .padding(.horizontal, LedgerTheme.Space.xl)
+          .padding(.top, LedgerTheme.Space.m)
+          .padding(.bottom, LedgerTheme.Space.s)
         }
+        List(plans, id: \.id) { plan in
+          row(plan, progress: progress[plan.id]).modifier(LedgerCardRow())
+        }
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
       }
       LedgerActionBar {
@@ -395,6 +376,70 @@ struct InstallmentsView: View {
     .sheet(isPresented: $showingForm) {
       InstallmentForm(accounts: accounts, categories: categories, onSave: onCreate)
     }
+  }
+
+  private func row(_ plan: LedgerInstallmentPlan, progress: PlanningInsights.InstallmentProgress?)
+    -> some View
+  {
+    let accountName = accounts.first(where: { $0.id == plan.accountID })?.name ?? "Unknown account"
+    let categoryName = categories.first(where: { $0.id == plan.categoryID })
+      .map { CategoryPresentation.label($0, in: categories) }
+    let title = categoryName ?? accountName
+    let paid = progress?.paid ?? plan.completedCount
+    let isActive = plan.lifecycle == .active
+    let detail = [
+      "\(paid) of \(plan.occurrenceCount) payments",
+      isActive ? progress?.nextDate.map { "next \(formatter.date($0))" } : nil,
+      categoryName == nil ? nil : accountName,
+    ].compactMap { $0 }.joined(separator: " · ")
+    return HStack(spacing: LedgerTheme.Space.m) {
+      LedgerIconTile(
+        .symbol(LedgerCategorySymbol.name(for: categoryName, kind: .expense)),
+        swatch: LedgerTheme.swatch(for: title), size: 36)
+      VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
+        Text(title)
+          .font(LedgerTheme.Typeface.bodyEmphasis)
+          .foregroundStyle(isActive ? LedgerTheme.ink : LedgerTheme.inkTertiary)
+          .strikethrough(plan.lifecycle == .cancelled)
+          .lineLimit(1)
+        Text(detail)
+          .font(LedgerTheme.Typeface.caption)
+          .foregroundStyle(LedgerTheme.inkTertiary)
+          .lineLimit(1)
+      }
+      Spacer(minLength: LedgerTheme.Space.m)
+      if !isActive { LedgerBadge(plan.lifecycle.rawValue.capitalized, systemImage: "archivebox") }
+      VStack(alignment: .trailing, spacing: LedgerTheme.Space.xxs) {
+        if isActive, let left = progress?.left {
+          HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.xs) {
+            MoneyText(left, size: .figure, sign: .never, tone: .neutral)
+            Text("left").font(LedgerTheme.Typeface.secondary).foregroundStyle(LedgerTheme.inkSecondary)
+          }
+          Text("of \(formatter.parts(plan.principal, sign: .never).text)")
+            .font(LedgerTheme.Typeface.caption)
+            .foregroundStyle(LedgerTheme.inkTertiary)
+        } else {
+          MoneyText(plan.principal, size: .row, sign: .never, tone: isActive ? .neutral : .secondary)
+        }
+      }
+      LedgerProgressRing(
+        fraction: progress?.fraction ?? Double(paid) / Double(plan.occurrenceCount),
+        tint: LedgerTheme.paletteColor(for: title), diameter: 40, lineWidth: 5)
+      if isEditing {
+        Button(isActive ? "Cancel" : "Restore") {
+          guard let revised = try? LedgerInstallmentPlan(
+            id: plan.id, origin: plan.origin, accountID: plan.accountID, categoryID: plan.categoryID,
+            principal: plan.principal, occurrenceCount: plan.occurrenceCount,
+            completedCount: plan.completedCount, lifecycle: isActive ? .cancelled : .active)
+          else { return }
+          onUpdate(revised)
+        }
+        .buttonStyle(LedgerSecondaryButtonStyle())
+      }
+    }
+    .accessibilityElement(children: .combine)
+    .accessibilityLabel(
+      "Installment plan, \(title), \(formatter.amount(plan.principal)), \(detail)")
   }
 }
 
@@ -464,7 +509,14 @@ struct BudgetsView: View {
   let onCreate: (LedgerBudget) -> Void
   let onUpdate: (LedgerBudget) -> Void
   let open: () -> Void
-  @State private var showingForm = false
+  @State private var form: FormRequest?
+  @State private var suggestionWhenEditing: PlanningInsights.BudgetSuggestion?
+
+  /// One opening of the New budget form, empty or filled in from a suggestion.
+  private struct FormRequest: Identifiable {
+    let id = UUID()
+    var suggestion: PlanningInsights.BudgetSuggestion?
+  }
 
   /// One budget with how it stands today (nil before it starts or once it is closed).
   fileprivate struct Entry: Identifiable {
@@ -484,39 +536,56 @@ struct BudgetsView: View {
 
   var body: some View {
     let entries = self.entries
+    let summary = Self.summary(
+      of: entries.compactMap { entry in entry.status.map { (budget: entry.budget, status: $0) } },
+      today: today)
+    let nextBudget = suggestion(unit: summary?.available.unitCode ?? mainUnit)
     VStack(alignment: .leading, spacing: 0) {
       if budgets.isEmpty {
         PlanningEmptyView(
           title: "No budgets", message: "Create a category budget and choose whether unused amounts roll over.",
           state: state, isEditing: isEditing, failure: lastFailure, open: open)
+        // The first step, made from what the ledger already shows.
+        if let nextBudget {
+          BudgetSuggestionRow(suggestion: nextBudget) { start(nextBudget) }
+            .ledgerCard(padding: LedgerTheme.Space.l)
+            .frame(maxWidth: 560)
+            .frame(maxWidth: .infinity)
+            .padding(LedgerTheme.Space.xl)
+        }
       } else {
         // What is left across every budget is the screen's one hero figure, straight on the
         // backdrop; each budget is a card under it.
-        if let summary = Self.summary(
-          of: entries.compactMap { entry in entry.status.map { (budget: entry.budget, status: $0) } },
-          today: today)
-        {
+        if let summary {
           BudgetsHero(summary: summary)
             .padding(.horizontal, LedgerTheme.Space.xl)
             .padding(.top, LedgerTheme.Space.m)
             .padding(.bottom, LedgerTheme.Space.s)
         }
-        List(entries) { entry in
-          BudgetRow(entry: entry, today: today, isEditing: isEditing, onUpdate: onUpdate)
-            .ledgerCard(padding: LedgerTheme.Space.l)
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.clear)
-            .listRowInsets(
-              EdgeInsets(
-                top: LedgerTheme.Space.xs, leading: LedgerTheme.Space.xl, bottom: LedgerTheme.Space.xs,
-                trailing: LedgerTheme.Space.xl))
+        List {
+          ForEach(entries) { entry in
+            BudgetRow(entry: entry, today: today, isEditing: isEditing, onUpdate: onUpdate)
+              .modifier(LedgerCardRow())
+          }
+          if let summary, let period = summary.period {
+            let days = PlanningInsights.spendingByDay(
+              categoryIDs: summary.categoryIDs, unit: summary.available.unitCode, from: period.start,
+              through: period.end, transactions: transactions)
+            if !days.isEmpty {
+              BudgetDaysCard(days: days, summary: summary).modifier(LedgerCardRow())
+            }
+          }
+          if let nextBudget {
+            BudgetSuggestionRow(suggestion: nextBudget) { start(nextBudget) }
+              .modifier(LedgerCardRow())
+          }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
       }
       LedgerActionBar {
         if isEditing {
-          Button("New budget") { showingForm = true }.buttonStyle(LedgerPrimaryButtonStyle())
+          Button("New budget") { form = FormRequest() }.buttonStyle(LedgerPrimaryButtonStyle())
         } else if !budgets.isEmpty || state.isLoaded {
           Button("Begin editing", action: beginEditing).buttonStyle(LedgerSecondaryButtonStyle())
         } else {
@@ -527,8 +596,42 @@ struct BudgetsView: View {
     }
     .ledgerCanvas()
     .navigationTitle("Budgets")
-    .sheet(isPresented: $showingForm) {
-      BudgetForm(accounts: accounts, categories: categories, onSave: onCreate)
+    .sheet(item: $form) { request in
+      BudgetForm(
+        accounts: accounts, categories: categories, suggestion: request.suggestion, onSave: onCreate)
+    }
+    .onChange(of: isEditing) { _, editing in
+      guard editing, let suggestion = suggestionWhenEditing else { return }
+      suggestionWhenEditing = nil
+      form = FormRequest(suggestion: suggestion)
+    }
+  }
+
+  /// The currency most open accounts use, for a suggestion before there is any budget.
+  private var mainUnit: String? {
+    Dictionary(grouping: accounts.filter { $0.lifecycle == .active }, by: \.currencyUnit)
+      .max { ($0.value.count, $1.key) < ($1.value.count, $0.key) }?.key
+  }
+
+  private func suggestion(unit: String?) -> PlanningInsights.BudgetSuggestion? {
+    guard state.isLoaded, let unit, let today else { return nil }
+    return PlanningInsights.budgetSuggestion(
+      budgets: budgets, categories: categories, transactions: transactions, unit: unit, today: today)
+  }
+
+  /// Opens the form filled in with the suggestion. Read-only, it begins editing first.
+  private func start(_ suggestion: PlanningInsights.BudgetSuggestion) {
+    if isEditing {
+      form = FormRequest(suggestion: suggestion)
+      return
+    }
+    suggestionWhenEditing = suggestion
+    beginEditing()
+    // If editing can't begin (ledger busy or locked), forget the request, so a later Begin
+    // editing never pops the form up unasked.
+    Task {
+      try? await Task.sleep(for: .seconds(3))
+      suggestionWhenEditing = nil
     }
   }
 
@@ -575,6 +678,10 @@ struct BudgetsView: View {
     let spent: CurrencyAmount
     let available: CurrencyAmount
     let segments: [Segment]
+    /// The categories these budgets watch.
+    let categoryIDs: Set<String>
+    /// The one period every budget shares, when they do.
+    let period: (start: SourceLocalDate, end: SourceLocalDate)?
     /// Today's place in the period, when every budget shares one period.
     let day: Int?
     let periodLength: Int?
@@ -636,7 +743,9 @@ struct BudgetsView: View {
     }
     return Summary(
       headline: headline, isOver: isOver, spent: spentAmount, available: availableAmount,
-      segments: segments, day: day, periodLength: length,
+      segments: segments, categoryIDs: Set(lead.value.map(\.budget.categoryID)),
+      period: onePeriod ? (first.status.periodStart, first.status.periodEnd) : nil,
+      day: day, periodLength: length,
       otherCurrencies: standing.count - lead.value.count)
   }
 
@@ -645,17 +754,21 @@ struct BudgetsView: View {
     LedgerPeriodRule.days(from: end) - LedgerPeriodRule.days(from: start)
   }
 
+  /// `amount` spread over `days`, rounded down to a whole unit; nil under one unit a day.
+  static func perDay(_ amount: ExactDecimal, unit: String, days: Int) -> CurrencyAmount? {
+    guard days > 0 else { return nil }
+    let share = ((Double(amount.description) ?? 0) / Double(days)).rounded(.down)
+    guard share >= 1, share < 1e15, let whole = try? ExactDecimal(String(Int(share))) else { return nil }
+    return try? CurrencyAmount(unitCode: unit, amount: whole)
+  }
+
   /// "About ₹208.00 a day for 8 days": what is left, spread over the days left in the period
   /// (today included), rounded down to a whole unit. Nil when over budget or under one unit a day.
   static func dailyAllowance(
     _ status: LedgerBudgetStatus, today: SourceLocalDate, unit: String, formatter: LedgerDisplayFormatter
   ) -> String? {
     let daysLeft = days(from: today, to: status.periodEnd) + 1
-    guard daysLeft > 0, !status.isOverBudget else { return nil }
-    let perDay = ((Double(status.remaining.description) ?? 0) / Double(daysLeft)).rounded(.down)
-    guard perDay >= 1, perDay < 1e15,
-      let whole = try? ExactDecimal(String(Int(perDay))),
-      let amount = try? CurrencyAmount(unitCode: unit, amount: whole)
+    guard !status.isOverBudget, let amount = perDay(status.remaining, unit: unit, days: daysLeft)
     else { return nil }
     let span = daysLeft == 1 ? "today" : "a day for \(daysLeft) days"
     return "About \(formatter.parts(amount, sign: .never).text) \(span)"
@@ -739,6 +852,146 @@ private struct BudgetPaceBar: View {
     }
     .frame(height: 18)
     .accessibilityHidden(true)
+  }
+}
+
+/// The period day by day: what the budgeted categories cost each day, against an even share of
+/// the allowance. Days over that share stand out. Moving the pointer over a bar shows its day.
+private struct BudgetDaysCard: View {
+  let days: [PlanningInsights.SpendingDay]
+  let summary: BudgetsView.Summary
+  /// The day number under the pointer.
+  @State private var selection: String?
+  @Environment(\.ledgerFormatter) private var formatter
+
+  private var unit: String { summary.available.unitCode }
+  /// The allowance spread evenly over the period.
+  private var evenShare: Double {
+    OverviewModel.double(summary.available.amount) / Double(max(days.count, 1))
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
+      LedgerCardHeader("Day by day") {
+        if let advice { Text(advice) }
+      }
+      Chart {
+        ForEach(days) { day in
+          BarMark(
+            x: .value("Day", String(day.number)),
+            y: .value("Spent", OverviewModel.double(day.spent)), width: .ratio(0.7)
+          )
+          .foregroundStyle(
+            OverviewModel.double(day.spent) > evenShare ? LedgerTheme.warning : LedgerTheme.inkTertiary)
+          .cornerRadius(2.5)
+        }
+        RuleMark(y: .value("Even share", evenShare))
+          .foregroundStyle(LedgerTheme.hairline)
+          .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+        if let selected = days.first(where: { String($0.number) == selection }) {
+          RuleMark(x: .value("Day", String(selected.number)))
+            .foregroundStyle(LedgerTheme.hairline)
+            .annotation(
+              position: .top, spacing: 0,
+              overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
+            ) {
+              readout(selected)
+            }
+        }
+      }
+      .chartXSelection(value: $selection)
+      .chartXAxis {
+        AxisMarks(values: axisDays) { _ in
+          AxisValueLabel().font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkTertiary)
+        }
+      }
+      .chartYAxis {
+        AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
+          AxisGridLine().foregroundStyle(LedgerTheme.hairlineSoft)
+          AxisValueLabel {
+            if let number = value.as(Double.self) {
+              Text(formatter.compactAxis(number, unitCode: unit))
+                .font(LedgerTheme.Typeface.caption)
+                .foregroundStyle(LedgerTheme.inkTertiary)
+            }
+          }
+        }
+      }
+      .frame(height: 130)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel("Spending day by day")
+      .accessibilityValue(spokenSummary)
+    }
+  }
+
+  /// "Stay under ₹568.00 a day to finish on budget", while there is something left to spread.
+  private var advice: String? {
+    guard !summary.isOver, let today = summary.day,
+      let share = BudgetsView.perDay(
+        summary.headline.amount, unit: unit, days: days.count - today + 1)
+    else { return nil }
+    return "Stay under \(formatter.parts(share, sign: .never).text) a day to finish on budget"
+  }
+
+  /// The first day, every fifth, and the last when it does not crowd the one before.
+  private var axisDays: [String] {
+    days.map(\.number).filter {
+      $0 == 1 || ($0 % 5 == 0 && days.count - $0 > 1) || $0 == days.count
+    }.map(String.init)
+  }
+
+  private func readout(_ day: PlanningInsights.SpendingDay) -> some View {
+    VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
+      Text(formatter.date(day.date))
+        .font(LedgerTheme.Typeface.caption)
+        .foregroundStyle(LedgerTheme.inkSecondary)
+      if let amount = try? CurrencyAmount(unitCode: unit, amount: day.spent) {
+        MoneyText(amount, size: .row, sign: .never, tone: .neutral)
+      }
+    }
+    .modifier(LedgerChartReadout())
+  }
+
+  private var spokenSummary: String {
+    let spending = days.filter { $0.spent.isPositive }
+    guard let largest = spending.max(by: { $0.spent < $1.spent }),
+      let amount = try? CurrencyAmount(unitCode: unit, amount: largest.spent)
+    else { return "Nothing spent in this period yet." }
+    let over = days.filter { OverviewModel.double($0.spent) > evenShare }.count
+    return
+      "Spending on \(spending.count) of \(days.count) days, \(over) over an even share. The most was \(formatter.parts(amount, sign: .never).text) on \(formatter.date(largest.date))."
+  }
+}
+
+/// The next budget worth setting, from what the ledger already shows, with the form one click
+/// away and filled in.
+private struct BudgetSuggestionRow: View {
+  let suggestion: PlanningInsights.BudgetSuggestion
+  let add: () -> Void
+  @Environment(\.ledgerFormatter) private var formatter
+
+  var body: some View {
+    HStack(spacing: LedgerTheme.Space.m) {
+      LedgerIconTile(
+        .symbol("plus"),
+        swatch: LedgerTheme.Swatch(color: LedgerTheme.accent, soft: LedgerTheme.accentSoft), size: 36)
+      VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
+        Text("Set a budget for \(suggestion.categoryName)")
+          .font(LedgerTheme.Typeface.bodyEmphasis)
+          .foregroundStyle(LedgerTheme.ink)
+        Text(
+          "It has no limit yet. You spend about \(formatter.parts(suggestion.monthly, sign: .never).text) a month on it."
+        )
+        .font(LedgerTheme.Typeface.caption)
+        .foregroundStyle(LedgerTheme.inkTertiary)
+      }
+      Spacer(minLength: LedgerTheme.Space.m)
+      Button("Add budget…", action: add)
+        .buttonStyle(LedgerSecondaryButtonStyle())
+        .accessibilityLabel("Add a budget for \(suggestion.categoryName)")
+        .help("Opens the budget form with this category and amount filled in")
+    }
+    .accessibilityElement(children: .contain)
   }
 }
 
@@ -843,6 +1096,7 @@ private struct BudgetRow: View {
 private struct BudgetForm: View {
   let accounts: [LedgerAccount]
   let categories: [LedgerCategory]
+  var suggestion: PlanningInsights.BudgetSuggestion?
   let onSave: (LedgerBudget) -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var name = ""
@@ -880,6 +1134,15 @@ private struct BudgetForm: View {
     }
     .padding(20).frame(width: 440)
     .onAppear {
+      if let suggestion, name.isEmpty, amount.isEmpty {
+        name = suggestion.categoryName
+        categoryID = suggestion.categoryID
+        amount = suggestion.monthly.amount.description
+        accountID =
+          accounts.first {
+            $0.lifecycle == .active && $0.currencyUnit == suggestion.monthly.unitCode
+          }?.id ?? ""
+      }
       if accountID.isEmpty { accountID = accounts.first(where: { $0.lifecycle == .active })?.id ?? "" }
       if categoryID.isEmpty { categoryID = categories.first(where: { $0.lifecycle == .active && !$0.hidden })?.id ?? "" }
     }
