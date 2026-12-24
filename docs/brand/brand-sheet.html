@@ -45,71 +45,47 @@
   <!-- inline copies of the mark and menu icon so they can be tinted with currentColor -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="sym-mark" viewBox="0 0 64 64">
   <defs>
-    <clipPath id="sym-mark-la-mark-disc"><circle cx="32" cy="32" r="27"/></clipPath>
-    <mask id="sym-mark-la-mark-halo" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
-      <rect x="0" y="0" width="64" height="64" fill="#ffffff"/>
-      <circle cx="44.5" cy="22" r="9" fill="#000000"/>
+    <mask id="la-mark-cuts" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <path d="M43.52 5.39L20.48 58.61M43.52 5.39A10.73 29 23.4 0 1 20.48 58.61M43.52 5.39A20.01 29 23.4 0 1 20.48 58.61" fill="none" stroke="#000000" stroke-width="2.75"/>
     </mask>
   </defs>
-  <g mask="url(#sym-mark-la-mark-halo)">
-    <circle cx="32" cy="32" r="27" fill="none" stroke="currentColor" stroke-width="4"/>
-    <g clip-path="url(#sym-mark-la-mark-disc)" fill="currentColor">
-      <rect x="0" y="10.75" width="64" height="2.5"/>
-      <rect x="0" y="20.75" width="64" height="2.5"/>
-      <rect x="0" y="30.75" width="64" height="2.5"/>
-      <rect x="0" y="40.75" width="64" height="2.5"/>
-      <rect x="0" y="50.75" width="64" height="2.5"/>
-      <path d="M32 5A13.5 27 0 0 1 32 59" fill="none" stroke="currentColor" stroke-width="3.5"/>
-    </g>
-  </g>
-  <circle cx="44.5" cy="22" r="5.5" fill="currentColor"/>
+  <circle cx="32" cy="32" r="29" fill="currentColor" mask="url(#la-mark-cuts)"/>
 </symbol><symbol id="sym-menu" viewBox="0 0 32 32">
   <defs>
-    <clipPath id="sym-menu-ledger-atlas-menu-disc"><circle cx="16" cy="16" r="13"/></clipPath>
-    <mask id="sym-menu-ledger-atlas-menu-halo" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
-      <rect x="0" y="0" width="32" height="32" fill="#ffffff"/>
-      <circle cx="22.5" cy="16" r="4.5" fill="#000000"/>
+    <mask id="ledger-atlas-menu-cuts" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
+      <rect width="32" height="32" fill="#ffffff"/>
+      <path d="M21.56 3.15L10.44 28.85M21.56 3.15A7.56 14 23.4 0 1 10.44 28.85" fill="none" stroke="#000000" stroke-width="1.9"/>
     </mask>
   </defs>
-  <g mask="url(#sym-menu-ledger-atlas-menu-halo)">
-    <circle cx="16" cy="16" r="12" fill="none" stroke="currentColor" stroke-width="2"/>
-    <g clip-path="url(#sym-menu-ledger-atlas-menu-disc)" fill="currentColor">
-      <rect x="0" y="9" width="32" height="2"/>
-      <rect x="0" y="15" width="32" height="2"/>
-      <rect x="0" y="21" width="32" height="2"/>
-      <path d="M16 4A6.5 12 0 0 1 16 28" fill="none" stroke="currentColor" stroke-width="2"/>
-    </g>
-  </g>
-  <circle cx="22.5" cy="16" r="3" fill="currentColor"/>
+  <circle cx="16" cy="16" r="14" fill="currentColor" mask="url(#ledger-atlas-menu-cuts)"/>
 </symbol></svg>
   <section class="band">
     <div class="head">
       <img src="../../Assets/Brand/ledger-atlas-wordmark.svg" alt="Ledger Atlas wordmark">
-      <div class="meta">Brand sheet · v1<br>Local-first personal finance for macOS</div>
+      <div class="meta">Brand sheet · v2<br>Local-first personal finance for macOS</div>
     </div>
   </section>
 
   <section class="band" style="padding-top:8px">
     <p class="eyebrow">App icon · light</p>
     <div class="row">
-      <figure><img class="px" src="../../Assets/Brand/ledger-atlas-app-icon-1024.png" width="360" height="360" alt=""><figcaption>1024 (shown at 360)</figcaption></figure>
-      <figure><img class="px" src="../../Assets/AppIcon.xcassets/AppIcon.appiconset/icon_256x256.png" width="256" height="256" alt=""><figcaption>256</figcaption></figure>
-      <figure><img class="px" src="../../Assets/AppIcon.xcassets/AppIcon.appiconset/icon_32x32@2x.png" width="64" height="64" alt=""><figcaption>64</figcaption></figure>
-      <figure><img class="px" src="../../Assets/AppIcon.xcassets/AppIcon.appiconset/icon_32x32.png" width="32" height="32" alt=""><figcaption>32</figcaption></figure>
-      <figure><img class="px" src="../../Assets/AppIcon.xcassets/AppIcon.appiconset/icon_16x16.png" width="16" height="16" alt=""><figcaption>16</figcaption></figure>
-      <figure><img class="zoom" src="../../Assets/AppIcon.xcassets/AppIcon.appiconset/icon_16x16.png" width="128" height="128" alt=""><figcaption>16, pixels ×8</figcaption></figure>
+      <figure><img class="px" src="../../Assets/Brand/ledger-atlas-app-icon-1024.png" width="360" height="360" alt=""><figcaption>Default</figcaption></figure>
+      <figure><img class="px" src="../../Assets/Brand/ledger-atlas-app-icon-1024.png" width="256" height="256" alt=""><figcaption>256</figcaption></figure>
+      <figure><img class="px" src="../../Assets/Brand/ledger-atlas-app-icon-1024.png" width="64" height="64" alt=""><figcaption>64</figcaption></figure>
+      <figure><img class="px" src="../../Assets/Brand/ledger-atlas-app-icon-1024.png" width="32" height="32" alt=""><figcaption>32</figcaption></figure>
+      <figure><img class="px" src="../../Assets/Brand/ledger-atlas-app-icon-1024.png" width="16" height="16" alt=""><figcaption>16</figcaption></figure>
     </div>
   </section>
 
   <section class="band dark">
-    <p class="eyebrow">App icon · on dark, and dark appearance</p>
+    <p class="eyebrow">App icon · dark appearance</p>
     <div class="row">
-      <figure><img class="px" src="../../Assets/Brand/ledger-atlas-app-icon-dark-1024.png" width="360" height="360" alt=""><figcaption>Dark appearance 1024</figcaption></figure>
-      <figure><img class="px" src="../../Assets/AppIcon.xcassets/AppIcon.appiconset/icon_256x256.png" width="256" height="256" alt=""><figcaption>Default on dark · 256</figcaption></figure>
-      <figure><img class="px" src="../../Assets/AppIcon.xcassets/AppIcon.appiconset/icon_32x32@2x.png" width="64" height="64" alt=""><figcaption>64</figcaption></figure>
-      <figure><img class="px" src="../../Assets/AppIcon.xcassets/AppIcon.appiconset/icon_32x32.png" width="32" height="32" alt=""><figcaption>32</figcaption></figure>
-      <figure><img class="px" src="../../Assets/AppIcon.xcassets/AppIcon.appiconset/icon_16x16.png" width="16" height="16" alt=""><figcaption>16</figcaption></figure>
-      <figure><img class="zoom" src="../../Assets/AppIcon.xcassets/AppIcon.appiconset/icon_32x32.png" width="128" height="128" alt=""><figcaption>32, pixels ×4</figcaption></figure>
+      <figure><img class="px" src="../../Assets/Brand/ledger-atlas-app-icon-dark-1024.png" width="360" height="360" alt=""><figcaption>Dark</figcaption></figure>
+      <figure><img class="px" src="../../Assets/Brand/ledger-atlas-app-icon-dark-1024.png" width="256" height="256" alt=""><figcaption>256</figcaption></figure>
+      <figure><img class="px" src="../../Assets/Brand/ledger-atlas-app-icon-dark-1024.png" width="64" height="64" alt=""><figcaption>64</figcaption></figure>
+      <figure><img class="px" src="../../Assets/Brand/ledger-atlas-app-icon-dark-1024.png" width="32" height="32" alt=""><figcaption>32</figcaption></figure>
+      <figure><img class="px" src="../../Assets/Brand/ledger-atlas-app-icon-dark-1024.png" width="16" height="16" alt=""><figcaption>16</figcaption></figure>
     </div>
   </section>
 
@@ -142,7 +118,7 @@
       <div class="sw"><div class="chip"><span style="background:#0a7c86"></span><span style="background:#4fc3ce"></span></div><p><b>Accent · Atlas teal</b>#0a7c86 / #4fc3ce</p></div>
       <div class="sw"><div class="chip"><span style="background:#1f8a55"></span><span style="background:#4cc985"></span></div><p><b>Money in</b>#1f8a55 / #4cc985</p></div>
       <div class="sw"><div class="chip"><span style="background:#c2412d"></span><span style="background:#ff7a66"></span></div><p><b>Over budget</b>#c2412d / #ff7a66</p></div>
-      <div class="sw"><div class="chip"><span style="background:linear-gradient(#14959f,#065c64)"></span><span style="background:linear-gradient(#3a3a3d,#151516)"></span></div><p><b>Icon field</b>#14959f→#065c64 / #3a3a3d→#151516</p></div>
+      <div class="sw"><div class="chip"><span style="background:linear-gradient(#22b8c1,#044a56)"></span><span style="background:linear-gradient(#1b2428,#090c0e)"></span></div><p><b>Icon field</b>#22b8c1→#044a56 / #1b2428→#090c0e</p></div>
     </div>
   </section>
 

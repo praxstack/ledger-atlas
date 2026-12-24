@@ -66,6 +66,14 @@ fi
 BUILT_APP="$DERIVED/Build/Products/$CONFIGURATION/LedgerAtlas.app"
 [ -d "$BUILT_APP" ] || { echo "missing $BUILT_APP" >&2; exit 1; }
 
+# Xcode builds an app with a generic icon without failing when it can't use Assets/AppIcon.icon.
+# Assets.car carries the layered icon for macOS 26 and newer, AppIcon.icns the one for macOS 15.
+for icon in Assets.car AppIcon.icns; do
+  [ -s "$BUILT_APP/Contents/Resources/$icon" ] || { echo "the app has no icon: missing $icon" >&2; exit 1; }
+done
+icon_name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$BUILT_APP/Contents/Info.plist" 2>/dev/null || true)
+[ "$icon_name" = AppIcon ] || { echo "CFBundleIconName is '$icon_name', expected AppIcon" >&2; exit 1; }
+
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 APP="$STAGE/$APP_NAME.app"

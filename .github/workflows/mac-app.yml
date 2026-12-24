@@ -162,6 +162,25 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+      - name: Render the app icon (every appearance, with Apple's renderer)
+        # Pictures for review, after the DMG upload so a stuck renderer can't cost the DMG.
+        # The icon check that can fail a build is in package-dmg.sh.
+        id: icon_renders
+        continue-on-error: true
+        timeout-minutes: 5
+        run: ./scripts/render-app-icon.sh dist/app-icon
+
+      - name: Upload app icon renders
+        # Only a complete set: a partial one would look like the real thing.
+        if: steps.icon_renders.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: app-icon-${{ steps.version.outputs.version }}
+          path: dist/app-icon
+          retention-days: 30
+          if-no-files-found: error
+
       - name: Demo tour (screens and a screen recording of the real app, synthetic ledger)
         # After the DMG upload, so a tour problem never holds back the DMG itself, and never
         # blocks publishing a tagged release.

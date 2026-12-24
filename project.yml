@@ -22,7 +22,7 @@ targets:
     platform: macOS
     sources:
       - Sources/LedgerAtlasMac
-      - path: Assets/AppIcon.xcassets
+      - path: Assets/AppIcon.icon
         group: LedgerAtlasMac
     dependencies:
       - package: LedgerAtlas
