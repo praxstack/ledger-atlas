@@ -147,20 +147,6 @@ jobs:
           WIDGET_PROFILE_PATH: ${{ steps.signing.outputs.widget_profile }}
         run: ./scripts/package-dmg.sh
 
-      - name: Render the app icon (every appearance, with Apple's renderer)
-        # Pictures for review; the icon check that can fail a build is in package-dmg.sh.
-        continue-on-error: true
-        run: ./scripts/render-app-icon.sh dist/app-icon
-
-      - name: Upload app icon renders
-        if: always() && steps.package.outcome == 'success'
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
-        with:
-          name: app-icon-${{ steps.version.outputs.version }}
-          path: dist/app-icon
-          retention-days: 30
-          if-no-files-found: ignore
-
       - name: Smoke test (launch from the DMG)
         env:
           DMG_PATH: ${{ steps.package.outputs.dmg }}
@@ -175,6 +161,23 @@ jobs:
             dist/*.sha256
           retention-days: 30
           if-no-files-found: error
+
+      - name: Render the app icon (every appearance, with Apple's renderer)
+        # Pictures for review, after the DMG upload so a stuck renderer can't cost the DMG.
+        # The icon check that can fail a build is in package-dmg.sh.
+        continue-on-error: true
+        timeout-minutes: 5
+        run: ./scripts/render-app-icon.sh dist/app-icon
+
+      - name: Upload app icon renders
+        if: always() && steps.package.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: app-icon-${{ steps.version.outputs.version }}
+          path: dist/app-icon
+          retention-days: 30
+          if-no-files-found: ignore
 
       - name: Demo tour (screens and a screen recording of the real app, synthetic ledger)
         # After the DMG upload, so a tour problem never holds back the DMG itself, and never
