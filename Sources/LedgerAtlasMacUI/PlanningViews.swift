@@ -348,6 +348,13 @@ struct InstallmentsView: View {
               MoneyText(left, size: .hero, sign: .never, tone: .neutral)
               MoneyText(left, size: .large, sign: .never, tone: .neutral)
             }
+            if plans.contains(where: {
+              $0.lifecycle == .active && $0.principal.unitCode != left.unitCode
+            }) {
+              Text("Plans in other currencies are listed below and are not added in.")
+                .font(LedgerTheme.Typeface.caption)
+                .foregroundStyle(LedgerTheme.inkTertiary)
+            }
           }
           .accessibilityElement(children: .combine)
           .padding(.horizontal, LedgerTheme.Space.xl)
@@ -439,7 +446,11 @@ struct InstallmentsView: View {
     }
     .accessibilityElement(children: .combine)
     .accessibilityLabel(
-      "Installment plan, \(title), \(formatter.amount(plan.principal)), \(detail)")
+      [
+        "Installment plan, \(title)",
+        isActive ? progress?.left.map { "\(formatter.amount($0)) left" } : nil,
+        "\(formatter.amount(plan.principal)) in all", detail,
+      ].compactMap { $0 }.joined(separator: ", "))
   }
 }
 
@@ -511,6 +522,8 @@ struct BudgetsView: View {
   let open: () -> Void
   @State private var form: FormRequest?
   @State private var suggestionWhenEditing: PlanningInsights.BudgetSuggestion?
+  /// Forgets `suggestionWhenEditing` when editing doesn't begin.
+  @State private var expiry: Task<Void, Never>?
 
   /// One opening of the New budget form, empty or filled in from a suggestion.
   private struct FormRequest: Identifiable {
@@ -626,12 +639,13 @@ struct BudgetsView: View {
       return
     }
     suggestionWhenEditing = suggestion
+    expiry?.cancel()
     beginEditing()
     // If editing can't begin (ledger busy or locked), forget the request, so a later Begin
     // editing never pops the form up unasked.
-    Task {
+    expiry = Task {
       try? await Task.sleep(for: .seconds(3))
-      suggestionWhenEditing = nil
+      if !Task.isCancelled { suggestionWhenEditing = nil }
     }
   }
 
@@ -1099,6 +1113,7 @@ private struct BudgetForm: View {
   var suggestion: PlanningInsights.BudgetSuggestion?
   let onSave: (LedgerBudget) -> Void
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.ledgerFormatter) private var formatter
   @State private var name = ""
   @State private var accountID = ""
   @State private var categoryID = ""
@@ -1137,13 +1152,15 @@ private struct BudgetForm: View {
       if let suggestion, name.isEmpty, amount.isEmpty {
         name = suggestion.categoryName
         categoryID = suggestion.categoryID
-        amount = suggestion.monthly.amount.description
+        // With amounts hidden (#173), opening a form must not show one, so the field starts empty.
+        if !formatter.hidesAmounts { amount = suggestion.monthly.amount.description }
+        // With no open account in that currency, the person chooses: another account would turn
+        // the figure into a different currency.
         accountID =
           accounts.first {
             $0.lifecycle == .active && $0.currencyUnit == suggestion.monthly.unitCode
           }?.id ?? ""
-      }
-      if accountID.isEmpty { accountID = accounts.first(where: { $0.lifecycle == .active })?.id ?? "" }
+      } else if accountID.isEmpty { accountID = accounts.first(where: { $0.lifecycle == .active })?.id ?? "" }
       if categoryID.isEmpty { categoryID = categories.first(where: { $0.lifecycle == .active && !$0.hidden })?.id ?? "" }
     }
   }
