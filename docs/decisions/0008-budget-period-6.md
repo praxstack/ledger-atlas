@@ -1,6 +1,6 @@
 # Budget period-6 evidence decision
 
-Status: unresolved; no semantic certification.
+Status: likely monthly, kept raw (2026-11-02); see the update below. Not certified.
 
 The evidence set documents the budget-period schema and calls for analysis of
 `PERIOD_TYPE=6`, but it does not provide privacy-safe row-level evidence or an
@@ -22,3 +22,8 @@ got `PERIOD_TYPE = 6`, and its amounts were written as a default (`BUDGET_PERIOD
 per-month overrides keyed `YYYYMM` (two consecutive months). That pattern only makes sense
 for a monthly budget. The app's period picker was not captured, so the importer keeps the
 raw value, shows it as monthly with a review flag, and lets the user edit it.
+
+## Correction 2026-12-24
+
+The monthly display and review flag described above were never built. Money Manager budget rows
+are preserved with their source, and no Ledger Atlas budget is made from them.
