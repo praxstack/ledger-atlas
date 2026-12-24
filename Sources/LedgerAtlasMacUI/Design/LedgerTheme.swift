@@ -162,7 +162,8 @@ public enum LedgerTheme {
   }
 
   /// Category and account colours: clear, distinct hues, used only as small keys, thin bars
-  /// and soft tiles (never as text on their own).
+  /// and soft tiles (never as text on their own). Each stands out 3:1 from the canvas, cards
+  /// and the backdrop's colour field (`paletteColoursStandOutFromEverySurface`).
   public static let palette: [Swatch] = paletteHex.map { light, dark in
     Swatch(
       color: dynamic(light: light, dark: dark),
@@ -207,8 +208,8 @@ public enum LedgerTheme {
 
   /// The palette's light and dark values, in order.
   static let paletteHex: [(light: UInt32, dark: UInt32)] = [
-    (0x3E73E0, 0x6C9BFF), (0xDD7A22, 0xF59A4C), (0x2E9E63, 0x5DCB8A), (0xB98A0C, 0xE6B93F),
-    (0x7C5CE0, 0xA98CF5), (0x12959F, 0x39BFC8), (0xD9487A, 0xF06C92), (0x6E7885, 0x95A0AE),
+    (0x3E73E0, 0x6C9BFF), (0xCC6A12, 0xF59A4C), (0x289458, 0x5DCB8A), (0xA87C00, 0xE6B93F),
+    (0x7C5CE0, 0xA98CF5), (0x118E98, 0x39BFC8), (0xD9487A, 0xF06C92), (0x6E7885, 0x95A0AE),
   ]
 
   /// The palette's rose, kept off account keys because it reads as a warning beside red figures.

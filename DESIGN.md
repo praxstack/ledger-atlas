@@ -48,7 +48,7 @@ Source: `LedgerTheme.swift`. Every colour resolves for light, dark, and both Inc
 | `negative` | `#BA3E2B` | `#FF7A66` | Over budget, negative balance, errors |
 | `warning` | `#975B00` | `#F0A83C` | Needs review |
 
-Category palette (clear, distinct hues), light / dark: blue `#3E73E0`/`#6C9BFF`, orange `#DD7A22`/`#F59A4C`, green `#2E9E63`/`#5DCB8A`, yellow `#B98A0C`/`#E6B93F`, violet `#7C5CE0`/`#A98CF5`, teal `#12959F`/`#39BFC8`, rose `#D9487A`/`#F06C92`, slate `#6E7885`/`#95A0AE`. A name always maps to the same colour (`LedgerTheme.paletteColor(for:)`).
+Category palette (clear, distinct hues), light / dark: blue `#3E73E0`/`#6C9BFF`, orange `#CC6A12`/`#F59A4C`, green `#289458`/`#5DCB8A`, yellow `#A87C00`/`#E6B93F`, violet `#7C5CE0`/`#A98CF5`, teal `#118E98`/`#39BFC8`, rose `#D9487A`/`#F06C92`, slate `#6E7885`/`#95A0AE`. Each stands out 3:1 from the canvas, cards and the colour field (`paletteColoursStandOutFromEverySurface`). A name always maps to the same colour (`LedgerTheme.paletteColor(for:)`).
 
 ### 3.2 Type
 

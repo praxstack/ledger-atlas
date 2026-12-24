@@ -80,36 +80,50 @@ func everyControlOnEveryScreenHasAVoiceOverLabel(_ destination: AppDestination) 
 /// Contrast (`themeColoursHaveIncreaseContrastValues` covers the tokens), so the 7:1 check on
 /// the plain canvas above already covers that look.
 ///
-/// The glows' sizes across are fractions of the width, so one width stands for all; the test
-/// walks three anyway, in 10 pt steps down and 100 steps across.
+/// The glows' sizes across are fractions of the width, so one width stands for all; the walk
+/// (`backdropFieldSamples`) covers three anyway.
 @MainActor
 @Test func themeTextColoursStayReadableOverTheBackdrop() throws {
   for (look, _) in themeAppearancePairs {
-    let canvas = try resolvedThemeColor(LedgerTheme.canvas, look)
-    let glows = try LedgerBackdrop.glows.map { ($0, try resolvedThemeColor($0.color, look)) }
     let texts = try LedgerTheme.textTokens.map { ($0.name, try resolvedThemeColor($0.color, look)) }
     var worst = (ratio: Double.infinity, name: "", place: "")
-    for width in [CGFloat(700), 1200, 2400] {
-      for column in 0...100 {
-        for y in stride(from: CGFloat(0), through: LedgerBackdrop.fieldHeight, by: 10) {
-          let point = CGPoint(x: width * CGFloat(column) / 100, y: y)
-          var background = canvas
-          for (glow, color) in glows {
-            background = composite(color, strength: glow.strength(at: point, in: width), over: background)
-          }
-          for (name, text) in texts {
-            let ratio = contrastRatio(text, over: background)
-            if ratio < worst.ratio {
-              worst = (ratio, name, "x \(Int(point.x)) of \(Int(width)), y \(Int(y))")
-            }
-          }
-        }
+    for (place, background) in try backdropFieldSamples(look) {
+      for (name, text) in texts {
+        let ratio = contrastRatio(text, over: background)
+        if ratio < worst.ratio { worst = (ratio, name, place) }
       }
     }
     print("A11Y BACKDROP \(look.rawValue): lowest text contrast \(worst.ratio):1 (\(worst.name) at \(worst.place))")
     #expect(
       worst.ratio >= 4.5,
       "\(worst.name) over the backdrop in \(look.rawValue) is \(worst.ratio):1 at \(worst.place), needs 4.5:1")
+  }
+}
+
+/// Category and account colours are keys, bars and icon tiles: graphics, which need 3:1 against
+/// what is behind them (WCAG 1.4.11). Each palette colour reaches it on the canvas, on cards
+/// and anywhere on the backdrop's colour field, in every look.
+@MainActor
+@Test func paletteColoursStandOutFromEverySurface() throws {
+  for (normal, high) in themeAppearancePairs {
+    for look in [normal, high] {
+      var surfaces = try [
+        ("canvas", resolvedThemeColor(LedgerTheme.canvas, look)),
+        ("card", resolvedThemeColor(LedgerTheme.card, look)),
+      ]
+      surfaces += try backdropFieldSamples(look).map { ("the backdrop at \($0.place)", $0.color) }
+      for (index, swatch) in LedgerTheme.palette.enumerated() {
+        let color = try resolvedThemeColor(swatch.color, look)
+        var worst = (ratio: Double.infinity, surface: "")
+        for (name, surface) in surfaces {
+          let ratio = contrastRatio(color, over: surface)
+          if ratio < worst.ratio { worst = (ratio, name) }
+        }
+        #expect(
+          worst.ratio >= 3,
+          "palette colour \(index) on \(worst.surface) in \(look.rawValue) is \(worst.ratio):1, needs 3:1")
+      }
+    }
   }
 }
 
@@ -174,6 +188,28 @@ private func resolvedThemeColor(_ color: Color, _ look: ThemeLook) throws -> NSC
     }
   }
   return result
+}
+
+/// The colours the backdrop shows across its colour field in `look`: the canvas with every glow
+/// laid over it, sampled in 10 pt steps down and 100 steps across at three window widths.
+@MainActor
+private func backdropFieldSamples(_ look: ThemeLook) throws -> [(place: String, color: NSColor)] {
+  let canvas = try resolvedThemeColor(LedgerTheme.canvas, look)
+  let glows = try LedgerBackdrop.glows.map { ($0, try resolvedThemeColor($0.color, look)) }
+  var samples: [(place: String, color: NSColor)] = []
+  for width in [CGFloat(700), 1200, 2400] {
+    for column in 0...100 {
+      for y in stride(from: CGFloat(0), through: LedgerBackdrop.fieldHeight, by: 10) {
+        let point = CGPoint(x: width * CGFloat(column) / 100, y: y)
+        var color = canvas
+        for (glow, wash) in glows {
+          color = composite(wash, strength: glow.strength(at: point, in: width), over: color)
+        }
+        samples.append(("x \(Int(point.x)) of \(Int(width)), y \(Int(y))", color))
+      }
+    }
+  }
+  return samples
 }
 
 /// `color` laid over an opaque `background` at `strength` of its own alpha, the way the
@@ -430,32 +466,57 @@ private let screensWithDemoLists: Set<AppDestination> = [
 /// the one exemption: it builds the hero figure's font, larger than any macOS text style, from a
 /// size its caller has already scaled with the Large Title style (`heroFigureScalesWithTextSize`).
 @Test func everyFontIsASystemTextStyle() throws {
-  let fixed = ["system(size:", ".custom(", "NSFont(name:", "systemFont(ofSize:"]
   var offenders: [String] = []
   for (file, lines) in try appSources() where file != "LedgerTheme.swift" {
-    for (index, line) in lines.enumerated() where fixed.contains(where: line.contains) {
+    for (index, line) in lines.enumerated() where fixedFontPatterns.contains(where: line.contains) {
       offenders.append("\(file):\(index + 1): \(line.trimmingCharacters(in: .whitespaces))")
     }
   }
   #expect(offenders.isEmpty, "\(offenders)")
 }
 
+/// Ways to write a font that does not follow the Mac's text size.
+private let fixedFontPatterns = ["system(size:", ".custom(", "NSFont(name:", "systemFont(ofSize:"]
+
 /// The hero figure's point size never reaches a view unscaled: the only caller of
 /// `heroFigure(scaledSize:)` is `MoneyText`, which scales it with `@ScaledMetric`, and the
-/// theme file has exactly that one fixed-size font.
+/// theme file has exactly one font that is not a text style, of any kind: the one that function
+/// builds from the size it is handed.
 @Test func heroFigureScalesWithTextSize() throws {
   var callers: [String] = []
-  var fixedInTheme = 0
+  var fixedInTheme: [String] = []
   for (file, lines) in try appSources() {
     for line in lines {
       if line.contains("heroFigure(scaledSize:") && !line.contains("func heroFigure") { callers.append(file) }
-      if file == "LedgerTheme.swift" && line.contains("system(size:") { fixedInTheme += 1 }
+      if file == "LedgerTheme.swift" && fixedFontPatterns.contains(where: line.contains) {
+        fixedInTheme.append(line.trimmingCharacters(in: .whitespaces))
+      }
     }
   }
   #expect(callers == ["MoneyText.swift"], "\(callers)")
-  #expect(fixedInTheme == 1)
+  #expect(fixedInTheme == ["Font.system(size: scaledSize, weight: .semibold)"], "\(fixedInTheme)")
   let money = try #require(try appSources().first { $0.0 == "MoneyText.swift" })
   #expect(money.1.contains { $0.contains("@ScaledMetric(relativeTo: .largeTitle)") && $0.contains("heroPointSize") })
+}
+
+/// The hero figure really follows the text size: at a larger size it grows at least as much as
+/// a Large Title line does. Where this macOS leaves Large Title alone, the hero may stay too;
+/// the log line says which happened.
+@MainActor
+@Test func heroFigureGrowsWithLargeTitle() throws {
+  let amount = try CurrencyAmount(unitCode: "INR", amount: ExactDecimal("1234567.00"))
+  func height(_ view: some View, at size: DynamicTypeSize) -> CGFloat {
+    NSHostingView(rootView: view.fixedSize().environment(\.dynamicTypeSize, size)).fittingSize.height
+  }
+  let hero = MoneyText(amount, size: .hero)
+  let title = Text(verbatim: "1,234,567").font(.largeTitle)
+  let heroHeight = height(hero, at: .large), titleHeight = height(title, at: .large)
+  #expect(titleHeight > 0)
+  #expect(heroHeight > titleHeight, "the hero (\(heroHeight) pt) is no taller than Large Title (\(titleHeight) pt)")
+  let heroGrowth = height(hero, at: .accessibility3) / heroHeight
+  let titleGrowth = height(title, at: .accessibility3) / titleHeight
+  print("A11Y TEXT SIZE at accessibility3: hero x\(heroGrowth), Large Title x\(titleGrowth)")
+  #expect(heroGrowth >= 1 + (titleGrowth - 1) * 0.8, "hero x\(heroGrowth), Large Title x\(titleGrowth)")
 }
 
 /// Guard for not using colour alone: every coloured foreground in the app sits on text, or on a
