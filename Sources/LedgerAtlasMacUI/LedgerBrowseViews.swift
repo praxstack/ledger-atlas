@@ -40,6 +40,8 @@ struct LedgerBrowseList: View {
   @State private var pageIndex = 0
   @State private var page: LedgerBrowsePage?
   @State private var totals: [LedgerBrowseTotal] = []
+  /// The floating totals' measured height; the list leaves that much room under its last row.
+  @State private var totalsBarHeight: CGFloat = 0
   /// How many entries the view matches across all pages, for "Select All N".
   @State private var matchCount = 0
   /// What the selected entries add up to, when more than one is selected (#237).
@@ -374,12 +376,30 @@ struct LedgerBrowseList: View {
       ? "\(page.matchCount) of \(total) \(noun)" : "\(page.matchCount) \(noun)"
   }
 
-  /// Money in, spending and net for what is shown, in a capsule that floats over the foot of
-  /// the list, so the rows start right under the filters and the totals stay in view while
-  /// they scroll. Solid, not glass: figures are never set on glass. One group per currency.
+  /// Money in, spending and net for what is shown, in a bar that floats over the foot of the
+  /// list, so the rows start right under the filters and the totals stay in view while they
+  /// scroll. Solid, not glass: figures are never set on glass. One group per currency, side by
+  /// side while they fit and stacked when they do not.
   private var totalsBar: some View {
-    HStack(alignment: .lastTextBaseline, spacing: LedgerTheme.Space.xl) {
-      ForEach(totals, id: \.unitCode) { total in
+    ViewThatFits(in: .horizontal) {
+      HStack(alignment: .lastTextBaseline, spacing: LedgerTheme.Space.xxl) { totalsGroups }
+      VStack(alignment: .leading, spacing: LedgerTheme.Space.s) { totalsGroups }
+    }
+    .padding(.horizontal, LedgerTheme.Space.xxl)
+    .padding(.vertical, LedgerTheme.Space.s)
+    .background(LedgerTheme.card, in: .rect(cornerRadius: LedgerTheme.Radius.panel, style: .continuous))
+    .overlay {
+      RoundedRectangle(cornerRadius: LedgerTheme.Radius.panel, style: .continuous)
+        .strokeBorder(LedgerTheme.hairline)
+    }
+    .shadow(color: LedgerTheme.cardShadow, radius: 12, y: 4)
+    // Combined, so VoiceOver reads the captions and figures as one line.
+    .accessibilityElement(children: .combine)
+  }
+
+  @ViewBuilder private var totalsGroups: some View {
+    ForEach(totals, id: \.unitCode) { total in
+      HStack(alignment: .lastTextBaseline, spacing: LedgerTheme.Space.xl) {
         if let figures = Self.summaryFigures(total) {
           // Money in is green with "+"; spending stays in ink; net carries its sign.
           LedgerSummaryFigure("Money in", MoneyText(figures.income, size: .row, sign: .always))
@@ -392,17 +412,7 @@ struct LedgerBrowseList: View {
         }
       }
     }
-    .padding(.horizontal, LedgerTheme.Space.xxl)
-    .padding(.vertical, LedgerTheme.Space.s)
-    .background(LedgerTheme.card, in: .capsule)
-    .overlay { Capsule().strokeBorder(LedgerTheme.hairline) }
-    .shadow(color: LedgerTheme.cardShadow, radius: 12, y: 4)
-    // Combined, so VoiceOver reads the captions and figures as one line.
-    .accessibilityElement(children: .combine)
   }
-
-  /// Room under the last row for the floating totals capsule.
-  private static let totalsBarClearance: CGFloat = 68
 
   /// In, Out and Net (in minus out) for one currency, when the browser could total it.
   static func summaryFigures(_ total: LedgerBrowseTotal) -> (
@@ -573,10 +583,20 @@ struct LedgerBrowseList: View {
           }
         }
       }
-      .contentMargins(.bottom, totals.isEmpty ? 0 : Self.totalsBarClearance, for: .scrollContent)
+      // The last row clears the floating totals, however tall they are (larger text, or
+      // several currencies stacked).
+      .contentMargins(
+        .bottom, totals.isEmpty ? 0 : totalsBarHeight + LedgerTheme.Space.xxl, for: .scrollContent)
       .overlay(alignment: .bottom) {
         if !totals.isEmpty {
-          totalsBar.padding(.bottom, LedgerTheme.Space.m)
+          totalsBar
+            .onGeometryChange(for: CGFloat.self) { proxy in
+              proxy.size.height
+            } action: { height in
+              totalsBarHeight = height
+            }
+            .padding(.horizontal, LedgerTheme.Space.l)
+            .padding(.bottom, LedgerTheme.Space.m)
         }
       }
       .onChange(of: page) { _, _ in

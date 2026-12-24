@@ -148,11 +148,12 @@ struct LedgerView: View {
         .toolbar {
           if !isEditing {
             ToolbarItem {
-              // A toolbar item speaks its label's title, so the title says what pressing it does.
+              // Title and icon: an icon alone did not say what it does (a lock read as App Lock).
               Button(action: beginEditing) {
-                Label(Self.beginEditingTitle, systemImage: "lock")
+                Label(Self.beginEditingTitle, systemImage: "pencil")
               }
-              .help("The ledger is read-only until you begin editing")
+              .labelStyle(.titleAndIcon)
+              .help("Begin editing. The ledger is read-only until you do.")
             }
           }
           if review == nil {
@@ -388,8 +389,8 @@ struct LedgerView: View {
 
   /// Short, so the toolbar keeps the view switcher and the inspector toggle at 1,000 pt.
   static let newTransactionTitle = "New"
-  /// The toolbar's lock, shown while the ledger is read-only.
-  static let beginEditingTitle = "Begin Editing"
+  /// The toolbar's way into editing, shown while the ledger is read-only. Short, like New.
+  static let beginEditingTitle = "Edit"
 
   /// The actions under the list: new entries, then what to do with the selected one.
   @ViewBuilder private var editBar: some View {
