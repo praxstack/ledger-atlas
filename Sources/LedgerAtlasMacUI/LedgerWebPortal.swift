@@ -87,7 +87,7 @@ public final class LedgerWebPortal: @unchecked Sendable {
 
   @MainActor
   public func start(scope: LedgerWebPortalScope, pages: @escaping LedgerWebPageSource) async throws -> URL {
-    guard lock.withLock({ listener == nil }) else { throw Error.alreadyRunning }
+    guard lock.withLock({ self.listener == nil }) else { throw Error.alreadyRunning }
     let host: IPv4Address
     switch scope {
     case .thisMac:
