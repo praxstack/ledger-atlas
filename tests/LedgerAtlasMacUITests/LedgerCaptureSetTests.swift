@@ -644,7 +644,7 @@ let capturePlan: [String: CapturePlan] = [
   "security.set_passcode/first_entry.empty": .init(
     shot: .sheet(.setPasscode), expects: ["New passcode"]),
   "local_web_access.idle/passcode_off.service_stopped": .init(
-    shot: .screen(.localAccess), expects: ["Start read-only portal"]),
+    shot: .screen(.localAccess), expects: ["Start phone & iPad view"]),
   "backup.hub/all_entries": .init(
     shot: .screen(.backupRestore), expects: ["Save 1:1 backup"]),
 ]

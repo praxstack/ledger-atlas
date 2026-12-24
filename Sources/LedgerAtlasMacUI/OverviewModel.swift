@@ -106,7 +106,23 @@ struct OverviewModel: Sendable {
           share: total > 0 ? Self.double($0.totalAmount) / total : 0)
       }
 
-    budgets = snapshot.budgets
+    budgets = Self.budgetLines(snapshot: snapshot, unitCode: unit, on: day)
+
+    let categoryNames = Dictionary(
+      snapshot.categories.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+    let accountNames = Dictionary(
+      snapshot.accounts.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+    recent = Self.latest(8, of: snapshot.transactions).compactMap { transaction in
+      Self.recentLine(transaction, categories: categoryNames, accounts: accountNames)
+    }
+  }
+
+  /// Active budgets in `unitCode` as they stand on `day`, the most used first. The Overview card
+  /// and the phone and iPad view both read this, so their figures match.
+  static func budgetLines(
+    snapshot: LedgerStore.LedgerReadSnapshot, unitCode unit: String, on day: SourceLocalDate
+  ) -> [BudgetLine] {
+    snapshot.budgets
       .filter { $0.lifecycle == .active && $0.amount.unitCode == unit }
       .compactMap { budget -> BudgetLine? in
         guard let status = try? budget.status(on: day, transactions: snapshot.transactions),
@@ -121,14 +137,6 @@ struct OverviewModel: Sendable {
           fraction: limit > 0 ? Self.double(status.spent) / limit : (status.spent.isPositive ? 2 : 0))
       }
       .sorted { $0.fraction > $1.fraction }
-
-    let categoryNames = Dictionary(
-      snapshot.categories.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-    let accountNames = Dictionary(
-      snapshot.accounts.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-    recent = Self.latest(8, of: snapshot.transactions).compactMap { transaction in
-      Self.recentLine(transaction, categories: categoryNames, accounts: accountNames)
-    }
   }
 
   /// The `count` latest active transactions, newest first, in one pass (no full sort).

@@ -55,7 +55,7 @@ Release-one completion requires all 23 delivery tickets to meet their acceptance
 - Tracked fixtures and UI captures use synthetic data.
 - Passcode secrets and failure counters live in Keychain. Five failed attempts lock for 60 seconds; ten lock for 900 seconds. The state survives restart.
 - Locking redacts the app, widget, notifications, local portal, and app-switcher representation.
-- The local portal binds to loopback, exposes read-only routes, and stops on lock, sleep, inactivity, or ledger switch.
+- The local portal binds to loopback or the Mac's private home-network address (ADR 0013), exposes read-only routes behind a pairing link, and stops on lock, sleep, inactivity, or ledger switch.
 - The app requests notification, biometric, local-network, photo, and file access only at the action that needs it. Denial preserves state and offers recovery.
 
 ### Backup, restore, and reset
@@ -156,7 +156,7 @@ Add Expense, Add Income, Add Transfer, Create Backup, and Open Budgets route thr
 
 ### D-11 — Read-only loopback portal
 
-The local portal binds to loopback and serves report snapshots without mutation routes. Lock, sleep, inactivity, and ledger switch terminate it.
+The local portal binds to loopback or, for a phone or iPad, the Mac's private home-network address (ADR 0013, which supersedes loopback-only), and serves report pages without mutation routes. Lock, sleep, inactivity, and ledger switch terminate it.
 
 ### D-12 — Owner-assisted semantic oracle
 

@@ -170,6 +170,7 @@ public struct LedgerAtlasRootView: View {
     .environment(\.ledgerAmountColors, productSettings.amountColors)
     .focusedSceneValue(\.ledgerHidesAmounts, $productSettings.hidesAmounts)
     .onChange(of: productSettings.hidesAmounts) { productSettings.save() }
+    .onChange(of: productSettings, initial: true) { _, settings in portal.pageSettings = settings }
     .tint(LedgerTheme.accent)
     .task(id: journey.snapshotGeneration) {
       // The balance sheet walks every entry, so it is built off the main thread; a newer
@@ -1686,9 +1687,8 @@ public struct LedgerAtlasRootView: View {
         .id(selection)
     } else if selection == .localAccess {
       LocalAccessSurface(
-        accountCount: journey.snapshot?.accounts.count ?? 0,
-        transactionCount: journey.snapshot?.transactions.count ?? 0,
-        ledgerURL: journey.ledgerURL, portal: portal)
+        ledgerURL: journey.ledgerURL, portal: portal,
+        pages: LedgerWebPages.source(journey: journey, portal: portal))
         .id(selection)
     } else if selection == .backupRestore {
       BackupSurface(
@@ -1882,9 +1882,10 @@ public struct LedgerAtlasRootView: View {
         state: session.state, budgets: journey.snapshot?.budgets ?? [],
         categories: journey.snapshot?.categories ?? [], accounts: journey.snapshot?.accounts ?? [],
         transactions: journey.snapshot?.transactions ?? [],
-        today: try? LedgerJourney.localDate(
-          for: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
-          in: .current),
+        today: todayOverride?()
+          ?? (try? LedgerJourney.localDate(
+            for: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
+            in: .current)),
         isEditing: journey.isEditing, lastFailure: lifecycleMessage ?? journey.lastFailure,
         beginEditing: { try? journey.performBeginEditing() },
         onCreate: { budget in
@@ -1902,7 +1903,8 @@ public struct LedgerAtlasRootView: View {
         lock: appLock, settings: $productSettings,
         lockNow: lockApp,
         reducedMotion: reduceMotion,
-        exportDiagnostics: exportDiagnostics)
+        exportDiagnostics: exportDiagnostics,
+        today: todayOverride?())
       .id(selection)
     } else if selection == .search {
       SearchSurface(

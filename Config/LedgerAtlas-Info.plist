@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Ledger Atlas shows a read-only view of your ledger to a phone or iPad on your home Wi-Fi, only while you have it turned on.</string>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
 		<dict>

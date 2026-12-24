@@ -17,7 +17,8 @@ parents and foundations; they do not replace the v2 ticket acceptance text.
 Release-one Ledger Atlas backups are plaintext by accepted product decision. They
 must show a warning and publish a complete checksummed package atomically with mode
 0600. Encrypted Ledger Atlas backups are excluded from release one. The local portal
-binds to loopback and remains read-only; browser ledger editing is excluded.
+is a read-only phone and iPad view on loopback or the home network (ADR 0013);
+browser ledger editing is excluded.
 
 Per-screenshot traceability remains in
 `docs/specifications/screenshot-traceability-v1.json`. The v2 contract governs any

@@ -92,6 +92,9 @@ struct SettingsSurface: View {
   let lockNow: () -> Void
   let reducedMotion: Bool
   let exportDiagnostics: () -> Void
+  /// A fixed "today" for the example and the current-month line, so screen captures in tests
+  /// don't change with the calendar. Nil in the app: today in the chosen time zone.
+  var today: SourceLocalDate? = nil
   @State private var passcodeForm: PasscodeForm.Mode?
   @State private var message: String?
   @State private var secretStorage = LedgerSecretStorage.current
@@ -161,7 +164,7 @@ struct SettingsSurface: View {
 
   private var example: String {
     let formatter = LedgerDisplayFormatter(settings: draft)
-    let today = LedgerPeriodRule.today(in: draft.timeZone)
+    let today = self.today ?? LedgerPeriodRule.today(in: draft.timeZone)
     guard let amount = try? CurrencyAmount(unitCode: "USD", amount: ExactDecimal("1234.5")) else {
       return formatter.date(today)
     }
@@ -170,7 +173,8 @@ struct SettingsSurface: View {
 
   private var currentPeriod: String {
     let formatter = LedgerDisplayFormatter(settings: draft)
-    let period = draft.periodRule.monthPeriod(containing: LedgerPeriodRule.today(in: draft.timeZone))
+    let period = draft.periodRule.monthPeriod(
+      containing: self.today ?? LedgerPeriodRule.today(in: draft.timeZone))
     let last = LedgerPeriodRule.date(fromDays: LedgerPeriodRule.days(from: period.end) - 1)
     return "\(formatter.date(period.start)) – \(formatter.date(last))"
   }
