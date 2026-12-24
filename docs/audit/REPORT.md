@@ -1,5 +1,7 @@
 # Ledger Atlas audit report (HEAD d2c2ba3, 2026-10-04)
 
+> Snapshot of 2026-10-04. The repository is public now, and `CONTEXT.md` has the current state.
+
 Repo: <repo root> (private, praxstack/ledger-atlas). Audit files: this directory. Machine-readable list: findings.json (54 entries incl. 7 merged duplicates).
 
 ## 1. What it is
