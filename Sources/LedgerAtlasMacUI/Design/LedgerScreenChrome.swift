@@ -23,12 +23,13 @@ struct LedgerEmptyState<Actions: View>: View {
   var body: some View {
     VStack(spacing: LedgerTheme.Space.m) {
       ZStack {
-        RoundedRectangle(cornerRadius: LedgerTheme.Radius.tile, style: .continuous).fill(LedgerTheme.fieldFill)
+        // The accent, not grey: an empty screen is an invitation, not a dead end.
+        RoundedRectangle(cornerRadius: LedgerTheme.Radius.card, style: .continuous).fill(LedgerTheme.accentSoft)
         Image(systemName: systemImage)
           .font(LedgerTheme.Typeface.figure)
-          .foregroundStyle(LedgerTheme.inkSecondary)
+          .foregroundStyle(LedgerTheme.accent)
       }
-      .frame(width: 44, height: 44)
+      .frame(width: 56, height: 56)
       .accessibilityHidden(true)
       Text(title)
         .font(LedgerTheme.Typeface.screenTitle)

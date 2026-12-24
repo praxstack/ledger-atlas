@@ -27,6 +27,8 @@ struct InsightsSurface: View {
   @State private var report: InsightsReport?
   /// Statistics, or Review: the recaps of finished months and years (#239).
   @State private var section: InsightsSection = .statistics
+  /// The period under the pointer in the trend chart.
+  @State private var trendSelection: String?
 
   private var formatter: LedgerDisplayFormatter { LedgerDisplayFormatter(settings: settings) }
 
@@ -180,10 +182,24 @@ struct InsightsSurface: View {
         }
         .buttonStyle(LedgerSecondaryButtonStyle())
       }
+      // Net for the period is the screen's one hero figure; what made it up follows.
+      VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
+        Text("Net for \(title)")
+          .font(LedgerTheme.Typeface.captionEmphasis)
+          .foregroundStyle(LedgerTheme.inkSecondary)
+        if let net = try? CurrencyAmount(unitCode: report.unitCode, amount: s.net) {
+          ViewThatFits(in: .horizontal) {
+            MoneyText(net, size: .hero, sign: .always, tone: .neutral, negativeIsAlert: true)
+            MoneyText(net, size: .large, sign: .always, tone: .neutral, negativeIsAlert: true)
+          }
+        } else {
+          Text(money(s.net, report.unitCode)).font(LedgerTheme.Typeface.figure).foregroundStyle(LedgerTheme.ink)
+        }
+      }
+      .accessibilityElement(children: .combine)
       HStack(alignment: .top, spacing: LedgerTheme.Space.xxl) {
         figure("Income", s.income, report.unitCode)
         figure("Expense", s.expense, report.unitCode)
-        figure("Net", s.net, report.unitCode, negativeIsAlert: true)
         if let balance = s.closingBalance {
           figure("Balance at end", balance.net, report.unitCode, negativeIsAlert: true)
         }
@@ -194,11 +210,12 @@ struct InsightsSurface: View {
       )
       .font(LedgerTheme.Typeface.caption)
       .foregroundStyle(LedgerTheme.inkTertiary)
-      // About 70 characters a line; the full card width ran to 115.
+      // About 70 characters a line; the full width ran to 115.
       .frame(maxWidth: 560, alignment: .leading)
       .fixedSize(horizontal: false, vertical: true)
     }
-    .ledgerCard()
+    // No card: the period and its figures sit straight on the backdrop, over the cards.
+    .padding(.bottom, LedgerTheme.Space.s)
   }
 
   @ViewBuilder
@@ -320,7 +337,19 @@ struct InsightsSurface: View {
           .position(by: .value("Kind", "Expense"))
           .cornerRadius(2.5)
         }
+        // The period under the pointer: a rule through it and its figures beside it.
+        if let selected = report.trend.first(where: { label($0.period.start, report.kind) == trendSelection }) {
+          RuleMark(x: .value("Period", label(selected.period.start, report.kind)))
+            .foregroundStyle(LedgerTheme.hairline)
+            .annotation(
+              position: .top, spacing: 0,
+              overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
+            ) {
+              trendReadout(selected, report)
+            }
+        }
       }
+      .chartXSelection(value: $trendSelection)
       .chartForegroundStyleScale(["Income": LedgerTheme.positive, "Expense": LedgerTheme.ink])
       .chartLegend(.hidden)
       .chartXAxis {
@@ -368,6 +397,38 @@ struct InsightsSurface: View {
       }
     }
     .ledgerCard()
+  }
+
+  /// Income, expense and net for the period under the pointer: a small solid card, so it stays
+  /// sharp over the bars.
+  private func trendReadout(_ point: LedgerTrendPoint, _ report: InsightsReport) -> some View {
+    VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
+      Text(label(point.period.start, report.kind))
+        .font(LedgerTheme.Typeface.captionEmphasis)
+        .foregroundStyle(LedgerTheme.inkSecondary)
+      Grid(alignment: .trailing, horizontalSpacing: LedgerTheme.Space.m, verticalSpacing: LedgerTheme.Space.xxs) {
+        GridRow {
+          Text("Income").gridColumnAlignment(.leading)
+          trendFigure(point.income, report.unitCode)
+        }
+        GridRow {
+          Text("Expense")
+          trendFigure(point.expense, report.unitCode)
+        }
+        GridRow {
+          Text("Net")
+          trendFigure(point.net, report.unitCode, negativeIsAlert: true)
+        }
+      }
+      .font(LedgerTheme.Typeface.caption)
+      .foregroundStyle(LedgerTheme.inkTertiary)
+    }
+    .padding(.horizontal, LedgerTheme.Space.m)
+    .padding(.vertical, LedgerTheme.Space.s)
+    .background(LedgerTheme.card, in: .rect(cornerRadius: LedgerTheme.Radius.group))
+    .overlay {
+      RoundedRectangle(cornerRadius: LedgerTheme.Radius.group).strokeBorder(LedgerTheme.hairline)
+    }
   }
 
   @ViewBuilder

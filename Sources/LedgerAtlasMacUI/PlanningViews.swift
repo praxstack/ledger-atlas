@@ -466,59 +466,53 @@ struct BudgetsView: View {
   let open: () -> Void
   @State private var showingForm = false
 
+  /// One budget with how it stands today (nil before it starts or once it is closed).
+  fileprivate struct Entry: Identifiable {
+    let budget: LedgerBudget
+    let status: LedgerBudgetStatus?
+    let category: String
+    var id: String { budget.id }
+  }
+
+  private var entries: [Entry] {
+    budgets.map { budget in
+      Entry(
+        budget: budget, status: status(of: budget),
+        category: categories.first(where: { $0.id == budget.categoryID })?.name ?? "Unknown category")
+    }
+  }
+
   var body: some View {
+    let entries = self.entries
     VStack(alignment: .leading, spacing: 0) {
       if budgets.isEmpty {
         PlanningEmptyView(
           title: "No budgets", message: "Create a category budget and choose whether unused amounts roll over.",
           state: state, isEditing: isEditing, failure: lastFailure, open: open)
       } else {
-        List(budgets, id: \.id) { budget in
-          let budgetStatus = status(of: budget)
-          let category = categories.first(where: { $0.id == budget.categoryID })?.name ?? "Unknown category"
-          HStack(alignment: .center, spacing: LedgerTheme.Space.m) {
-            LedgerIconTile(
-              .symbol(LedgerCategorySymbol.name(for: category, kind: .expense)),
-              swatch: LedgerTheme.swatch(for: category))
-            VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
-              HStack(alignment: .firstTextBaseline) {
-                Text(budget.name).font(LedgerTheme.Typeface.body).foregroundStyle(LedgerTheme.ink)
-                  .strikethrough(budget.lifecycle == .tombstoned)
-                Spacer(minLength: LedgerTheme.Space.s)
-                MoneyText(budget.amount, size: .row, sign: .never, tone: .neutral)
-              }
-              Text(
-                [category, budget.period.rawValue.capitalized, budget.rollover ? "Rolls over" : nil]
-                  .compactMap { $0 }.joined(separator: " · ")
-              )
-              .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkTertiary)
-              if let status = budgetStatus {
-                LedgerProgressTrack(
-                  fraction: Self.fraction(status), tint: LedgerTheme.ink, height: 6)
-                Text(Self.describe(status, formatter: formatter, unit: budget.amount.unitCode))
-                  .font(LedgerTheme.Typeface.caption)
-                  .foregroundStyle(status.isOverBudget ? LedgerTheme.negative : LedgerTheme.inkSecondary)
-              }
-            }
-            if isEditing {
-              Button(budget.lifecycle == .active ? "Close" : "Restore") {
-                guard let revised = try? LedgerBudget(
-                  id: budget.id, origin: budget.origin, name: budget.name, categoryID: budget.categoryID,
-                  amount: budget.amount, period: budget.period, rollover: budget.rollover,
-                  start: budget.start, lifecycle: budget.lifecycle == .active ? .tombstoned : .active)
-                else { return }
-                onUpdate(revised)
-              }
-              .buttonStyle(.borderless)
-            }
-          }
-          .padding(.vertical, LedgerTheme.Space.xs)
-          .accessibilityElement(children: .combine)
-          .accessibilityLabel(
-            "Budget \(budget.name), \(formatter.parts(budget.amount, sign: .never).text)"
-              + (budgetStatus.map { ". " + Self.describe($0, formatter: formatter, unit: budget.amount.unitCode) }
-                ?? ""))
+        // What is left across every budget is the screen's one hero figure, straight on the
+        // backdrop; each budget is a card under it.
+        if let summary = Self.summary(
+          of: entries.compactMap { entry in entry.status.map { (budget: entry.budget, status: $0) } },
+          today: today)
+        {
+          BudgetsHero(summary: summary)
+            .padding(.horizontal, LedgerTheme.Space.xl)
+            .padding(.top, LedgerTheme.Space.m)
+            .padding(.bottom, LedgerTheme.Space.s)
         }
+        List(entries) { entry in
+          BudgetRow(entry: entry, today: today, isEditing: isEditing, onUpdate: onUpdate)
+            .ledgerCard(padding: LedgerTheme.Space.l)
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .listRowInsets(
+              EdgeInsets(
+                top: LedgerTheme.Space.xs, leading: LedgerTheme.Space.xl, bottom: LedgerTheme.Space.xs,
+                trailing: LedgerTheme.Space.xl))
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
       }
       LedgerActionBar {
         if isEditing {
@@ -562,6 +556,293 @@ struct BudgetsView: View {
     let carried = status.carried.isPositive ? " (includes \(money(status.carried)) rolled over)" : ""
     return
       "Spent \(money(status.spent)) of \(money(status.available)), \(left)\(carried), ends \(formatter.date(status.periodEnd))"
+  }
+
+  // MARK: Totals
+
+  /// Every running budget in one currency, added up.
+  struct Summary {
+    /// One budget's spending as a share of everything the budgets allow.
+    struct Segment: Identifiable {
+      let id: String
+      let name: String
+      let share: Double
+    }
+
+    /// What is left, or how far over, always as a positive amount.
+    let headline: CurrencyAmount
+    let isOver: Bool
+    let spent: CurrencyAmount
+    let available: CurrencyAmount
+    let segments: [Segment]
+    /// Today's place in the period, when every budget shares one period.
+    let day: Int?
+    let periodLength: Int?
+    /// Running budgets in other currencies, which are listed but never added in.
+    let otherCurrencies: Int
+
+    /// How much of the period has passed, 0...1.
+    var elapsed: Double? {
+      guard let day, let periodLength, periodLength > 0 else { return nil }
+      return min(max(Double(day) / Double(periodLength), 0), 1)
+    }
+  }
+
+  /// The totals for the currency most budgets use; amounts in different currencies are never
+  /// added together. Nil when no budget is running today.
+  static func summary(
+    of standing: [(budget: LedgerBudget, status: LedgerBudgetStatus)], today: SourceLocalDate?
+  ) -> Summary? {
+    let byUnit = Dictionary(grouping: standing, by: { $0.budget.amount.unitCode })
+    guard
+      let lead = byUnit.max(by: { ($0.value.count, $1.key) < ($1.value.count, $0.key) }),
+      let first = lead.value.first,
+      var spent = try? ExactDecimal("0"),
+      var available = try? ExactDecimal("0")
+    else { return nil }
+    for item in lead.value {
+      guard let nextSpent = try? spent.adding(item.status.spent),
+        let nextAvailable = try? available.adding(item.status.available)
+      else { return nil }
+      spent = nextSpent
+      available = nextAvailable
+    }
+    let isOver = spent > available
+    guard
+      let difference = try? (isOver ? spent.subtracting(available) : available.subtracting(spent)),
+      let headline = try? CurrencyAmount(unitCode: lead.key, amount: difference),
+      let spentAmount = try? CurrencyAmount(unitCode: lead.key, amount: spent),
+      let availableAmount = try? CurrencyAmount(unitCode: lead.key, amount: available)
+    else { return nil }
+
+    let limit = Double(available.description) ?? 0
+    let segments = lead.value.map { item in
+      Summary.Segment(
+        id: item.budget.id, name: item.budget.name,
+        share: limit > 0 ? (Double(item.status.spent.description) ?? 0) / limit : 0)
+    }
+    var day: Int?
+    var length: Int?
+    let onePeriod = lead.value.allSatisfy {
+      $0.status.periodStart == first.status.periodStart && $0.status.periodEnd == first.status.periodEnd
+    }
+    if onePeriod, let today {
+      let total = days(from: first.status.periodStart, to: first.status.periodEnd) + 1
+      let passed = days(from: first.status.periodStart, to: today) + 1
+      if total > 0, (1...total).contains(passed) {
+        day = passed
+        length = total
+      }
+    }
+    return Summary(
+      headline: headline, isOver: isOver, spent: spentAmount, available: availableAmount,
+      segments: segments, day: day, periodLength: length,
+      otherCurrencies: standing.count - lead.value.count)
+  }
+
+  /// Whole days from `start` to `end` (negative when `end` is earlier).
+  static func days(from start: SourceLocalDate, to end: SourceLocalDate) -> Int {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? calendar.timeZone
+    guard
+      let from = calendar.date(from: DateComponents(year: start.year, month: start.month, day: start.day)),
+      let to = calendar.date(from: DateComponents(year: end.year, month: end.month, day: end.day))
+    else { return 0 }
+    return calendar.dateComponents([.day], from: from, to: to).day ?? 0
+  }
+
+  /// "About ₹208.00 a day for 8 days": what is left, spread over the days left in the period
+  /// (today included), rounded down to a whole unit. Nil when over budget or under one unit a day.
+  static func dailyAllowance(
+    _ status: LedgerBudgetStatus, today: SourceLocalDate, unit: String, formatter: LedgerDisplayFormatter
+  ) -> String? {
+    let daysLeft = days(from: today, to: status.periodEnd) + 1
+    guard daysLeft > 0, !status.isOverBudget else { return nil }
+    let perDay = ((Double(status.remaining.description) ?? 0) / Double(daysLeft)).rounded(.down)
+    guard perDay >= 1, perDay < 1e15,
+      let whole = try? ExactDecimal(String(Int(perDay))),
+      let amount = try? CurrencyAmount(unitCode: unit, amount: whole)
+    else { return nil }
+    let span = daysLeft == 1 ? "today" : "a day for \(daysLeft) days"
+    return "About \(formatter.parts(amount, sign: .never).text) \(span)"
+  }
+}
+
+/// The top of Budgets: what is left across every budget, as the screen's hero figure, and one
+/// bar showing where the spending went and how far through the period today is.
+private struct BudgetsHero: View {
+  let summary: BudgetsView.Summary
+  @Environment(\.ledgerFormatter) private var formatter
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
+      HStack(alignment: .lastTextBaseline, spacing: LedgerTheme.Space.l) {
+        VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
+          Text(summary.isOver ? "Over budget by" : "Left to spend")
+            .font(LedgerTheme.Typeface.captionEmphasis)
+            .foregroundStyle(summary.isOver ? LedgerTheme.negative : LedgerTheme.inkSecondary)
+            .accessibilityAddTraits(.isHeader)
+          ViewThatFits(in: .horizontal) {
+            MoneyText(summary.headline, size: .hero, sign: .never, tone: .neutral)
+            MoneyText(summary.headline, size: .large, sign: .never, tone: .neutral)
+          }
+        }
+        Spacer(minLength: LedgerTheme.Space.s)
+        VStack(alignment: .trailing, spacing: LedgerTheme.Space.xxs) {
+          Text(spentLine)
+            .font(LedgerTheme.Typeface.secondary)
+            .foregroundStyle(LedgerTheme.inkSecondary)
+          if let day = summary.day, let length = summary.periodLength {
+            Text("Day \(day) of \(length)")
+              .font(LedgerTheme.Typeface.caption)
+              .foregroundStyle(LedgerTheme.inkTertiary)
+          }
+        }
+      }
+      BudgetPaceBar(segments: summary.segments, elapsed: summary.elapsed)
+      if summary.otherCurrencies > 0 {
+        Text("Budgets in other currencies are listed below and are not added in.")
+          .font(LedgerTheme.Typeface.caption)
+          .foregroundStyle(LedgerTheme.inkTertiary)
+      }
+    }
+    .accessibilityElement(children: .combine)
+  }
+
+  private var spentLine: String {
+    "\(formatter.parts(summary.spent, sign: .never).text) of \(formatter.parts(summary.available, sign: .never).text) spent"
+  }
+}
+
+/// One bar for every budget: a segment per budget, as wide as its spending's share of the whole
+/// allowance, and a marker for today. Spending that ends left of the marker is ahead of pace.
+private struct BudgetPaceBar: View {
+  let segments: [BudgetsView.Summary.Segment]
+  let elapsed: Double?
+
+  var body: some View {
+    GeometryReader { proxy in
+      // Over the whole allowance, the segments share the full width.
+      let scale = max(segments.reduce(0) { $0 + $1.share }, 1)
+      ZStack(alignment: .leading) {
+        Capsule().fill(LedgerTheme.track).frame(height: 8)
+        HStack(spacing: 2) {
+          ForEach(segments) { segment in
+            Rectangle()
+              .fill(LedgerTheme.paletteColor(for: segment.name))
+              .frame(width: max(0, proxy.size.width * segment.share / scale - 2), height: 8)
+          }
+        }
+        .clipShape(.capsule)
+        if let elapsed {
+          Capsule()
+            .fill(LedgerTheme.ink)
+            .frame(width: 2, height: 18)
+            .offset(x: proxy.size.width * elapsed - 1)
+        }
+      }
+      .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
+    }
+    .frame(height: 18)
+    .accessibilityHidden(true)
+  }
+}
+
+/// One budget as a card: what it is, what is left, and a ring for how much is used.
+private struct BudgetRow: View {
+  let entry: BudgetsView.Entry
+  let today: SourceLocalDate?
+  let isEditing: Bool
+  let onUpdate: (LedgerBudget) -> Void
+  @Environment(\.ledgerFormatter) private var formatter
+
+  var body: some View {
+    let budget = entry.budget
+    let unit = budget.amount.unitCode
+    HStack(alignment: .center, spacing: LedgerTheme.Space.m) {
+      LedgerIconTile(
+        .symbol(LedgerCategorySymbol.name(for: entry.category, kind: .expense)),
+        swatch: LedgerTheme.swatch(for: entry.category), size: 36)
+      VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
+        Text(budget.name)
+          .font(LedgerTheme.Typeface.bodyEmphasis)
+          .foregroundStyle(budget.lifecycle == .active ? LedgerTheme.ink : LedgerTheme.inkTertiary)
+          .strikethrough(budget.lifecycle == .tombstoned)
+          .lineLimit(1)
+        Text(
+          [entry.category, budget.period.rawValue.capitalized, budget.rollover ? "Rolls over" : nil]
+            .compactMap { $0 }.joined(separator: " · ")
+        )
+        .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkTertiary)
+        .lineLimit(1)
+      }
+      Spacer(minLength: LedgerTheme.Space.m)
+      if let status = entry.status {
+        VStack(alignment: .trailing, spacing: LedgerTheme.Space.xxs) {
+          HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.xs) {
+            if let figure = try? CurrencyAmount(unitCode: unit, amount: status.overspent ?? status.remaining) {
+              MoneyText(figure, size: .figure, sign: .never, tone: .neutral)
+            }
+            Text(status.isOverBudget ? "over" : "left")
+              .font(LedgerTheme.Typeface.secondary)
+              .foregroundStyle(status.isOverBudget ? LedgerTheme.negative : LedgerTheme.inkSecondary)
+          }
+          Text(detail(status, unit: unit))
+            .font(LedgerTheme.Typeface.caption)
+            .foregroundStyle(LedgerTheme.inkTertiary)
+            .lineLimit(1)
+        }
+        ZStack {
+          LedgerProgressRing(
+            fraction: BudgetsView.fraction(status), tint: LedgerTheme.paletteColor(for: budget.name))
+          if let percent = Self.percent(status) {
+            Text(percent)
+              .font(LedgerTheme.Typeface.captionEmphasis)
+              .foregroundStyle(LedgerTheme.ink)
+              .lineLimit(1)
+              .minimumScaleFactor(0.7)
+              .padding(.horizontal, LedgerTheme.Space.s)
+          }
+        }
+        .frame(width: 52, height: 52)
+      } else {
+        MoneyText(budget.amount, size: .row, sign: .never, tone: .secondary)
+      }
+      if isEditing {
+        Button(budget.lifecycle == .active ? "Close" : "Restore") {
+          guard let revised = try? LedgerBudget(
+            id: budget.id, origin: budget.origin, name: budget.name, categoryID: budget.categoryID,
+            amount: budget.amount, period: budget.period, rollover: budget.rollover,
+            start: budget.start, lifecycle: budget.lifecycle == .active ? .tombstoned : .active)
+          else { return }
+          onUpdate(revised)
+        }
+        .buttonStyle(.borderless)
+      }
+    }
+    .accessibilityElement(children: .combine)
+    .accessibilityLabel(
+      "Budget \(budget.name), \(formatter.parts(budget.amount, sign: .never).text)"
+        + (entry.status.map { ". " + BudgetsView.describe($0, formatter: formatter, unit: unit) } ?? ""))
+  }
+
+  /// "₹5,446.15 of ₹7,107.70 · About ₹208.00 a day for 8 days", or when the period ends.
+  private func detail(_ status: LedgerBudgetStatus, unit: String) -> String {
+    func money(_ value: ExactDecimal) -> String {
+      (try? CurrencyAmount(unitCode: unit, amount: value)).map {
+        formatter.parts($0, sign: .never).text
+      } ?? formatter.plain(value, unitCode: unit)
+    }
+    let pace =
+      today.flatMap { BudgetsView.dailyAllowance(status, today: $0, unit: unit, formatter: formatter) }
+      ?? "Ends \(formatter.date(status.periodEnd))"
+    return "\(money(status.spent)) of \(money(status.available)) · \(pace)"
+  }
+
+  /// "77%"; nil when the budget allows nothing, where a share means nothing.
+  static func percent(_ status: LedgerBudgetStatus) -> String? {
+    guard status.available.isPositive else { return nil }
+    return "\(Int((BudgetsView.fraction(status) * 100).rounded()))%"
   }
 }
 
