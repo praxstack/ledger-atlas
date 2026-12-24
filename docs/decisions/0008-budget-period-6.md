@@ -1,6 +1,6 @@
 # Budget period-6 evidence decision
 
-Status: unresolved; no semantic certification.
+Status: likely monthly, kept raw (2026-11-02); see the update below. Not certified.
 
 The evidence set documents the budget-period schema and calls for analysis of
 `PERIOD_TYPE=6`, but it does not provide privacy-safe row-level evidence or an

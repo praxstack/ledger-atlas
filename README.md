@@ -2,7 +2,7 @@
 
 Ledger Atlas is a local-first personal-finance app for macOS. It imports
 Money Manager (Realbyte) Android v19 backups losslessly into a canonical
-ledger, and every import is checked against a certificate. Data stays on your
+ledger: every row is mapped, kept with its source, or blocks the import. Data stays on your
 Mac, inside the app's sandbox.
 
 **Installing the Mac app:** see [docs/INSTALL.md](docs/INSTALL.md) (download, first launch,

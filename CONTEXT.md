@@ -1,10 +1,11 @@
 # Ledger Atlas durable context
 
-Updated: 2026-08-27
-Status: unaccepted implementation candidate. Repository commits contain an importer,
-canonical-ledger kernel (schema v11), public LedgerApplication commands, redacted CLI,
-and a native Mac journey/session. No real-v19 lossless import
-certificate, or shipped application exists.
+Updated: 2026-12-24, for `main` at f8521ab
+Status: public test builds of the Mac app ship as GitHub pre-releases. v1.0.0 is not
+released yet.
+
+This file says what exists and which rules hold. Release notes in `docs/releases/` say what
+changed, GitHub Issues say what is open, and `docs/history/` keeps superseded status files.
 
 ## Canonical vocabulary
 
@@ -14,90 +15,87 @@ certificate, or shipped application exists.
 - **Sidecar**: lossless opaque preservation of a source field/entity not yet modeled canonically.
 - **LossReport**: deterministic accounting of every source entity as mapped, sidecar-preserved, intentionally excluded, or blocking.
 - **Source profile**: a named platform/app-version/container/schema combination in the compatibility corpus.
+- **Import certificate**: the result of `mmctl certify` for one exact backup. It names the bytes, profile, adapter, locale, oracle and level (L0 to L5).
 
 Vendor terms such as `INOUTCOME`, `DO_TYPE`, `PERIOD_TYPE`, and `.mmbak` appear only inside Money Manager adapters and evidence documents.
-
-## Evidence boundary
-
-- Data-backed: the observed Android SQLite profile has `user_version=19`; the supplied newer `.sqlite` and direct `.mmbak` pair are byte-identical. Source: `/Users/prax/Developer/money-manager-reverse-engineering/research/compatibility/waves/wave-03/shard-sqlite-mmbak.md`.
-- Data-backed: the supplied XLSX is a flattened partial report and omits source identities/metadata. Source: `/Users/prax/Developer/money-manager-reverse-engineering/research/compatibility/waves/wave-03/shard-xlsx-export.md`.
-- Observed: 25 restricted Android screenshots cover 14 route families; the synthetic target catalog has 98 screens with explicit unknowns. Source: `/Users/prax/Developer/money-manager-reverse-engineering/research/ui-reconstruction/waves/pass-02/design-navigation-audit.md`.
-- Data-backed: a 2026-11-01 Android v19 snapshot has the same DDL as the August pair. The frozen input contract, field meanings, and open questions are in `docs/compatibility/money-manager-v19-schema-contract.md`; `scripts/mm_v19_contract_check.py` checks any backup against it with counts-only output.
-- Unknown: historical Android/iOS schema/container families, attachment packaging, original-app round trips, and several enum/calculation behaviors are not certified.
 
 ## Architecture in force
 
 1. Versioned source adapters classify immutable inputs.
 2. Staging plus loss/reconciliation either commits atomically or leaves canonical state unchanged.
 3. One independent SQLite ledger is the only writable financial truth.
-4. Search, metrics, charts, exports, ML, Arrow/Parquet, and DuckDB are rebuildable versioned projections/packages.
+4. Search, metrics, charts, exports and the phone pages are rebuildable projections or packages.
 5. Future clients sync canonical operations/entities, never vendor database rows.
 
-## Current milestone boundary
+The app is native Swift 6.2 for macOS 15 or later (ADR 0012).
 
-The verified synthetic candidate covers immutable source classification, staging, loss
-accounting/reconciliation, atomic/idempotent canonical import, a redacted `mmctl` surface,
-synthetic-profile import preparation, and a public LedgerApplication seam for create,
-correct, tombstone, linked transfers (including FX/fees), splits, installments, recurrence,
-budgets, filtered search (account, date, amount, category, memo, tag, status,
-correction history), reports that include a snapshot-derived inventory and
-accessible table, rebuildable projections, export/import packages, and two-cycle
-restore. Package restore writes accounts, revisions, links, recurrence, budgets,
-and installment plans in one mutate; a mid-restore error leaves the destination
-unchanged. Compatibility certificates can be minted only for registered
-fixture/oracle names; coverage still permits L0 only.
+| Module | Owns |
+| --- | --- |
+| `CSQLite` | SQLite binding and the descriptor-bound VFS used for native writes (ADR 0010) |
+| `LedgerCore` | Exact money and time, the ledger model, canonical schema, reports, packages |
+| `LedgerAdapterSemantics` | Replay proof for admitted Money Manager profiles |
+| `LedgerStore` | Opening, upgrading and writing ledgers, receipt keys, health checks |
+| `MMImport` | Classification, staging, reconciliation, commit and certification |
+| `LedgerWeb` | Phone and iPad pages and HTTP rules. Foundation only, no networking |
+| `LedgerAtlasMacUI`, `LedgerAtlasMac` | The Mac app |
+| `mmctl` | Redacted command line: `inspect` (alias `classify`), `coverage`, `stage`, `reconcile`, `certify`, `export` |
 
-Canonical v11 freezes the exact v10 identity and adds category-tree and account-
-organization storage foundations without changing current account/category behavior.
-`LedgerStoreLifecycle` creates v11 stores and opens or upgrades exact v10 stores through
-descriptor-bound, owner-only, same-directory publication with a validated v10 recovery
-image. Portable packages now carry their own v1 identity; a named legacy decoder accepts
-the frozen v10-era package shape.
+## Facts that change designs
 
-Live `mmctl` commands are `inspect`, `coverage`, `stage`, and `reconcile`. On the
-synthetic four-table profile `realbyte-android-v19-synthetic-text-subset-v1`, the
-headless path is inspect → coverage → stage → `reconcile --observed-v19-request`.
-`mmctl` cannot write a canonical ledger. Staging remaps automatic
-`mmimport-staging-v1` to `money-manager-android-v19-adapter-v1` for that synthetic
-profile (and for the observed profile identifier). The real observed Android v19
-cell remains classification-only and distinct. `MoneyManagerV19ObservedSchema.review(databaseURL:)`
-is an L0 structure-review seam over synthetic or local SQLite: it accounts published
-tables/records/fields without mapping, without an L3+ claim, and without writing a
-canonical ledger.
+- **Canonical schema is v13.** v11 added the category tree and account organization, v12
+  tags, templates, memos and paired imported transfers, and v13 receipt images. v10 and later
+  ledgers upgrade on disk, with a recovery image. Released fingerprints are frozen.
+- **Portable packages are format v4** and at most 64 MiB. A large imported ledger does not fit,
+  and receipts are not included (#120), so the app offers a 1:1 backup for those. Both kinds of
+  backup are plaintext, and the app warns about it.
+- **Ledgers live in the app's container.** The sandbox blocks SQLite's journal next to a picked
+  file, so opening a ledger from elsewhere copies it in (#97). See `docs/INSTALL.md`.
+- **Builds are signed ad hoc, not notarized.** There is no paid Apple Developer account. As a
+  result the widget cannot read the shared App Group, Shortcuts are off, and people approve each
+  version once in System Settings.
+- **Secrets are private files by default.** The passcode verifier and receipt keys sit in the
+  container; the Mac's Keychain is optional (#154, #156). A recovery key moves receipt trust to
+  another Mac (#217).
+- **The phone and iPad view is read-only** (ADR 0013). It binds to loopback or the Mac's private
+  home-network address, opens only with a pairing link, uses plain HTTP, and never edits a
+  ledger. There is no iOS app; `IOSFacingLedgerClient` is a contract only.
+- **An imported ledger is large.** A 2.5 MB backup becomes about 900 MB (#125).
 
-Advisor-plans 001–005 are implemented on this unaccepted tree: monthly
-advance uses absolute months so December stays in the start year; a
-half-specified transfer fee throws and leaves the ledger unchanged; package
-decode rejects unknown enums; restore refuses any nonempty product
-destination; activity reports sum every in-unit effect; `verify.sh` honors
-`LEDGER_ATLAS_EVIDENCE_ROOT` and the locked interpreter.
+## Money Manager compatibility
 
-The Mac executable constructs `LedgerJourney`, wires select/approve/edit, and
-renders 13 data-backed destinations from journey rows. Search applies a query
-against the opened canonical snapshot. Insights show activity plus inventory
-counts and an accessible table. Backup/restore can export and restore a
-versioned package of the opened ledger through two cycles. After begin-editing,
-the journey can create accounts, categories, transfers, splits, installments,
-recurrence, and budgets so those destinations are data-backed. Settings expose
-reduced-motion and privacy-redaction rows. It is not a shipped finance product.
-Shared `LedgerClient` / `IOSFacingLedgerClient` contracts include search, report,
-projection, checksum, and export; there is no iOS app target. No sync, cloud service,
-real-v19 import certificate, or universal compatibility claim exists. The custom
-commit-governance system was removed by an explicit stakeholder decision on
-2026-08-26. Product work now follows the technical and architecture checks in
-`AGENTS.md` and `docs/orchestration/RUNBOOK.md`. No shipped product, L3+, or
-real-v19 certificate is claimed.
+- **Import works in the app and is one way.** Ledger Atlas never writes Money Manager files:
+  `mmctl export --format mm-v19` always refuses. `mmctl` cannot write a user's ledger either;
+  `certify` writes only scratch ledgers in an empty directory the caller names.
+- **One profile is certified.** `realbyte-android-sqlite-v19-observed` reached L3 on one real
+  backup, with 11 of 11 checks passing (#54). L4, L5 and other backups are not claimed.
+- **Three family profiles are inferred.** Android, iOS and Mac v19 backups that match a family
+  shape can be imported, but no family has a certificate.
+- **Balance edits are resolved.** `DO_TYPE` 7 and 8 with category `-4` map to adjustments
+  (ADR 0007). With any other category they stay preserved and flagged.
+- **Still uncertain:** budget period 6 is shown as monthly with a review flag (ADR 0008).
+  Attachment packaging and round trips through the original app are unproven. The owner session
+  that would settle more is #53.
 
-## Release-one completion contract
+`docs/compatibility/money-manager-v19-schema-contract.md` holds the input contract, and
+`docs/compatibility/money-manager-v19-import-certificate.md` says what a certificate proves.
+Real backups, exports and screenshots stay in the private research repository that `EVIDENCE.md`
+describes, never here.
 
-`docs/specifications/ledger-atlas-mac-completion-v2.md` is the accepted release-one
-product contract. It adds 33 user stories and a 23-ticket dependency graph without
-claiming that the current candidate implements them. GitHub Issues #37 through #59
-are the canonical tracer tickets; the earlier issues remain broader parents and
-foundations.
+## How a change ships
 
-The accepted release-one backup is plaintext. Creation must show a warning and
-publish a checksummed complete package atomically with mode 0600. Encryption is
-excluded from release one. The local portal is a read-only phone and iPad view (ADR 0013): it binds to loopback
-or the Mac's private home-network address, opens only with a pairing link, and
-browser ledger editing is excluded.
+- **CI** (`.github/workflows/ci.yml`) runs the Python checks on every pull request, and the Swift
+  build, tests, UI captures and probes when Swift, Xcode or script files change.
+- **Mac app (DMG)** (`.github/workflows/mac-app.yml`) builds, launches and tours the app from its
+  DMG. It publishes a release only when CI passed on the same commit.
+- `docs/RELEASING.md` is the release checklist.
+- CI builds with Xcode 26 and Swift 6.2. A newer local compiler can accept code that CI rejects.
+
+## Release-one contract
+
+`docs/specifications/ledger-atlas-mac-completion-v2.md` is the accepted v1.0 contract: 33 user
+stories and 23 tickets, GitHub Issues #37 to #59. `prd.json` mirrors their status. Two are open:
+#53 (owner session with the original app) and #59 (build and smoke-test the delivery DMG). The
+contract asks for Developer ID signing and notarization; v1.0 ships ad hoc signed instead, by the
+no-paid-account decision.
+
+Encrypted backups, sync, cloud services and browser editing are outside release one.
