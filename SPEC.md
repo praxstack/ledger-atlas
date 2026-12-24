@@ -1,7 +1,7 @@
 # Ledger Atlas milestone one specification
 
-Status: living milestone-one contract; not a shipped or compatibility-certified release
-Scope: implemented headless/import foundations plus the current native Mac candidate
+Status: living milestone-one contract. Test builds are published; v1.0.0 is not
+Scope: the import foundations and the native Mac app. `CONTEXT.md` has the current state
 
 ## Out of scope
 
@@ -11,8 +11,8 @@ Sync, cloud accounts, shipped iOS/Android clients, telemetry, ML, universal comp
 
 `docs/specifications/ledger-atlas-mac-completion-v2.md` supersedes the earlier
 milestone-two backlog summary for release-one scope. GitHub Issues #37 through #59
-carry its 23-ticket execution graph. Issues #26 through #35 remain open as broader
-parents and foundations; they do not replace the v2 ticket acceptance text.
+carry its 23-ticket execution graph. Issues #26 through #33 were closed on 2026-11-02 as
+superseded by those tickets.
 
 Release-one Ledger Atlas backups are plaintext by accepted product decision. They
 must show a warning and publish a complete checksummed package atomically with mode
@@ -77,5 +77,7 @@ WHEN a milestone-one change is delivered, its focused checks and the full verifi
 SHALL pass on the delivered code. Money, import, migration, package, backup, restore,
 security, and privacy changes SHALL receive independent risk-based review.
 
-Verified by: `./scripts/verify.sh --full`, the focused tests named by the affected
-acceptance criteria, and recorded review findings for high-risk changes.
+Verified by: the CI workflow (`.github/workflows/ci.yml`) on the delivered commit, the focused
+tests named by the affected acceptance criteria, and recorded review findings for high-risk
+changes. `./scripts/verify.sh --full` is the local equivalent of the Python checks, Swift tests
+and release build; CI also runs the UI captures, the release-mode import and the macOS probes.

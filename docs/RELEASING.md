@@ -57,8 +57,9 @@ Do these in order. Stop at the first one that fails.
    file name carries the full tag version.
 8. **Run the stress workflow** (Actions › Stress › Run workflow) on the release commit with the
    default filter, 25 runs. All runs pass.
-9. **Update the truth files** for the release: `EVIDENCE.md`, `JOURNAL.md` and
-   `docs/product-status.json` say what this release contains and what was checked.
+9. **Update the truth files** for the release: `CONTEXT.md` (status and facts), `prd.json`
+   (ticket status) and the release notes, which say what this release contains and what was
+   checked. Merge this before you pick the commit in step 1 if anything needs to change.
 10. **Make the release** (`v1.0.0`) from the same commit, the same way.
 11. **Check the Releases page**: the release is marked Latest (not Pre-release), has the DMG and
     `.sha256`, and the notes from `docs/releases/v1.0.0.md`.

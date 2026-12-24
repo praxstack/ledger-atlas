@@ -167,7 +167,7 @@ Result from .codex/hooks/quality.py: {}</pre>
 
     <section id="safety">
       <h2>2. "Private-evidence safety hook: retained"</h2>
-      <p>The active hook is <a href=".codex/hooks/quality.py">.codex/hooks/quality.py</a>. <a href=".codex/hooks.json">.codex/hooks.json</a> runs it at session start and before Codex shell or file-editing tools. It is not a Git hook.</p>
+      <p>The active hook is <a href="../../.codex/hooks/quality.py">.codex/hooks/quality.py</a>. <a href="../../.codex/hooks.json">.codex/hooks.json</a> runs it at session start and before Codex shell or file-editing tools. It is not a Git hook.</p>
       <div class="cards">
         <article class="card">
           <span class="state good">Allowed</span>
@@ -214,18 +214,18 @@ Reason: do not delete tests to make checks pass</pre>
       <table>
         <thead><tr><th>File</th><th>What it imposes</th><th>Commit blocker?</th></tr></thead>
         <tbody>
-          <tr><td class="path"><a href="AGENTS.md">AGENTS.md</a></td><td>Keep originals read-only, prevent silent financial loss, use exact money, run relevant checks, and use risk-based review.</td><td><span class="state good">No</span> It explicitly allows normal commits.</td></tr>
-          <tr><td class="path"><a href=".codex/config.toml">.codex/config.toml</a></td><td>Turns Codex hooks and agent profiles on.</td><td><span class="state good">No</span></td></tr>
-          <tr><td class="path"><a href=".codex/hooks.json">.codex/hooks.json</a></td><td>Runs the startup reminder and pre-tool safety check.</td><td><span class="state good">No</span></td></tr>
-          <tr><td class="path"><a href=".codex/hooks/quality.py">.codex/hooks/quality.py</a></td><td>Blocks common writes to named originals, destructive Git cleanup, and test deletion.</td><td><span class="state good">No</span> It allows <code>git commit</code>.</td></tr>
-          <tr><td class="path"><a href="docs/orchestration/RUNBOOK.md">RUNBOOK.md</a></td><td>Describes the current product workflow and normal commit command.</td><td><span class="state good">No</span></td></tr>
-          <tr><td class="path"><a href="scripts/verify.sh">scripts/verify.sh</a></td><td>Validates hook JSON and runs engineering checks when invoked.</td><td><span class="state good">No</span> It is not wired to Git.</td></tr>
-          <tr><td class="path"><a href="tests/orchestration/test_quality_hook.py">test_quality_hook.py</a></td><td>Tests that the hook protects evidence and permits normal commits.</td><td><span class="state good">No</span></td></tr>
-          <tr><td class="path"><a href=".codex/agents/ledger-implementer.toml">ledger-implementer.toml</a></td><td>A delegated worker may edit and test assigned files. The lead owns commits and delivery actions.</td><td><span class="state warn">Worker only</span></td></tr>
-          <tr><td class="path"><a href=".codex/agents/ledger-reviewer.toml">ledger-reviewer.toml</a></td><td>A delegated reviewer is read-only and checks an exact diff against its stated criterion.</td><td><span class="state good">No</span></td></tr>
-          <tr><td class="path"><a href=".codex/agents/ledger-red-team.toml">ledger-red-team.toml</a></td><td>A delegated red-team reviewer is read-only for risky finance and privacy changes.</td><td><span class="state good">No</span></td></tr>
-          <tr><td class="path"><a href=".codex/agents/ledger-scout.toml">ledger-scout.toml</a></td><td>A delegated explorer is read-only and cannot broaden its assigned question.</td><td><span class="state good">No</span></td></tr>
-          <tr><td class="path"><a href=".codex/agents/ledger-validator.toml">ledger-validator.toml</a></td><td>A delegated final validator is read-only and must report missing evidence.</td><td><span class="state good">No</span></td></tr>
+          <tr><td class="path"><a href="../../AGENTS.md">AGENTS.md</a></td><td>Keep originals read-only, prevent silent financial loss, use exact money, run relevant checks, and use risk-based review.</td><td><span class="state good">No</span> It explicitly allows normal commits.</td></tr>
+          <tr><td class="path"><a href="../../.codex/config.toml">.codex/config.toml</a></td><td>Turns Codex hooks and agent profiles on.</td><td><span class="state good">No</span></td></tr>
+          <tr><td class="path"><a href="../../.codex/hooks.json">.codex/hooks.json</a></td><td>Runs the startup reminder and pre-tool safety check.</td><td><span class="state good">No</span></td></tr>
+          <tr><td class="path"><a href="../../.codex/hooks/quality.py">.codex/hooks/quality.py</a></td><td>Blocks common writes to named originals, destructive Git cleanup, and test deletion.</td><td><span class="state good">No</span> It allows <code>git commit</code>.</td></tr>
+          <tr><td class="path"><a href="../../docs/orchestration/RUNBOOK.md">RUNBOOK.md</a></td><td>Describes the current product workflow and normal commit command.</td><td><span class="state good">No</span></td></tr>
+          <tr><td class="path"><a href="../../scripts/verify.sh">scripts/verify.sh</a></td><td>Validates hook JSON and runs engineering checks when invoked.</td><td><span class="state good">No</span> It is not wired to Git.</td></tr>
+          <tr><td class="path"><a href="../../tests/orchestration/test_quality_hook.py">test_quality_hook.py</a></td><td>Tests that the hook protects evidence and permits normal commits.</td><td><span class="state good">No</span></td></tr>
+          <tr><td class="path"><a href="../../.codex/agents/ledger-implementer.toml">ledger-implementer.toml</a></td><td>A delegated worker may edit and test assigned files. The lead owns commits and delivery actions.</td><td><span class="state warn">Worker only</span></td></tr>
+          <tr><td class="path"><a href="../../.codex/agents/ledger-reviewer.toml">ledger-reviewer.toml</a></td><td>A delegated reviewer is read-only and checks an exact diff against its stated criterion.</td><td><span class="state good">No</span></td></tr>
+          <tr><td class="path"><a href="../../.codex/agents/ledger-red-team.toml">ledger-red-team.toml</a></td><td>A delegated red-team reviewer is read-only for risky finance and privacy changes.</td><td><span class="state good">No</span></td></tr>
+          <tr><td class="path"><a href="../../.codex/agents/ledger-scout.toml">ledger-scout.toml</a></td><td>A delegated explorer is read-only and cannot broaden its assigned question.</td><td><span class="state good">No</span></td></tr>
+          <tr><td class="path"><a href="../../.codex/agents/ledger-validator.toml">ledger-validator.toml</a></td><td>A delegated final validator is read-only and must report missing evidence.</td><td><span class="state good">No</span></td></tr>
         </tbody>
       </table>
     </section>
@@ -236,26 +236,26 @@ Reason: do not delete tests to make checks pass</pre>
       <table>
         <thead><tr><th>File</th><th>Classification</th><th>What remains</th><th>Treatment</th></tr></thead>
         <tbody>
-          <tr><td class="path"><a href="AGENTS.md">AGENTS.md</a></td><td><span class="state good">Current</span></td><td>Says the old commit system is not required.</td><td>Keep.</td></tr>
-          <tr><td class="path"><a href="CONTEXT.md">CONTEXT.md</a></td><td><span class="state good">Current</span></td><td>Records that the stakeholder removed the custom system.</td><td>Keep.</td></tr>
-          <tr><td class="path"><a href="docs/orchestration/RUNBOOK.md">RUNBOOK.md</a></td><td><span class="state good">Current</span></td><td>Defines normal commits and rejects old paperwork.</td><td>Keep.</td></tr>
+          <tr><td class="path"><a href="../../AGENTS.md">AGENTS.md</a></td><td><span class="state good">Current</span></td><td>Says the old commit system is not required.</td><td>Keep.</td></tr>
+          <tr><td class="path"><a href="../../CONTEXT.md">CONTEXT.md</a></td><td><span class="state good">Current</span></td><td>Records that the stakeholder removed the custom system.</td><td>Keep.</td></tr>
+          <tr><td class="path"><a href="../../docs/orchestration/RUNBOOK.md">RUNBOOK.md</a></td><td><span class="state good">Current</span></td><td>Defines normal commits and rejects old paperwork.</td><td>Keep.</td></tr>
           <tr><td class="path"><a href="status.html">status.html</a></td><td><span class="state good">Current</span></td><td>Says the cleanup was selected and applied.</td><td>Keep.</td></tr>
           <tr><td class="path"><a href="progress.txt">progress.txt</a></td><td><span class="state info">History</span></td><td>Contains old gate entries and a corrective entry dated 26 August.</td><td>Keep as a dated log.</td></tr>
-          <tr><td class="path"><a href="advisor-plans/README.md">advisor-plans/README.md</a></td><td><span class="state info">History</span></td><td>Says old gate instructions no longer apply.</td><td>Keep.</td></tr>
-          <tr><td class="path"><a href=".codex/agents/ledger-reviewer.toml">ledger-reviewer.toml</a></td><td><span class="state info">Active review</span></td><td>"Frozen criterion" stops a reviewer from changing the task while reviewing.</td><td>Keep. It does not control commits.</td></tr>
-          <tr><td class="path"><a href="docs/specifications/screenshot-functional-parity-v1.md">screenshot-functional-parity-v1.md</a></td><td><span class="state info">False match</span></td><td>"Pre-commit state" means an import state before a ledger transaction commits. It is not a Git rule.</td><td>Keep.</td></tr>
+          <tr><td class="path"><a href="../../advisor-plans/README.md">advisor-plans/README.md</a></td><td><span class="state info">History</span></td><td>Says old gate instructions no longer apply.</td><td>Keep.</td></tr>
+          <tr><td class="path"><a href="../../.codex/agents/ledger-reviewer.toml">ledger-reviewer.toml</a></td><td><span class="state info">Active review</span></td><td>"Frozen criterion" stops a reviewer from changing the task while reviewing.</td><td>Keep. It does not control commits.</td></tr>
+          <tr><td class="path"><a href="../../docs/specifications/screenshot-functional-parity-v1.md">screenshot-functional-parity-v1.md</a></td><td><span class="state info">False match</span></td><td>"Pre-commit state" means an import state before a ledger transaction commits. It is not a Git rule.</td><td>Keep.</td></tr>
           <tr><td class="path"><a href="commit-governance-audit.md">commit-governance-audit.md</a></td><td><span class="state info">Labeled history</span></td><td>Contains the original questions and applied decisions.</td><td>Applied banner added.</td></tr>
           <tr><td class="path"><a href="commit-governance-audit.html">commit-governance-audit.html</a></td><td><span class="state info">Labeled history</span></td><td>The original decision interface remains as evidence.</td><td>Applied banner added. Controls are labeled inactive.</td></tr>
           <tr><td class="path"><a href="commit-governance-audit.dcanvas.json">commit-governance-audit.dcanvas.json</a></td><td><span class="state warn">Old input</span></td><td>Contains pre-decision questions and defaults.</td><td>Keep beside the decision export, labeled as input.</td></tr>
           <tr><td class="path"><a href="guide.html">guide.html</a></td><td><span class="state good">Corrected</span></td><td>Now identifies cleanup commit <code>62772b5</code> and the 27 August full verification.</td><td>Done.</td></tr>
           <tr><td class="path"><a href="specProgress.html">specProgress.html</a></td><td><span class="state good">Regenerated</span></td><td>Now reports normal commits and the real-data import blocker.</td><td>Done.</td></tr>
-          <tr><td class="path"><a href="plans/README.md">plans/README.md</a></td><td><span class="state info">Superseded</span></td><td>Labels the whole 2026-08-10 plan pack historical and removes its control over current work.</td><td>Done.</td></tr>
-          <tr><td class="path"><a href="plans/001-receipt-owned-source-preservation.md">plans/001-receipt-owned-source-preservation.md</a></td><td><span class="state info">Superseded</span></td><td>Keeps the old technical reasoning but disables its manifest and no-commit instructions.</td><td>Done.</td></tr>
-          <tr><td class="path"><a href="plans/002-pending-real-v19-certification-cell.md">plans/002-pending-real-v19-certification-cell.md</a></td><td><span class="state info">Superseded</span></td><td>This extra stale unborn-HEAD plan was found during cleanup.</td><td>Done.</td></tr>
-          <tr><td class="path"><a href="plans/RUN-2026-08-10.md">plans/RUN-2026-08-10.md</a></td><td><span class="state info">Labeled history</span></td><td>Retains the dated events but states that none control current work.</td><td>Done.</td></tr>
-          <tr><td class="path"><a href="docs/orchestration/audit/wave-01/shard-source-requirements.md">shard-source-requirements.md</a></td><td><span class="state info">Labeled history</span></td><td>The old gate recommendation is explicitly rejected for current work.</td><td>Done.</td></tr>
-          <tr><td class="path"><a href="docs/orchestration/audit/wave-01/shard-zip-pack-audit.md">shard-zip-pack-audit.md</a></td><td><span class="state info">Labeled history</span></td><td>Documents defects in the removed orchestrion pack.</td><td>Done.</td></tr>
-          <tr><td class="path"><a href="scripts/annotate_parity.py">annotate_parity.py</a></td><td><span class="state good">Retained generator</span></td><td><code>SPEC.md</code> and ADR 0011 still use it. Its gate phrases are input strings that it removes.</td><td>Documented. Deletion would break reproducibility.</td></tr>
+          <tr><td class="path"><a href="../../plans/README.md">plans/README.md</a></td><td><span class="state info">Superseded</span></td><td>Labels the whole 2026-08-10 plan pack historical and removes its control over current work.</td><td>Done.</td></tr>
+          <tr><td class="path"><a href="../../plans/001-receipt-owned-source-preservation.md">plans/001-receipt-owned-source-preservation.md</a></td><td><span class="state info">Superseded</span></td><td>Keeps the old technical reasoning but disables its manifest and no-commit instructions.</td><td>Done.</td></tr>
+          <tr><td class="path"><a href="../../plans/002-pending-real-v19-certification-cell.md">plans/002-pending-real-v19-certification-cell.md</a></td><td><span class="state info">Superseded</span></td><td>This extra stale unborn-HEAD plan was found during cleanup.</td><td>Done.</td></tr>
+          <tr><td class="path"><a href="../../plans/RUN-2026-08-10.md">plans/RUN-2026-08-10.md</a></td><td><span class="state info">Labeled history</span></td><td>Retains the dated events but states that none control current work.</td><td>Done.</td></tr>
+          <tr><td class="path"><a href="../../docs/orchestration/audit/wave-01/shard-source-requirements.md">shard-source-requirements.md</a></td><td><span class="state info">Labeled history</span></td><td>The old gate recommendation is explicitly rejected for current work.</td><td>Done.</td></tr>
+          <tr><td class="path"><a href="../../docs/orchestration/audit/wave-01/shard-zip-pack-audit.md">shard-zip-pack-audit.md</a></td><td><span class="state info">Labeled history</span></td><td>Documents defects in the removed orchestrion pack.</td><td>Done.</td></tr>
+          <tr><td class="path"><a href="../../scripts/annotate_parity.py">annotate_parity.py</a></td><td><span class="state good">Retained generator</span></td><td><code>SPEC.md</code> and ADR 0011 still use it. Its gate phrases are input strings that it removes.</td><td>Documented. Deletion would break reproducibility.</td></tr>
         </tbody>
       </table>
       <p><a href="commit-governance-audit.decisions.json">commit-governance-audit.decisions.json</a> does not match the search terms used for the count, but it is relevant decision evidence. Keep it unchanged.</p>
