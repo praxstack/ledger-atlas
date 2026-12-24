@@ -1,6 +1,7 @@
 # 0010 — Native writes require descriptor-bound SQLite
 
-Status: accepted for implementation; no writable UI is enabled yet.
+Status: accepted and implemented in `CSQLite` and `LedgerStore`; the Mac app edits ledgers
+through it. The text below is the original decision.
 
 ## Decision
 

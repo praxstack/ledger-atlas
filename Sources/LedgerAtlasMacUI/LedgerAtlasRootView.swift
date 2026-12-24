@@ -107,7 +107,106 @@ public struct LedgerAtlasRootView: View {
     self.todayOverride = today
   }
 
+  /// The window with its commands and life cycle. Kept apart from `window`: as one chain of
+  /// modifiers, the compiler could not type-check it in reasonable time.
   public var body: some View {
+    window
+      .task(id: journey.snapshotGeneration) {
+        // The balance sheet walks every entry, so it is built off the main thread; a newer
+        // snapshot cancels this task and its result is dropped.
+        let snapshot = journey.snapshot
+        let listed = await Task.detached(priority: .userInitiated) {
+          snapshot.map {
+            LedgerSidebarAccount.list(
+              accounts: $0.accounts, groups: $0.accountGroups, transactions: $0.transactions)
+          } ?? []
+        }.value
+        guard !Task.isCancelled else { return }
+        sidebarAccounts = listed
+        if let focused = focusedAccountID, !listed.contains(where: { $0.id == focused }) {
+          focusedAccountID = nil
+        }
+      }
+      .toolbar {
+        // New and Open Ledger live in the File menu (⇧⌘N, ⌘O); the toolbar keeps the screen's
+        // own controls. Locked, there is nothing to act on, so the toolbar is empty.
+        if !appLock.isLocked, session.screen == .loaded {
+          ToolbarItem {
+            Button(action: chooseImportSource) {
+              Label("Import", systemImage: "square.and.arrow.down")
+            }
+            .accessibilityLabel(Self.importBackupActionTitle)
+            .accessibilityHint("Makes a new ledger from a Money Manager backup. The backup is not changed.")
+            .help("Import a Money Manager backup (⇧⌘I)")
+            .disabled(journey.backgroundWork != nil)
+          }
+        }
+      }
+      .fileImporter(
+        isPresented: $isChoosingImportSource, allowedContentTypes: Self.importTypes,
+        allowsMultipleSelection: false
+      ) { result in
+        guard case .success(let urls) = result, let url = urls.first else { return }
+        importBackup(from: url)
+      }
+      .task {
+        if LedgerDemoTour.isRequested {
+          await runDemoTour()
+          return
+        }
+        portal.lockDidChange(isLocked: appLock.isLocked)
+        if appLock.isLocked { closeLockedLedger() } else { startSavedLedgerReopen() }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: Self.importBackupRequested)) { _ in
+        chooseImportSource()
+      }
+      .onReceive(NotificationCenter.default.publisher(for: Self.showScreenRequested)) { note in
+        guard !appLock.isLocked, let name = note.object as? String,
+          let destination = AppDestination(rawValue: name)
+        else { return }
+        focusedAccountID = nil
+        selection = destination
+      }
+      .onReceive(NotificationCenter.default.publisher(for: Self.createLedgerRequested)) { _ in
+        guard !appLock.isLocked else { return }
+        createLedger()
+      }
+      .onReceive(NotificationCenter.default.publisher(for: Self.openLedgerRequested)) { _ in
+        guard !appLock.isLocked else { return }
+        openLedger()
+      }
+      .onReceive(NotificationCenter.default.publisher(for: LedgerIntentBridge.didEnqueueNotification)) { _ in
+        consumePendingIntentIfUnlocked()
+      }
+      .onReceive(NotificationCenter.default.publisher(for: LedgerReminderResponder.didOpenReminder)) { _ in
+        openReminderIfReady()
+      }
+      .onChange(of: journey.ledgerURL) { _, ledger in
+        portal.ledgerDidChange(to: ledger)
+      }
+      .onChange(of: selection) { _, destination in
+        if destination != .importReview { justImported = false }
+      }
+      .onChange(of: appLock.isLocked) { _, locked in
+        portal.lockDidChange(isLocked: locked)
+        if locked {
+          closeLockedLedger()
+        } else {
+          startSavedLedgerReopen()
+          consumePendingIntentIfUnlocked()
+        }
+      }
+      .onChange(of: journey.snapshotGeneration) { _, _ in
+        // Keep the widget's counts current after every edit.
+        guard !appLock.isLocked, journey.snapshot != nil else { return }
+        Self.publishWidget(.ready, publisher: widgetProjectionPublisher, journey: journey)
+      }
+      .onDisappear { lifecycleTask?.cancel() }
+      .frame(minWidth: 900, minHeight: 560)
+  }
+
+  /// The split view and the settings every screen under it reads.
+  private var window: some View {
     NavigationSplitView(columnVisibility: $columnVisibility) {
       LedgerSidebar(
         selection: $selection, focusedAccountID: $focusedAccountID,
@@ -186,98 +285,6 @@ public struct LedgerAtlasRootView: View {
     .onChange(of: productSettings.hidesAmounts) { productSettings.save() }
     .onChange(of: productSettings, initial: true) { _, settings in portal.pageSettings = settings }
     .tint(LedgerTheme.accent)
-    .task(id: journey.snapshotGeneration) {
-      // The balance sheet walks every entry, so it is built off the main thread; a newer
-      // snapshot cancels this task and its result is dropped.
-      let snapshot = journey.snapshot
-      let listed = await Task.detached(priority: .userInitiated) {
-        snapshot.map {
-          LedgerSidebarAccount.list(
-            accounts: $0.accounts, groups: $0.accountGroups, transactions: $0.transactions)
-        } ?? []
-      }.value
-      guard !Task.isCancelled else { return }
-      sidebarAccounts = listed
-      if let focused = focusedAccountID, !listed.contains(where: { $0.id == focused }) {
-        focusedAccountID = nil
-      }
-    }
-    .toolbar {
-      // New and Open Ledger live in the File menu (⇧⌘N, ⌘O); the toolbar keeps the screen's
-      // own controls. Locked, there is nothing to act on, so the toolbar is empty.
-      if !appLock.isLocked, session.screen == .loaded {
-        ToolbarItem {
-          Button(action: chooseImportSource) {
-            Label("Import", systemImage: "square.and.arrow.down")
-          }
-          .accessibilityLabel(Self.importBackupActionTitle)
-          .accessibilityHint("Makes a new ledger from a Money Manager backup. The backup is not changed.")
-          .help("Import a Money Manager backup (⇧⌘I)")
-          .disabled(journey.backgroundWork != nil)
-        }
-      }
-    }
-    .fileImporter(
-      isPresented: $isChoosingImportSource, allowedContentTypes: Self.importTypes,
-      allowsMultipleSelection: false
-    ) { result in
-      guard case .success(let urls) = result, let url = urls.first else { return }
-      importBackup(from: url)
-    }
-    .task {
-      if LedgerDemoTour.isRequested {
-        await runDemoTour()
-        return
-      }
-      portal.lockDidChange(isLocked: appLock.isLocked)
-      if appLock.isLocked { closeLockedLedger() } else { startSavedLedgerReopen() }
-    }
-    .onReceive(NotificationCenter.default.publisher(for: Self.importBackupRequested)) { _ in
-      chooseImportSource()
-    }
-    .onReceive(NotificationCenter.default.publisher(for: Self.showScreenRequested)) { note in
-      guard !appLock.isLocked, let name = note.object as? String,
-        let destination = AppDestination(rawValue: name)
-      else { return }
-      focusedAccountID = nil
-      selection = destination
-    }
-    .onReceive(NotificationCenter.default.publisher(for: Self.createLedgerRequested)) { _ in
-      guard !appLock.isLocked else { return }
-      createLedger()
-    }
-    .onReceive(NotificationCenter.default.publisher(for: Self.openLedgerRequested)) { _ in
-      guard !appLock.isLocked else { return }
-      openLedger()
-    }
-    .onReceive(NotificationCenter.default.publisher(for: LedgerIntentBridge.didEnqueueNotification)) { _ in
-      consumePendingIntentIfUnlocked()
-    }
-    .onReceive(NotificationCenter.default.publisher(for: LedgerReminderResponder.didOpenReminder)) { _ in
-      openReminderIfReady()
-    }
-    .onChange(of: journey.ledgerURL) { _, ledger in
-      portal.ledgerDidChange(to: ledger)
-    }
-    .onChange(of: selection) { _, destination in
-      if destination != .importReview { justImported = false }
-    }
-    .onChange(of: appLock.isLocked) { _, locked in
-      portal.lockDidChange(isLocked: locked)
-      if locked {
-        closeLockedLedger()
-      } else {
-        startSavedLedgerReopen()
-        consumePendingIntentIfUnlocked()
-      }
-    }
-    .onChange(of: journey.snapshotGeneration) { _, _ in
-      // Keep the widget's counts current after every edit.
-      guard !appLock.isLocked, journey.snapshot != nil else { return }
-      Self.publishWidget(.ready, publisher: widgetProjectionPublisher, journey: journey)
-    }
-    .onDisappear { lifecycleTask?.cancel() }
-    .frame(minWidth: 900, minHeight: 560)
   }
 
   private static var importTypes: [UTType] {
