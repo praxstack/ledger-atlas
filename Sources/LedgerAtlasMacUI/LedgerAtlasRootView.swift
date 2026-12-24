@@ -222,15 +222,12 @@ public struct LedgerAtlasRootView: View {
     .onReceive(NotificationCenter.default.publisher(for: Self.importBackupRequested)) { _ in
       chooseImportSource()
     }
-    .onReceive(NotificationCenter.default.publisher(for: Self.showSearchRequested)) { _ in
-      guard !appLock.isLocked else { return }
+    .onReceive(NotificationCenter.default.publisher(for: Self.showScreenRequested)) { note in
+      guard !appLock.isLocked, let name = note.object as? String,
+        let destination = AppDestination(rawValue: name)
+      else { return }
       focusedAccountID = nil
-      selection = .search
-    }
-    .onReceive(NotificationCenter.default.publisher(for: Self.showSettingsRequested)) { _ in
-      guard !appLock.isLocked else { return }
-      focusedAccountID = nil
-      selection = .settings
+      selection = destination
     }
     .onReceive(NotificationCenter.default.publisher(for: Self.createLedgerRequested)) { _ in
       guard !appLock.isLocked else { return }
@@ -298,9 +295,9 @@ public struct LedgerAtlasRootView: View {
   /// File > New Ledger… and File > Open Ledger… (the app's menu commands post these).
   public static let createLedgerRequested = Notification.Name("LedgerAtlas.createLedgerRequested")
   public static let openLedgerRequested = Notification.Name("LedgerAtlas.openLedgerRequested")
-  /// Posted by the Search (⌘K) and Settings (⌘,) menu commands; the window shows that screen.
-  public static let showSearchRequested = Notification.Name("LedgerAtlas.showSearchRequested")
-  public static let showSettingsRequested = Notification.Name("LedgerAtlas.showSettingsRequested")
+  /// Posted by the Go menu and Settings… (`LedgerGoCommands`) with the screen's raw name as the
+  /// object; the window shows that screen.
+  public static let showScreenRequested = Notification.Name("LedgerAtlas.showScreenRequested")
 
   /// Shows the import screen and its file panel.
   private func chooseImportSource() {

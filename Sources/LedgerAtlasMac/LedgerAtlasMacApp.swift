@@ -34,22 +34,7 @@ struct LedgerAtlasMacApp: App {
         }
         .keyboardShortcut("i", modifiers: [.command, .shift])
       }
-      // Settings is a screen in the one window, not a second window, so the standard
-      // Settings… item (⌘,) shows that screen.
-      CommandGroup(replacing: .appSettings) {
-        Button("Settings…") {
-          NotificationCenter.default.post(
-            name: LedgerAtlasRootView.showSettingsRequested, object: nil)
-        }
-        .keyboardShortcut(",", modifiers: .command)
-      }
-      CommandGroup(after: .sidebar) {
-        Button("Search") {
-          NotificationCenter.default.post(
-            name: LedgerAtlasRootView.showSearchRequested, object: nil)
-        }
-        .keyboardShortcut("k", modifiers: .command)
-      }
+      LedgerGoCommands()
       LedgerHideAmountsCommands()
       LedgerViewExportCommands()
       BulkEditCommands()

@@ -14,6 +14,19 @@ private let origin = try! LedgerOrigin(id: String(repeating: "6", count: 64), la
   #expect(AppDestination.SidebarSection.money.destinations.first == .overview)
 }
 
+/// A closed folder hides its rows from the arrow keys, so the Go menu names every screen.
+@Test func goMenuReachesEveryScreen() throws {
+  let source = try String(
+    contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().appendingPathComponent("Sources/LedgerAtlasMacUI/LedgerGoCommands.swift"),
+    encoding: .utf8)
+  #expect(source.contains("SidebarSection.money.destinations"))
+  #expect(source.contains("SidebarSection.allCases.filter(\\.isFolder)"))
+  for pinned in AppDestination.pinnedInSidebar {
+    #expect(source.contains("Self.show(.\(pinned.rawValue))"), "\(pinned.rawValue) is not in the Go menu")
+  }
+}
+
 /// The always-open part of the sidebar stays short: six places of daily use. Everything else
 /// is in a folder or pinned (DESIGN.md, sidebar).
 @Test func sidebarKeepsSixDailyPlacesOpen() {
