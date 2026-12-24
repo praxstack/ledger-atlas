@@ -76,7 +76,6 @@ struct LedgerMakerCredit: View {
     }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(Self.spoken)
-    .accessibilityAddTraits(.isStaticText)
   }
 }
 
@@ -115,6 +114,8 @@ struct AboutSurface: View {
         LedgerMakerCredit()
           .font(LedgerTheme.Typeface.bodyEmphasis)
           .foregroundStyle(LedgerTheme.ink)
+          // Here only: in the sidebar the credit is a button's label.
+          .accessibilityAddTraits(.isStaticText)
       }
     }
     .padding(.vertical, LedgerTheme.Space.s)

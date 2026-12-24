@@ -44,8 +44,9 @@ struct LedgerSidebarAccount: Identifiable, Equatable, Sendable {
 
 /// The floating sidebar: search, the six places of daily use, the accounts with live balances,
 /// then two folders for the tools that organise and keep the ledger, with Settings pinned at
-/// the bottom and the maker's credit, which opens About, under it. The Money Manager import card sits above Settings until a ledger is open, so
-/// importing is obvious from the first launch.
+/// the bottom and the maker's credit, which opens About, under it. The
+/// Money Manager import card sits above Settings until a ledger is open, so importing is obvious
+/// from the first launch.
 struct LedgerSidebar: View {
   @Binding var selection: AppDestination
   @Binding var focusedAccountID: String?
