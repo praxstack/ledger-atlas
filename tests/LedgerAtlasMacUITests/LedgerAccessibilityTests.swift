@@ -569,7 +569,11 @@ func inProcessAccessibilityTree(of window: NSWindow) -> [SpokenElement] {
         placeholder: inProcessText(element, "accessibilityPlaceholderValue"),
         identifier: inProcessText(element, "accessibilityIdentifier"),
         linkedTitle: linked.map { inProcessText($0, "accessibilityValue") } ?? ""))
-    for child in inProcessProperty(element, "accessibilityChildren") as? [NSObject] ?? [] {
+    // The title bar's close, minimise and zoom button cells have no children worth reading,
+    // and on macOS 27 the zoom cell throws when asked for them.
+    let isTitleBarButtonCell = NSStringFromClass(type(of: element)).contains("WidgetCell")
+    let children = isTitleBarButtonCell ? [] : inProcessProperty(element, "accessibilityChildren") as? [NSObject] ?? []
+    for child in children {
       visit(child, depth: depth + 1)
     }
     // A list's rows are made on demand and aren't among its children here; read the rows
@@ -993,8 +997,22 @@ final class FullSizeTestWindow: NSWindow {
     frameRect
   }
 
-  override var isKeyWindow: Bool { Self.drawsAsActive || super.isKeyWindow }
-  override var isMainWindow: Bool { Self.drawsAsActive || super.isMainWindow }
+  // Nonisolated, and reaching NSWindow's own answer without a main-actor hop: from macOS 27
+  // AppKit asks these from a background thread while SwiftUI updates a hosted view's
+  // appearance, and a main-actor override traps there (Swift 6 checks the thread).
+  nonisolated override var isKeyWindow: Bool {
+    Self.drawsAsActive || windowAnswer(#selector(getter: NSWindow.isKeyWindow))
+  }
+  nonisolated override var isMainWindow: Bool {
+    Self.drawsAsActive || windowAnswer(#selector(getter: NSWindow.isMainWindow))
+  }
+
+  /// What plain `NSWindow` answers for a Bool getter, called the way AppKit itself would.
+  private nonisolated func windowAnswer(_ getter: Selector) -> Bool {
+    typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
+    guard let implementation = class_getMethodImplementation(NSWindow.self, getter) else { return false }
+    return unsafeBitCast(implementation, to: Getter.self)(self, getter)
+  }
 }
 
 /// Reduce Motion: every animation in the app goes through `MotionPolicy`, which drops it when
