@@ -15,11 +15,13 @@ Product promises the interface makes visible:
 
 ## 2. The look in five rules
 
-1. **Glass on navigation only.** The sidebar floats as a glass panel and toolbar controls sit in glass capsules (macOS 26 Liquid Glass; system materials on macOS 15). Content (cards, tables, the inspector) is solid, so figures stay crisp. Never stack glass on glass.
+1. **Glass on navigation only, with light behind it.** The sidebar floats as a glass panel and toolbar controls sit in glass capsules (macOS 26 Liquid Glass; system materials on macOS 15). Glass shows what is behind it, so the window backdrop carries a soft colour field across its top and content scrolls under the toolbar; over a flat canvas the glass reads as a grey box. Content (cards, tables, the inspector) is solid, so figures stay crisp. Never stack glass on glass.
 2. **One accent, used sparingly.** Deep teal marks selection, focus and the single primary action on a surface. Neutral greys do everything else.
-3. **Colour means something.** Green = money in. Red = over budget, a negative balance, an error or a destructive action. Spending is plain ink. Category colours appear only as 8 pt keys and thin bars.
+3. **Colour means something.** Green = money in. Red = over budget, a negative balance, an error or a destructive action. Spending is plain ink. Category colours are clear, distinct hues, and appear only as keys, thin bars and icon tiles.
 4. **Numbers set like a bank's.** Tabular figures, tight tracking on large figures, the currency symbol and fraction at reduced strength so whole units read first, a true minus sign (−, U+2212), rupees always in Indian grouping (₹4,83,676.30).
 5. **Density with air.** 40 pt table rows, hairline separators, a 4 pt grid, shared left edges from sidebar to inspector.
+6. **One hero per screen.** The figure a screen exists for (net worth, left to spend) is set at 48 pt straight on the backdrop, with no card around it. Everything else is smaller and quieter.
+7. **Controls answer the pointer.** Buttons and selectable rows show a soft fill on hover and a deeper one on press, at once.
 
 ## 3. Tokens
 
@@ -29,30 +31,32 @@ Source: `LedgerTheme.swift`. Every colour resolves for light, dark, and both Inc
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| `canvas` | `#F5F5F4` | `#1C1C1E` | Window content background behind every screen |
-| `recessed` | `#F0F0EE` | `#161618` | Inspector, drop zones, day headers (below the canvas in both looks) |
-| `card` | `#FFFFFF` | `#28282B` | Cards on the canvas (above it in both looks) |
+| `canvas` | `#F5F5F4` | `#121315` | Window content background behind every screen |
+| `recessed` | `#F0F0EE` | `#0D0E10` | Inspector, drop zones, day headers (below the canvas in both looks) |
+| `card` | `#FFFFFF` | `#1C1E21` | Cards on the canvas (above it in both looks) |
 | `ink` | `#1D1D1F` | `#F5F5F7` | Primary text, spending amounts |
 | `inkSecondary` | `#515154` | `#C7C7CC` | Secondary text |
-| `inkTertiary` | `#69696D` | `#8E8E93` | Labels, captions, axis text |
+| `inkTertiary` | `#69696D` | `#9E9EA3` | Labels, captions, axis text |
 | `hairline` | black 8% | white 9% | Separators (22% / 26% with Increase Contrast) |
-| `inkQuiet`, `positiveQuiet`, `negativeQuiet` | their colour, faded only as far as 4.5:1 allows | same | The currency symbol and paise of a figure |
+| `inkQuiet`, `positiveQuiet`, `negativeQuiet` | their colour, faded only as far as 4.5:1 allows on the canvas, cards and the backdrop's colour field | same | The currency symbol and paise of a figure |
 | `fieldFill` | black 6% | white 10% | Fields, chips, segmented items |
+| `hoverFill` | black 4.5% | white 7% | Under a button or selectable row while the pointer is over it |
+| `washAccent`, `washPositive`, `washWarm` | `#5FD6DC` 16%, `#7FE3AE` 13%, `#FFC08A` 14.5% | `#1C8FB0` 34%, `#2CAA74` 19%, `#C45A30` 24% | The backdrop's three glows. Nothing under Increase Contrast. Their strength is capped: every text colour still reaches 4.5:1 anywhere on the field (`themeTextColoursStayReadableOverTheBackdrop`) |
 | `accent` | `#09747D` | `#4FC3CE` | Selection, focus, primary action |
 | `accentSoft` | accent 11% | accent 16% | Selected rows, provenance note |
 | `positive` | `#1B774A` | `#4CC985` | Money in |
 | `negative` | `#BA3E2B` | `#FF7A66` | Over budget, negative balance, errors |
 | `warning` | `#975B00` | `#F0A83C` | Needs review |
 
-Category palette (muted, equal perceived lightness), light / dark: blue `#5B7FB8`/`#7D9FD6`, copper `#C27A46`/`#DF9764`, sage `#6E9E72`/`#8CBF90`, ochre `#C2A245`/`#DCBD60`, mauve `#A7709D`/`#C690BB`, teal `#5E9EA3`/`#7DBDC2`, rose `#B5666A`/`#D68589`, slate `#8B8F97`/`#A3A7AE`. A name always maps to the same colour (`LedgerTheme.paletteColor(for:)`).
+Category palette (clear, distinct hues), light / dark: blue `#3E73E0`/`#6C9BFF`, orange `#DD7A22`/`#F59A4C`, green `#2E9E63`/`#5DCB8A`, yellow `#B98A0C`/`#E6B93F`, violet `#7C5CE0`/`#A98CF5`, teal `#12959F`/`#39BFC8`, rose `#D9487A`/`#F06C92`, slate `#6E7885`/`#95A0AE`. A name always maps to the same colour (`LedgerTheme.paletteColor(for:)`).
 
 ### 3.2 Type
 
-SF Pro only (system font); no bundled faces. Every style is a **system text style**, never a fixed point size, so text follows the Mac's text size and display zoom (enforced by `everyFontIsASystemTextStyle`). Money uses `MoneyText`, which adds tabular figures and tightens large figures.
+SF Pro only (system font); no bundled faces. Every style is a **system text style**, never a fixed point size, so text follows the Mac's text size and display zoom (enforced by `everyFontIsASystemTextStyle`). The hero figure is the one exception: no macOS text style is large enough, so `MoneyText` scales 48 pt with the Large Title style (`@ScaledMetric`, checked by `heroFigureScalesWithTextSize`). Money uses `MoneyText`, which adds tabular figures and tightens large figures.
 
 | Style | Text style | Use |
 |---|---|---|
-| `hero` | Large Title, semibold | The one hero figure on a screen (net worth) |
+| `hero` | 48 pt semibold, scaled with Large Title | The one hero figure on a screen (net worth) |
 | `display` | Large Title, bold | Welcome and empty-state titles |
 | `figureLarge` | Title, semibold | Inspector amount |
 | `figure` | Title 2, semibold | Key figures in cards |
@@ -74,6 +78,8 @@ SF Pro only (system font); no bundled faces. Every style is a **system text styl
 All in `Sources/LedgerAtlasMacUI/Design/`.
 
 - **MoneyText**: sizes `hero`, `large`, `figure`, `row`, `small`, `caption`; sign styles `negativeOnly` (balances), `always` (transactions, cash flow), `never` (limits). Tone `automatic` colours only money in, and red for negative balances when `negativeIsAlert` is set. VoiceOver reads the plain formatted amount.
+- **LedgerBackdrop**: the window background the root view paints once behind every screen: the canvas with three soft glows across the top 460 pt (teal over the middle, green from the trailing edge, warm from the leading edge). Fixed to the window (content scrolls over it), left out under Reduce Transparency, nothing under Increase Contrast. Text may sit anywhere on it: the glows are tuned so every text colour keeps 4.5:1. Screens add no fill of their own (`ledgerCanvas()` only marks them).
+- **ledgerHoverHighlight()**: the hover fill for buttons and selectable rows. Not for rows that do nothing when clicked.
 - **ledgerCard()**: solid card, hairline edge, 14 pt corners, 20 pt padding.
 - **ledgerGroupBox()**: key-value box inside cards, sheets and the inspector.
 - **ledgerGlassCapsule() / ledgerGlassPanel()**: floating glass; solid card fill under Reduce Transparency.
@@ -92,7 +98,7 @@ All in `Sources/LedgerAtlasMacUI/Design/`.
 - **Window**: `NavigationSplitView`. Sidebar is a floating glass panel (system sidebar style on macOS 26). Minimum window 1000 × 640; the inspector collapses before the table truncates.
 - **Sidebar**: Money (Transactions, Accounts, Budgets, Insights, Recurring), then Accounts with live balances in the person's group order (closed and hidden accounts left out; a negative balance on an asset account is red), then Organise (Categories, Tags & Memos, Transfers, Installments, Receipts, Search), then Ledger (Import Review, Backup & Restore, Phone & iPad, Get Started, Settings). Until a ledger is open, an import card is pinned at the bottom (solid, since the sidebar is already glass); after that, Import lives in the toolbar and the File menu (⇧⌘I). Every screen stays in the sidebar so the keyboard reaches all of them.
 - **Toolbar**: screen title and subtitle on the left; on the right, glass capsule groups: period (‹ October 2026 ›), scope (Month / Quarter / Year), view controls, then Import and **+ New** (primary).
-- **Overview**: left column net-worth card (hero figure, change badge, 12-month line chart, In / Out / Saved strip) and Recent transactions; right column (330 pt) Cash flow, Spending by category, Budgets.
+- **Overview**: left column net worth straight on the backdrop, with no card (hero figure, change badge, 12-month line chart, In / Out / Saved strip) and Recent transactions; right column (330 pt) Cash flow, Spending by category, Budgets.
 - **Transactions**: filter chips, In / Out / Net summary line, a table grouped by day with day totals, and a 320 pt inspector showing amount, payee, category, account, tags, note, budget, receipt and provenance ("Imported, unchanged" with backup date and source row).
 - **First launch**: one centred column: app mark, "Bring over your Money Manager history", a drop zone with **Choose backup…** (⇧⌘I), the three steps (Choose, Review, Approve), then quiet links (Start an empty ledger, Open a ledger…, Try sample data) and the privacy line.
 
@@ -139,7 +145,9 @@ Every surface defines: no ledger (import first), empty ledger, no results (keep 
 - Glass behind tables or figures, or glass on glass.
 - More than one accent, or accent used for decoration.
 - Red for ordinary spending by default.
-- Purple/blue neon gradients, blobs, glowing buttons, emoji as icons.
+- Purple/blue neon gradients, blobs, glowing buttons, emoji as icons. The backdrop's colour field is the only gradient that is not a chart fill.
+- Glass or a gradient as a card's fill.
+- A hover fill on something that does nothing when clicked.
 - A dashboard of identical statistic tiles.
 - Hyphen-minus in amounts, Western grouping for rupees, unlabelled currency.
 - A Money Manager clone or its branding.
@@ -157,3 +165,8 @@ Every surface defines: no ledger (import first), empty ledger, no results (keep 
 | 2026-11-03 | Text colours tuned to 4.5:1 (7:1 with Increase Contrast) | Review of #161: the quiet symbol and paise and the light-mode green fell below AA. |
 | 2026-11-03 | Sidebar grouped into Money, Accounts, Organise and Ledger | The sixteen equal destinations read as a development inventory; grouping keeps every screen one click and one arrow key away. |
 | 2026-11-03 | The backup's time zone starts at this Mac's zone | Import used to fail with "Choose the backup's source time zone" after the file was picked. The zone is shown on the welcome screen and in the review before anything is written. |
+| 2026-12-24 | Backdrop colour field behind the glass | Prax judged the shipped look 2/10 ("generic school project"). The glass sidebar and toolbar sat on a flat canvas and read as grey boxes; Liquid Glass needs colour and content behind it. Glass itself stays on navigation only. |
+| 2026-12-24 | Hero figure at 48 pt, off the card | Net worth at Large Title (26 pt) did not win the screen. |
+| 2026-12-24 | Category palette turned up, dark surfaces deepened | The equal-lightness palette read as grey. Dark canvas `#121315` gives the colour field and cards more depth. |
+| 2026-12-24 | Quiet and tertiary text given more contrast | The colour field lowers contrast where it is strongest. Dark `inkTertiary` and the quiet figure colours were raised so all text holds 4.5:1 over it, which set how strong the field may be. |
+| 2026-12-24 | Hover feedback on controls | The Mac app had no pointer feedback of its own. |

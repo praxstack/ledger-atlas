@@ -75,6 +75,57 @@ func everyControlOnEveryScreenHasAVoiceOverLabel(_ destination: AppDestination) 
   }
 }
 
+/// Text stays readable over the backdrop's colour field: every text colour reaches 4.5:1 at
+/// every point of the field, glows overlapping included. The field is nothing under Increase
+/// Contrast (`themeColoursHaveIncreaseContrastValues` covers the tokens), so the 7:1 check on
+/// the plain canvas above already covers that look.
+///
+/// The glows' sizes across are fractions of the width, so one width stands for all; the test
+/// walks three anyway, in 10 pt steps down and 100 steps across.
+@MainActor
+@Test func themeTextColoursStayReadableOverTheBackdrop() throws {
+  for (look, _) in themeAppearancePairs {
+    let canvas = try resolvedThemeColor(LedgerTheme.canvas, look)
+    let glows = try LedgerBackdrop.glows.map { ($0, try resolvedThemeColor($0.color, look)) }
+    let texts = try LedgerTheme.textTokens.map { ($0.name, try resolvedThemeColor($0.color, look)) }
+    var worst = (ratio: Double.infinity, name: "", place: "")
+    for width in [CGFloat(700), 1200, 2400] {
+      for column in 0...100 {
+        for y in stride(from: CGFloat(0), through: LedgerBackdrop.fieldHeight, by: 10) {
+          let point = CGPoint(x: width * CGFloat(column) / 100, y: y)
+          var background = canvas
+          for (glow, color) in glows {
+            background = composite(color, strength: glow.strength(at: point, in: width), over: background)
+          }
+          for (name, text) in texts {
+            let ratio = contrastRatio(text, over: background)
+            if ratio < worst.ratio {
+              worst = (ratio, name, "x \(Int(point.x)) of \(Int(width)), y \(Int(y))")
+            }
+          }
+        }
+      }
+    }
+    print("A11Y BACKDROP \(look.rawValue): lowest text contrast \(worst.ratio):1 (\(worst.name) at \(worst.place))")
+    #expect(
+      worst.ratio >= 4.5,
+      "\(worst.name) over the backdrop in \(look.rawValue) is \(worst.ratio):1 at \(worst.place), needs 4.5:1")
+  }
+}
+
+/// The glows reach the canvas with nothing left: each is clear at its rim (so the field has no
+/// hard edge) and the field ends where the lowest rim does.
+@MainActor
+@Test func backdropGlowsFadeOutInsideTheField() {
+  for glow in LedgerBackdrop.glows {
+    let width: CGFloat = 1000
+    let rim = CGPoint(x: glow.centerX * width, y: glow.centerY + glow.radiusY)
+    #expect(glow.strength(at: rim, in: width) == 0)
+    #expect(glow.strength(at: CGPoint(x: glow.centerX * width, y: glow.centerY), in: width) == 1)
+    #expect(glow.centerY + glow.radiusY <= LedgerBackdrop.fieldHeight)
+  }
+}
+
 /// Text on the accent (primary buttons, the active filter chip) is readable in every look:
 /// 4.5:1, and 7:1 with Increase Contrast.
 @MainActor
@@ -123,6 +174,17 @@ private func resolvedThemeColor(_ color: Color, _ look: ThemeLook) throws -> NSC
     }
   }
   return result
+}
+
+/// `color` laid over an opaque `background` at `strength` of its own alpha, the way the
+/// backdrop's gradients fade a glow toward its rim.
+private func composite(_ color: NSColor, strength: CGFloat, over background: NSColor) -> NSColor {
+  let alpha = color.alphaComponent * strength
+  func channel(_ top: CGFloat, _ bottom: CGFloat) -> CGFloat { top * alpha + bottom * (1 - alpha) }
+  return NSColor(
+    srgbRed: channel(color.redComponent, background.redComponent),
+    green: channel(color.greenComponent, background.greenComponent),
+    blue: channel(color.blueComponent, background.blueComponent), alpha: 1)
 }
 
 /// WCAG 2 contrast of `foreground` composited over an opaque `background`.
@@ -364,16 +426,36 @@ private let screensWithDemoLists: Set<AppDestination> = [
 
 /// Guard for larger text: macOS has no Dynamic Type, so the app must not pin text sizes. Every font
 /// is a system text style (`.body`, `.caption`, ...), which follows the macOS text size and
-/// display zoom settings; a fixed point size or custom font fails here.
+/// display zoom settings; a fixed point size or custom font fails here. `LedgerTheme.swift` is
+/// the one exemption: it builds the hero figure's font, larger than any macOS text style, from a
+/// size its caller has already scaled with the Large Title style (`heroFigureScalesWithTextSize`).
 @Test func everyFontIsASystemTextStyle() throws {
   let fixed = ["system(size:", ".custom(", "NSFont(name:", "systemFont(ofSize:"]
   var offenders: [String] = []
-  for (file, lines) in try appSources() {
+  for (file, lines) in try appSources() where file != "LedgerTheme.swift" {
     for (index, line) in lines.enumerated() where fixed.contains(where: line.contains) {
       offenders.append("\(file):\(index + 1): \(line.trimmingCharacters(in: .whitespaces))")
     }
   }
   #expect(offenders.isEmpty, "\(offenders)")
+}
+
+/// The hero figure's point size never reaches a view unscaled: the only caller of
+/// `heroFigure(scaledSize:)` is `MoneyText`, which scales it with `@ScaledMetric`, and the
+/// theme file has exactly that one fixed-size font.
+@Test func heroFigureScalesWithTextSize() throws {
+  var callers: [String] = []
+  var fixedInTheme = 0
+  for (file, lines) in try appSources() {
+    for line in lines {
+      if line.contains("heroFigure(scaledSize:") && !line.contains("func heroFigure") { callers.append(file) }
+      if file == "LedgerTheme.swift" && line.contains("system(size:") { fixedInTheme += 1 }
+    }
+  }
+  #expect(callers == ["MoneyText.swift"], "\(callers)")
+  #expect(fixedInTheme == 1)
+  let money = try #require(try appSources().first { $0.0 == "MoneyText.swift" })
+  #expect(money.1.contains { $0.contains("@ScaledMetric(relativeTo: .largeTitle)") && $0.contains("heroPointSize") })
 }
 
 /// Guard for not using colour alone: every coloured foreground in the app sits on text, or on a

@@ -27,9 +27,39 @@ extension View {
     modifier(LedgerGlassModifier(shape: .rounded(cornerRadius)))
   }
 
-  /// The solid window canvas behind content.
+  /// Marks a screen that sits straight on the window backdrop. The root view paints the
+  /// backdrop (`LedgerBackdrop`: the canvas plus its colour field) once behind every screen, so
+  /// a screen adds no fill of its own; an opaque one here would hide the colour field.
   public func ledgerCanvas() -> some View {
-    background(LedgerTheme.canvas)
+    self
+  }
+
+  /// Pointer feedback for rows and quiet controls: a soft fill while the pointer is over them.
+  public func ledgerHoverHighlight(radius: CGFloat = LedgerTheme.Radius.row, outset: CGFloat = 0) -> some View {
+    modifier(LedgerHoverHighlight(radius: radius, outset: outset))
+  }
+}
+
+/// A soft fill under a view while the pointer is over it. The fill appears at once and has no
+/// animation, so it needs no Reduce Motion branch. A disabled control shows none.
+struct LedgerHoverHighlight: ViewModifier {
+  let radius: CGFloat
+  /// How far the fill reaches past the view's edges (a row inside a padded card).
+  let outset: CGFloat
+  @Environment(\.isEnabled) private var isEnabled
+  @State private var isHovered = false
+
+  func body(content: Content) -> some View {
+    content
+      .background {
+        if isHovered && isEnabled {
+          RoundedRectangle(cornerRadius: radius)
+            .fill(LedgerTheme.hoverFill)
+            .padding(-outset)
+            .allowsHitTesting(false)
+        }
+      }
+      .onHover { isHovered = $0 }
   }
 }
 
@@ -131,6 +161,7 @@ public struct LedgerSecondaryButtonStyle: ButtonStyle {
       .foregroundStyle(LedgerTheme.ink)
       .padding(.horizontal, 11)
       .frame(height: 26)
+      .ledgerHoverHighlight(radius: LedgerTheme.Radius.control)
       .background(
         configuration.isPressed ? LedgerTheme.fieldFillPressed : LedgerTheme.fieldFill,
         in: .rect(cornerRadius: LedgerTheme.Radius.control)
@@ -150,6 +181,7 @@ public struct LedgerDestructiveButtonStyle: ButtonStyle {
       .foregroundStyle(LedgerTheme.negative)
       .padding(.horizontal, 11)
       .frame(height: 26)
+      .ledgerHoverHighlight(radius: LedgerTheme.Radius.control)
       .background(
         configuration.isPressed ? LedgerTheme.fieldFillPressed : LedgerTheme.fieldFill,
         in: .rect(cornerRadius: LedgerTheme.Radius.control)

@@ -133,17 +133,22 @@ private struct NetWorthCard: View {
           .font(LedgerTheme.Typeface.captionEmphasis)
           .foregroundStyle(LedgerTheme.inkSecondary)
           .accessibilityAddTraits(.isHeader)
-        HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.m) {
+        // The one hero figure of the screen. A figure too long for the column (crores in a
+        // narrow window) steps down a size instead of running off the edge.
+        ViewThatFits(in: .horizontal) {
           MoneyText(model.netWorth, size: .hero, negativeIsAlert: true)
-          if let change = model.monthChange, change.amount.isPositive || change.amount.isNegative {
-            HStack(spacing: LedgerTheme.Space.xxs) {
-              Image(systemName: change.amount.isNegative ? "arrow.down.right" : "arrow.up.right")
-                .accessibilityHidden(true)
-              MoneyText(change, size: .small, sign: .always, tone: .automatic, negativeIsAlert: true)
-              Text("this month").foregroundStyle(LedgerTheme.inkTertiary)
-            }
-            .font(LedgerTheme.Typeface.secondary)
+          MoneyText(model.netWorth, size: .large, negativeIsAlert: true)
+        }
+        if let change = model.monthChange, change.amount.isPositive || change.amount.isNegative {
+          HStack(spacing: LedgerTheme.Space.xs) {
+            Image(systemName: change.amount.isNegative ? "arrow.down.right" : "arrow.up.right")
+              .accessibilityHidden(true)
+            MoneyText(change, size: .small, sign: .always, tone: .automatic, negativeIsAlert: true)
+            Text("this month").foregroundStyle(LedgerTheme.inkSecondary)
           }
+          // Plain text, no chip behind it: a fill here would sit on the backdrop's colour
+          // field, where only the text colours themselves are checked for contrast.
+          .font(LedgerTheme.Typeface.secondary)
         }
         if model.includesLaterEntries {
           Text("Includes entries dated after this month.")
@@ -152,7 +157,7 @@ private struct NetWorthCard: View {
         }
       }
       NetWorthChart(points: model.history, unitCode: model.unitCode)
-        .frame(height: 170)
+        .frame(height: 190)
       Divider().overlay(LedgerTheme.hairlineSoft)
       HStack(spacing: 0) {
         figure("Money in", model.month.statistics.income, sign: .always, positive: true)
@@ -162,7 +167,11 @@ private struct NetWorthCard: View {
         figure("Saved", model.month.statistics.net, sign: .always, positive: false)
       }
     }
-    .ledgerCard()
+    // The hero sits straight on the window backdrop, with no card around it: it is the one
+    // thing on the screen that should win (DESIGN.md, "One hero per screen").
+    .padding(.horizontal, LedgerTheme.Space.xs)
+    .padding(.bottom, LedgerTheme.Space.s)
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 
   private func figure(
@@ -199,7 +208,7 @@ private struct NetWorthChart: View {
         y: .value("Net worth", OverviewModel.double(point.value))
       )
       .foregroundStyle(LedgerTheme.accent)
-      .lineStyle(StrokeStyle(lineWidth: 1.75, lineCap: .round))
+      .lineStyle(StrokeStyle(lineWidth: 2.25, lineCap: .round))
       .interpolationMethod(.monotone)
       if point.id == points.last?.id {
         PointMark(

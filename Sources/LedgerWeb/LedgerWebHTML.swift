@@ -275,8 +275,8 @@ public enum LedgerWebHTML {
     :root{--canvas:#F5F5F4;--card:#FFFFFF;--recessed:#F0F0EE;--ink:#1D1D1F;--ink2:#515154;--ink3:#69696D;\
     --hair:rgba(0,0,0,.08);--field:rgba(0,0,0,.06);--accent:#09747D;--accent-soft:rgba(9,116,125,.11);\
     --pos:#1B774A;--neg:#BA3E2B}
-    @media (prefers-color-scheme:dark){:root{--canvas:#1C1C1E;--card:#28282B;--recessed:#161618;--ink:#F5F5F7;\
-    --ink2:#C7C7CC;--ink3:#8E8E93;--hair:rgba(255,255,255,.09);--field:rgba(255,255,255,.10);--accent:#4FC3CE;\
+    @media (prefers-color-scheme:dark){:root{--canvas:#121315;--card:#1C1E21;--recessed:#0D0E10;--ink:#F5F5F7;\
+    --ink2:#C7C7CC;--ink3:#9E9EA3;--hair:rgba(255,255,255,.09);--field:rgba(255,255,255,.10);--accent:#4FC3CE;\
     --accent-soft:rgba(79,195,206,.16);--pos:#4CC985;--neg:#FF7A66}}
     @media (prefers-contrast:more){:root{--hair:rgba(127,127,127,.5)}}
     *{box-sizing:border-box}

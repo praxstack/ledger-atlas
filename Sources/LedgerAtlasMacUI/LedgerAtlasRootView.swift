@@ -149,8 +149,9 @@ public struct LedgerAtlasRootView: View {
       .softScrollEdgeEffect(.top)
       // Fill the whole column, including the strip under the toolbar and, on macOS 26, the part
       // behind the floating sidebar; otherwise the system window colour shows there in light.
+      // The backdrop is the canvas plus its colour field, which is what the glass refracts.
       .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .background(LedgerTheme.canvas, ignoresSafeAreaEdges: .all)
+      .background { LedgerBackdrop().ignoresSafeArea() }
     }
     // The window's own background is the canvas too: on macOS 26 the toolbar's scroll edge
     // effect is painted in the window colour, which left a white band above most screens.

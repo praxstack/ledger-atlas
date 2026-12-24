@@ -13,17 +13,17 @@ public enum LedgerTheme {
   /// Window content background behind every screen. Numbers live on this solid surface,
   /// never on glass. Light is a shade off white so white cards stand out from it.
   public static let canvas = dynamic(
-    light: 0xF5F5F4, dark: 0x1C1C1E, highContrastLight: 0xFBFBFA, highContrastDark: 0x1C1C1E)
+    light: 0xF5F5F4, dark: 0x121315, highContrastLight: 0xFBFBFA, highContrastDark: 0x121315)
   /// Recessed surfaces: inspector, day headers, drop zones. Below the canvas in both looks
   /// (darker than it in dark mode too), so they read as set in, never raised.
   public static let recessed = dynamic(
-    light: 0xF0F0EE, dark: 0x161618, highContrastLight: 0xF4F4F2, highContrastDark: 0x141416)
+    light: 0xF0F0EE, dark: 0x0D0E10, highContrastLight: 0xF4F4F2, highContrastDark: 0x0B0C0E)
   /// Raised cards on the canvas: lighter than the canvas in both looks.
-  public static let card = dynamic(light: 0xFFFFFF, dark: 0x28282B, highContrastLight: 0xFFFFFF, highContrastDark: 0x26262A)
+  public static let card = dynamic(light: 0xFFFFFF, dark: 0x1C1E21, highContrastLight: 0xFFFFFF, highContrastDark: 0x1A1C1F)
 
   public static let ink = dynamic(light: 0x1D1D1F, dark: 0xF5F5F7, highContrastLight: 0x000000, highContrastDark: 0xFFFFFF)
   public static let inkSecondary = dynamic(light: 0x515154, dark: 0xC7C7CC, highContrastLight: 0x2C2C2E, highContrastDark: 0xE5E5EA)
-  public static let inkTertiary = dynamic(light: 0x69696D, dark: 0x8E8E93, highContrastLight: 0x515154, highContrastDark: 0xC7C7CC)
+  public static let inkTertiary = dynamic(light: 0x69696D, dark: 0x9E9EA3, highContrastLight: 0x515154, highContrastDark: 0xC7C7CC)
 
   /// Hairline separators. Increase Contrast doubles their strength.
   public static let hairline = dynamic(
@@ -58,23 +58,25 @@ public enum LedgerTheme {
 
   /// The quiet half of a figure (currency symbol, paise). One per amount colour, so the
   /// de-emphasis follows Increase Contrast instead of fading a colour by hand. Each still
-  /// reaches 4.5:1 on the canvas and cards (7:1 with Increase Contrast), checked by
-  /// `themeTextColoursMeetContrastMinimums`.
+  /// reaches 4.5:1 on the canvas, on cards and over the backdrop's colour field (7:1 with
+  /// Increase Contrast), checked by `themeTextColoursMeetContrastMinimums` and
+  /// `themeTextColoursStayReadableOverTheBackdrop`. In light mode the coloured ones have no
+  /// room left to fade, so they match their full colour.
   public static let inkQuiet = dynamic(
     light: 0x1D1D1F, dark: 0xF5F5F7, highContrastLight: 0x000000, highContrastDark: 0xFFFFFF,
-    lightAlpha: 0.64, darkAlpha: 0.52, highContrastLightAlpha: 0.68, highContrastDarkAlpha: 0.67)
+    lightAlpha: 0.68, darkAlpha: 0.6, highContrastLightAlpha: 0.68, highContrastDarkAlpha: 0.67)
   public static let positiveQuiet = dynamic(
     light: 0x1B774A, dark: 0x4CC985, highContrastLight: 0x0C5F35, highContrastDark: 0x7BE0A8,
-    lightAlpha: 0.97, darkAlpha: 0.75, highContrastLightAlpha: 0.99, highContrastDarkAlpha: 0.87)
+    lightAlpha: 1, darkAlpha: 0.86, highContrastLightAlpha: 0.99, highContrastDarkAlpha: 0.87)
   public static let positiveBlueQuiet = dynamic(
     light: 0x2B67C0, dark: 0x6FA8FF, highContrastLight: 0x225198, highContrastDark: 0x8AB9FF,
-    lightAlpha: 0.97, darkAlpha: 0.81, highContrastLightAlpha: 0.99, highContrastDarkAlpha: 0.98)
+    lightAlpha: 1, darkAlpha: 0.94, highContrastLightAlpha: 0.99, highContrastDarkAlpha: 0.98)
   public static let negativeQuiet = dynamic(
     light: 0xBA3E2B, dark: 0xFF7A66, highContrastLight: 0x992918, highContrastDark: 0xFF9D8D,
-    lightAlpha: 0.96, darkAlpha: 0.85, highContrastLightAlpha: 0.98, highContrastDarkAlpha: 0.98)
+    lightAlpha: 1, darkAlpha: 0.97, highContrastLightAlpha: 0.98, highContrastDarkAlpha: 0.98)
   public static let inkSecondaryQuiet = dynamic(
     light: 0x515154, dark: 0xC7C7CC, highContrastLight: 0x2C2C2E, highContrastDark: 0xE5E5EA,
-    lightAlpha: 0.85, darkAlpha: 0.66, highContrastLightAlpha: 0.82, highContrastDarkAlpha: 0.75)
+    lightAlpha: 0.9, darkAlpha: 0.76, highContrastLightAlpha: 0.82, highContrastDarkAlpha: 0.75)
 
   /// Fills for past months in the cash-flow chart; the current month uses the full colour.
   public static let positiveSoft = dynamic(
@@ -94,8 +96,33 @@ public enum LedgerTheme {
     light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.10, darkAlpha: 0.12,
     highContrastLightAlpha: 0.16, highContrastDarkAlpha: 0.2)
 
-  /// Colours that draw text. Each reaches 4.5:1 on the canvas and on cards, and 7:1 with
-  /// Increase Contrast (`themeTextColoursMeetContrastMinimums`).
+  /// Pointer feedback: the fill under a row or quiet control while the pointer is over it.
+  public static let hoverFill = dynamic(
+    light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.045, darkAlpha: 0.07,
+    highContrastLightAlpha: 0.1, highContrastDarkAlpha: 0.14)
+
+  /// The backdrop's colour field (see `LedgerBackdrop`): three soft glows at the top of the
+  /// window, so the glass sidebar and toolbar have colour to refract. Decoration only, and gone
+  /// under Increase Contrast. Their strength is capped by the text colours: every one of them
+  /// still reaches 4.5:1 anywhere on the field (`themeTextColoursStayReadableOverTheBackdrop`).
+  public static let washAccent = dynamic(
+    light: 0x5FD6DC, dark: 0x1C8FB0, lightAlpha: 0.16, darkAlpha: 0.34,
+    highContrastLightAlpha: 0, highContrastDarkAlpha: 0)
+  public static let washPositive = dynamic(
+    light: 0x7FE3AE, dark: 0x2CAA74, lightAlpha: 0.13, darkAlpha: 0.19,
+    highContrastLightAlpha: 0, highContrastDarkAlpha: 0)
+  public static let washWarm = dynamic(
+    light: 0xFFC08A, dark: 0xC45A30, lightAlpha: 0.145, darkAlpha: 0.24,
+    highContrastLightAlpha: 0, highContrastDarkAlpha: 0)
+  /// The transparent outer edge of each glow: the same hue at zero strength, so the fade never
+  /// passes through grey.
+  public static let washAccentEdge = dynamic(light: 0x5FD6DC, dark: 0x1C8FB0, lightAlpha: 0, darkAlpha: 0)
+  public static let washPositiveEdge = dynamic(light: 0x7FE3AE, dark: 0x2CAA74, lightAlpha: 0, darkAlpha: 0)
+  public static let washWarmEdge = dynamic(light: 0xFFC08A, dark: 0xC45A30, lightAlpha: 0, darkAlpha: 0)
+
+  /// Colours that draw text. Each reaches 4.5:1 on the canvas, on cards and over the backdrop's
+  /// colour field, and 7:1 with Increase Contrast (`themeTextColoursMeetContrastMinimums`,
+  /// `themeTextColoursStayReadableOverTheBackdrop`).
   static let textTokens: [(name: String, color: Color)] = [
     ("ink", ink), ("inkSecondary", inkSecondary), ("inkTertiary", inkTertiary),
     ("inkQuiet", inkQuiet), ("inkSecondaryQuiet", inkSecondaryQuiet), ("accent", accent),
@@ -111,7 +138,9 @@ public enum LedgerTheme {
       ("hairlineSoft", hairlineSoft), ("fieldFill", fieldFill), ("fieldFillPressed", fieldFillPressed),
       ("accentSoft", accentSoft), ("accentPressed", accentPressed), ("onAccent", onAccent),
       ("track", track), ("positiveSoft", positiveSoft), ("inkSoft", inkSoft),
-      ("cardShadow", cardShadow),
+      ("cardShadow", cardShadow), ("hoverFill", hoverFill), ("washAccent", washAccent),
+      ("washPositive", washPositive), ("washWarm", washWarm), ("washAccentEdge", washAccentEdge),
+      ("washPositiveEdge", washPositiveEdge), ("washWarmEdge", washWarmEdge),
     ]
 
   /// Tokens that keep their colour under Increase Contrast, and why. The window surfaces
@@ -121,6 +150,9 @@ public enum LedgerTheme {
     "canvas": "window background", "recessed": "window background",
     "card": "already white in light mode (dark mode changes)", "onAccent": "label on the accent",
     "cardShadow": "no shadow in dark mode (light mode deepens)",
+    "washAccentEdge": "fully transparent edge of a backdrop glow",
+    "washPositiveEdge": "fully transparent edge of a backdrop glow",
+    "washWarmEdge": "fully transparent edge of a backdrop glow",
   ]
 
   /// A palette colour with its soft fill (icon tiles, selected chips).
@@ -129,8 +161,8 @@ public enum LedgerTheme {
     public let soft: Color
   }
 
-  /// Category and account colours: muted, equal in perceived lightness, used only as
-  /// small keys, thin bars and soft tiles.
+  /// Category and account colours: clear, distinct hues, used only as small keys, thin bars
+  /// and soft tiles (never as text on their own).
   public static let palette: [Swatch] = paletteHex.map { light, dark in
     Swatch(
       color: dynamic(light: light, dark: dark),
@@ -175,12 +207,12 @@ public enum LedgerTheme {
 
   /// The palette's light and dark values, in order.
   static let paletteHex: [(light: UInt32, dark: UInt32)] = [
-    (0x5B7FB8, 0x7D9FD6), (0xC27A46, 0xDF9764), (0x6E9E72, 0x8CBF90), (0xC2A245, 0xDCBD60),
-    (0xA7709D, 0xC690BB), (0x5E9EA3, 0x7DBDC2), (0xB5666A, 0xD68589), (0x8B8F97, 0xA3A7AE),
+    (0x3E73E0, 0x6C9BFF), (0xDD7A22, 0xF59A4C), (0x2E9E63, 0x5DCB8A), (0xB98A0C, 0xE6B93F),
+    (0x7C5CE0, 0xA98CF5), (0x12959F, 0x39BFC8), (0xD9487A, 0xF06C92), (0x6E7885, 0x95A0AE),
   ]
 
   /// The palette's rose, kept off account keys because it reads as a warning beside red figures.
-  static let roseIndex = paletteHex.firstIndex { $0.light == 0xB5666A } ?? 6
+  static let roseIndex = paletteHex.firstIndex { $0.light == 0xD9487A } ?? 6
 
   static func stableHash(_ key: String) -> UInt64 {
     // FNV-1a: stable across launches, unlike `Hasher`.
@@ -236,10 +268,18 @@ public enum LedgerTheme {
 
   /// The type scale. Every style is a system text style, so it follows the Mac's text size
   /// and display zoom (the accessibility guard forbids fixed point sizes). Money adds tabular
-  /// figures (see `MoneyText`).
+  /// figures (see `MoneyText`). The one exception is the hero figure: no system text style is
+  /// large enough on macOS, so `MoneyText` scales `heroPointSize` with the Large Title style
+  /// (`@ScaledMetric`) and builds the font here, the only file allowed a point size.
   public enum Typeface {
-    /// The one hero figure on a screen.
+    /// The one hero figure on a screen, when nothing scales it (previews, fallbacks).
     public static let hero = Font.system(.largeTitle, weight: .semibold)
+    /// The hero figure's size at the default text size.
+    public static let heroPointSize: CGFloat = 48
+    /// The hero figure's font for a size already scaled with the Mac's text size.
+    public static func heroFigure(scaledSize: CGFloat) -> Font {
+      Font.system(size: scaledSize, weight: .semibold)
+    }
     /// Inspector headline figure.
     public static let figureLarge = Font.system(.title, weight: .semibold)
     /// Key figures in cards.
@@ -264,7 +304,7 @@ public enum LedgerTheme {
   /// Tracking for figures by role: large figures tighten like SF Pro Display.
   static func figureTracking(for size: MoneyText.Size) -> CGFloat {
     switch size {
-    case .hero: -0.8
+    case .hero: -1.4
     case .large: -0.5
     case .figure: -0.25
     case .row, .small, .caption: 0
