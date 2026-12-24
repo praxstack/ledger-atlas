@@ -31,6 +31,11 @@ public struct LedgerAtlasRootView: View {
       ?? (try? LedgerJourney.localDate(
         for: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()), in: .current))
   }
+  /// Keeps a dropped file as a receipt of a transaction; nil while the ledger is read-only.
+  private var attachReceipt: LedgerReceiptAttacher? {
+    journey.isEditing
+      ? LedgerReceiptAttacher(journey: journey, hidesAmounts: productSettings.hidesAmounts) : nil
+  }
   /// macOS Reduce Motion, or always on when Settings says so.
   private var effectiveReduceMotion: Bool {
     productSettings.reduceMotion(systemReduceMotion: reduceMotion)
@@ -175,14 +180,7 @@ public struct LedgerAtlasRootView: View {
     }
     .environment(\.ledgerFormatter, LedgerDisplayFormatter(settings: productSettings))
     .environment(\.ledgerReduceMotion, effectiveReduceMotion)
-    .environment(
-      \.ledgerAttachReceipt,
-      journey.isEditing
-        ? { [journey, hidesAmounts = productSettings.hidesAmounts] source, transactionID in
-          ReceiptSurface.add(
-            source, linkedTo: transactionID, journey: journey, hidesAmounts: hidesAmounts
-          ).message
-        } : nil)
+    .environment(\.ledgerAttachReceipt, attachReceipt)
     .environment(\.ledgerAmountColors, productSettings.amountColors)
     .focusedSceneValue(\.ledgerHidesAmounts, $productSettings.hidesAmounts)
     .onChange(of: productSettings.hidesAmounts) { productSettings.save() }
