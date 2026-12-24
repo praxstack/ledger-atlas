@@ -150,7 +150,23 @@ struct LedgerTransactionInspector: View {
 extension EnvironmentValues {
   /// Keeps a file as a receipt linked to a transaction and says what happened. Nil while the
   /// ledger is read-only, which hides the inspector's drop zone.
-  @Entry var ledgerAttachReceipt: (@MainActor (URL, String) -> String)?
+  @Entry var ledgerAttachReceipt: LedgerReceiptAttacher?
+}
+
+/// A value rather than a closure, so views that read it update only when it really changes.
+struct LedgerReceiptAttacher: Equatable {
+  let journey: LedgerJourney
+  let hidesAmounts: Bool
+
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.journey === rhs.journey && lhs.hidesAmounts == rhs.hidesAmounts
+  }
+
+  @MainActor func callAsFunction(_ source: URL, _ transactionID: String) -> String {
+    ReceiptSurface.add(
+      source, linkedTo: transactionID, journey: journey, hidesAmounts: hidesAmounts
+    ).message
+  }
 }
 
 /// Drop a receipt on the entry it belongs to. The button does the same for the keyboard and
