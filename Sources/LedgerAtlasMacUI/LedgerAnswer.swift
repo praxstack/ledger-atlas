@@ -27,8 +27,12 @@ struct LedgerAnswer: Equatable, Sendable {
   /// The figure the question asks for; for a count, what those entries add up to. Nil when no
   /// entry matches.
   let amount: CurrencyAmount?
-  /// An average is rounded to a whole unit, so it is shown as "about".
-  let isRounded: Bool
+  /// `amount` is money in minus money out, so its sign means something.
+  let isNet: Bool
+  /// How many whole months an average is over. Nil when only this month has entries: `amount` is
+  /// then their sum, as half a month has no average.
+  let averagedMonths: Int?
+  /// Purchases and other entries; the lines of one split purchase count once.
   let count: Int
   /// The same figure for the period before; nil when that period has no entries.
   let previous: CurrencyAmount?
@@ -38,11 +42,16 @@ struct LedgerAnswer: Equatable, Sendable {
   let categories: [Category]
   /// Entries in other currencies matched too. They are never added in.
   let hasOtherCurrencies: Bool
-  /// The entries behind the figure.
+  /// The entries behind the figure, a split purchase line by line.
   let transactionIDs: [String]
+
+  /// An average is rounded to a whole unit, so it is shown as "about".
+  var isRounded: Bool { averagedMonths != nil }
 
   private struct Match {
     let id: String
+    /// The first line of its split purchase, or the entry itself.
+    let purchaseID: String
     let day: SourceLocalDate
     let categoryID: String?
     /// Money in minus money out.
@@ -63,16 +72,14 @@ struct LedgerAnswer: Equatable, Sendable {
 
     var found: [Match] = []
     var before: [Match] = []
+    var ledgerStart: SourceLocalDate?
     for transaction in transactions {
       let revision = transaction.currentRevision
       let draft = revision.draft
       guard revision.lifecycle == .active, draft.kind == .income || draft.kind == .expense else { continue }
-      switch question.measure {
-      case .net: break
-      case .count where !question.isIncome && question.category == nil: break
-      default: guard (draft.kind == .income) == question.isIncome else { continue }
-      }
       let day = draft.occurredAt.localDateTime.date
+      ledgerStart = ledgerStart.map { min($0, day) } ?? day
+      if question.measure != .net, !question.countsBoth, (draft.kind == .income) != question.isIncome { continue }
       let isNow = question.period.range?.contains(day) ?? true
       guard isNow || question.period.previous?.range.contains(day) == true else { continue }
       if let category = question.category {
@@ -83,11 +90,9 @@ struct LedgerAnswer: Equatable, Sendable {
       let effects = draft.effects.filter { counted.contains($0.accountID) }
       guard let unit = effects.first?.amount.unitCode else { continue }
       if !question.words.isEmpty {
-        let names =
-          [draft.note, draft.categoryID.flatMap { categoryNames[$0] }].compactMap { $0 }
-          + tagIDs.compactMap { tagNames[$0] } + draft.effects.compactMap { accountNames[$0.accountID] }
-        let text = LedgerQuestionReader.words(in: names.joined(separator: " ")).joined(separator: " ")
-        guard question.words.allSatisfy(text.contains) else { continue }
+        let text = Self.words(
+          of: draft, tagIDs: tagIDs, accounts: accountNames, categories: categoryNames, tags: tagNames)
+        guard question.words.allSatisfy({ LedgerQuestionReader.mentions($0, in: text) }) else { continue }
       }
       guard var sum = try? ExactDecimal("0") else { return nil }
       for effect in effects where effect.amount.unitCode == unit {
@@ -99,7 +104,8 @@ struct LedgerAnswer: Equatable, Sendable {
       }
       guard let signed = try? CurrencyAmount(unitCode: unit, amount: sum) else { return nil }
       let match = Match(
-        id: transaction.id, day: day, categoryID: draft.categoryID.flatMap { categoryNames[$0] == nil ? nil : $0 },
+        id: transaction.id,
+        purchaseID: transaction.links.first { $0.kind == .split }?.fromTransactionID ?? transaction.id, day: day, categoryID: draft.categoryID.flatMap { categoryNames[$0] == nil ? nil : $0 },
         signed: signed, isIncome: draft.kind == .income)
       if isNow { found.append(match) } else { before.append(match) }
     }
@@ -109,8 +115,8 @@ struct LedgerAnswer: Equatable, Sendable {
     let unit = units.max { ($0.value.count, $1.key) < ($1.value.count, $0.key) }?.key
     let own = found.filter { $0.signed.unitCode == unit }
     // Spending is stored as money out; it is asked about as a positive amount.
-    let flips = !question.isIncome && question.measure != .net
-      && !(question.measure == .count && own.contains(where: \.isIncome))
+    let isNet = question.measure == .net || Set(own.map(\.isIncome)).count > 1
+    let flips = !isNet && own.contains { !$0.isIncome }
     func total(_ matches: some Sequence<Match>) -> ExactDecimal? {
       guard var sum = try? ExactDecimal("0") else { return nil }
       for match in matches {
@@ -124,10 +130,11 @@ struct LedgerAnswer: Equatable, Sendable {
     }
 
     self.question = question
+    self.isNet = isNet
     hasOtherCurrencies = units.count > 1
     guard let unit, !own.isEmpty else {
       amount = nil
-      isRounded = false
+      averagedMonths = nil
       count = 0
       previous = nil
       months = []
@@ -139,24 +146,33 @@ struct LedgerAnswer: Equatable, Sendable {
 
     var figure = whole
     var shown = own
-    var rounded = false
+    var averaged: Int?
     switch question.measure {
     case .largest:
-      let ranked = own.compactMap { match in total([match]).map { (match, $0) } }
-        .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.id < $1.0.id }
-      figure = ranked.first?.1 ?? whole
-      shown = ranked.prefix(5).map(\.0)
+      // A split purchase is as large as its lines together.
+      let ranked = Dictionary(grouping: own, by: \.purchaseID)
+        .compactMap { id, lines in total(lines).map { (id: id, lines: lines, sum: $0) } }
+        .sorted { $0.sum != $1.sum ? $0.sum > $1.sum : $0.id < $1.id }
+      figure = ranked.first?.sum ?? whole
+      shown = ranked.prefix(5).flatMap(\.lines)
     case .monthlyAverage:
       // Whole months only: this month would pull the average down until it ends.
       let thisMonth = Self.month(of: today)
       let past = own.filter { Self.month(of: $0.day) < thisMonth }
       if let first = past.map({ Self.month(of: $0.day) }).min(), let sum = total(past) {
-        let start = question.period.range.map { max(first, Self.month(of: $0.start)) } ?? first
+        // A period counts from its start, or from the ledger's: a category first used in June has
+        // no spending before it, and those months are part of "this year". With no period, the
+        // first matching entry begins the count.
+        let start =
+          question.period.range.map {
+            max(Self.month(of: $0.start), ledgerStart.map(Self.month(of:)) ?? first)
+          } ?? first
         let end = question.period.range.map { min(thisMonth, Self.lastMonth(of: $0) + 1) } ?? thisMonth
-        let mean = ((Double(sum.description) ?? 0) / Double(max(end - start, 1))).rounded()
+        let length = max(end - start, 1)
+        let mean = ((Double(sum.description) ?? 0) / Double(length)).rounded()
         guard abs(mean) < 1e15, let value = try? ExactDecimal(String(Int(mean))) else { return nil }
         figure = value
-        rounded = true
+        averaged = length
         shown = past
       }
     default:
@@ -164,8 +180,8 @@ struct LedgerAnswer: Equatable, Sendable {
     }
     guard let amount = try? CurrencyAmount(unitCode: unit, amount: figure) else { return nil }
     self.amount = amount
-    isRounded = rounded
-    count = shown.count
+    averagedMonths = averaged
+    count = Set(shown.map(\.purchaseID)).count
     transactionIDs = shown.map(\.id)
 
     let earlier = before.filter { $0.signed.unitCode == unit }
@@ -204,6 +220,37 @@ struct LedgerAnswer: Equatable, Sendable {
     } else {
       self.categories = []
     }
+  }
+
+  /// What a free word is looked for in: note, category, tags and accounts, as Search does.
+  private static func words(
+    of draft: LedgerTransactionDraft, tagIDs: some Sequence<String>, accounts: [String: String],
+    categories: [String: String], tags: [String: String]
+  ) -> [String] {
+    let names =
+      [draft.note, draft.categoryID.flatMap { categories[$0] }].compactMap { $0 }
+      + tagIDs.compactMap { tags[$0] } + draft.effects.compactMap { accounts[$0.accountID] }
+    return LedgerQuestionReader.words(in: names.joined(separator: " "))
+  }
+
+  /// The words no live entry mentions, whatever its account, kind or date.
+  static func unknownWords(
+    in words: [String], accounts: [LedgerAccount], categories: [LedgerCategory], tags: [LedgerTag],
+    transactions: [LedgerTransactionSnapshot], revisionTags: [String: LedgerTagLinks]
+  ) -> [String] {
+    let accountNames = Dictionary(accounts.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+    let categoryNames = Dictionary(categories.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+    let tagNames = Dictionary(tags.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+    var unknown = words
+    for transaction in transactions where transaction.currentRevision.lifecycle == .active {
+      guard !unknown.isEmpty else { break }
+      let revision = transaction.currentRevision
+      let text = Self.words(
+        of: revision.draft, tagIDs: revisionTags[revision.id]?.tagIDs ?? [], accounts: accountNames,
+        categories: categoryNames, tags: tagNames)
+      unknown.removeAll { LedgerQuestionReader.mentions($0, in: text) }
+    }
+    return unknown
   }
 
   /// Months counted from year 0, so they subtract.

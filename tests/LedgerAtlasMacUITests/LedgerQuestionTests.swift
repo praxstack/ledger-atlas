@@ -16,6 +16,8 @@ struct LedgerQuestionTests {
   private static let eatingOut = id("d")
   private static let rent = id("e")
   private static let salary = id("f")
+  private static let goingOut = id("3")
+  private static let tax = id("4")
   private static let trip = id("2")
   private static let today = try! SourceLocalDate(year: 2027, month: 11, day: 5)
 
@@ -29,6 +31,8 @@ struct LedgerQuestionTests {
     try! LedgerCategory(id: eatingOut, name: "Eating out", kind: .expense, origin: origin, parentID: food),
     try! LedgerCategory(id: rent, name: "Rent", kind: .expense, origin: origin),
     try! LedgerCategory(id: salary, name: "Salary", kind: .income, origin: origin),
+    try! LedgerCategory(id: goingOut, name: "Going out", kind: .expense, origin: origin),
+    try! LedgerCategory(id: tax, name: "Income tax", kind: .expense, origin: origin),
   ]
   private static let tags = [try! LedgerTag(id: trip, name: "Goa trip", origin: origin)]
   private static let names = LedgerQuestionNames(categories: categories, tags: tags, accounts: accounts)
@@ -96,6 +100,12 @@ struct LedgerQuestionTests {
         revisionTags: [entries[1].currentRevision.id: LedgerTagLinks([trip])], today: today))
   }
 
+  private static func asker(_ transactions: [LedgerTransactionSnapshot]) -> LedgerAsker {
+    LedgerAsker(
+      accounts: accounts, categories: categories, tags: tags, transactions: transactions,
+      revisionTags: [:], today: today, rule: .init(firstWeekday: 2))
+  }
+
   private static func inr(_ amount: String) throws -> CurrencyAmount {
     try CurrencyAmount(unitCode: "INR", amount: ExactDecimal(amount))
   }
@@ -119,6 +129,42 @@ struct LedgerQuestionTests {
   }
 
   @Test(
+    "a word the rules can't honour is never skipped",
+    arguments: [
+      // Money that is still there, or may be spent.
+      "how much money do I have", "how much do I have left", "how much do I have left for food",
+      "how much can I spend today", "how much do I have to spend this month", "how much should I spend on food",
+      "what is my balance",
+      // Yes or no.
+      "is it paid?", "is my rent paid this month?", "am I saving money this month",
+      // Two of something.
+      "how much did I spend on food last month and this month", "how much did I spend on food and rent",
+      "how much did I spend between September and October", "how much did I spend from June to August",
+      "how much did I earn and spend last month", "how much did I spend in 2026 and 2027",
+      // Comparing and leaving out.
+      "how much more did I spend on food last month", "did I spend less than last month",
+      "how much did I spend on food without swiggy", "what was my smallest expense",
+      // Other times.
+      "how much did I spend since last month", "how much did I spend before October",
+      "how much did I spend on 5 October", "how much will I spend next month", "how much did I spend a week",
+      "when did I last pay rent", "which month did I spend the most", "how many days did I eat Swiggy",
+      // Not a sum over entries.
+      "how much did I save on food", "how much", "how much time did I spend", "how much of my income goes to rent",
+      "how much did I spend over 500", "how much did I transfer to savings", "what was my first expense",
+    ])
+  func neverSkipped(text: String) {
+    #expect(Self.reading(text) == .unclear)
+  }
+
+  @Test("asking politely is still asking")
+  func polite() {
+    #expect(
+      Self.read("could you tell me how much I spent on rent last month")
+        == Self.read("how much I spent on rent last month"))
+    #expect(Self.read("can you show my spending last month?")?.measure == .spent)
+  }
+
+  @Test(
     "the measure comes from the words",
     arguments: [
       ("how much did I spend on food last month?", LedgerQuestion.Measure.spent, false),
@@ -135,6 +181,13 @@ struct LedgerQuestionTests {
       ("which category did I spend the most on last month", .topCategories, false),
       ("where did my money go in October?", .topCategories, false),
       ("how much did I save last month", .net, false),
+      ("how much was I paid last month", .received, true),
+      ("how much did I get paid in October", .received, true),
+      ("how much was paid for rent last month", .spent, false),
+      ("how much income tax did I pay last month", .spent, false),
+      ("how much did I spend in the food category last month", .spent, false),
+      ("what were my top expenses last month", .largest, false),
+      ("how many expenses last month", .count, false),
     ])
   func measures(text: String, measure: LedgerQuestion.Measure, isIncome: Bool) throws {
     let question = try #require(Self.read(text))
@@ -157,6 +210,20 @@ struct LedgerQuestionTests {
     let free = try #require(Self.read("how much did I spend at Swiggy last month?"))
     #expect(free.category == nil)
     #expect(free.words == ["swiggy"])
+    // A name made of everyday words is still a name, and part of an account's name finds it.
+    let everyday = try #require(Self.read("how much did I spend on going out last month"))
+    #expect(everyday.category?.ids == [Self.goingOut])
+    let part2 = try #require(Self.read("how much did I spend with my HDFC card account"))
+    #expect(part2.account?.name == "HDFC Card")
+    #expect(part2.words.isEmpty)
+  }
+
+  @Test("a word is found in its longer forms, not inside unrelated ones")
+  func mentions() {
+    let text = ["hdfc", "card", "parents", "electricity", "upizomato", "coffees"]
+    #expect(["electric", "zomato", "coffee", "card"].allSatisfy { LedgerQuestionReader.mentions($0, in: text) })
+    #expect(!["car", "rent", "hd"].contains { LedgerQuestionReader.mentions($0, in: text) })
+    #expect(LedgerQuestionReader.mentions("\u{5BB6}\u{8CC3}", in: ["\u{6771}\u{4EAC}\u{5BB6}\u{8CC3}"]))
   }
 
   @Test(
@@ -253,6 +320,92 @@ struct LedgerQuestionTests {
     let rent = try Self.inr("24000")
     #expect(largest.amount == rent)
     #expect(largest.transactionIDs.count == 5)
+  }
+
+  @Test("a count that mixes income and spending says its sum is a difference")
+  func mixedCount() throws {
+    let both = try Self.answer("how many transactions did I make last month")
+    let net = try Self.inr("65849.50")
+    #expect(both.count == 4)
+    #expect(both.isNet)
+    #expect(both.amount == net)
+    // "Expenses" and "pay" name one direction, so their sum is plain spending.
+    let expenses = try Self.answer("how many expenses last month")
+    let spent = try Self.inr("24150.50")
+    #expect(expenses.count == 3)
+    #expect(!expenses.isNet)
+    #expect(expenses.amount == spent)
+  }
+
+  @Test("the lines of a split purchase count as one, and are as large as they are together")
+  func splitPurchase() throws {
+    let first = Self.entry(21, "300", on: Self.date(2027, 10, 5), Self.food)
+    let second = Self.entry(22, "250", on: Self.date(2027, 10, 5), Self.rent)
+    let link = try LedgerTransactionLink(
+      id: StableLedgerID.link(fromTransactionID: first.id, toTransactionID: second.id, kind: .split),
+      fromTransactionID: first.id, toTransactionID: second.id, kind: .split)
+    let lines = try [first, second].map {
+      try LedgerTransactionSnapshot(id: $0.id, currentRevision: $0.currentRevision, links: [link])
+    }
+    let other = Self.entry(23, "400", on: Self.date(2027, 10, 6), Self.food)
+    let asker = Self.asker(lines + [other])
+    guard case .answer(let count, _) = asker.ask("how many expenses last month"),
+      case .answer(let largest, _) = asker.ask("biggest expense last month")
+    else {
+      Issue.record("not answered")
+      return
+    }
+    #expect(count.count == 2)
+    #expect(count.transactionIDs.count == 3)
+    let whole = try Self.inr("550")
+    #expect(largest.amount == whole)
+  }
+
+  @Test("a word nothing mentions is said so; one that is only absent from this period is not")
+  func unknownWords() {
+    let asker = Self.asker(Self.entries)
+    guard case .unclear(_, let unknown) = asker.ask("how much did I spend at starbucks last month") else {
+      Issue.record("not unclear")
+      return
+    }
+    #expect(unknown == ["starbucks"])
+    guard case .answer(let answer, _) = asker.ask("how much did I spend at swiggy today") else {
+      Issue.record("not answered")
+      return
+    }
+    #expect(answer.count == 0)
+  }
+
+  @Test("text matches come before the help screen and before a rewording, never after an answer")
+  func textMatches() throws {
+    let answer = try Self.answer("how much did I spend last month")
+    #expect(Self.reading("What a Burger") != .search)
+    #expect(Self.reading("When in Rome dinner") == .unclear)
+    #expect(!LedgerAsked.unclear(isRewording: false).isShown(whenTextMatches: true))
+    #expect(!LedgerAsked.unclear(isRewording: true).isShown(whenTextMatches: true))
+    #expect(LedgerAsked.unclear(isRewording: false).isShown(whenTextMatches: false))
+    #expect(!LedgerAsked.answer(answer, reworded: "x").isShown(whenTextMatches: true))
+    #expect(LedgerAsked.answer(answer, reworded: nil).isShown(whenTextMatches: true))
+    #expect(!LedgerAsked.search.isShown(whenTextMatches: false))
+  }
+
+  @Test("an average over part of a year counts the months without spending")
+  func averageFromTheStart() throws {
+    // Food began in September, and this ledger in December 2026: ten whole months of 2027.
+    let year = try Self.answer("average spending on food this year")
+    let expected = try Self.inr("23")
+    #expect(year.amount == expected)
+    #expect(year.averagedMonths == 10)
+    // Only this month has entries: their sum, and no average.
+    guard
+      case .answer(let answer, _) = Self.asker([Self.entries[5]]).ask("average spending on food this year")
+    else {
+      Issue.record("not answered")
+      return
+    }
+    let ten = try Self.inr("10")
+    #expect(answer.amount == ten)
+    #expect(answer.averagedMonths == nil)
   }
 
   @Test("an average counts whole months only and says it is rounded")

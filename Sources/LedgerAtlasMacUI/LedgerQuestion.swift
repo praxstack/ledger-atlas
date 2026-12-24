@@ -33,6 +33,8 @@ struct LedgerQuestion: Equatable, Sendable {
   var measure: Measure
   /// The question is about money in ("my biggest income"); otherwise it is about spending.
   var isIncome = false
+  /// A count of "transactions", with no word for money in or out, takes both.
+  var countsBoth = false
   /// Includes the category's subcategories, as Insights does.
   var category: Named?
   var tag: Named?
@@ -69,7 +71,8 @@ struct LedgerQuestionNames: Sendable {
     var merged: [[String]: (name: String, ids: Set<String>)] = [:]
     for item in items {
       let words = LedgerQuestionReader.words(in: item.name)
-      guard !words.isEmpty, !words.allSatisfy(LedgerQuestionReader.isGrammar) else { continue }
+      // A single word such as "Net" can't be told from the question's own words; "Going out" can.
+      guard !words.isEmpty, words.count > 1 || !LedgerQuestionReader.isGrammar(words[0]) else { continue }
       merged[words, default: (item.name, [])].ids.formUnion(item.ids)
     }
     return merged.map { Name(named: .init(ids: $0.value.ids, name: $0.value.name), words: $0.key) }
@@ -78,8 +81,11 @@ struct LedgerQuestionNames: Sendable {
 }
 
 /// Reads a typed question with plain rules: the same words always give the same reading, on
-/// every Mac and with no model. A question the rules can't read may go to the on-device model
-/// (`LedgerQuestionModel`), which only rewrites it into words these rules know.
+/// every Mac and with no model. A word that changes what is asked and that the rules can't
+/// honour ("can", "than", a second month) makes the question unclear. It is never skipped,
+/// because the answer would then be exact and about something else. An unclear question may go
+/// to the on-device model (`LedgerQuestionModel`), which only rewrites it into words these
+/// rules know.
 enum LedgerQuestionReader {
   enum Reading: Equatable, Sendable {
     /// Ordinary search text.
@@ -94,43 +100,63 @@ enum LedgerQuestionReader {
   ) -> Reading {
     var words = Self.words(in: text)
     guard words.count >= 2 else { return .search }
-    let asks = text.contains("?") || words.first.map(openers.contains) == true
-    let mentions = Set(words)
-    guard asks || !mentions.isDisjoint(with: measureNouns) else { return .search }
+    let isPolite = ["can", "could", "will", "would"].contains(words[0]) && words[1] == "you"
+    if isPolite { words.removeFirst(2) }
+    let asks = isPolite || text.contains("?") || words.first.map(openers.contains) == true
+    guard asks || !Set(words).isDisjoint(with: measureNouns) else { return .search }
 
     let period = takePeriod(&words, today: today, rule: rule)
-    let measure = Self.measure(words)
-    let category = take(names.categories, from: &words)
-    let tag = take(names.tags, from: &words)
-    let account = take(names.accounts, from: &words)
-    var question = LedgerQuestion(
-      measure: measure?.measure ?? .spent, isIncome: measure?.isIncome ?? false, category: category,
-      tag: tag, account: account, period: period ?? .allTime)
+    // Names go first, so "income tax" is a category and not a question about income.
+    var category = take(names.categories, from: &words)
+    var tag = take(names.tags, from: &words)
+    var account = take(names.accounts, from: &words)
+    let measured = Self.measure(words)
+    let isReadable = Self.isReadable(words, measured, isAboutAccount: account != nil, isAboutTag: tag != nil)
+    let joins = !Set(words).isDisjoint(with: ["and", "or", "plus"])
+    // A second period or a second name of the same sort: only one of the two could be answered.
+    var others = words
+    let repeats =
+      takePeriod(&others, today: today, rule: rule) != nil
+      || (category != nil && take(names.categories, from: &others) != nil)
+      || (tag != nil && take(names.tags, from: &others) != nil)
+      || (account != nil && take(names.accounts, from: &others) != nil)
+
     words.removeAll(where: isGrammar)
     // "food" finds "Food & Dining" when only one category has that word.
-    if question.category == nil {
-      for (index, word) in words.enumerated() {
-        let found = names.categories.filter { $0.words.contains { same($0, word) } }
-        if found.count == 1 {
-          question.category = found[0].named
-          words.remove(at: index)
-          break
-        }
-      }
-    }
-    question.words = words
+    if category == nil { category = takePart(names.categories, from: &words) }
+    if tag == nil { tag = takePart(names.tags, from: &words) }
+    if account == nil { account = takePart(names.accounts, from: &words) }
+    if account != nil { words.removeAll { ["account", "accounts", "card"].contains($0) } }
+    if tag != nil { words.removeAll { ["tag", "tagged"].contains($0) } }
 
-    let hasSubject =
-      question.category != nil || tag != nil || account != nil || !words.isEmpty
+    let subjects = [category, tag, account].compactMap { $0 }.count + words.count
     // Without a question word, "total" or "income" alone is more likely a search.
-    guard asks || (measure != nil && (period != nil || category != nil || tag != nil || account != nil))
-    else { return .search }
-    // Nothing recognised, or too many unknown words to look for in an entry.
-    guard measure != nil || (period != nil && hasSubject), words.count <= 3 else { return .unclear }
-    if let ids = question.category?.ids, ids.isSubset(of: names.incomeCategoryIDs), !question.isIncome {
-      question.isIncome = true
-      if question.measure == .spent { question.measure = .received }
+    guard asks || (measured != nil && (period != nil || subjects > words.count)) else { return .search }
+    guard isReadable, !repeats, !(joins && subjects > 1), words.count <= 3 else { return .unclear }
+    // "October 5" is a day, and only whole months are read.
+    if let period, months.contains(where: { period.words.lowercased().contains($0) }),
+      words.contains(where: { Int($0.prefix { $0.isNumber }).map((1...31).contains) == true })
+    {
+      return .unclear
     }
+    // "How much" alone says too little.
+    let parts = [measured != nil, period != nil, subjects > 0].filter { $0 }.count
+    guard measured?.isExplicit == true || parts >= 2 else { return .unclear }
+
+    var question = LedgerQuestion(
+      measure: measured?.measure ?? .spent, isIncome: measured?.isIncome ?? false,
+      countsBoth: measured?.countsBoth ?? false, category: category, tag: tag, account: account,
+      words: words, period: period ?? .allTime)
+    if let ids = category?.ids {
+      if ids.isSubset(of: names.incomeCategoryIDs) {
+        question.isIncome = true
+        if question.measure == .spent { question.measure = .received }
+      }
+      // "In the food category" is about food, not about which category.
+      if question.measure == .topCategories { question.measure = question.isIncome ? .received : .spent }
+    }
+    // What was saved "on food" is not income minus spending on food.
+    if question.measure == .net, category != nil || !words.isEmpty { return .unclear }
     return .question(question)
   }
 
@@ -157,7 +183,7 @@ enum LedgerQuestionReader {
     "spent", "spending", "earned", "income", "total", "average", "biggest", "largest", "net", "saved",
   ]
   private static let spendWords: Set<String> = [
-    "spend", "spent", "spending", "expense", "expenses", "cost", "costs", "paid", "pay",
+    "spend", "spent", "spending", "expense", "expenses", "cost", "costs", "paid", "pay", "paying",
   ]
   private static let incomeWords: Set<String> = [
     "earn", "earned", "earning", "earnings", "income", "receive", "received",
@@ -166,16 +192,31 @@ enum LedgerQuestionReader {
     "biggest", "largest", "highest", "priciest", "costliest", "expensive",
   ]
   private static let averageWords: Set<String> = ["average", "avg", "usually", "typically", "monthly"]
+  /// Words that carry no meaning the rules would miss.
   private static let fillers: Set<String> = [
     "i", "me", "my", "we", "our", "us", "you", "did", "do", "does", "have", "had", "has", "was", "were",
     "is", "are", "be", "been", "am", "the", "a", "an", "on", "in", "at", "to", "for", "of", "from", "with",
     "by", "via", "using", "during", "over", "and", "so", "far", "all", "money", "much", "many", "how",
-    "what", "whats", "which", "where", "when", "show", "tell", "give", "please", "total", "amount", "up",
+    "what", "whats", "which", "where", "show", "tell", "give", "please", "total", "amount", "up",
     "altogether", "overall", "ever", "time", "times", "often", "it", "that", "this", "there", "out", "get",
     "got", "go", "goes", "going", "went", "make", "made", "buy", "bought", "purchase", "purchases",
     "transaction", "transactions", "entry", "entries", "payment", "payments", "single", "one", "thing",
-    "things", "per", "each", "every", "month", "most", "more", "top", "category", "categories", "number",
-    "save", "saved", "net", "left", "keep", "kept", "can", "could", "will", "would",
+    "things", "per", "each", "every", "month", "most", "top", "category", "categories", "number",
+    "save", "saved", "net", "left", "keep", "kept", "about", "lot",
+  ]
+  /// Words that change what is asked in a way the rules can't honour.
+  private static let unreadable: Set<String> = [
+    // What may happen, and what is owned or owed.
+    "can", "could", "will", "would", "should", "afford", "owe", "owed", "balance", "budget", "worth",
+    // Moves between accounts, which are neither spending nor income.
+    "transfer", "transferred", "withdraw", "withdrew", "lend", "lent", "borrow", "borrowed",
+    // Comparing, leaving out, or the other end of the scale.
+    "more", "less", "than", "compare", "compared", "versus", "vs", "difference", "trend", "percent",
+    "percentage", "except", "excluding", "without", "not", "smallest", "lowest", "cheapest", "least", "fewest",
+    // Times that are no period above.
+    "when", "before", "after", "between", "until", "till", "since", "next", "tomorrow", "ago", "last", "latest",
+    "recently", "quarter", "weekend", "weekends", "daily", "weekly", "yearly", "annual", "annually",
+    "why", "who", "whom",
   ]
 
   static func isGrammar(_ word: String) -> Bool {
@@ -183,28 +224,99 @@ enum LedgerQuestionReader {
       || largestWords.contains(word) || averageWords.contains(word)
   }
 
-  private static func measure(_ words: [String]) -> (measure: LedgerQuestion.Measure, isIncome: Bool)? {
-    let set = Set(words)
-    func has(_ first: String, _ second: String) -> Bool {
-      zip(words, words.dropFirst()).contains { $0 == first && $1 == second }
+  private struct Measured {
+    var measure: LedgerQuestion.Measure
+    var isIncome = false
+    var countsBoth = false
+    /// Named by a word such as "spent"; "how much" alone only suggests spending.
+    var isExplicit = true
+  }
+
+  /// The word pairs of a question, for phrases such as "how much".
+  private static func has(_ first: String, _ second: String, in words: [String]) -> Bool {
+    zip(words, words.dropFirst()).contains { $0 == first && $1 == second }
+  }
+
+  private static func hasAny(_ options: Set<String>, in words: [String]) -> Bool {
+    words.contains(where: options.contains)
+  }
+
+  /// False when a word asks for something the rules don't compute.
+  private static func isReadable(
+    _ words: [String], _ measured: Measured?, isAboutAccount: Bool, isAboutTag: Bool
+  ) -> Bool {
+    if hasAny(unreadable, in: words) { return false }
+    // "Is it paid?" wants a yes or a no.
+    if let first = words.first, ["is", "are", "am", "was", "were"].contains(first) { return false }
+    // "Have left" and "have to spend" are about money still there.
+    if words.contains("left"), !has("left", "over", in: words) { return false }
+    if hasAny(["have", "has", "had"], in: words), measured?.isExplicit != true { return false }
+    if has("have", "to", in: words), !words.contains("did") { return false }
+    // Earned and spent in one question are two figures.
+    if hasAny(incomeWords, in: words), hasAny(spendWords, in: words), !isPaidToMe(words) { return false }
+    // Which month, account or tag; how many days; how much a week; over 500; how much time, or of
+    // something else; the first expense.
+    for (word, next) in zip(words, words.dropFirst()) {
+      if ["over", "under", "above", "below"].contains(word), next.first?.isNumber == true { return false }
+      if word == "much", ["time", "of"].contains(next) { return false }
+      if word == "first", ["transaction", "payment", "purchase", "entry"].contains(next) || spendWords.contains(next) {
+        return false
+      }
+      if ["which", "what", "many"].contains(word),
+        ["month", "months", "day", "days", "week", "weeks", "year", "years"].contains(next)
+      {
+        return false
+      }
+      if word == "many", ["category", "categories"].contains(next) { return false }
+      if ["a", "per", "each", "every"].contains(word), ["day", "week", "year"].contains(next) { return false }
+      if ["average", "typical"].contains(word), ["transaction", "purchase", "payment", "entry"].contains(next) {
+        return false
+      }
     }
+    if !isAboutAccount, hasAny(["account", "accounts"], in: words), words.contains("which") { return false }
+    if !isAboutTag, hasAny(["tag", "tags"], in: words), words.contains("which") { return false }
+    return true
+  }
+
+  /// "Was I paid" and "got paid" are money in, though "paid" is money out.
+  private static func isPaidToMe(_ words: [String]) -> Bool {
+    guard let paid = words.firstIndex(of: "paid"), paid > 0 else { return false }
+    if ["get", "got", "getting", "gets", "been"].contains(words[paid - 1]) { return true }
+    return paid > 1 && ["i", "we"].contains(words[paid - 1]) && ["was", "were", "am", "are"].contains(words[paid - 2])
+  }
+
+  private static func measure(_ words: [String]) -> Measured? {
+    let paidToMe = isPaidToMe(words)
+    let isHowMuch = has("how", "much", in: words)
     let isIncome =
-      !set.isDisjoint(with: incomeWords) || (has("how", "much") && !set.isDisjoint(with: ["make", "made"]))
-    if !set.isDisjoint(with: ["category", "categories"]) || (words.first == "where" && set.contains("money")) {
-      return (.topCategories, isIncome)
-    }
-    if has("how", "many") || has("how", "often") || has("number", "of") { return (.count, isIncome) }
-    if !set.isDisjoint(with: largestWords) { return (.largest, isIncome) }
-    if !set.isDisjoint(with: averageWords) || has("a", "month") || has("per", "month") || has("each", "month")
-      || has("every", "month")
+      hasAny(incomeWords, in: words) || paidToMe
+      || (isHowMuch && hasAny(["make", "made", "get", "got"], in: words) && !hasAny(spendWords, in: words))
+    let isSpending = !isIncome && hasAny(spendWords.union(["buy", "bought", "purchase", "purchases"]), in: words)
+    if hasAny(["category", "categories"], in: words)
+      || (words.first == "where" && (words.contains("money") || hasAny(spendWords, in: words)))
     {
-      return (.monthlyAverage, isIncome)
+      return Measured(measure: .topCategories, isIncome: isIncome)
     }
-    if !set.isDisjoint(with: ["save", "saved", "net"]) || (set.contains("left") && set.contains("over")) {
-      return (.net, false)
+    if has("how", "many", in: words) || has("how", "often", in: words) || has("number", "of", in: words) {
+      return Measured(measure: .count, isIncome: isIncome, countsBoth: !isIncome && !isSpending)
     }
-    if isIncome { return (.received, true) }
-    if !set.isDisjoint(with: spendWords) || has("how", "much") || set.contains("total") { return (.spent, false) }
+    if hasAny(largestWords, in: words)
+      || (words.contains("top")
+        && hasAny(["expenses", "purchases", "payments", "transactions", "entries"], in: words))
+    {
+      return Measured(measure: .largest, isIncome: isIncome)
+    }
+    if hasAny(averageWords, in: words)
+      || ["a", "per", "each", "every"].contains(where: { has($0, "month", in: words) })
+    {
+      return Measured(measure: .monthlyAverage, isIncome: isIncome)
+    }
+    if hasAny(["save", "saved", "net"], in: words) || has("left", "over", in: words) {
+      return Measured(measure: .net)
+    }
+    if isIncome { return Measured(measure: .received, isIncome: true) }
+    if hasAny(spendWords, in: words) { return Measured(measure: .spent) }
+    if isHowMuch || words.contains("total") { return Measured(measure: .spent, isExplicit: false) }
     return nil
   }
 
@@ -224,6 +336,30 @@ enum LedgerQuestionReader {
       }
     }
     return nil
+  }
+
+  /// Finds a name by one of its words, when only one name has that word.
+  private static func takePart(_ names: [LedgerQuestionNames.Name], from words: inout [String])
+    -> LedgerQuestion.Named?
+  {
+    for (index, word) in words.enumerated() where word.count > 2 {
+      let found = names.filter { $0.words.contains { same($0, word) } }
+      if found.count == 1 {
+        words.remove(at: index)
+        return found[0].named
+      }
+    }
+    return nil
+  }
+
+  /// Whether an entry's words mention `word`: the same word, or the start of a longer one
+  /// ("electric" finds "electricity"). "Car" is not in "card", and "rent" is not in "parents".
+  static func mentions(_ word: String, in text: [String]) -> Bool {
+    // Scripts written without spaces come as one long word.
+    if !word.allSatisfy(\.isASCII) { return text.contains { $0.contains(word) } }
+    return text.contains {
+      same($0, word) || (word.count >= 4 && $0.hasPrefix(word)) || (word.count >= 6 && $0.contains(word))
+    }
   }
 
   // MARK: Periods

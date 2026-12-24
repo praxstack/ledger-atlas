@@ -1983,7 +1983,10 @@ public struct LedgerAtlasRootView: View {
   /// Answers questions typed into Search, from the ledger that is open.
   private var asker: LedgerAsker? {
     guard let snapshot = journey.snapshot, let today = planningToday else { return nil }
-    return LedgerAsker(snapshot: snapshot, today: today, rule: productSettings.periodRule)
+    return LedgerAsker(
+      accounts: snapshot.accounts, categories: snapshot.categories, tags: snapshot.tags,
+      transactions: snapshot.transactions, revisionTags: snapshot.revisionTags, today: today,
+      rule: productSettings.periodRule)
   }
 
   /// Search matches as Transactions entries, newest first, so a result reads like its row there.

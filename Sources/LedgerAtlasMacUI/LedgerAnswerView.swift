@@ -1,55 +1,6 @@
 import Charts
 import LedgerCore
-import LedgerStore
 import SwiftUI
-
-/// What Search shows for a question.
-enum LedgerAsked: Equatable {
-  /// Ordinary search text, or no ledger is open.
-  case search
-  /// Reads like a question, but isn't understood yet; `isRewording` while the model looks.
-  case unclear(isRewording: Bool)
-  /// A sum went past the exact-decimal limits.
-  case tooLarge
-  /// `reworded` is the sentence the on-device model made of the question, when it was needed.
-  case answer(LedgerAnswer, reworded: String?)
-}
-
-/// Reads a question and adds up its answer from one snapshot.
-struct LedgerAsker {
-  let snapshot: LedgerStore.LedgerReadSnapshot
-  let today: SourceLocalDate
-  let rule: LedgerPeriodRule
-
-  /// Asked about often, and always readable by the rules.
-  static let examples = [
-    "How much did I spend last month?",
-    "Which category did I spend the most on this year?",
-    "What was my biggest expense this year?",
-  ]
-
-  func ask(_ text: String, reworded: String? = nil) -> LedgerAsked {
-    let names = LedgerQuestionNames(
-      categories: snapshot.categories, tags: snapshot.tags, accounts: snapshot.accounts)
-    switch LedgerQuestionReader.read(reworded ?? text, names: names, today: today, rule: rule) {
-    case .search:
-      return reworded == nil ? .search : .unclear(isRewording: false)
-    case .unclear:
-      return .unclear(isRewording: reworded == nil && LedgerQuestionModel.isAvailable)
-    case .question(let question):
-      return LedgerAnswer(
-        question, accounts: snapshot.accounts, categories: snapshot.categories, tags: snapshot.tags,
-        transactions: snapshot.transactions, revisionTags: snapshot.revisionTags, today: today
-      ).map { .answer($0, reworded: reworded) } ?? .tooLarge
-    }
-  }
-
-  /// Names the model may use: active ones only, categories first.
-  var knownNames: [String] {
-    snapshot.categories.filter { $0.lifecycle == .active && !$0.hidden }.map(\.name)
-      + snapshot.tags.filter { $0.lifecycle == .active }.map(\.name)
-  }
-}
 
 /// The answer to a question, above the entries it was added up from: how the question was read,
 /// the figure, how it compares, and where it went.
@@ -82,7 +33,7 @@ struct LedgerAnswerView: View {
       if answer.months.count > 1 {
         monthChart.ledgerCard(padding: LedgerTheme.Space.l)
       }
-      if answer.categories.count > 1 || question.measure == .topCategories {
+      if answer.categories.count > 1 || (question.measure == .topCategories && !answer.categories.isEmpty) {
         categoryRows.ledgerCard(padding: LedgerTheme.Space.l)
       }
       HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.m) {
@@ -108,9 +59,10 @@ struct LedgerAnswerView: View {
     case .spent: what = "Spent"
     case .received: what = "Received"
     case .net: what = "Income minus spending"
-    case .count: what = "Entries"
+    case .count: what = question.countsBoth ? "Entries" : question.isIncome ? "Income entries" : "Expenses"
     case .largest: what = question.isIncome ? "Largest income" : "Largest expense"
-    case .monthlyAverage: what = "Average monthly \(kind)"
+    case .monthlyAverage:
+      what = answer.amount == nil || answer.isRounded ? "Average monthly \(kind)" : "\(kind.capitalized) this month so far"
     case .topCategories: what = "Where your \(kind) \(question.isIncome ? "came from" : "went")"
     }
     if let category = question.category { what += " on \(category.name)" }
@@ -153,14 +105,22 @@ struct LedgerAnswerView: View {
 
   private func money(_ amount: CurrencyAmount, size: MoneyText.Size) -> MoneyText {
     MoneyText(
-      amount, size: size, sign: question.measure == .net ? .always : .never, tone: .neutral,
-      negativeIsAlert: question.measure == .net)
+      amount, size: size, sign: answer.isNet ? .always : .never, tone: .neutral,
+      negativeIsAlert: answer.isNet)
   }
 
   private var comparison: String? {
     guard let amount = answer.amount else { return "No entries match this question." }
     if question.measure == .count {
-      return "adding up to \(formatter.parts(amount, sign: .never).text)"
+      return answer.isNet
+        ? "income minus spending is \(formatter.parts(amount, sign: .always).text)"
+        : "adding up to \(formatter.parts(amount, sign: .never).text)"
+    }
+    if question.measure == .monthlyAverage {
+      guard let months = answer.averagedMonths else {
+        return "There is no whole month to average yet."
+      }
+      return months == 1 ? "over one whole month" : "over \(months) whole months"
     }
     guard let previous = answer.previous, let earlier = question.period.previous,
       let change = try? amount.amount.subtracting(previous.amount)
@@ -175,14 +135,16 @@ struct LedgerAnswerView: View {
   }
 
   private var source: String {
+    let lines = answer.transactionIDs.count
     let entries =
       answer.count == 0
       ? nil
       : question.measure == .largest
         ? "The largest entries are listed below."
-        : "Added up from the \(answer.count == 1 ? "entry" : "\(answer.count.formatted()) entries") below."
+        : "Added up from the \(lines == 1 ? "entry" : "\(lines.formatted()) entries") below."
     return [
       entries,
+      question.measure == .count && lines != answer.count ? "A split purchase counts once." : nil,
       answer.hasOtherCurrencies ? "Entries in other currencies are not added in." : nil,
       reworded.map { "Apple Intelligence on this Mac read your question as “\($0)”" },
     ].compactMap { $0 }.joined(separator: " ")
@@ -310,16 +272,25 @@ struct LedgerAnswerView: View {
 /// Shown when a question isn't understood: what can be asked, one click away.
 struct LedgerQuestionHelp: View {
   let isRewording: Bool
+  /// Words of the question that nothing in the ledger mentions.
+  let unknown: [String]
   let ask: (String) -> Void
 
+  private var title: String {
+    if isRewording { return "Reading your question…" }
+    guard !unknown.isEmpty else { return "I can’t read that question yet" }
+    return "Nothing here mentions \(unknown.map { "“\($0)”" }.formatted(.list(type: .or)))"
+  }
+
+  private var message: String {
+    if isRewording { return "Apple Intelligence is reading it on this Mac. Nothing is sent anywhere." }
+    return unknown.isEmpty
+      ? "Ask about spending, income or savings, with one category, tag, account or word, and one time."
+      : "No entry, category, tag or account has it. Check the spelling, or ask another way."
+  }
+
   var body: some View {
-    LedgerEmptyState(
-      isRewording ? "Reading your question…" : "I can’t read that question yet",
-      systemImage: "text.bubble",
-      message: isRewording
-        ? "Apple Intelligence is reading it on this Mac. Nothing is sent anywhere."
-        : "Ask about spending, income or savings, with a category, tag, account or word, and a time."
-    ) {
+    LedgerEmptyState(title, systemImage: "text.bubble", message: message) {
       if isRewording {
         ProgressView().controlSize(.small)
       } else {

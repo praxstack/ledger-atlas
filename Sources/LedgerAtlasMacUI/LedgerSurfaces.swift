@@ -98,13 +98,15 @@ struct SearchSurface: View {
           }
           .listStyle(.plain)
           .scrollContentBackground(.hidden)
-        case .unclear(let isRewording):
-          LedgerQuestionHelp(isRewording: isRewording) { draft = $0 }
+        case .unclear(let isRewording, let unknown):
+          LedgerQuestionHelp(isRewording: isRewording, unknown: unknown) { draft = $0 }
         case .tooLarge, .search:
           LedgerEmptyState(
             "This is too large to add up", systemImage: "sum",
             message: "The entries are fine. Ask about a shorter time to see an exact figure."
-          ) {}
+          ) {
+            Button("Show text matches") { textOnly = draft }.buttonStyle(LedgerSecondaryButtonStyle())
+          }
         }
       } else if results.isEmpty {
         LedgerEmptyState(
@@ -168,15 +170,17 @@ struct SearchSurface: View {
     let generation: Int
   }
 
-  private var showsAnswer: Bool { asked != .search && textOnly != draft }
+  private var showsAnswer: Bool {
+    textOnly != draft && asked.isShown(whenTextMatches: !results.isEmpty)
+  }
 
   /// The entries behind the answer, newest first.
   private var answered: [LedgerBrowseEntry] {
-    guard case .answer(let answer, _) = asked, let snapshot = asker?.snapshot else { return [] }
+    guard case .answer(let answer, _) = asked, let asker else { return [] }
     let ids = Set(answer.transactionIDs)
     return LedgerBrowser(
-      transactions: snapshot.transactions.filter { ids.contains($0.id) }, accountNames: accountNames,
-      categoryNames: categoryNames, revisionTags: snapshot.revisionTags, tagNames: tagNames
+      transactions: asker.transactions.filter { ids.contains($0.id) }, accountNames: accountNames,
+      categoryNames: categoryNames, revisionTags: asker.revisionTags, tagNames: tagNames
     ).entries
   }
 
@@ -186,17 +190,33 @@ struct SearchSurface: View {
       return
     }
     let text = draft
-    let first = asker.ask(text)
-    if case .unclear = first {
-      // Half a question isn't a question yet: wait for the typing to stop.
-      try? await Task.sleep(for: .milliseconds(700))
-      guard !Task.isCancelled else { return }
+    // Adding up a large ledger takes longer than a key press, so it waits for a pause in the
+    // typing and runs off the main actor.
+    try? await Task.sleep(for: .milliseconds(150))
+    guard !Task.isCancelled else { return }
+    let first = await Self.answer(text, reworded: nil, by: asker)
+    guard !Task.isCancelled else { return }
+    guard case .unclear(let isRewording, let unknown) = first else {
+      asked = first
+      return
     }
+    // Half a question isn't a question yet: wait for the typing to stop.
+    try? await Task.sleep(for: .milliseconds(550))
+    guard !Task.isCancelled else { return }
     asked = first
-    guard first == .unclear(isRewording: true) else { return }
+    guard isRewording else { return }
     let reworded = await LedgerQuestionModel.reword(text, names: asker.knownNames)
-    guard !Task.isCancelled, text == draft else { return }
-    asked = reworded.map { asker.ask(text, reworded: $0) } ?? .unclear(isRewording: false)
+    guard !Task.isCancelled else { return }
+    var second = LedgerAsked.unclear(isRewording: false, unknown: unknown)
+    if let reworded, case .answer(let answer, _) = await Self.answer(text, reworded: reworded, by: asker) {
+      second = .answer(answer, reworded: reworded)
+    }
+    guard !Task.isCancelled else { return }
+    asked = second
+  }
+
+  private static func answer(_ text: String, reworded: String?, by asker: LedgerAsker) async -> LedgerAsked {
+    await Task.detached(priority: .userInitiated) { asker.ask(text, reworded: reworded) }.value
   }
 
   private var field: some View {
