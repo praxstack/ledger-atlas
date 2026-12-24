@@ -47,3 +47,7 @@ read-only research repository described by `EVIDENCE.md`.
 
 GPL-3.0-only. See [LICENSE](LICENSE). Anyone who distributes a modified version must also release its source under GPL-3.0. The app icon source is `Assets/Brand/ledger-atlas-app-icon.svg`;
 `Assets/AppIcon.xcassets` holds the rendered macOS sizes. Brand guidelines: `docs/brand/BRAND.md`.
+
+---
+
+Made with ♥️ by Prax · [GitHub](https://github.com/praxstack) · [X](https://x.com/0xPraxLannister) · [LinkedIn](https://www.linkedin.com/in/prakharshekhar/) · [Website](https://prax-portfolio-one.vercel.app/) · [Report a problem](https://github.com/praxstack/ledger-atlas/issues/new)

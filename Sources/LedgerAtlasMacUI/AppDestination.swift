@@ -17,6 +17,7 @@ public enum AppDestination: String, CaseIterable, Hashable, Identifiable, Sendab
   case search
   case backupRestore
   case settings
+  case about
 
   public static let defaultSelection: AppDestination = .overview
 
@@ -60,6 +61,8 @@ public enum AppDestination: String, CaseIterable, Hashable, Identifiable, Sendab
       "Backup"
     case .settings:
       "Settings"
+    case .about:
+      "About"
     }
   }
 
@@ -100,8 +103,9 @@ public enum AppDestination: String, CaseIterable, Hashable, Identifiable, Sendab
   }
 
   /// Screens the sidebar reaches outside its sections: Accounts heads the list of accounts,
-  /// Search is the field at the top (⌘K) and Settings is pinned at the bottom (⌘,).
-  public static let pinnedInSidebar: [AppDestination] = [.accounts, .search, .settings]
+  /// Search is the field at the top (⌘K), Settings is pinned at the bottom (⌘,) and About is the
+  /// credit line under it.
+  public static let pinnedInSidebar: [AppDestination] = [.accounts, .search, .settings, .about]
 
   public var accessibilityHint: String {
     switch self {
@@ -141,6 +145,8 @@ public enum AppDestination: String, CaseIterable, Hashable, Identifiable, Sendab
       "Back up or restore a ledger package."
     case .settings:
       "Show Ledger Atlas settings."
+    case .about:
+      "Show who makes Ledger Atlas, how to get in touch, the version and the licence."
     }
   }
 
@@ -182,6 +188,8 @@ public enum AppDestination: String, CaseIterable, Hashable, Identifiable, Sendab
       "externaldrive"
     case .settings:
       "gearshape"
+    case .about:
+      "info.circle"
     }
   }
 
@@ -223,6 +231,8 @@ public enum AppDestination: String, CaseIterable, Hashable, Identifiable, Sendab
       "Save an exact canonical SQLite backup. Portable packages are limited to Mac-native ledgers."
     case .settings:
       "Reduced motion and privacy redaction stay enabled."
+    case .about:
+      "About needs no ledger."
     }
   }
 }

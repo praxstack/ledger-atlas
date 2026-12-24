@@ -1508,7 +1508,10 @@ public struct LedgerAtlasRootView: View {
 
   @ViewBuilder
   private var destinationPreview: some View {
-    if selection != .importReview, selection != .onboarding, session.screen == .loading {
+    // About is the app's own page: it shows whatever state the ledger is in.
+    if selection == .about {
+      AboutSurface()
+    } else if selection != .importReview, selection != .onboarding, session.screen == .loading {
       OpeningLedgerView()
     } else if selection != .importReview, selection != .onboarding,
       session.screen == .noLedger, lifecycleMessage != nil || journey.lastFailure != nil

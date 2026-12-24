@@ -24,12 +24,12 @@ package enum LedgerDemoTour {
     return name
   }
 
-  /// Screens shown in the tour, in order. Onboarding and import review come last because they
-  /// describe the empty and import states rather than the open ledger.
+  /// Screens shown in the tour, in order. Onboarding, import review and About come last because
+  /// they describe the empty and import states, or the app, rather than the open ledger.
   package static let destinations: [AppDestination] = [
     .overview, .ledger, .accounts, .categories, .tags, .transfers, .recurrence, .installments, .budgets,
     .insights, .search, .receipts, .backupRestore, .localAccess, .settings, .onboarding,
-    .importReview,
+    .importReview, .about,
   ]
 
   /// The tour only runs where no ledger exists yet (a fresh CI runner), so it can never touch

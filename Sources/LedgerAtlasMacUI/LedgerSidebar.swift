@@ -44,7 +44,7 @@ struct LedgerSidebarAccount: Identifiable, Equatable, Sendable {
 
 /// The floating sidebar: search, the six places of daily use, the accounts with live balances,
 /// then two folders for the tools that organise and keep the ledger, with Settings pinned at
-/// the bottom. The Money Manager import card sits above Settings until a ledger is open, so
+/// the bottom and the maker's credit, which opens About, under it. The Money Manager import card sits above Settings until a ledger is open, so
 /// importing is obvious from the first launch.
 struct LedgerSidebar: View {
   @Binding var selection: AppDestination
@@ -117,6 +117,7 @@ struct LedgerSidebar: View {
           destination: .settings, shortcut: "⌘,", isSelected: selection == .settings,
           looksLikeField: false
         ) { select(.settings) }
+        LedgerSidebarCredit(isSelected: selection == .about) { select(.about) }
       }
       .padding(.horizontal, LedgerTheme.Space.m)
       .padding(.bottom, LedgerTheme.Space.m)
@@ -188,6 +189,30 @@ private struct LedgerSidebarPinnedRow: View {
     .accessibilityHint(destination.accessibilityHint)
     .accessibilityAddTraits(isSelected ? .isSelected : [])
     .help("\(destination.sidebarTitle) (\(shortcut))")
+  }
+}
+
+/// "Made with ♥ by Prax" at the foot of the sidebar. It opens the About screen.
+private struct LedgerSidebarCredit: View {
+  let isSelected: Bool
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      LedgerMakerCredit()
+        .font(LedgerTheme.Typeface.caption)
+        .foregroundStyle(isSelected ? LedgerTheme.ink : LedgerTheme.inkSecondary)
+        .frame(maxWidth: .infinity, minHeight: LedgerTheme.Metrics.compactRow)
+        .contentShape(.rect(cornerRadius: LedgerTheme.Radius.row))
+    }
+    .buttonStyle(.plain)
+    .ledgerHoverHighlight(radius: LedgerTheme.Radius.row)
+    .background(isSelected ? LedgerTheme.accentSoft : .clear, in: .rect(cornerRadius: LedgerTheme.Radius.row))
+    // "About" first, so VoiceOver and Voice Control name the screen it opens.
+    .accessibilityLabel("\(AppDestination.about.accessibilityLabel). \(LedgerMakerCredit.spoken)")
+    .accessibilityHint(AppDestination.about.accessibilityHint)
+    .accessibilityAddTraits(isSelected ? .isSelected : [])
+    .help("About Ledger Atlas")
   }
 }
 

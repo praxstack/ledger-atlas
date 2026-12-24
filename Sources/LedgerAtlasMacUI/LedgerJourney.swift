@@ -1853,7 +1853,7 @@ public final class LedgerJourney {
       }
     case .receipts:
       return []
-    case .localAccess:
+    case .localAccess, .about:
       return []
     case .categories:
       let categories = snapshot.categories.map {
