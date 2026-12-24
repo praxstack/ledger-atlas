@@ -105,9 +105,6 @@ struct LedgerBrowseList: View {
           .padding(.horizontal, LedgerTheme.Space.l)
           .padding(.bottom, LedgerTheme.Space.s)
       }
-      summaryStrip
-        .padding(.horizontal, LedgerTheme.Space.l)
-        .padding(.bottom, LedgerTheme.Space.m)
       bulkBar
       Divider().overlay(LedgerTheme.hairline)
       content
@@ -377,17 +374,17 @@ struct LedgerBrowseList: View {
       ? "\(page.matchCount) of \(total) \(noun)" : "\(page.matchCount) \(noun)"
   }
 
-  /// Money in, spending and net for what is shown, as figures: the first thing the eye
-  /// reads on the screen. One group per currency.
-  private var summaryStrip: some View {
-    LedgerSummaryStrip {
+  /// Money in, spending and net for what is shown, in a capsule that floats over the foot of
+  /// the list, so the rows start right under the filters and the totals stay in view while
+  /// they scroll. Solid, not glass: figures are never set on glass. One group per currency.
+  private var totalsBar: some View {
+    HStack(alignment: .lastTextBaseline, spacing: LedgerTheme.Space.xl) {
       ForEach(totals, id: \.unitCode) { total in
         if let figures = Self.summaryFigures(total) {
-          // Money in is green with "+"; spending stays in ink; net carries its sign and is
-          // the one figure drawn large, so the eye lands on it.
+          // Money in is green with "+"; spending stays in ink; net carries its sign.
           LedgerSummaryFigure("Money in", MoneyText(figures.income, size: .row, sign: .always))
           LedgerSummaryFigure("Spending", MoneyText(figures.expense, size: .row, sign: .never, tone: .neutral))
-          LedgerSummaryFigure("Net", MoneyText(figures.net, size: .figure, sign: .always))
+          LedgerSummaryFigure("Net", MoneyText(figures.net, size: .row, sign: .always))
         } else {
           Text(Self.describe([total], formatter: formatter))
             .font(LedgerTheme.Typeface.secondary)
@@ -395,7 +392,17 @@ struct LedgerBrowseList: View {
         }
       }
     }
+    .padding(.horizontal, LedgerTheme.Space.xxl)
+    .padding(.vertical, LedgerTheme.Space.s)
+    .background(LedgerTheme.card, in: .capsule)
+    .overlay { Capsule().strokeBorder(LedgerTheme.hairline) }
+    .shadow(color: LedgerTheme.cardShadow, radius: 12, y: 4)
+    .accessibilityElement(children: .combine)
+    .accessibilityLabel("Totals for what is shown")
   }
+
+  /// Room under the last row for the floating totals capsule.
+  private static let totalsBarClearance: CGFloat = 68
 
   /// In, Out and Net (in minus out) for one currency, when the browser could total it.
   static func summaryFigures(_ total: LedgerBrowseTotal) -> (
@@ -530,7 +537,9 @@ struct LedgerBrowseList: View {
         ForEach(page?.sections ?? []) { section in
           Section {
             ForEach(section.entries) { entry in
-              row(entry)
+              LedgerHoverReader(outset: LedgerTheme.Space.xs) { hovered in
+                row(entry, hovered: hovered)
+              }
                 .tag(entry.id)
                 .id(entry.id)
                 .contextMenu {
@@ -564,12 +573,33 @@ struct LedgerBrowseList: View {
           }
         }
       }
+      .contentMargins(.bottom, totals.isEmpty ? 0 : Self.totalsBarClearance, for: .scrollContent)
+      .overlay(alignment: .bottom) {
+        if !totals.isEmpty {
+          totalsBar.padding(.bottom, LedgerTheme.Space.m)
+        }
+      }
       .onChange(of: page) { _, _ in
         if let selectedID, page?.entries.contains(where: { $0.id == selectedID }) == true {
           proxy.scrollTo(selectedID)
         }
       }
     }
+  }
+
+  /// A quick action that shows on a row while the pointer is over it. The same actions are
+  /// in the row's context menu, which is how the keyboard and VoiceOver reach them.
+  private func rowAction(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Image(systemName: symbol)
+        .font(LedgerTheme.Typeface.caption)
+        .foregroundStyle(LedgerTheme.inkSecondary)
+        .frame(width: 26, height: 26)
+        .background(LedgerTheme.fieldFill, in: .rect(cornerRadius: LedgerTheme.Radius.control))
+    }
+    .buttonStyle(.plain)
+    .help(title)
+    .accessibilityLabel(title)
   }
 
   private func sectionHeader(_ section: LedgerBrowseSection) -> some View {
@@ -597,7 +627,7 @@ struct LedgerBrowseList: View {
   /// One entry in two short lines: what it was for, then where the money moved and how it is
   /// tagged; the signed amount on the right. The kind, time and markers are spoken, and shown in
   /// the inspector, so the row stays one glance tall.
-  private func row(_ entry: LedgerBrowseEntry) -> some View {
+  private func row(_ entry: LedgerBrowseEntry, hovered: Bool = false) -> some View {
     let category = entry.categoryID.flatMap { categoryNames[$0] }
     let account = entry.accountIDs.compactMap { accountNames[$0] }.joined(separator: " → ")
     let title = category ?? entry.kind.rawValue.capitalized
@@ -645,6 +675,14 @@ struct LedgerBrowseList: View {
         }
       }
       .accessibilityHidden(true)
+      if hovered, entry.lifecycle == .active {
+        HStack(spacing: LedgerTheme.Space.xs) {
+          rowAction("Copy transaction", symbol: "doc.on.doc") { copy(entry.id) }
+          if let editTags {
+            rowAction("Edit tags", symbol: "tag") { editTags(entry.id) }
+          }
+        }
+      }
       VStack(alignment: .trailing, spacing: LedgerTheme.Space.xxs) {
         MoneyText(signed.amount, size: .row, sign: signed.sign)
         if let conversion = entry.conversion {

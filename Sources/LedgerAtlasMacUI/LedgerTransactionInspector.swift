@@ -42,15 +42,28 @@ struct LedgerTransactionInspector: View {
       $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
     }
     return VStack(alignment: .leading, spacing: LedgerTheme.Space.l) {
-      VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
-        Text(entry.kind.rawValue.capitalized)
-          .font(LedgerTheme.Typeface.captionEmphasis)
-          .foregroundStyle(LedgerTheme.inkSecondary)
-        MoneyText(signed.amount, size: .large, sign: signed.sign)
-        Text(category ?? entry.kind.rawValue.capitalized)
-          .font(LedgerTheme.Typeface.cardTitle)
-          .foregroundStyle(LedgerTheme.ink)
-          .strikethrough(entry.lifecycle == .tombstoned)
+      VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
+        // What it was, with the same tile its row has; then the amount, the one figure this
+        // panel exists for.
+        HStack(spacing: LedgerTheme.Space.m) {
+          LedgerIconTile(
+            .symbol(LedgerCategorySymbol.name(for: category, kind: entry.kind)),
+            swatch: LedgerTheme.swatch(for: category ?? entry.kind.rawValue.capitalized), size: 36)
+          VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
+            Text(category ?? entry.kind.rawValue.capitalized)
+              .font(LedgerTheme.Typeface.cardTitle)
+              .foregroundStyle(LedgerTheme.ink)
+              .strikethrough(entry.lifecycle == .tombstoned)
+              .lineLimit(2)
+            Text(entry.kind.rawValue.capitalized)
+              .font(LedgerTheme.Typeface.caption)
+              .foregroundStyle(LedgerTheme.inkSecondary)
+          }
+        }
+        ViewThatFits(in: .horizontal) {
+          MoneyText(signed.amount, size: .hero, sign: signed.sign)
+          MoneyText(signed.amount, size: .large, sign: signed.sign)
+        }
         if entry.lifecycle == .tombstoned {
           Label("Closed. Kept in history, left out of totals.", systemImage: "xmark.circle")
             .font(LedgerTheme.Typeface.caption)

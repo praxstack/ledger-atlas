@@ -40,6 +40,39 @@ extension View {
   }
 }
 
+/// Hands its content whether the pointer is over it, and draws the hover fill behind it: for a
+/// selectable row that shows quick actions while hovered.
+struct LedgerHoverReader<Content: View>: View {
+  let radius: CGFloat
+  /// How far the fill reaches past the content's edges (a row inside list insets).
+  let outset: CGFloat
+  let content: (Bool) -> Content
+  @State private var isHovered = false
+
+  init(
+    radius: CGFloat = LedgerTheme.Radius.row, outset: CGFloat = 0,
+    @ViewBuilder content: @escaping (Bool) -> Content
+  ) {
+    self.radius = radius
+    self.outset = outset
+    self.content = content
+  }
+
+  var body: some View {
+    content(isHovered)
+      .background {
+        if isHovered {
+          RoundedRectangle(cornerRadius: radius)
+            .fill(LedgerTheme.hoverFill)
+            .padding(-outset)
+            .allowsHitTesting(false)
+        }
+      }
+      .contentShape(.rect)
+      .onHover { isHovered = $0 }
+  }
+}
+
 /// A soft fill under a view while the pointer is over it. The fill appears at once and has no
 /// animation, so it needs no Reduce Motion branch. A disabled control shows none.
 struct LedgerHoverHighlight: ViewModifier {
