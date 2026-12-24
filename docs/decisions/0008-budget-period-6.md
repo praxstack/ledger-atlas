@@ -22,3 +22,8 @@ got `PERIOD_TYPE = 6`, and its amounts were written as a default (`BUDGET_PERIOD
 per-month overrides keyed `YYYYMM` (two consecutive months). That pattern only makes sense
 for a monthly budget. The app's period picker was not captured, so the importer keeps the
 raw value, shows it as monthly with a review flag, and lets the user edit it.
+
+## Correction 2026-12-24
+
+The monthly display and review flag described above were never built. Money Manager budget rows
+are preserved with their source, and no Ledger Atlas budget is made from them.

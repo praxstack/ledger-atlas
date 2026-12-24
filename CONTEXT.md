@@ -44,15 +44,18 @@ The app is native Swift 6.2 for macOS 15 or later (ADR 0012).
 
 - **Canonical schema is v13.** v11 added the category tree and account organization, v12
   tags, templates, memos and paired imported transfers, and v13 receipt images. v10 and later
-  ledgers upgrade on disk, with a recovery image. Released fingerprints are frozen.
+  ledgers upgrade on disk, with a recovery image. The exception is a v10 ledger with imported
+  Money Manager history: it is refused, and the backup must be imported again. Released
+  fingerprints are frozen.
 - **Portable packages are format v4** and at most 64 MiB. A large imported ledger does not fit,
   and receipts are not included (#120), so the app offers a 1:1 backup for those. Both kinds of
   backup are plaintext, and the app warns about it.
 - **Ledgers live in the app's container.** The sandbox blocks SQLite's journal next to a picked
   file, so opening a ledger from elsewhere copies it in (#97). See `docs/INSTALL.md`.
 - **Builds are signed ad hoc, not notarized.** There is no paid Apple Developer account. As a
-  result the widget cannot read the shared App Group, Shortcuts are off, and people approve each
-  version once in System Settings.
+  result the widget cannot read the shared App Group, and people approve each version once in
+  System Settings. The release notes also list Shortcuts as off in these builds; the App Intents
+  are compiled in, and their hand-off is unproven there (#201).
 - **Secrets are private files by default.** The passcode verifier and receipt keys sit in the
   container; the Mac's Keychain is optional (#154, #156). A recovery key moves receipt trust to
   another Mac (#217).
@@ -72,9 +75,10 @@ The app is native Swift 6.2 for macOS 15 or later (ADR 0012).
   shape can be imported, but no family has a certificate.
 - **Balance edits are resolved.** `DO_TYPE` 7 and 8 with category `-4` map to adjustments
   (ADR 0007). With any other category they stay preserved and flagged.
-- **Still uncertain:** budget period 6 is shown as monthly with a review flag (ADR 0008).
-  Attachment packaging and round trips through the original app are unproven. The owner session
-  that would settle more is #53.
+- **Budgets are not imported.** Money Manager budget rows are preserved with their source, but no
+  Ledger Atlas budget is made from them. Period 6 is very likely monthly (ADR 0008).
+- **Still uncertain:** attachment packaging and round trips through the original app are
+  unproven. The owner session that would settle more is #53.
 
 `docs/compatibility/money-manager-v19-schema-contract.md` holds the input contract, and
 `docs/compatibility/money-manager-v19-import-certificate.md` says what a certificate proves.
