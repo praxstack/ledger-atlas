@@ -3,8 +3,8 @@
   <desc id="la-icon-desc">Ledger Atlas app icon, light appearance, drawn flat. A ledger opened along the tilted axis of a globe: a white cover, two teal pages and one amber page whose edges are meridians. The shipped icon is Assets/AppIcon.icon, where macOS adds the glass.</desc>
   <defs>
     <linearGradient id="la-field" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#22b8c1"/><stop offset="1" stop-color="#044a56"/></linearGradient>
-    <linearGradient id="la-far" x1="0" y1="162" x2="0" y2="862" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#4bc9cf"/><stop offset="1" stop-color="#1f8d98"/></linearGradient>
-    <linearGradient id="la-middle" x1="0" y1="162" x2="0" y2="862" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#a9ebec"/><stop offset="1" stop-color="#66cdd1"/></linearGradient>
+    <linearGradient id="la-far" x1="0" y1="162" x2="0" y2="862" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#62d6da"/><stop offset="1" stop-color="#3db3bc"/></linearGradient>
+    <linearGradient id="la-middle" x1="0" y1="162" x2="0" y2="862" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#baf1f1"/><stop offset="1" stop-color="#86dde0"/></linearGradient>
     <linearGradient id="la-today" x1="0" y1="162" x2="0" y2="862" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ffd27a"/><stop offset="1" stop-color="#ff9d33"/></linearGradient>
     <linearGradient id="la-cover" x1="0" y1="162" x2="0" y2="862" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d8f4f4"/></linearGradient>
   </defs>
