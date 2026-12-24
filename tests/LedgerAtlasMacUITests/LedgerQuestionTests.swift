@@ -183,6 +183,13 @@ struct LedgerQuestionTests {
       ("how much did I save last month", .net, false),
       ("how much was I paid last month", .received, true),
       ("how much did I get paid in October", .received, true),
+      ("how much has Swiggy paid me", .received, true),
+      ("how much did Dad give me last month", .received, true),
+      ("how much did they pay us this year", .received, true),
+      ("how much did I pay", .spent, false),
+      ("how much did I pay Swiggy back last month", .spent, false),
+      ("how much has Swiggy been paid", .spent, false),
+      ("give me my spending last month", .spent, false),
       ("how much was paid for rent last month", .spent, false),
       ("how much income tax did I pay last month", .spent, false),
       ("how much did I spend in the food category last month", .spent, false),
@@ -216,6 +223,11 @@ struct LedgerQuestionTests {
     let part2 = try #require(Self.read("how much did I spend with my HDFC card account"))
     #expect(part2.account?.name == "HDFC Card")
     #expect(part2.words.isEmpty)
+    let hdfc = try #require(Self.read("how much did I spend with HDFC last month"))
+    #expect(hdfc.account?.name == "HDFC Card")
+    let gifts = try #require(Self.read("how much did I spend on gift cards"))
+    #expect(gifts.account == nil)
+    #expect(gifts.words == ["gift", "cards"])
   }
 
   @Test("a word is found in its longer forms, not inside unrelated ones")
@@ -240,6 +252,7 @@ struct LedgerQuestionTests {
       ("over the past three months", date(2027, 9, 1), date(2027, 12, 1)),
       ("in december", date(2026, 12, 1), date(2027, 1, 1)),
       ("in Oct 2026", date(2026, 10, 1), date(2026, 11, 1)),
+      ("in October of 2026", date(2026, 10, 1), date(2026, 11, 1)),
       ("in may", date(2027, 5, 1), date(2027, 6, 1)),
       ("in november", date(2027, 11, 1), date(2027, 12, 1)),
       ("last november", date(2026, 11, 1), date(2026, 12, 1)),

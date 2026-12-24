@@ -183,7 +183,7 @@ enum LedgerQuestionReader {
     "spent", "spending", "earned", "income", "total", "average", "biggest", "largest", "net", "saved",
   ]
   private static let spendWords: Set<String> = [
-    "spend", "spent", "spending", "expense", "expenses", "cost", "costs", "paid", "pay", "paying",
+    "spend", "spent", "spending", "expense", "expenses", "cost", "costs", "paid", "pay", "pays", "paying",
   ]
   private static let incomeWords: Set<String> = [
     "earn", "earned", "earning", "earnings", "income", "receive", "received",
@@ -202,7 +202,7 @@ enum LedgerQuestionReader {
     "got", "go", "goes", "going", "went", "make", "made", "buy", "bought", "purchase", "purchases",
     "transaction", "transactions", "entry", "entries", "payment", "payments", "single", "one", "thing",
     "things", "per", "each", "every", "month", "most", "top", "category", "categories", "number",
-    "save", "saved", "net", "left", "keep", "kept", "about", "lot",
+    "save", "saved", "net", "left", "keep", "kept", "about", "lot", "gave", "given", "pays", "back",
   ]
   /// Words that change what is asked in a way the rules can't honour.
   private static let unreadable: Set<String> = [
@@ -278,11 +278,18 @@ enum LedgerQuestionReader {
     return true
   }
 
-  /// "Was I paid" and "got paid" are money in, though "paid" is money out.
+  /// "Paid me", "was I paid" and "did we get paid" are money in, though "paid" is money out.
   private static func isPaidToMe(_ words: [String]) -> Bool {
-    guard let paid = words.firstIndex(of: "paid"), paid > 0 else { return false }
-    if ["get", "got", "getting", "gets", "been"].contains(words[paid - 1]) { return true }
-    return paid > 1 && ["i", "we"].contains(words[paid - 1]) && ["was", "were", "am", "are"].contains(words[paid - 2])
+    let isHowMuch = has("how", "much", in: words)
+    for (word, next) in zip(words, words.dropFirst()) where ["me", "us"].contains(next) {
+      if ["paid", "pay", "pays", "paying"].contains(word) { return true }
+      // "Give me my spending" asks; "how much did Dad give me" is about money in.
+      if isHowMuch, ["give", "gave", "given"].contains(word) { return true }
+    }
+    guard let paid = words.firstIndex(of: "paid"), paid > 1 else { return false }
+    let isMe = hasAny(["i", "we"], in: words)
+    if isMe, ["get", "got", "getting", "been"].contains(words[paid - 1]) { return true }
+    return ["i", "we"].contains(words[paid - 1]) && ["was", "were", "am", "are"].contains(words[paid - 2])
   }
 
   private static func measure(_ words: [String]) -> Measured? {
@@ -338,11 +345,16 @@ enum LedgerQuestionReader {
     return nil
   }
 
+  /// Words many accounts and things share: "gift cards" is not about the HDFC Card.
+  private static let shared: Set<String> = [
+    "card", "cards", "bank", "account", "accounts", "credit", "debit", "wallet", "savings",
+  ]
+
   /// Finds a name by one of its words, when only one name has that word.
   private static func takePart(_ names: [LedgerQuestionNames.Name], from words: inout [String])
     -> LedgerQuestion.Named?
   {
-    for (index, word) in words.enumerated() where word.count > 2 {
+    for (index, word) in words.enumerated() where word.count > 2 && !shared.contains(word) {
       let found = names.filter { $0.words.contains { same($0, word) } }
       if found.count == 1 {
         words.remove(at: index)
@@ -479,7 +491,9 @@ enum LedgerQuestionReader {
 
       let isSince = before == "since"
       let hasPreposition = before.map(["in", "since", "during", "for", "of", "last", "this"].contains) == true
-      let writtenYear = next.flatMap(Int.init).flatMap { (1970...2200).contains($0) ? $0 : nil }
+      // "October 2027" and "October of 2027".
+      let saysOf = next == "of" && index + 2 < words.count
+      let writtenYear = (saysOf ? words[index + 2] : next).flatMap(Int.init).flatMap { (1970...2200).contains($0) ? $0 : nil }
       // "may" and "march" are also ordinary words, so they need "in" before or a year after.
       if let month = months.firstIndex(of: word).map({ $0 + 1 }) ?? shortMonths[word],
         !["may", "march", "mar"].contains(word) || hasPreposition || writtenYear != nil
@@ -489,7 +503,7 @@ enum LedgerQuestionReader {
         let inYear = writtenYear ?? (hasBegun ? today.year : today.year - 1)
         let title = "\(months[month - 1].capitalized) \(inYear)"
         let range = LedgerLocalDateRange(start: civil(inYear, month), end: civil(inYear, month + 1))
-        words.removeSubrange(index..<(index + (writtenYear == nil ? 1 : 2)))
+        words.removeSubrange(index..<(index + (writtenYear == nil ? 1 : saysOf ? 3 : 2)))
         if hasPreposition { words.remove(at: index - 1) }
         guard !isSince else {
           let end = max(day(todayNumber + 1), range.end)

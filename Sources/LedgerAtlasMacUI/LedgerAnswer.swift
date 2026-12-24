@@ -59,7 +59,7 @@ struct LedgerAnswer: Equatable, Sendable {
     let isIncome: Bool
   }
 
-  /// Nil only when a sum goes past the exact-decimal limits.
+  /// Nil when a sum goes past the exact-decimal limits, or the task asking was cancelled.
   init?(
     _ question: LedgerQuestion, accounts: [LedgerAccount], categories: [LedgerCategory],
     tags: [LedgerTag], transactions: [LedgerTransactionSnapshot],
@@ -74,6 +74,8 @@ struct LedgerAnswer: Equatable, Sendable {
     var before: [Match] = []
     var ledgerStart: SourceLocalDate?
     for transaction in transactions {
+      // The next key press asks again; a large ledger should not finish the last question first.
+      if Task.isCancelled { return nil }
       let revision = transaction.currentRevision
       let draft = revision.draft
       guard revision.lifecycle == .active, draft.kind == .income || draft.kind == .expense else { continue }
@@ -243,7 +245,7 @@ struct LedgerAnswer: Equatable, Sendable {
     let tagNames = Dictionary(tags.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
     var unknown = words
     for transaction in transactions where transaction.currentRevision.lifecycle == .active {
-      guard !unknown.isEmpty else { break }
+      guard !unknown.isEmpty, !Task.isCancelled else { break }
       let revision = transaction.currentRevision
       let text = Self.words(
         of: revision.draft, tagIDs: revisionTags[revision.id]?.tagIDs ?? [], accounts: accountNames,

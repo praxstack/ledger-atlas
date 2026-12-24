@@ -46,6 +46,8 @@ struct SearchSurface: View {
   @State private var asked = LedgerAsked.search
   /// The person asked to see text matches for this wording instead of an answer.
   @State private var textOnly: String?
+  /// `results` as it is now, for the task that asks: it outlives the view value it started from.
+  @State private var hasTextMatches = false
   @FocusState private var fieldIsFocused: Bool
   @Environment(\.ledgerFormatter) private var formatter
 
@@ -161,6 +163,7 @@ struct SearchSurface: View {
       draft = query
       fieldIsFocused = true
     }
+    .onChange(of: results.isEmpty, initial: true) { _, isEmpty in hasTextMatches = !isEmpty }
     // Runs again for a new wording or a changed ledger, and stops the one before.
     .task(id: Asking(text: draft, generation: ledgerGeneration)) { await ask() }
   }
@@ -203,8 +206,10 @@ struct SearchSurface: View {
     // Half a question isn't a question yet: wait for the typing to stop.
     try? await Task.sleep(for: .milliseconds(550))
     guard !Task.isCancelled else { return }
-    asked = first
-    guard isRewording else { return }
+    // With text matches on screen a rewording would not be shown.
+    let rewords = isRewording && !hasTextMatches
+    asked = .unclear(isRewording: rewords, unknown: unknown)
+    guard rewords else { return }
     let reworded = await LedgerQuestionModel.reword(text, names: asker.knownNames)
     guard !Task.isCancelled else { return }
     var second = LedgerAsked.unclear(isRewording: false, unknown: unknown)
@@ -215,8 +220,11 @@ struct SearchSurface: View {
     asked = second
   }
 
-  private static func answer(_ text: String, reworded: String?, by asker: LedgerAsker) async -> LedgerAsked {
-    await Task.detached(priority: .userInitiated) { asker.ask(text, reworded: reworded) }.value
+  /// Off the main actor, and stopped with the task that asks.
+  private nonisolated static func answer(_ text: String, reworded: String?, by asker: LedgerAsker) async
+    -> LedgerAsked
+  {
+    asker.ask(text, reworded: reworded)
   }
 
   private var field: some View {
