@@ -1939,7 +1939,8 @@ public struct LedgerAtlasRootView: View {
         tagNames: Dictionary(
           (journey.snapshot?.tags ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a }),
         query: journey.searchQuery.textContains ?? journey.searchQuery.noteContains ?? "",
-        emptyMessage: selection.emptyStateMessage
+        emptyMessage: selection.emptyStateMessage, asker: asker,
+        ledgerGeneration: journey.snapshotGeneration
       ) { text in
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         journey.setSearch(LedgerSearchQuery(textContains: trimmed.isEmpty ? nil : trimmed))
@@ -1967,6 +1968,12 @@ public struct LedgerAtlasRootView: View {
       ) { openLedger() }
       .id(selection)
     }
+  }
+
+  /// Answers questions typed into Search, from the ledger that is open.
+  private var asker: LedgerAsker? {
+    guard let snapshot = journey.snapshot, let today = planningToday else { return nil }
+    return LedgerAsker(snapshot: snapshot, today: today, rule: productSettings.periodRule)
   }
 
   /// Search matches as Transactions entries, newest first, so a result reads like its row there.
