@@ -12,22 +12,22 @@ Source for the sheet: [`brand-sheet.html`](brand-sheet.html). Assets live in [`A
 
 ## The mark
 
-A globe seen edge-on. In that view the parallels are straight, evenly spaced lines, which are also the ruled lines of a ledger page. One meridian curves through them, and one solid dot sits where the meridian crosses a rule: **every entry has a place on the map**. There's no chart line, no coin, no arrow. The mark promises precision and orientation, not growth.
+A ledger opened along the axis of a globe. The solid half is the book's cover. The pages fan out from the spine, and because each page edge runs from pole to pole, the edges are also meridians: lines of longitude. The axis tilts 23.4°, like the Earth's. In the app icon, one page is amber: **today's entry, in its place in the whole**. There's no chart line, no coin, no arrow. The mark promises precision and orientation, not growth.
 
 | File | Use |
 | --- | --- |
-| `ledger-atlas-app-icon.svg` | App icon master, 1024 canvas, 824 macOS icon grid. Use at 64 px and up. |
-| `ledger-atlas-app-icon-32.svg`, `-16.svg` | Pixel-hinted versions for 32 px and 16 px renders only. |
-| `ledger-atlas-app-icon-dark.svg` | Dark appearance: graphite field, smoked glass globe. |
-| `ledger-atlas-mark.svg` | One-colour mark for the sidebar header, welcome screen and docs. Safe to tint. |
-| `ledger-atlas-menu-icon.svg` | Menu bar template image: black on transparent, so macOS tints it. |
+| [`Assets/AppIcon.icon`](../../Assets/AppIcon.icon) | **The app icon.** An Icon Composer document with four glass layers. macOS draws the highlights, shadows and every appearance from it. |
+| `ledger-atlas-app-icon.svg`, `-dark.svg` | The icon drawn flat, for web pages and documents that can't use Liquid Glass. |
+| `ledger-atlas-app-icon-512.png`, `-1024.png`, `-dark-1024.png` | The icon as Apple's renderer draws it. |
+| `ledger-atlas-mark.svg` | One-colour mark for the welcome screen and docs. Safe to tint. |
+| `ledger-atlas-menu-icon.svg` | Menu bar template image: black on transparent, so macOS tints it. One page fewer, so it stays clear at 16 pt. |
 | `ledger-atlas-wordmark.svg`, `-dark.svg` | Mark plus name, for light and dark grounds. |
 
-**Clear space.** Leave space equal to the dot's halo diameter (¼ of the mark's width) on every side. The wordmark's gap between mark and name is fixed. Don't change it.
+**Clear space.** Leave space equal to ¼ of the mark's width on every side. The wordmark's gap between mark and name is fixed. Don't change it.
 
-**Minimum size.** App icon: 16 px (use the hinted SVG). Mark: 14 pt on screen, 6 mm in print. Wordmark: 96 px wide.
+**Minimum size.** App icon: 16 px. Mark: 14 pt on screen, 6 mm in print. Wordmark: 96 px wide.
 
-**Rebuilding the app icon set.** Render each `AppIcon.appiconset` size from the master, using `-16.svg` for 16 px and `-32.svg` for 32 px, at exactly the pixel sizes `Contents.json` lists.
+**Changing the app icon.** Edit `Assets/AppIcon.icon` in Icon Composer (it comes with Xcode) or edit its `icon.json` and SVG layers by hand. Groups are listed front to back: Cover, Today, Pages. Every layer has a default, a dark and a mono colour; macOS makes the tinted and clear appearances from the mono one, so keep the four mono greys clearly apart. Don't draw shadows, highlights or blurs into the layers. Then run `./scripts/render-app-icon.sh out/` on a Mac to see all six appearances down to 16 px. The DMG workflow uploads the same renders with every build. For macOS 15, which has no Liquid Glass, Xcode makes flat images from the same file.
 
 ## Colour
 
@@ -38,8 +38,9 @@ A globe seen edge-on. In that view the parallels are straight, evenly spaced lin
 | Accent, Atlas teal (the only accent) | `#0a7c86` | `#4fc3ce` |
 | Money in | `#1f8a55` | `#4cc985` |
 | Over budget | `#c2412d` | `#ff7a66` |
-| Icon field (gradient, icon only) | `#14959f` → `#0a7c86` → `#065c64` | `#3a3a3d` → `#232325` → `#151516` |
-| Icon glass globe (icon only) | `#ffffff` → `#d9eef0` | `#1f4c51` → `#0e2c30` |
+| Icon field (gradient, icon only) | `#22b8c1` → `#044a56` | `#1b2428` → `#090c0e` |
+| Icon cover (icon only) | `#ffffff` → `#d8f4f4` | `#eafeff` → `#8ce6ec` |
+| Icon amber page (icon only) | `#ffd27a` → `#ff9d33` | same |
 
 Green and red only ever mean money in and over budget. They're never decoration.
 
@@ -61,9 +62,9 @@ Green and red only ever mean money in and over budget. They're never decoration.
 
 | Do | Don't |
 | --- | --- |
-| Use the mark in one colour: ink, teal or white | Recolour the globe in green or red |
+| Use the mark in one colour: ink, teal or white | Recolour the pages in green or red |
 | Keep glass for the floating sidebar and toolbar | Put the icon's glass effect behind content |
-| Use the hinted icons at 16 and 32 px | Scale the 1024 master down to 16 px |
+| Let macOS draw the glass from `AppIcon.icon` | Ship a flat picture as the app icon |
 | Let numbers lead, in tabular figures | Add charts, coins or arrows to the mark |
-| Give the mark its clear space | Put the name or any text inside the app icon |
+| Keep the 23.4° tilt and give the mark its clear space | Put the name or any text inside the app icon |
 | Use the menu template as-is | Add colour to the menu bar icon |
