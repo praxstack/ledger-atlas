@@ -98,5 +98,6 @@ foundations.
 
 The accepted release-one backup is plaintext. Creation must show a warning and
 publish a checksummed complete package atomically with mode 0600. Encryption is
-excluded from release one. The accepted local portal binds to loopback and exposes
-read-only report routes; browser ledger editing is excluded.
+excluded from release one. The local portal is a read-only phone and iPad view (ADR 0013): it binds to loopback
+or the Mac's private home-network address, opens only with a pairing link, and
+browser ledger editing is excluded.

@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="en" data-source-sha256="947bdaeec2e71a56b20ad3101a4d094dc51afc949e9800e9434fc28f3f10914e">
+<html lang="en" data-source-sha256="bd2deba709c0575f30da63ccd0821b9e00caa814d56353aa4ea84c13ddcbe6ef">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="source-sha256" content="947bdaeec2e71a56b20ad3101a4d094dc51afc949e9800e9434fc28f3f10914e">
-<meta name="generated-at" content="2026-11-03T16:12:22Z">
+<meta name="source-sha256" content="bd2deba709c0575f30da63ccd0821b9e00caa814d56353aa4ea84c13ddcbe6ef">
+<meta name="generated-at" content="2026-12-23T17:36:16Z">
 <title>Ledger Atlas Mac Completion v2</title>
 <style>
 :root { color-scheme: light dark; --ink:#17201d; --muted:#53635e; --paper:#f7f7f2;
@@ -51,8 +51,8 @@ table { border-collapse:collapse; width:100%; min-width:42rem } th,td { padding:
 <a class="skip" href="#main">Skip to specification</a>
 <header role="banner">
 <h1>Ledger Atlas Mac Completion v2</h1>
-<p class="meta">Markdown SHA-256: 947bdaeec2e71a56b20ad3101a4d094dc51afc949e9800e9434fc28f3f10914e</p>
-<p class="meta">Generated: 2026-11-03T16:12:22Z</p>
+<p class="meta">Markdown SHA-256: bd2deba709c0575f30da63ccd0821b9e00caa814d56353aa4ea84c13ddcbe6ef</p>
+<p class="meta">Generated: 2026-12-23T17:36:16Z</p>
 </header>
 <div class="layout">
 <aside><nav aria-label="Specification sections"><h2>Contents</h2><ul><li class="level-2"><a href="#product-contract">Product contract</a></li>
@@ -198,7 +198,7 @@ table { border-collapse:collapse; width:100%; min-width:42rem } th,td { padding:
 <li>Tracked fixtures and UI captures use synthetic data.</li>
 <li>Passcode secrets and failure counters live in Keychain. Five failed attempts lock for 60 seconds; ten lock for 900 seconds. The state survives restart.</li>
 <li>Locking redacts the app, widget, notifications, local portal, and app-switcher representation.</li>
-<li>The local portal binds to loopback, exposes read-only routes, and stops on lock, sleep, inactivity, or ledger switch.</li>
+<li>The local portal binds to loopback or the Mac's private home-network address (ADR 0013), exposes read-only routes behind a pairing link, and stops on lock, sleep, inactivity, or ledger switch.</li>
 <li>The app requests notification, biometric, local-network, photo, and file access only at the action that needs it. Denial preserves state and offers recovery.</li>
 </ul>
 <h3 id="backup-restore-and-reset">Backup, restore, and reset</h3>
@@ -275,7 +275,7 @@ table { border-collapse:collapse; width:100%; min-width:42rem } th,td { padding:
 <h3 id="d-10-authenticated-app-intents">D-10 — Authenticated App Intents</h3>
 <p>Add Expense, Add Income, Add Transfer, Create Backup, and Open Budgets route through app-owned commands. Locked write intents open the app for authentication.</p>
 <h3 id="d-11-read-only-loopback-portal">D-11 — Read-only loopback portal</h3>
-<p>The local portal binds to loopback and serves report snapshots without mutation routes. Lock, sleep, inactivity, and ledger switch terminate it.</p>
+<p>The local portal binds to loopback or, for a phone or iPad, the Mac's private home-network address (ADR 0013, which supersedes loopback-only), and serves report pages without mutation routes. Lock, sleep, inactivity, and ledger switch terminate it.</p>
 <h3 id="d-12-owner-assisted-semantic-oracle">D-12 — Owner-assisted semantic oracle</h3>
 <p>An agent builds the synthetic structural harness. The owner performs original-app actions for type <code>7</code>, budget period <code>6</code>, category depth, transfers, and attempted three-category purchases.</p>
 <h3 id="d-13-representability-gated-vendor-export">D-13 — Representability-gated vendor export</h3>

@@ -66,13 +66,13 @@ public struct LedgerProductSettings: Codable, Equatable, Sendable {
   public var motion: Motion
   public var remindersEnabled: Bool
   public var reminderHour: Int
-  /// Hide amounts (#173, ⇧⌘H): every figure on screen shows as bullets. Exports, the
-  /// loopback portal and App Intent results are not covered, and Settings says so.
+  /// Hide amounts (#173, ⇧⌘H): every figure on screen shows as bullets, and on the phone and
+  /// iPad view too. Exports and App Intent results are not covered, and Settings says so.
   public var hidesAmounts: Bool
 
   /// What Hide amounts covers, as Settings states it.
   public static let hideAmountsScope =
-    "Every amount, balance and chart figure on screen shows as the same row of bullets, whatever its size (⇧⌘H). Charts keep their shape. Hide amounts does not apply to exports: PDF statements, spreadsheets, portable packages, the local web portal and Shortcuts results still show amounts. A form you open to enter or change an amount still shows that amount."
+    "Every amount, balance and chart figure on screen shows as the same row of bullets, whatever its size (⇧⌘H). Charts keep their shape. The phone and iPad view hides them too. Hide amounts does not apply to exports: PDF statements, spreadsheets, portable packages and Shortcuts results still show amounts. A form you open to enter or change an amount still shows that amount."
   /// Shown in place of the Insights accessible table while amounts are hidden.
   public static let hiddenTableNotice =
     "Amounts are hidden. Turn off Hide amounts (⇧⌘H) to read this table."

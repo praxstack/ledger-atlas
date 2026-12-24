@@ -170,6 +170,7 @@ public struct LedgerAtlasRootView: View {
     .environment(\.ledgerAmountColors, productSettings.amountColors)
     .focusedSceneValue(\.ledgerHidesAmounts, $productSettings.hidesAmounts)
     .onChange(of: productSettings.hidesAmounts) { productSettings.save() }
+    .onChange(of: productSettings, initial: true) { _, settings in portal.pageSettings = settings }
     .tint(LedgerTheme.accent)
     .task(id: journey.snapshotGeneration) {
       // The balance sheet walks every entry, so it is built off the main thread; a newer
@@ -1680,9 +1681,8 @@ public struct LedgerAtlasRootView: View {
         .id(selection)
     } else if selection == .localAccess {
       LocalAccessSurface(
-        accountCount: journey.snapshot?.accounts.count ?? 0,
-        transactionCount: journey.snapshot?.transactions.count ?? 0,
-        ledgerURL: journey.ledgerURL, portal: portal)
+        ledgerURL: journey.ledgerURL, portal: portal,
+        pages: LedgerWebPages.source(journey: journey, portal: portal))
         .id(selection)
     } else if selection == .backupRestore {
       BackupSurface(

@@ -122,9 +122,11 @@ func theAppCannotOpenNetworkConnections(_ file: String) throws {
   #expect(Set(entitlements.keys).subtracting(allowed).isEmpty, "\(file): new entitlements, review them")
 }
 
-/// Leaving the device, in the code: only the Local Web Access server touches the network, and
-/// it listens on the loopback address only, so nothing off this Mac can reach it.
-@Test func onlyTheLoopbackServerUsesTheNetwork() throws {
+/// Leaving the device, in the code: only the phone and iPad view's server touches the network
+/// (ADR 0013). It listens on one address, loopback or the Mac's private home-network address,
+/// never on every address, and drops connections from anywhere but this Mac and private
+/// home-network addresses. The address rules themselves are tested in LedgerWebTests.
+@Test func onlyTheWebPortalUsesTheNetwork() throws {
   let networkAPIs = [
     "URLSession", "URLRequest", "NWConnection(", "NWListener", "NWBrowser", "CFSocket",
     "CFStream", "socket(", "import Network", "WKWebView", "NSURLConnection",
@@ -135,10 +137,14 @@ func theAppCannotOpenNetworkConnections(_ file: String) throws {
       if !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") { users.insert(file) }
     }
   }
-  #expect(users == ["LedgerLoopbackPortal.swift"], "network code outside the loopback server: \(users)")
-  let portal = try #require(try shippedSources().first { $0.0 == "LedgerLoopbackPortal.swift" })
+  #expect(users == ["LedgerWebPortal.swift"], "network code outside the web portal: \(users)")
+  let portal = try #require(try shippedSources().first { $0.0 == "LedgerWebPortal.swift" })
   let source = portal.1.joined(separator: "\n")
-  #expect(source.contains("host: .ipv4(.loopback)"), "the server no longer binds to loopback")
+  #expect(source.contains("host = .loopback"), "This Mac only no longer binds to loopback")
+  #expect(
+    source.contains("LedgerWebAddress.isPrivateIPv4(address)"),
+    "home network no longer checks for a private address")
+  #expect(source.contains("LedgerWebAddress.isLocalPeer(peer)"), "connections are no longer filtered")
   let anyAddress = try Regex(#"host:\s*\.any\b|\.ipv[46]\(\.any\)|IPv[46]Address\.any\b|Host\.any\b|host:\s*nil"#)
   #expect(!source.contains(anyAddress), "the server may listen on every address")
 }
@@ -352,7 +358,9 @@ private func repositoryRoot() -> URL {
 /// Every Swift file the app ships: the app, its UI, the widget, the core and the store. The
 /// command-line tools are left out: printing is their job.
 private func shippedSources() throws -> [(String, [String])] {
-  let modules = ["LedgerAtlasMac", "LedgerAtlasMacUI", "LedgerAtlasWidget", "LedgerCore", "LedgerStore"]
+  let modules = [
+    "LedgerAtlasMac", "LedgerAtlasMacUI", "LedgerAtlasWidget", "LedgerCore", "LedgerStore", "LedgerWeb",
+  ]
   var result: [(String, [String])] = []
   for module in modules {
     let folder = repositoryRoot().appendingPathComponent("Sources/\(module)")
