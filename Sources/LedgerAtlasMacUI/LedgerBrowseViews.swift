@@ -397,8 +397,8 @@ struct LedgerBrowseList: View {
     .background(LedgerTheme.card, in: .capsule)
     .overlay { Capsule().strokeBorder(LedgerTheme.hairline) }
     .shadow(color: LedgerTheme.cardShadow, radius: 12, y: 4)
+    // Combined, so VoiceOver reads the captions and figures as one line.
     .accessibilityElement(children: .combine)
-    .accessibilityLabel("Totals for what is shown")
   }
 
   /// Room under the last row for the floating totals capsule.

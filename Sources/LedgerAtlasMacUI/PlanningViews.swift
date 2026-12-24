@@ -642,13 +642,7 @@ struct BudgetsView: View {
 
   /// Whole days from `start` to `end` (negative when `end` is earlier).
   static func days(from start: SourceLocalDate, to end: SourceLocalDate) -> Int {
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? calendar.timeZone
-    guard
-      let from = calendar.date(from: DateComponents(year: start.year, month: start.month, day: start.day)),
-      let to = calendar.date(from: DateComponents(year: end.year, month: end.month, day: end.day))
-    else { return 0 }
-    return calendar.dateComponents([.day], from: from, to: to).day ?? 0
+    LedgerPeriodRule.days(from: end) - LedgerPeriodRule.days(from: start)
   }
 
   /// "About ₹208.00 a day for 8 days": what is left, spread over the days left in the period
