@@ -32,7 +32,7 @@ public struct LedgerGoCommands: Commands {
   }
 
   /// Asks the window to show `destination` (`LedgerAtlasRootView.showScreenRequested`).
-  static func show(_ destination: AppDestination) {
+  @MainActor static func show(_ destination: AppDestination) {
     NotificationCenter.default.post(
       name: LedgerAtlasRootView.showScreenRequested, object: destination.rawValue)
   }
