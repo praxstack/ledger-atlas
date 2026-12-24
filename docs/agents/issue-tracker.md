@@ -2,7 +2,7 @@
 
 ## Canonical identity
 
-GitHub Issues in the private repository `praxstack/ledger-atlas` are the canonical work records. The issue number and URL are stable identifiers in plans, commits, reviews, and handoffs.
+GitHub Issues in the public repository `praxstack/ledger-atlas` are the canonical work records. The issue number and URL are stable identifiers in plans, commits, reviews, and handoffs.
 
 Linear project: `Ledger Atlas` in the `Prax Lannister` team. Linear is a planning and visibility mirror. Each Linear issue must include the canonical GitHub URL. Closing or changing scope starts in GitHub, then is mirrored in Linear.
 
@@ -31,4 +31,4 @@ The local Markdown pack at `.scratch/ledger-atlas-end-to-end/issues/` is the dur
 - GitHub: `https://github.com/praxstack/ledger-atlas`
 - Linear: `https://linear.app/prax-lannister/project/ledger-atlas-e967c6d2afe0`
 
-This clone has no git remote. Always pass `-R praxstack/ledger-atlas` to `gh issue` / `gh pr` commands; bare `gh issue create` will fail or target the wrong repo.
+Pass `-R praxstack/ledger-atlas` to `gh issue` and `gh pr` commands, so they never depend on the clone's remotes.
