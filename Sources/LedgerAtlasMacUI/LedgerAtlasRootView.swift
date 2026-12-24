@@ -1876,9 +1876,10 @@ public struct LedgerAtlasRootView: View {
         state: session.state, budgets: journey.snapshot?.budgets ?? [],
         categories: journey.snapshot?.categories ?? [], accounts: journey.snapshot?.accounts ?? [],
         transactions: journey.snapshot?.transactions ?? [],
-        today: try? LedgerJourney.localDate(
-          for: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
-          in: .current),
+        today: todayOverride?()
+          ?? (try? LedgerJourney.localDate(
+            for: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
+            in: .current)),
         isEditing: journey.isEditing, lastFailure: lifecycleMessage ?? journey.lastFailure,
         beginEditing: { try? journey.performBeginEditing() },
         onCreate: { budget in
@@ -1896,7 +1897,8 @@ public struct LedgerAtlasRootView: View {
         lock: appLock, settings: $productSettings,
         lockNow: lockApp,
         reducedMotion: reduceMotion,
-        exportDiagnostics: exportDiagnostics)
+        exportDiagnostics: exportDiagnostics,
+        today: todayOverride?())
       .id(selection)
     } else if selection == .search {
       SearchSurface(
