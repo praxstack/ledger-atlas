@@ -269,8 +269,9 @@ struct TagsView: View {
         let count = counts[tag.id, default: 0]
         let used = "\(count) transaction\(count == 1 ? "" : "s")"
         let spent = spending[tag.id]
+        let others = spent?.hasOtherCurrencies == true ? "other currencies not included" : nil
         let detail = [
-          used, spent.map { "\(formatter.parts($0.spent, sign: .never).text) spent" },
+          used, spent.map { "\(formatter.parts($0.spent, sign: .never).text) spent" }, others,
           tag.lifecycle == .active ? nil : "retired",
         ].compactMap { $0 }.joined(separator: " · ")
         HStack(spacing: LedgerTheme.Space.m) {
@@ -281,7 +282,7 @@ struct TagsView: View {
                 .font(LedgerTheme.Typeface.bodyEmphasis)
                 .foregroundStyle(tag.lifecycle == .active ? LedgerTheme.ink : LedgerTheme.inkTertiary)
                 .lineLimit(1)
-              Text(used)
+              Text([used, others].compactMap { $0 }.joined(separator: " · "))
                 .font(LedgerTheme.Typeface.caption)
                 .foregroundStyle(LedgerTheme.inkTertiary)
               Spacer(minLength: LedgerTheme.Space.s)

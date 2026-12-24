@@ -141,6 +141,53 @@ private func withDirectory(
   }
 }
 
+/// Dropping one file on two entries never takes the receipt from the first.
+@MainActor
+@Test func aReceiptIsNeverTakenFromAnotherTransaction() async throws {
+  try await withDirectory { directory in
+    let journey = try await editableLedger(at: directory.appendingPathComponent("ledger.sqlite"))
+    let origin = try LedgerOrigin.macNative()
+    let wallet = try LedgerAccount(
+      id: try StableLedgerID.account(origin: origin, localKey: String(repeating: "a", count: 64)),
+      name: "Wallet", currencyUnit: "INR", origin: origin)
+    try journey.createAccount(wallet)
+    let image = directory.appendingPathComponent("picked.png")
+    try png.write(to: image)
+    let other = directory.appendingPathComponent("other.pdf")
+    try pdf.write(to: other)
+    let now = UTCInstant(epochMilliseconds: 1_790_000_000_000)
+
+    // The first entry owns the picture; the second comes from another file.
+    let picture = try journey.addReceipt(from: image, createdAt: now)
+    let first = try journey.createExpense(
+      fromReceipt: picture.id, amountLiteral: "120.50", accountID: wallet.id, categoryID: nil,
+      createdAt: now, submissionID: UUID().uuidString)
+    let document = try journey.addReceipt(from: other, createdAt: now)
+    let second = try journey.createExpense(
+      fromReceipt: document.id, amountLiteral: "75", accountID: wallet.id, categoryID: nil,
+      createdAt: now, submissionID: UUID().uuidString)
+
+    #expect(throws: ReceiptAttachmentError.linkedToAnotherTransaction(first.transactionID)) {
+      try journey.addReceipt(from: image, linkedTo: second.transactionID, createdAt: now)
+    }
+    let refused = ReceiptSurface.add(
+      image, linkedTo: second.transactionID, journey: journey, hidesAmounts: false)
+    #expect(refused.receiptID == nil)
+    #expect(refused.message.hasPrefix("This file is already the receipt for "))
+    let kept = try journey.receiptAttachments().first { $0.id == picture.id }
+    #expect(kept?.transactionID == first.transactionID)
+
+    // Dropping it on its own entry again changes nothing, and once unlinked it can be linked.
+    let same = try journey.addReceipt(
+      from: image, linkedTo: first.transactionID, createdAt: now)
+    #expect(same.transactionID == first.transactionID)
+    try journey.linkReceipt(picture.id, to: nil)
+    let moved = try journey.addReceipt(
+      from: image, linkedTo: second.transactionID, createdAt: now)
+    #expect(moved.transactionID == second.transactionID)
+  }
+}
+
 @MainActor
 @Test func receiptsNeedAnEditableLedger() async throws {
   try await withDirectory { directory in

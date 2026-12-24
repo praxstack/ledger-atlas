@@ -376,7 +376,8 @@ struct ReceiptSurface: View {
   }
 
   private func add(_ source: URL) {
-    let result = Self.add(source, linkedTo: nil, journey: journey)
+    let result = Self.add(
+      source, linkedTo: nil, journey: journey, hidesAmounts: formatter.hidesAmounts)
     status = result.message
     if let id = result.receiptID {
       reload()
@@ -386,9 +387,9 @@ struct ReceiptSurface: View {
 
   /// Keeps a picked or dropped file in the ledger, linked to `transactionID` when there is one.
   /// Says what happened either way.
-  static func add(_ source: URL, linkedTo transactionID: String?, journey: LedgerJourney)
-    -> (receiptID: String?, message: String)
-  {
+  static func add(
+    _ source: URL, linkedTo transactionID: String?, journey: LedgerJourney, hidesAmounts: Bool
+  ) -> (receiptID: String?, message: String) {
     let scoped = source.startAccessingSecurityScopedResource()
     defer { if scoped { source.stopAccessingSecurityScopedResource() } }
     do {
@@ -398,6 +399,10 @@ struct ReceiptSurface: View {
         transactionID == nil
           ? "Receipt added to the ledger." : "Receipt added and linked to this transaction."
       )
+    } catch ReceiptAttachmentError.linkedToAnotherTransaction(let other) {
+      let row = journey.rows(for: .ledger, hidesAmounts: hidesAmounts).first { $0.id == other }
+      let name = row.map { "\($0.title) · \($0.detail)" } ?? "another transaction"
+      return (nil, "This file is already the receipt for \(name). Unlink it in Receipts first.")
     } catch ReceiptAttachmentError.sourceIsTooLarge {
       return (nil, "The receipt is larger than the 25 MB limit.")
     } catch ReceiptAttachmentError.sourceIsNotRegularFile {

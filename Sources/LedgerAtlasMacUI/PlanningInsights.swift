@@ -160,6 +160,8 @@ enum PlanningInsights {
     let spent: CurrencyAmount
     /// Its size next to the largest tag, 0...1.
     let share: Double
+    /// The tag also has expenses in another currency, which `spent` leaves out.
+    let hasOtherCurrencies: Bool
   }
 
   /// What each tag's live expenses cost. An expense with two tags counts under both, so these
@@ -188,11 +190,14 @@ enum PlanningInsights {
     let spent = sums.compactMapValues { $0[unit] }
     let largest = spent.values.map { Double($0.description) ?? 0 }.max() ?? 0
     guard largest > 0 else { return [:] }
-    return spent.compactMapValues { value in
-      (try? CurrencyAmount(unitCode: unit, amount: value)).map {
-        TagSpending(spent: $0, share: (Double(value.description) ?? 0) / largest)
-      }
+    var result: [String: TagSpending] = [:]
+    for (tagID, value) in spent {
+      guard let amount = try? CurrencyAmount(unitCode: unit, amount: value) else { continue }
+      result[tagID] = TagSpending(
+        spent: amount, share: (Double(value.description) ?? 0) / largest,
+        hasOtherCurrencies: (sums[tagID]?.count ?? 0) > 1)
     }
+    return result
   }
 
   // MARK: Reading an expense

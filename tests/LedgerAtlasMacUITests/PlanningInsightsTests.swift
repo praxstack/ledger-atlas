@@ -180,6 +180,8 @@ struct PlanningInsightsTests {
     let workTotal = try Self.money("50")
     #expect(spending[trip]?.spent == tripTotal)
     #expect(spending[trip]?.share == 1)
+    #expect(spending[trip]?.hasOtherCurrencies == false)
+    #expect(spending[work]?.hasOtherCurrencies == true)
     #expect(spending[work]?.spent == workTotal)
     #expect(abs((spending[work]?.share ?? 0) - 1.0 / 3) < 1e-9)
   }

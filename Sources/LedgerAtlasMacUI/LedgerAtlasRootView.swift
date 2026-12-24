@@ -178,8 +178,10 @@ public struct LedgerAtlasRootView: View {
     .environment(
       \.ledgerAttachReceipt,
       journey.isEditing
-        ? { [journey] source, transactionID in
-          ReceiptSurface.add(source, linkedTo: transactionID, journey: journey).message
+        ? { [journey, hidesAmounts = productSettings.hidesAmounts] source, transactionID in
+          ReceiptSurface.add(
+            source, linkedTo: transactionID, journey: journey, hidesAmounts: hidesAmounts
+          ).message
         } : nil)
     .environment(\.ledgerAmountColors, productSettings.amountColors)
     .focusedSceneValue(\.ledgerHidesAmounts, $productSettings.hidesAmounts)
