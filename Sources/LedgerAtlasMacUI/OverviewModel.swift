@@ -39,6 +39,9 @@ struct OverviewModel: Sendable {
     let amount: CurrencyAmount
     let sign: LedgerDisplayFormatter.SignStyle
     let isIncome: Bool
+    /// The category's name, nil for transfers and uncategorised entries. Picks the icon.
+    let category: String?
+    let kind: LedgerTransactionKind
   }
 
   let unitCode: String
@@ -174,7 +177,7 @@ struct OverviewModel: Sendable {
         id: transaction.id, title: note.flatMap { $0.isEmpty ? nil : $0 } ?? "Transfer",
         detail: "\(from ?? account) → \(to ?? destination ?? account)",
         day: draft.occurredAt.localDateTime.date, amount: first.amount, sign: .never,
-        isIncome: false)
+        isIncome: false, category: nil, kind: draft.kind)
     default:
       guard
         let signed = try? draft.effects.reduce(ExactDecimal("0"), { total, effect in
@@ -189,7 +192,7 @@ struct OverviewModel: Sendable {
       let detail = [category == title ? nil : category, account].compactMap { $0 }.joined(separator: " · ")
       return RecentLine(
         id: transaction.id, title: title, detail: detail, day: draft.occurredAt.localDateTime.date,
-        amount: amount, sign: .always, isIncome: signed.isPositive)
+        amount: amount, sign: .always, isIncome: signed.isPositive, category: category, kind: draft.kind)
     }
   }
 

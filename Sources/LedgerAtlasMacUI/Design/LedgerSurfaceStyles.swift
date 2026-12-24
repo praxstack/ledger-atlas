@@ -312,6 +312,38 @@ public struct LedgerIconTile: View {
   }
 }
 
+/// A progress ring for the one budget a card leads with. Over 100% the ring is full and red,
+/// like `LedgerProgressTrack`. Decoration: the figures beside it say the same in words.
+public struct LedgerProgressRing: View {
+  let fraction: Double
+  let tint: Color
+  let diameter: CGFloat
+  let lineWidth: CGFloat
+
+  public init(fraction: Double, tint: Color = LedgerTheme.ink, diameter: CGFloat = 52, lineWidth: CGFloat = 6) {
+    self.fraction = fraction
+    self.tint = tint
+    self.diameter = diameter
+    self.lineWidth = lineWidth
+  }
+
+  public var body: some View {
+    ZStack {
+      Circle().stroke(LedgerTheme.track, lineWidth: lineWidth)
+      Circle()
+        .trim(from: 0, to: min(max(fraction, 0), 1))
+        .stroke(
+          fraction > 1 ? LedgerTheme.negative : tint,
+          style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+        )
+        .rotationEffect(.degrees(-90))
+    }
+    .padding(lineWidth / 2)
+    .frame(width: diameter, height: diameter)
+    .accessibilityHidden(true)
+  }
+}
+
 /// A thin progress track (budgets, category share). Over 100% turns red and marks the limit.
 public struct LedgerProgressTrack: View {
   let fraction: Double
