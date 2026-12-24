@@ -27,7 +27,7 @@ A ledger opened along the axis of a globe. The solid half is the book's cover. T
 
 **Minimum size.** App icon: 16 px. Mark: 14 pt on screen, 6 mm in print. Wordmark: 96 px wide.
 
-**Changing the app icon.** Edit `Assets/AppIcon.icon` in Icon Composer (it comes with Xcode) or edit its `icon.json` and SVG layers by hand. Groups are listed front to back: Cover, Today, Pages. Every layer has a default, a dark and a mono colour; macOS makes the tinted and clear appearances from the mono one, so keep the four mono greys clearly apart. Don't draw shadows, highlights or blurs into the layers. Then run `./scripts/render-app-icon.sh out/` on a Mac to see all six appearances down to 16 px. The DMG workflow uploads the same renders with every build. For macOS 15, which has no Liquid Glass, Xcode makes flat images from the same file.
+**Changing the app icon.** Edit `Assets/AppIcon.icon` in Icon Composer (it comes with Xcode) or edit its `icon.json` and SVG layers by hand. Groups are listed front to back: Cover, Today, Pages. Every layer has a default, a dark and a mono colour; macOS makes the tinted and clear appearances from the mono one, so keep the four mono greys clearly apart. Don't draw shadows, highlights or blurs into the layers. Then run `./scripts/render-app-icon.sh out/` on a Mac to see all six appearances down to 16 px. The DMG workflow uploads the same renders whenever all of them succeed. For macOS 15, which has no Liquid Glass, Xcode makes flat images from the same file.
 
 ## Colour
 
