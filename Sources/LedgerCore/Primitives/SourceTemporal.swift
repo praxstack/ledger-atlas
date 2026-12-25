@@ -561,6 +561,22 @@ public struct SourceTemporal: Codable, Hashable, Sendable {
     }
   }
 
+  /// The same time of day on another day, in the same zone and precision. A time the clocks skip
+  /// that day falls back to the start of the day.
+  public func moved(to day: SourceLocalDate) throws -> SourceTemporal {
+    if day == localDay { return self }
+    if precision == .day { return try SourceTemporal(startOf: day, in: timeZone) }
+    do {
+      return try SourceTemporal(
+        resolving: SourceLocalDateTime(
+          date: day, hour: localDateTime.hour, minute: localDateTime.minute,
+          second: localDateTime.second, millisecond: localDateTime.millisecond),
+        in: timeZone, precision: precision, ambiguityPolicy: .earlier)
+    } catch SourceTemporalError.nonexistentLocalTime {
+      return try SourceTemporal(startOf: day, in: timeZone)
+    }
+  }
+
   private struct Candidate: Hashable {
     let instant: UTCInstant
     let offset: Int

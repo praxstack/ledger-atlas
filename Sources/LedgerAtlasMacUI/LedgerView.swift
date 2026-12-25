@@ -24,13 +24,17 @@ struct LedgerView: View {
   let lastFailure: String?
   let beginEditing: () -> Void
   let saveAmount: (String, String) -> Void
+  /// (transaction ID, new day).
+  let saveDate: (String, SourceLocalDate) -> Void
   let tombstone: (String) -> Void
   let copy: (String) -> Void
   let addMacTransaction: (String) -> Void
   /// Answers what the entry form's Save did.
   let createTransaction:
-    (String, String, LedgerTransactionKind, String, String?, String?, LedgerTagLinks)
-      -> NativeEntrySaveResult
+    (
+      String, String, LedgerTransactionKind, String, String?, String?, SourceLocalDate,
+      LedgerTagLinks
+    ) -> NativeEntrySaveResult
   let createSplit: (LedgerSplitDraft) -> Void
   var tags: [LedgerTag] = []
   var revisionTags: [String: LedgerTagLinks] = [:]
@@ -60,6 +64,7 @@ struct LedgerView: View {
   @State private var selectedIDs: Set<String> = []
   @State private var bulkPrompt: BulkEditPrompt?
   @State private var taggingID: String?
+  @State private var datingID: String?
   @State private var templatingID: String?
   @State private var amountLiteral = ""
   @State private var macAmountLiteral = ""
@@ -103,6 +108,7 @@ struct LedgerView: View {
             categories: categories, splitPurchases: review == nil ? splitPurchases : [],
             selectedIDs: $selectedIDs,
             copy: copy, tombstone: tombstone, tags: tags, revisionTags: revisionTags,
+            changeDate: isEditing ? { (id: String) in datingID = id } : nil,
             editTags: isEditing && saveTags != nil ? { (id: String) in taggingID = id } : nil,
             saveAsTemplate: isEditing && saveAsTemplate != nil
               ? { (id: String) in templatingID = id } : nil,
@@ -248,9 +254,9 @@ struct LedgerView: View {
         form: NativeTransactionForm(
           accounts: accounts, categories: categories, intent: intentRequest, tags: tags,
           entries: transactions,
-          onSave: { submissionID, amount, kind, accountID, categoryID, note, links in
+          onSave: { submissionID, amount, kind, accountID, categoryID, note, day, links in
             let result = createTransaction(
-              submissionID, amount, kind, accountID, categoryID, note, links)
+              submissionID, amount, kind, accountID, categoryID, note, day, links)
             if case .notSaved = result {} else if intentRequest != nil { consumeIntent() }
             return result
           }),
@@ -266,6 +272,13 @@ struct LedgerView: View {
         SplitPurchaseForm(
           accounts: accounts, categories: categories,
           onSave: { draft in editSplit?(draft) }, existing: purchase)
+      }
+    }
+    .sheet(
+      isPresented: Binding(get: { datingID != nil }, set: { if !$0 { datingID = nil } })
+    ) {
+      if let id = datingID, let entry = transactions.first(where: { $0.id == id }) {
+        ChangeDateForm(entry: entry) { saveDate(id, $0) }
       }
     }
     .sheet(
@@ -443,6 +456,7 @@ struct LedgerView: View {
         guard let selectedID else { return }
         copy(selectedID)
       }
+      Button("Change Date…") { datingID = selectedID }
       if saveTags != nil {
         Button("Edit Tags…") { taggingID = selectedID }
       }

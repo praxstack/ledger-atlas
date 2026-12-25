@@ -13,6 +13,9 @@ struct PlanningInsightsTests {
   private static let rent = String(repeating: "d", count: 64)
   private static let laptop = String(repeating: "e", count: 64)
 
+  private static let cash = try! LedgerAccount(
+    id: account, name: "Cash", currencyUnit: "INR", origin: origin)
+
   private static func date(_ year: Int, _ month: Int, _ day: Int) throws -> SourceLocalDate {
     try SourceLocalDate(year: year, month: month, day: day)
   }
@@ -24,7 +27,7 @@ struct PlanningInsightsTests {
   private static func spend(
     _ n: Int, _ amount: String, on day: SourceLocalDate, category: String? = food,
     unit: String = "INR", kind: LedgerTransactionKind = .expense,
-    lifecycle: LedgerLifecycleState = .active, plan: String? = nil
+    lifecycle: LedgerLifecycleState = .active, plan: String? = nil, account: String = account
   ) throws -> LedgerTransactionSnapshot {
     let transactionID = try StableLedgerID.transaction(
       origin: origin, localKey: String(format: "%064x", n))
@@ -45,8 +48,11 @@ struct PlanningInsightsTests {
         lifecycle: lifecycle, createdAt: UTCInstant(epochMilliseconds: 0)))
   }
 
-  private static func category(_ id: String, _ name: String, hidden: Bool = false) throws -> LedgerCategory {
-    try LedgerCategory(id: id, name: name, kind: .expense, origin: origin, hidden: hidden)
+  private static func category(
+    _ id: String, _ name: String, parent: String? = nil, hidden: Bool = false
+  ) throws -> LedgerCategory {
+    try LedgerCategory(
+      id: id, name: name, kind: .expense, origin: origin, parentID: parent, hidden: hidden)
   }
 
   @Test("daily spending covers every day of the period and only what the budgets watch")
@@ -63,7 +69,7 @@ struct PlanningInsightsTests {
         try Self.spend(6, "9", on: Self.date(2026, 10, 2), unit: "USD"),
         try Self.spend(7, "9", on: Self.date(2026, 10, 2), lifecycle: .tombstoned),
         try Self.spend(8, "9", on: Self.date(2026, 10, 2), kind: .income),
-      ])
+      ], accounts: [Self.cash])
     let first = try ExactDecimal("120.75")
     let last = try ExactDecimal("7")
     let zero = try ExactDecimal("0")
@@ -79,7 +85,7 @@ struct PlanningInsightsTests {
   func yearlyPeriodHasNoDailyChart() throws {
     let days = PlanningInsights.spendingByDay(
       categoryIDs: [Self.food], unit: "INR", from: try Self.date(2026, 1, 1),
-      through: try Self.date(2026, 12, 31), transactions: [])
+      through: try Self.date(2026, 12, 31), transactions: [], accounts: [Self.cash])
     #expect(days.isEmpty)
   }
 
@@ -102,7 +108,8 @@ struct PlanningInsightsTests {
     ]
     let today = try Self.date(2026, 11, 5)
     let suggestion = PlanningInsights.budgetSuggestion(
-      budgets: [], categories: categories, transactions: transactions, unit: "INR", today: today)
+      budgets: [], accounts: [Self.cash], categories: categories,
+      transactions: transactions, unit: "INR", today: today)
     let expected = try Self.money("24001")
     #expect(suggestion?.categoryName == "Rent")
     #expect(suggestion?.monthly == expected)
@@ -111,19 +118,97 @@ struct PlanningInsightsTests {
       id: String(repeating: "b", count: 64), origin: Self.origin, name: "Rent", categoryID: Self.rent,
       amount: Self.money("25000"), period: .monthly, rollover: false, start: Self.date(2026, 8, 1))
     let next = PlanningInsights.budgetSuggestion(
-      budgets: [rentBudget], categories: categories, transactions: transactions, unit: "INR", today: today)
+      budgets: [rentBudget], accounts: [Self.cash], categories: categories,
+      transactions: transactions, unit: "INR", today: today)
     #expect(next?.categoryName == "Food")
 
     let none = PlanningInsights.budgetSuggestion(
-      budgets: [rentBudget], categories: [try Self.category(Self.food, "Food", hidden: true)],
+      budgets: [rentBudget], accounts: [Self.cash],
+      categories: [try Self.category(Self.food, "Food", hidden: true)],
       transactions: transactions, unit: "INR", today: today)
     #expect(none == nil)
+  }
+
+  @Test("the suggestion counts as a budget would: subcategories in, uncounted accounts out (#192)")
+  func suggestionCountsAsABudgetWould() throws {
+    let snacks = String(repeating: "7", count: 64)
+    let hidden = String(repeating: "8", count: 64)
+    let categories = [
+      try Self.category(Self.food, "Food"), try Self.category(snacks, "Snacks", parent: Self.food),
+      try Self.category(Self.rent, "Rent"),
+    ]
+    let uncounted = try LedgerAccount(
+      id: hidden, name: "Shared card", currencyUnit: "INR", origin: Self.origin,
+      includeInTotals: false)
+    let transactions = [
+      try Self.spend(1, "600", on: Self.date(2026, 9, 3)),
+      try Self.spend(2, "600", on: Self.date(2026, 10, 3)),
+      try Self.spend(3, "150", on: Self.date(2026, 10, 4), category: snacks),
+      try Self.spend(4, "9000", on: Self.date(2026, 9, 5), category: Self.rent, account: hidden),
+      try Self.spend(5, "9000", on: Self.date(2026, 10, 5), category: Self.rent, account: hidden),
+    ]
+    let today = try Self.date(2026, 11, 5)
+    let suggestion = PlanningInsights.budgetSuggestion(
+      budgets: [], accounts: [Self.cash, uncounted], categories: categories,
+      transactions: transactions, unit: "INR", today: today)
+    let expected = try Self.money("450")
+    #expect(suggestion?.categoryName == "Food")
+    #expect(suggestion?.monthly == expected)
+
+    // With Food budgeted, its subcategory already has a limit, so nothing is left to suggest.
+    let foodBudget = try LedgerBudget(
+      id: String(repeating: "b", count: 64), origin: Self.origin, name: "Food",
+      categoryID: Self.food, amount: Self.money("500"), period: .monthly, rollover: false,
+      start: Self.date(2026, 8, 1))
+    let more = try transactions + [Self.spend(6, "150", on: Self.date(2026, 9, 4), category: snacks)]
+    let next = PlanningInsights.budgetSuggestion(
+      budgets: [foodBudget], accounts: [Self.cash, uncounted], categories: categories,
+      transactions: more, unit: "INR", today: today)
+    #expect(next == nil)
+  }
+
+  @MainActor
+  @Test("a budget inside another budget's category is not added to the totals twice (#192)")
+  func nestedBudgetsAreCountedOnce() throws {
+    let snacks = String(repeating: "7", count: 64)
+    let categories = [
+      try Self.category(Self.food, "Food"), try Self.category(snacks, "Snacks", parent: Self.food),
+      try Self.category(Self.rent, "Rent"),
+    ]
+    let transactions = [
+      try Self.spend(1, "100", on: Self.date(2026, 10, 3)),
+      try Self.spend(2, "50", on: Self.date(2026, 10, 4), category: snacks),
+      try Self.spend(3, "900", on: Self.date(2026, 10, 5), category: Self.rent),
+    ]
+    let today = try Self.date(2026, 10, 10)
+    func standing(_ seed: Character, _ name: String, _ category: String, _ limit: String) throws
+      -> (budget: LedgerBudget, status: LedgerBudgetStatus)
+    {
+      let budget = try LedgerBudget(
+        id: String(repeating: seed, count: 64), origin: Self.origin, name: name,
+        categoryID: category, amount: Self.money(limit), period: .monthly, rollover: false,
+        start: Self.date(2026, 10, 1))
+      let status = try budget.status(
+        on: today, transactions: transactions, accounts: [Self.cash], categories: categories)
+      return (budget, try #require(status))
+    }
+    let all = [
+      try standing("1", "Snacks", snacks, "80"), try standing("2", "Food", Self.food, "400"),
+      try standing("3", "Rent", Self.rent, "1000"),
+    ]
+    let summary = try #require(BudgetsView.summary(of: all, categories: categories, today: today))
+    let spent = try Self.money("1050")
+    let available = try Self.money("1400")
+    #expect(summary.spent == spent)
+    #expect(summary.available == available)
+    #expect(summary.segments.map(\.name) == ["Food", "Rent"])
+    #expect(summary.categoryIDs == [Self.food, snacks, Self.rent])
   }
 
   @Test("the three months before January reach into last year")
   func suggestionAcrossTheYear() throws {
     let suggestion = PlanningInsights.budgetSuggestion(
-      budgets: [], categories: [try Self.category(Self.food, "Food")],
+      budgets: [], accounts: [Self.cash], categories: [try Self.category(Self.food, "Food")],
       transactions: [
         try Self.spend(1, "300", on: Self.date(2026, 11, 3)),
         try Self.spend(2, "300", on: Self.date(2026, 12, 3)),

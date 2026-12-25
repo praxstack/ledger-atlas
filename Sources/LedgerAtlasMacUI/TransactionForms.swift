@@ -15,11 +15,14 @@ struct NativeTransactionForm: View {
   let tags: [LedgerTag]
   /// The open ledger's entries, searched for an earlier entry with the memo typed (#169).
   let entries: [LedgerTransactionSnapshot]
-  /// (submission ID, amount literal, kind, account ID, category ID, note, tags), answering what
+  /// (submission ID, amount literal, kind, account ID, category ID, note, day, tags), answering what
   /// the Save did. The submission ID is fixed for one entry, so a repeated Save is the same
   /// submission, not a new entry.
   let onSave:
-    (String, String, LedgerTransactionKind, String, String?, String?, LedgerTagLinks)
+    (
+      String, String, LedgerTransactionKind, String, String?, String?, SourceLocalDate,
+      LedgerTagLinks
+    )
       -> NativeEntrySaveResult
   @Environment(\.dismiss) private var dismiss
   @Environment(\.ledgerFormatter) private var formatter
@@ -29,6 +32,10 @@ struct NativeTransactionForm: View {
   @State private var entry: NativeEntryFields
   @State private var kind: LedgerTransactionKind = .expense
   @State private var accountID = ""
+  /// The day it happened. A day the person picks stays for the next entry, like the account, so
+  /// a Saturday's receipts can be typed on Monday.
+  @State private var day = EntryDateField.today()
+  @State private var dayChosen = false
   /// The account a new entry starts on: the last one saved, so a suggestion can be taken back.
   @State private var defaultAccountID = ""
   /// The memo and kind the shown suggestion was looked up for.
@@ -39,7 +46,8 @@ struct NativeTransactionForm: View {
     accounts: [LedgerAccount], categories: [LedgerCategory], intent: LedgerIntentRequest? = nil,
     tags: [LedgerTag] = [], entries: [LedgerTransactionSnapshot] = [],
     onSave: @escaping (
-      String, String, LedgerTransactionKind, String, String?, String?, LedgerTagLinks
+      String, String, LedgerTransactionKind, String, String?, String?, SourceLocalDate,
+      LedgerTagLinks
     ) -> NativeEntrySaveResult
   ) {
     self.accounts = accounts
@@ -114,6 +122,13 @@ struct NativeTransactionForm: View {
             Text(CategoryPresentation.label(category, in: categories)).tag(Optional(category.id))
           }
         }
+        EntryDateField(
+          day: Binding(
+            get: { day },
+            set: {
+              day = $0
+              dayChosen = true
+            }))
         TextField("Note (optional)", text: $entry.note)
         if let suggestionText {
           Text(suggestionText)
@@ -271,8 +286,9 @@ struct NativeTransactionForm: View {
     entry.finishSave(
       onSave(
         entry.submissionID, cleanAmount, kind, accountID, entry.categoryID,
-        cleanNote.isEmpty ? nil : cleanNote, links))
+        cleanNote.isEmpty ? nil : cleanNote, day, links))
     guard entry.saveError == nil else { return }
+    if !dayChosen { day = EntryDateField.today() }
     lastAccountID = accountID
     defaultAccountID = accountID
     amountFocused = true
@@ -330,6 +346,7 @@ struct SplitPurchaseForm: View {
   @State private var parentAmount = ""
   @State private var accountID = ""
   @State private var note = ""
+  @State private var day = EntryDateField.today()
   @State private var lines = [SplitLineInput(id: 0), SplitLineInput(id: 1), SplitLineInput(id: 2)]
 
   private var availableCategories: [LedgerCategory] {
@@ -356,6 +373,7 @@ struct SplitPurchaseForm: View {
             Text("\(account.name) (\(account.currencyUnit))").tag(account.id)
           }
         }
+        EntryDateField(day: $day)
         Section("Categories") {
           ForEach($lines) { $line in
             VStack(alignment: .leading, spacing: 6) {
@@ -397,6 +415,7 @@ struct SplitPurchaseForm: View {
         accountID = existing.accountID
         parentAmount = existing.parentAmount.amount.rawLiteral
         note = existing.note ?? ""
+        day = existing.occurredAt.localDay
         lines = existing.lines.enumerated().map { index, line in
           SplitLineInput(
             id: index, amount: line.amount.amount.rawLiteral, categoryID: line.categoryID,
@@ -435,8 +454,7 @@ struct SplitPurchaseForm: View {
       let purchaseID = try? StableLedgerID.transaction(origin: origin, localKey: localKey),
       let account = accounts.first(where: { $0.id == accountID }),
       let total = try? CurrencyAmount(unitCode: account.currencyUnit, amount: ExactDecimal(cleanParent)),
-      let occurredAt = try? LedgerJourney.nativeTemporal(
-        for: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
+      let occurredAt = try? LedgerJourney.nativeTemporal(on: day)
     else { return }
     var builtLines: [LedgerSplitLine] = []
     for input in lines where !input.amount.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -462,14 +480,15 @@ struct SplitPurchaseForm: View {
     dismiss()
   }
 
-  /// Keeps the purchase ID, line IDs, origin and date; every line stays (removing lines is not
+  /// Keeps the purchase ID, line IDs, origin and time of day; every line stays (removing lines is not
   /// supported, so a blank amount fails the save instead of dropping the line).
   private func saveEdit(of purchase: LedgerSplitPurchase) {
     let cleanParent = parentAmount.trimmingCharacters(in: .whitespacesAndNewlines)
     let cleanNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let account = accounts.first(where: { $0.id == accountID }),
       let total = try? CurrencyAmount(
-        unitCode: account.currencyUnit, amount: ExactDecimal(cleanParent))
+        unitCode: account.currencyUnit, amount: ExactDecimal(cleanParent)),
+      let occurredAt = try? purchase.occurredAt.moved(to: day)
     else { return }
     var builtLines: [LedgerSplitLine] = []
     for (index, input) in lines.enumerated() {
@@ -487,7 +506,7 @@ struct SplitPurchaseForm: View {
     guard
       let draft = try? LedgerSplitDraft(
         id: purchase.id, accountID: accountID, parentAmount: total, lines: builtLines,
-        occurredAt: purchase.occurredAt, note: cleanNote.isEmpty ? nil : cleanNote,
+        occurredAt: occurredAt, note: cleanNote.isEmpty ? nil : cleanNote,
         origin: purchase.origin)
     else { return }
     onSave(draft)

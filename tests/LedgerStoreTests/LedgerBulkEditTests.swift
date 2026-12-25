@@ -203,18 +203,18 @@ private struct BulkFixture {
     idempotencyKey: hex(50), sourceAccountID: fixture.bank.id,
     destinationAccountID: fixture.cash.id, sourceAmount: inr("500"),
     destinationAmount: inr("500"), conversion: nil, fee: inr("5"),
-    feeAccountID: fixture.bank.id, occurredAt: fixture.when, origin: fixture.origin,
-    createdAt: UTCInstant(epochMilliseconds: 1))
+    feeAccountID: fixture.bank.id, feeCategoryID: fixture.food.id, occurredAt: fixture.when,
+    origin: fixture.origin, createdAt: UTCInstant(epochMilliseconds: 1))
   let feeID = try #require(fee).transactionID
 
-  // A transfer has no category: recategorising its fee (an adjustment, so a neutral
-  // category) changes the fee alone, and selecting the transfer itself is refused.
+  // A transfer has no category: recategorising its fee (spending, so an expense category)
+  // changes the fee alone, and selecting the transfer itself is refused.
   let charges = try LedgerCategory(
     id: StableLedgerID.category(origin: fixture.origin, localKey: hex(51)), name: "Bank charges",
-    kind: .neutral, origin: fixture.origin)
+    kind: .expense, origin: fixture.origin)
   try app.createCategory(charges)
   #expect(throws: LedgerBulkEditRefusal.categoryDoesNotFit(count: 1)) {
-    try fixture.plan(.category(fixture.home.id), [feeID])
+    try fixture.plan(.category(fixture.salary.id), [feeID])
   }
   let feeOnly = try fixture.plan(.category(charges.id), [feeID])
   #expect(feeOnly.selectedCount == 1 && feeOnly.linkedCount == 0 && feeOnly.changeCount == 1)

@@ -160,6 +160,24 @@ struct LedgerUpcomingTests {
     #expect(upcoming.overdueCount == 0)
   }
 
+  @Test("an occurrence moved to another day still stands for its rule's date (#188)")
+  func movedOccurrence() throws {
+    let monthly = try Self.rule("c", .monthly, start: Self.date(2026, 3, 5))
+    // Entered for 5 March, then moved to the 8th.
+    let moved = try Self.entry(
+      1, on: Self.date(2026, 3, 8),
+      literals: [
+        ("recurrence.ruleID", monthly.id),
+        (LedgerUpcoming.recurrenceDateField, LedgerUpcoming.literal(for: Self.date(2026, 3, 5))),
+      ])
+    let upcoming = LedgerUpcoming(
+      rules: [monthly], installmentPlans: [], transactions: [moved],
+      today: try Self.date(2026, 3, 10), days: 30)
+    let dates = upcoming.items.map { Self.text($0.date) }
+    #expect(dates == ["2026-04-05"])
+    #expect(upcoming.overdueCount == 0)
+  }
+
   @Test("overdue dates older than the look-back are counted, not listed")
   func lookBack() throws {
     let daily = try Self.rule("a", .daily, start: Self.date(2026, 1, 1))

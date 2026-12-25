@@ -493,7 +493,8 @@ import Testing
   _ = try journey.createTransfer(
     idempotencyKey: String(repeating: "e", count: 64), sourceAccountID: cash.id,
     destinationAccountID: savings.id, sourceAmount: amount, destinationAmount: amount,
-    conversion: nil, fee: nil, feeAccountID: nil, occurredAt: when, origin: origin,
+    conversion: nil, fee: nil, feeAccountID: nil, feeCategoryID: nil,
+    occurredAt: when, origin: origin,
     createdAt: UTCInstant(epochMilliseconds: 8))
   _ = try journey.createSplit(
     idempotencyKey: String(repeating: "f", count: 64), accountID: cash.id,
@@ -540,7 +541,7 @@ import Testing
       destinationAccountID: savings.id, sourceAmount: amount, destinationAmount: amount,
       conversion: nil,
       fee: CurrencyAmount(unitCode: "EUR", amount: ExactDecimal("0.10")),
-      feeAccountID: cash.id, occurredAt: when, origin: origin,
+      feeAccountID: cash.id, feeCategoryID: groceries.id, occurredAt: when, origin: origin,
       createdAt: UTCInstant(epochMilliseconds: 11))
     Issue.record("expected mismatched fee currency to fail")
   } catch {
@@ -822,7 +823,7 @@ import Testing
     idempotencyKey: String(repeating: "d", count: 64), sourceAccountID: account.id,
     destinationAccountID: sibling.id, sourceAmount: money("10.00", unit),
     destinationAmount: money("10.00", unit), conversion: nil, fee: nil, feeAccountID: nil,
-    occurredAt: when, origin: macOrigin, createdAt: UTCInstant(epochMilliseconds: 3_000))
+    feeCategoryID: nil, occurredAt: when, origin: macOrigin, createdAt: UTCInstant(epochMilliseconds: 3_000))
   let directions = local.transfer.draft.effects.map(\.direction)
   try journey.correctAmount(
     transactionID: local.transfer.transactionID, amountLiteral: "12.00",
@@ -843,7 +844,8 @@ import Testing
     conversion: LedgerConversion(
       sourceAmount: ten, convertedAmount: nine, rate: ExactDecimal("1.1111"), rateScale: 4,
       rounding: .halfEven),
-    fee: nil, feeAccountID: nil, occurredAt: when, origin: macOrigin,
+    fee: nil, feeAccountID: nil, feeCategoryID: nil,
+    occurredAt: when, origin: macOrigin,
     createdAt: UTCInstant(epochMilliseconds: 4_000))
   let before = try journey.checksum()
   #expect(throws: LedgerApplication.Error.invalidCommand) {
@@ -1271,6 +1273,130 @@ private func writeEmptyCanonicalLedger(to url: URL, origin: LedgerOrigin, accoun
   }
   #expect(try journey.checksum() == checksum)
   #expect(journey.snapshot?.transactions.count == count)
+}
+
+/// An empty native ledger with two rupee accounts and one expense category.
+@MainActor
+private func nativeJourney(in directory: URL) throws
+  -> (journey: LedgerJourney, cash: LedgerAccount, bank: LedgerAccount, charges: LedgerCategory)
+{
+  let canonical = directory.appendingPathComponent("canonical.sqlite")
+  _ = try LedgerStoreLifecycle.create(at: canonical)
+  let journey = LedgerJourney()
+  try journey.beginEditing(canonical)
+  let origin = try LedgerOrigin.macNative()
+  let cash = try LedgerAccount(
+    id: StableLedgerID.account(origin: origin, localKey: String(repeating: "1", count: 64)),
+    name: "Synthetic cash", currencyUnit: "INR", origin: origin)
+  let bank = try LedgerAccount(
+    id: StableLedgerID.account(origin: origin, localKey: String(repeating: "2", count: 64)),
+    name: "Synthetic bank", currencyUnit: "INR", origin: origin)
+  let charges = try LedgerCategory(
+    id: StableLedgerID.category(origin: origin, localKey: String(repeating: "3", count: 64)),
+    name: "Bank charges", kind: .expense, origin: origin)
+  try journey.createAccount(cash)
+  try journey.createAccount(bank)
+  try journey.createCategory(charges)
+  return (journey, cash, bank, charges)
+}
+
+/// #188: an entry can be dated when it happened, and moved later.
+@MainActor
+@Test func entriesTakeAChosenDayAndCanBeMoved() throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let (journey, cash, _, charges) = try nativeJourney(in: directory)
+  let now = UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds())
+  let saturday = try SourceLocalDate(year: 2026, month: 3, day: 7)
+  let sunday = try SourceLocalDate(year: 2026, month: 3, day: 8)
+  let submission = UUID().uuidString
+  func save(on day: SourceLocalDate?) -> NativeEntrySaveResult {
+    journey.saveNativeEntry(
+      amountLiteral: "40", kind: .expense, accountID: cash.id, categoryID: charges.id,
+      note: "Parking", day: day, createdAt: now, submissionID: submission, tags: .empty)
+  }
+  #expect(save(on: saturday) == .saved)
+  let entry = try #require(journey.snapshot?.transactions.first)
+  #expect(entry.currentRevision.draft.occurredAt.localDay == saturday)
+  // The same Save again is one entry; with another day it says the first one was kept.
+  #expect(save(on: saturday) == .saved)
+  #expect(save(on: sunday) == .savedEarlier(LedgerJourney.entrySavedEarlierMessage))
+  #expect(journey.snapshot?.transactions.count == 1)
+
+  journey.performCorrectDate(transactionID: entry.id, day: sunday, createdAt: now)
+  #expect(journey.lastFailure == nil)
+  let moved = try #require(journey.snapshot?.transactions.first).currentRevision
+  #expect(moved.revision == 2)
+  #expect(moved.draft.occurredAt.localDay == sunday)
+  #expect(moved.draft.note == "Parking")
+
+  // With no day given an entry is dated today, as before.
+  let plain = try journey.createNativeTransaction(
+    amountLiteral: "5", kind: .expense, accountID: cash.id, categoryID: nil, note: nil,
+    createdAt: now)
+  let today = try LedgerJourney.nativeTemporal(for: now)
+  #expect(plain.draft.occurredAt == today)
+}
+
+/// #191: a fee typed in the transfer form is spending, moves and closes with its transfer.
+@MainActor
+@Test func aTransferFeeIsSpendingAndFollowsItsTransfer() throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let (journey, cash, bank, charges) = try nativeJourney(in: directory)
+  let now = UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds())
+  let saturday = try SourceLocalDate(year: 2026, month: 3, day: 7)
+  func transfer(feeCategoryID: String?) throws
+    -> (transfer: LedgerTransactionRevision, fee: LedgerTransactionRevision?)
+  {
+    try journey.createNativeTransfer(
+      sourceAccountID: bank.id, destinationAccountID: cash.id, sourceAmountLiteral: "500",
+      destinationAmountLiteral: nil, rateLiteral: nil, feeAmountLiteral: "5",
+      feeAccountID: bank.id, feeCategoryID: feeCategoryID, day: saturday, createdAt: now,
+      submissionID: UUID().uuidString)
+  }
+  // Without an expense category there is nowhere for the fee to count: nothing is written.
+  for missing in [nil, String(repeating: "9", count: 64)] {
+    #expect(throws: LedgerApplication.Error.invalidCommand) {
+      try transfer(feeCategoryID: missing)
+    }
+  }
+  #expect(journey.snapshot?.transactions.isEmpty == true)
+
+  let saved = try transfer(feeCategoryID: charges.id)
+  let fee = try #require(saved.fee)
+  #expect(fee.draft.kind == .expense)
+  #expect(fee.draft.categoryID == charges.id)
+  #expect(saved.transfer.draft.occurredAt.localDay == saturday)
+  #expect(fee.draft.occurredAt.localDay == saturday)
+
+  let sunday = try SourceLocalDate(year: 2026, month: 3, day: 8)
+  try journey.correctDate(
+    transactionID: saved.transfer.transactionID, day: sunday, createdAt: now)
+  let both = try #require(journey.snapshot?.transactions)
+  #expect(both.count == 2)
+  #expect(both.allSatisfy { $0.currentRevision.draft.occurredAt.localDay == sunday })
+  let stored = try #require(both.first { $0.id == saved.transfer.transactionID })
+  #expect(ChangeDateForm.companion(of: stored) == "The transfer's fee moves to this date too.")
+
+  try journey.tombstoneTransaction(
+    transactionID: saved.transfer.transactionID, createdAt: now)
+  let closed = try #require(journey.snapshot?.transactions)
+  #expect(closed.allSatisfy { $0.currentRevision.lifecycle == .tombstoned })
+}
+
+@MainActor
+@Test func theDatePickerShowsTheSameDayInEveryTimeZone() throws {
+  // Havana's clocks skip midnight on 8 March 2026, Kiritimati is 14 hours ahead of UTC.
+  let day = try SourceLocalDate(year: 2026, month: 3, day: 8)
+  for identifier in ["America/Havana", "Pacific/Kiritimati", "Asia/Kolkata", "Pacific/Pago_Pago"] {
+    let zone = try #require(TimeZone(identifier: identifier))
+    let shown = EntryDateField.pickerDate(for: day, in: zone)
+    let read = LedgerPeriodRule.today(in: zone, now: shown)
+    #expect(read == day)
+  }
 }
 
 @Test func conversionPreviewShowsOneSourceUnitInTheDestinationUnit() {

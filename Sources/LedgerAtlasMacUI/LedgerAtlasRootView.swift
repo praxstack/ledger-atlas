@@ -1648,6 +1648,11 @@ public struct LedgerAtlasRootView: View {
             transactionID: transactionID, amountLiteral: amountLiteral,
             createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
         },
+        saveDate: { transactionID, day in
+          journey.performCorrectDate(
+            transactionID: transactionID, day: day,
+            createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
+        },
         tombstone: { transactionID in
           do {
             try journey.tombstoneTransaction(
@@ -1671,10 +1676,10 @@ public struct LedgerAtlasRootView: View {
             amountLiteral: amountLiteral,
             createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
         },
-        createTransaction: { submissionID, amount, kind, accountID, categoryID, note, tags in
+        createTransaction: { submissionID, amount, kind, accountID, categoryID, note, day, tags in
           journey.saveNativeEntry(
             amountLiteral: amount, kind: kind, accountID: accountID, categoryID: categoryID,
-            note: note,
+            note: note, day: day,
             createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
             submissionID: submissionID, tags: tags)
         },
@@ -1807,20 +1812,22 @@ public struct LedgerAtlasRootView: View {
         transfers: (journey.snapshot?.transactions ?? [])
           .filter { $0.currentRevision.draft.kind == .transfer && $0.currentRevision.lifecycle == .active }
           .sorted { $0.currentRevision.draft.occurredAt.instant > $1.currentRevision.draft.occurredAt.instant },
-        accounts: journey.snapshot?.accounts ?? [], intentRequest: pendingIntent,
+        accounts: journey.snapshot?.accounts ?? [],
+        categories: journey.snapshot?.categories ?? [], intentRequest: pendingIntent,
         consumeIntent: { pendingIntent = nil }, isEditing: journey.isEditing,
         lastFailure: lifecycleMessage ?? journey.lastFailure,
         beginEditing: { try? journey.performBeginEditing() },
-        createTransfer: {
-          submissionID, sourceID, destinationID, sourceAmount, destinationAmount, feeAmount,
-          feeAccountID in
+        createTransfer: { transfer in
           do {
             _ = try journey.createNativeTransfer(
-              sourceAccountID: sourceID, destinationAccountID: destinationID,
-              sourceAmountLiteral: sourceAmount, destinationAmountLiteral: destinationAmount,
-              rateLiteral: nil, feeAmountLiteral: feeAmount, feeAccountID: feeAccountID,
+              sourceAccountID: transfer.sourceAccountID,
+              destinationAccountID: transfer.destinationAccountID,
+              sourceAmountLiteral: transfer.sourceAmount,
+              destinationAmountLiteral: transfer.destinationAmount, rateLiteral: nil,
+              feeAmountLiteral: transfer.fee?.amount, feeAccountID: transfer.fee?.accountID,
+              feeCategoryID: transfer.fee?.categoryID, day: transfer.day,
               createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
-              submissionID: submissionID)
+              submissionID: transfer.submissionID)
           } catch {
             journey.recordFailure("Transfer could not be saved.")
           }

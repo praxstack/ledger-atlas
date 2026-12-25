@@ -5,18 +5,37 @@ import LedgerStore
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// What the transfer form says, as typed.
+struct NativeTransferEntry {
+  struct Fee {
+    let amount: String
+    let accountID: String
+    let categoryID: String
+  }
+
+  /// Fixed for one form, so a repeated Save is the same transfer.
+  let submissionID: String
+  let sourceAccountID: String
+  let destinationAccountID: String
+  let sourceAmount: String
+  /// Only when the two accounts use different currencies.
+  let destinationAmount: String?
+  let fee: Fee?
+  let day: SourceLocalDate
+}
+
 struct TransferSurface: View {
   let rows: [LedgerJourney.SurfaceRow]
   /// The ledger's transfers, newest first, shown as money rows (from → to, amount).
   var transfers: [LedgerTransactionSnapshot] = []
   let accounts: [LedgerAccount]
+  let categories: [LedgerCategory]
   let intentRequest: LedgerIntentRequest?
   let consumeIntent: () -> Void
   let isEditing: Bool
   let lastFailure: String?
   let beginEditing: () -> Void
-  /// (submission ID, from, to, amount sent, amount received, fee, fee account).
-  let createTransfer: (String, String, String, String, String?, String?, String?) -> Void
+  let createTransfer: (NativeTransferEntry) -> Void
   @State private var showingForm = false
   @Environment(\.ledgerFormatter) private var formatter
 
@@ -52,12 +71,9 @@ struct TransferSurface: View {
     .navigationTitle("Transfers")
     .sheet(isPresented: $showingForm) {
       NativeTransferForm(
-        accounts: accounts, intent: intentRequest,
-        onSave: { submissionID, sourceID, destinationID, sourceAmount, destinationAmount, feeAmount,
-          feeAccountID in
-          createTransfer(
-            submissionID, sourceID, destinationID, sourceAmount, destinationAmount, feeAmount,
-            feeAccountID)
+        accounts: accounts, categories: categories, intent: intentRequest,
+        onSave: { transfer in
+          createTransfer(transfer)
           if intentRequest?.kind == .addTransfer { consumeIntent() }
         })
     }
@@ -135,8 +151,9 @@ struct TransferSurface: View {
 
 struct NativeTransferForm: View {
   let accounts: [LedgerAccount]
+  let categories: [LedgerCategory]
   let intent: LedgerIntentRequest?
-  let onSave: (String, String, String, String, String?, String?, String?) -> Void
+  let onSave: (NativeTransferEntry) -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var submissionID = UUID().uuidString
   @State private var isSaving = false
@@ -146,12 +163,15 @@ struct NativeTransferForm: View {
   @State private var destinationAmount = ""
   @State private var feeAmount = ""
   @State private var feeAccountID: String?
+  @State private var feeCategoryID: String?
+  @State private var day = EntryDateField.today()
 
   init(
-    accounts: [LedgerAccount], intent: LedgerIntentRequest? = nil,
-    onSave: @escaping (String, String, String, String, String?, String?, String?) -> Void
+    accounts: [LedgerAccount], categories: [LedgerCategory], intent: LedgerIntentRequest? = nil,
+    onSave: @escaping (NativeTransferEntry) -> Void
   ) {
     self.accounts = accounts
+    self.categories = categories
     self.intent = intent
     self.onSave = onSave
     _sourceAmount = State(initialValue: intent?.kind == .addTransfer ? intent?.amountLiteral ?? "" : "")
@@ -159,6 +179,15 @@ struct NativeTransferForm: View {
 
   private var activeAccounts: [LedgerAccount] {
     accounts.filter { $0.lifecycle == .active }.sorted { $0.name < $1.name }
+  }
+
+  private var feeCategories: [LedgerCategory] {
+    categories.filter { $0.lifecycle == .active && !$0.hidden && $0.kind.accepts(.expense) }
+      .sorted { $0.name < $1.name }
+  }
+
+  private var hasFee: Bool {
+    !feeAmount.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   private var sourceUnit: String? {
@@ -214,6 +243,7 @@ struct NativeTransferForm: View {
             .font(LedgerTheme.Typeface.caption)
             .foregroundStyle(LedgerTheme.inkSecondary)
         }
+        EntryDateField(day: $day)
         TextField("Fee (optional)", text: $feeAmount)
           .accessibilityLabel("Transfer fee")
         Picker("Fee account", selection: $feeAccountID) {
@@ -221,6 +251,20 @@ struct NativeTransferForm: View {
           ForEach(activeAccounts, id: \.id) { account in
             Text("\(account.name) (\(account.currencyUnit))").tag(Optional(account.id))
           }
+        }
+        Picker("Fee category", selection: $feeCategoryID) {
+          Text("No fee category").tag(String?.none)
+          ForEach(feeCategories, id: \.id) { category in
+            Text(CategoryPresentation.label(category, in: categories)).tag(Optional(category.id))
+          }
+        }
+        if hasFee {
+          Text(
+            feeCategories.isEmpty
+              ? "A fee counts as spending, so it needs an expense category. Create one in Categories first."
+              : "The fee counts as spending in its category.")
+            .font(LedgerTheme.Typeface.caption)
+            .foregroundStyle(LedgerTheme.inkSecondary)
         }
         HStack {
           Button("Cancel", role: .cancel) { dismiss() }
@@ -230,7 +274,7 @@ struct NativeTransferForm: View {
               isSaving || sourceAccountID.isEmpty || destinationAccountID.isEmpty
                 || sourceAccountID == destinationAccountID || sourceAmount.isEmpty
                 || (needsConversion && destinationAmount.isEmpty)
-                || (!feeAmount.isEmpty && feeAccountID == nil))
+                || (hasFee && (feeAccountID == nil || feeCategoryID == nil)))
         }
       }
     }
@@ -254,11 +298,17 @@ struct NativeTransferForm: View {
 
   private func save() {
     guard !isSaving else { return }
+    var fee: NativeTransferEntry.Fee?
+    if hasFee {
+      guard let feeAccountID, let feeCategoryID else { return }
+      fee = .init(amount: feeAmount, accountID: feeAccountID, categoryID: feeCategoryID)
+    }
     isSaving = true
     onSave(
-      submissionID, sourceAccountID, destinationAccountID, sourceAmount,
-      needsConversion ? destinationAmount : nil,
-      feeAmount.isEmpty ? nil : feeAmount, feeAmount.isEmpty ? nil : feeAccountID)
+      NativeTransferEntry(
+        submissionID: submissionID, sourceAccountID: sourceAccountID,
+        destinationAccountID: destinationAccountID, sourceAmount: sourceAmount,
+        destinationAmount: needsConversion ? destinationAmount : nil, fee: fee, day: day))
     dismiss()
   }
 }
