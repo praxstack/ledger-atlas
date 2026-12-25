@@ -7,6 +7,9 @@ name: macOS 27 check
 # from the DMG, then the demo tour with both import checks (made-up data only). It builds nothing
 # and publishes nothing.
 #
+# Not covered: Gatekeeper's first-launch approval. A file downloaded with gh has no quarantine flag,
+# so macOS doesn't ask for it here. That still needs a browser download (docs/RELEASING.md, step 4).
+#
 # Start it by hand (Actions > macOS 27 check > Run workflow) with a release tag. It also runs on a
 # pull request that changes this file.
 
@@ -38,6 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          ref: ${{ env.TAG }}   # the release's own scripts: newer ones look for log lines an older app doesn't print
           persist-credentials: false
 
       - name: Check that this is macOS 27
@@ -47,6 +51,7 @@ jobs:
           [ "$(sw_vers -productVersion | cut -d. -f1)" = 27 ]
 
       - name: Download the release
+        id: download
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -59,7 +64,8 @@ jobs:
         run: ./scripts/ci/smoke-launch.sh dist/LedgerAtlas-*.dmg
 
       - name: Demo tour and import checks
-        if: ${{ !cancelled() }}
+        # Also after a failed launch, for its evidence, but never on a download that wasn't verified.
+        if: ${{ !cancelled() && steps.download.outcome == 'success' }}
         run: ./scripts/ci/demo-tour.sh dist/LedgerAtlas-*.dmg
 
       - name: Collect the app's system log
