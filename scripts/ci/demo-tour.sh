@@ -33,6 +33,18 @@ RAW=$(mktemp -d)/tour-recording.mov
 # not recorded. Both videos are optional, so a failed install only skips them.
 if ! command -v ffmpeg >/dev/null; then brew install ffmpeg >/dev/null 2>&1 || true; fi
 
+# GitHub's Macs run with Reduce Transparency and Reduce Motion on, which turns off the glass, the
+# colour behind it and the soft toolbar edge. People see the app without them, so record that.
+# Only on a throwaway CI machine, never on a person's Mac. Best effort: the app logs which
+# setting it saw ("reduce transparency ...").
+if [ "${GITHUB_ACTIONS:-}" = true ]; then
+  for setting in reduceTransparency reduceMotion; do
+    defaults write com.apple.universalaccess "$setting" -bool false 2>/dev/null \
+      || sudo -n defaults write "$HOME/Library/Preferences/com.apple.universalaccess" "$setting" -bool false 2>/dev/null \
+      || echo "could not turn off $setting"
+  done
+fi
+
 # Record the screen for at most 150 s (longer than the 120 s tour wait). screencapture -v
 # stops on a key press on stdin, not on SIGINT, so feed it a newline through a FIFO when the
 # tour ends. The video is also trimmed to the tour's length in case that stop is missed.
@@ -84,6 +96,10 @@ screens() { ls "$OUT"/[0-9][0-9]-*.png 2>/dev/null | grep -v '/00-' || true; }
 count=$(screens | wc -l | tr -d ' ')
 echo "demo tour: $count screens"
 grep -q "ledger opened" "$LOG" || { echo "demo ledger did not open"; exit 1; }
+# Nothing may lie outside the window: rows then hide under the toolbar. A "band" line (the toolbar's
+# own background hanging over a screen) is only shown, because the names it goes by are macOS's own.
+grep "layout " "$LOG" | grep -v ": ok" || true
+if grep -q "layout .*overflow" "$LOG"; then echo "a screen is taller than its window"; exit 1; fi
 # The import check: a made-up Money Manager backup, imported and reopened by the shipped app.
 grep -q "import check: backup recognised true" "$LOG" || { echo "import check: Open Ledger did not recognise the backup"; exit 1; }
 grep -q "import check: approve imported, 1 transactions" "$LOG" || { echo "import check: the import did not finish"; exit 1; }

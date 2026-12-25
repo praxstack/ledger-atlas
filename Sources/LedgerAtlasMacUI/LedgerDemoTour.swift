@@ -97,6 +97,56 @@ package enum LedgerDemoTour {
     return (try? png.write(to: url)) != nil
   }
 
+  /// How the window is laid out, for the tour's log. `cacheDisplay` can't show these faults and
+  /// nobody watches every recording, so CI reads the "layout" lines (scripts/ci/demo-tour.sh):
+  /// the split view must lie inside the window, and the band macOS paints behind the toolbar
+  /// must not hang below it over a screen's first lines.
+  @MainActor
+  package static func layoutReport(_ screen: String, in given: NSWindow? = nil) -> [String] {
+    let shown =
+      given
+      ?? NSApplication.shared.windows.first(where: {
+        $0.isVisible && $0.contentView != nil && $0.frame.width > 400
+      })
+    guard let window = shown, let frameView = window.contentView?.superview ?? window.contentView
+    else { return ["layout \(screen): no window"] }
+    let height = frameView.bounds.height
+    /// Top edge, bottom edge: points down from the top of the window.
+    func span(_ view: NSView) -> (top: CGFloat, bottom: CGFloat) {
+      let rect = view.convert(view.bounds, to: nil)
+      return (height - rect.maxY, height - rect.minY)
+    }
+    func describe(_ view: NSView) -> String {
+      let (top, bottom) = span(view)
+      return "\(type(of: view)) \(Int(top.rounded()))–\(Int(bottom.rounded())) of \(Int(height.rounded()))"
+    }
+    let toolbarBottom = height - window.contentLayoutRect.maxY
+    var faults: [String] = []
+    var bands: [String] = []
+    func walk(_ view: NSView) {
+      guard !view.isHidden else { return }
+      let (top, bottom) = span(view)
+      if view is NSSplitView, top < -1 || bottom > height + 1 {
+        faults.append("overflow \(describe(view))")
+      }
+      let name = String(describing: type(of: view))
+      if name.contains("ScrollPocket") || name.contains("TitlebarBackground")
+        || name.contains("TitlebarDecoration")
+      {
+        bands.append(describe(view))
+        if top > 1, top < toolbarBottom * 2.5, view.bounds.width > 400 {
+          faults.append("band \(describe(view))")
+        }
+      }
+      for subview in view.subviews { walk(subview) }
+    }
+    walk(frameView)
+    let state =
+      "toolbar \(Int(toolbarBottom.rounded())), full height \(window.styleMask.contains(.fullSizeContentView))"
+    return ["layout \(screen): \(faults.isEmpty ? "ok" : faults.joined(separator: "; ")) (\(state))"]
+      + (bands.isEmpty ? [] : ["bands \(screen): \(bands.joined(separator: "; "))"])
+  }
+
   private static func key(_ text: String) -> String {
     SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
   }

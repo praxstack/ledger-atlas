@@ -202,7 +202,10 @@ public struct LedgerAtlasRootView: View {
         Self.publishWidget(.ready, publisher: widgetProjectionPublisher, journey: journey)
       }
       .onDisappear { lifecycleTask?.cancel() }
-      .frame(minWidth: 900, minHeight: 560)
+      // Fills the window from its top edge: a screen that asks for more height than the window has
+      // must lose its foot, not slide its first rows and its title under the toolbar.
+      .frame(
+        minWidth: 900, maxWidth: .infinity, minHeight: 560, maxHeight: .infinity, alignment: .top)
   }
 
   /// The split view and the settings every screen under it reads.
@@ -656,6 +659,12 @@ public struct LedgerAtlasRootView: View {
         bookmarkStore.clear()
         LedgerDemoTour.removeDemoLedger(at: url)
       }
+      let options = NSWorkspace.shared
+      log("reduce transparency \(options.accessibilityDisplayShouldReduceTransparency)")
+      log("reduce motion \(options.accessibilityDisplayShouldReduceMotion)")
+      // The first-launch screen as a new person sees it, once the window has settled.
+      try await Task.sleep(for: .milliseconds(1_500))
+      for line in LedgerDemoTour.layoutReport("Welcome") { log(line) }
       try LedgerDemoTour.makeDemoLedger(at: url)
       log("demo ledger created")
       performLedgerSelection(.open, url: url)
@@ -669,6 +678,7 @@ public struct LedgerAtlasRootView: View {
         try await Task.sleep(for: .milliseconds(1_500))
         let name = String(format: "%02d-%@.png", index + 1, destination.rawValue)
         let saved = LedgerDemoTour.capture(to: output.appendingPathComponent(name))
+        for line in LedgerDemoTour.layoutReport(destination.title) { log(line) }
         lines.append("\(name)\t\(destination.title)\t\(saved ? "ok" : "failed")")
         log("\(destination.title): \(saved ? "saved" : "capture failed")")
       }

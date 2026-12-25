@@ -460,6 +460,23 @@ private let screensWithDemoLists: Set<AppDestination> = [
   #expect(after != before, "Down arrow left the sidebar on row \(before)")
 }
 
+/// The window is never shorter than what it shows: at the app's first size, with and without a
+/// ledger (the import card makes the sidebar tallest without one), nothing slides out of the
+/// window's top or foot. A CI recording showed the welcome screen's first rows under the toolbar.
+@MainActor
+@Test(arguments: [false, true])
+func theWindowHoldsItsContentAtTheDefaultSize(withLedger: Bool) async throws {
+  let mounted = try await MountedRoot(
+    showing: .overview, withLedger: withLedger, size: NSSize(width: 980, height: 680),
+    appWindow: true)
+  defer { mounted.close() }
+  let report = LedgerDemoTour.layoutReport(withLedger ? "Overview" : "Welcome", in: mounted.window)
+  print("A11Y LAYOUT \(report.joined(separator: " | "))")
+  let layout = try #require(report.first)
+  #expect(layout.contains("toolbar"), "no window was measured: \(layout)")
+  #expect(!layout.contains("overflow"), "\(layout)")
+}
+
 /// Guard for larger text: macOS has no Dynamic Type, so the app must not pin text sizes. Every font
 /// is a system text style (`.body`, `.caption`, ...), which follows the macOS text size and
 /// display zoom settings; a fixed point size or custom font fails here. `LedgerTheme.swift` is

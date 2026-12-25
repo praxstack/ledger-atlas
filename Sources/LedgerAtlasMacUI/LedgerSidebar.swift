@@ -82,34 +82,18 @@ struct LedgerSidebar: View {
       })
   }
 
+  /// The pinned rows sit above and below the list, not in its safe area: on macOS 26 a sidebar
+  /// list draws nothing behind an inset, so its rows scrolled through Settings and the credit.
   var body: some View {
-    List(selection: listSelection) {
-      Section {
-        ForEach(AppDestination.SidebarSection.money.destinations) { row($0) }
-      }
-      Section("Accounts") {
-        row(.accounts, title: accounts.isEmpty ? "Accounts" : "All Accounts")
-        let swatches = LedgerTheme.accountSwatches(for: accounts.map(\.name))
-        ForEach(accounts) { account in
-          LedgerSidebarAccountRow(
-            account: account,
-            key: swatches[account.name]?.color ?? LedgerTheme.paletteColor(for: account.name))
-            .tag(SidebarItem.account(account.id))
-        }
-      }
-      folder(.organise, isOpen: $organiseOpen)
-      folder(.ledger, isOpen: $ledgerOpen)
-    }
-    .listStyle(.sidebar)
-    .safeAreaInset(edge: .top, spacing: 0) {
+    VStack(spacing: 0) {
       LedgerSidebarPinnedRow(
         destination: .search, shortcut: "⌘K", isSelected: selection == .search,
         looksLikeField: true
       ) { select(.search) }
       .padding(.horizontal, LedgerTheme.Space.m)
       .padding(.bottom, LedgerTheme.Space.s)
-    }
-    .safeAreaInset(edge: .bottom, spacing: 0) {
+      places
+      Divider().overlay(LedgerTheme.hairline)
       VStack(spacing: LedgerTheme.Space.s) {
         if showsImportCard {
           LedgerImportCard(disabled: importDisabled, importBackup: importBackup)
@@ -121,7 +105,35 @@ struct LedgerSidebar: View {
         LedgerSidebarCredit(isSelected: selection == .about) { select(.about) }
       }
       .padding(.horizontal, LedgerTheme.Space.m)
-      .padding(.bottom, LedgerTheme.Space.m)
+      .padding(.vertical, LedgerTheme.Space.m)
+    }
+  }
+
+  private var places: some View {
+    ScrollViewReader { proxy in
+      List(selection: listSelection) {
+        Section {
+          ForEach(AppDestination.SidebarSection.money.destinations) { row($0) }
+        }
+        Section("Accounts") {
+          row(.accounts, title: accounts.isEmpty ? "Accounts" : "All Accounts")
+          let swatches = LedgerTheme.accountSwatches(for: accounts.map(\.name))
+          ForEach(accounts) { account in
+            LedgerSidebarAccountRow(
+              account: account,
+              key: swatches[account.name]?.color ?? LedgerTheme.paletteColor(for: account.name))
+              .tag(SidebarItem.account(account.id))
+          }
+        }
+        folder(.organise, isOpen: $organiseOpen)
+        folder(.ledger, isOpen: $ledgerOpen)
+      }
+      .listStyle(.sidebar)
+      // A screen opened from the menu, or by a link, can have its row below the fold, in a
+      // folder that opens with it.
+      .onChange(of: selection) { _, destination in
+        Task { proxy.scrollTo(destination.id) }
+      }
     }
   }
 
