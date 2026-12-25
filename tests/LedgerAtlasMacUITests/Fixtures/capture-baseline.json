@@ -1,43 +1,43 @@
 {
   "01-transactions.daily-dark.populated.root-dark.png" : {
     "lines" : 498,
-    "looks" : "e28ac342c3c3c8e8",
+    "looks" : "b088c343c3c3c9b8",
     "text" : "2553468ba95cf1211ca0eccd354f7ad5f8d7d3950ee66aa2073ac8d6884689ab"
   },
   "01-transactions.daily-dark.populated.root-light.png" : {
     "lines" : 498,
-    "looks" : "8a11b8b834301596",
+    "looks" : "9a11bcb830301586",
     "text" : "2553468ba95cf1211ca0eccd354f7ad5f8d7d3950ee66aa2073ac8d6884689ab"
   },
   "02-statistics.overview-monthly.expense-dark.png" : {
     "lines" : 328,
-    "looks" : "8ae3e1e2e2c2e2a0",
-    "text" : "ed5e97b192178f80701e37576a8f1be28dd494e13bc773b580eff2b086d06914"
+    "looks" : "8ae3e1e2e2c2e2a2",
+    "text" : "468ff5081f3982ba805c024ec11c0d420393ba72f85552cd083c916f8d85a9c8"
   },
   "02-statistics.overview-monthly.expense-light.png" : {
     "lines" : 328,
-    "looks" : "861c1cbc38391192",
-    "text" : "ed5e97b192178f80701e37576a8f1be28dd494e13bc773b580eff2b086d06914"
+    "looks" : "861c1cbc38391892",
+    "text" : "468ff5081f3982ba805c024ec11c0d420393ba72f85552cd083c916f8d85a9c8"
   },
   "03-statistics.overview-annual.expense-dark.png" : {
     "lines" : 308,
-    "looks" : "9af0e2e4e1e4e2a0",
-    "text" : "2c76b354ff5c7528c69074cce2ee82fb229c02ad55fcbc1c718431fadd9f1e23"
+    "looks" : "9af2e2e4e1e4e2a0",
+    "text" : "b6e9d84bf064511d720d9ebfa7b90a617ecd99bc84cd635f45228eb2220022d0"
   },
   "03-statistics.overview-annual.expense-light.png" : {
     "lines" : 308,
-    "looks" : "a2232c9c1c321c8c",
-    "text" : "75d9d461ff0b672ba1051a4639b3b7112a80ece6f32bd2718911ea08b14afb78"
+    "looks" : "a2232c9c1c321c9c",
+    "text" : "b696e6516fc1771a4fb5b4cb376d88ef2c9e7973ba19eeeb44781c528775b1f6"
   },
   "04-statistics.overview-annual.income.scrolled-dark.png" : {
     "lines" : 289,
     "looks" : "9aeac2c2c2c2e3a0",
-    "text" : "a1d964bb4e99af303ec31aaf9fa33520f41a6d2c2a8bd944d4d425e81f6f9e11"
+    "text" : "d6981167c6718aadeb12aa5a866d6dec5eb7a80ab0d89e2eacf46522222450b5"
   },
   "04-statistics.overview-annual.income.scrolled-light.png" : {
     "lines" : 289,
     "looks" : "863130b0303038b0",
-    "text" : "400ad23ed90020e976381588a35122347ae098848e21f9bac45e1f2657150cb4"
+    "text" : "07a28fe27919c466ed2a154bd935871ac1753820312176237397911e83e7f544"
   },
   "05-statistics.category_detail-annual.income.category-dark.png" : {
     "lines" : 244,
@@ -81,52 +81,52 @@
   },
   "09-accounts.overview-upper.cards.totals-dark.png" : {
     "lines" : 264,
-    "looks" : "82e262cbc3c3e3a0",
+    "looks" : "82e262c3c3c3e3a0",
     "text" : "7b06eb0db0c9a7a7c45a033a0c1093bbf65039f623ddecf1baa98620f1bdc5a8"
   },
   "09-accounts.overview-upper.cards.totals-light.png" : {
     "lines" : 264,
-    "looks" : "923cbc3034341192",
+    "looks" : "923cbc3430301192",
     "text" : "7b06eb0db0c9a7a7c45a033a0c1093bbf65039f623ddecf1baa98620f1bdc5a8"
   },
   "10-accounts.overview-cards.savings.groups-dark.png" : {
     "lines" : 266,
-    "looks" : "82e262cbc3c3c3a0",
+    "looks" : "82e262c3c3c3c3a8",
     "text" : "caa56e8f616fdc2e8d34d41436088cb43031961733f56bf1d87d0f6c4a5a1fab"
   },
   "10-accounts.overview-cards.savings.groups-light.png" : {
     "lines" : 266,
-    "looks" : "923cbc3430381492",
+    "looks" : "923cbc3430301092",
     "text" : "caa56e8f616fdc2e8d34d41436088cb43031961733f56bf1d87d0f6c4a5a1fab"
   },
   "11-accounts.overview-lower.groups.active_scroll-dark.png" : {
     "lines" : 265,
-    "looks" : "82e262cac3c3c3a2",
+    "looks" : "82e262c2c3c3c3a0",
     "text" : "064efe3ac4cb05eef880e05665c76d4aab9b49a00c6abfded3a391791b08449a"
   },
   "11-accounts.overview-lower.groups.active_scroll-light.png" : {
     "lines" : 265,
-    "looks" : "923cbc3430341092",
+    "looks" : "923cbc3030301092",
     "text" : "064efe3ac4cb05eef880e05665c76d4aab9b49a00c6abfded3a391791b08449a"
   },
   "12-accounts.overview-restored.chrome-dark.png" : {
     "lines" : 264,
-    "looks" : "82e262cbc3c3e3a0",
+    "looks" : "82e262c3c3c3e3a0",
     "text" : "7b06eb0db0c9a7a7c45a033a0c1093bbf65039f623ddecf1baa98620f1bdc5a8"
   },
   "12-accounts.overview-restored.chrome-light.png" : {
     "lines" : 264,
-    "looks" : "923cbc3034341192",
+    "looks" : "923cbc3430301192",
     "text" : "7b06eb0db0c9a7a7c45a033a0c1093bbf65039f623ddecf1baa98620f1bdc5a8"
   },
   "13-accounts.overview-investments.others.boundary-dark.png" : {
     "lines" : 265,
-    "looks" : "82e262cac3c3c3a2",
+    "looks" : "82e262c2c3c3c3a0",
     "text" : "064efe3ac4cb05eef880e05665c76d4aab9b49a00c6abfded3a391791b08449a"
   },
   "13-accounts.overview-investments.others.boundary-light.png" : {
     "lines" : 265,
-    "looks" : "923cbc3430341092",
+    "looks" : "923cbc3030301092",
     "text" : "064efe3ac4cb05eef880e05665c76d4aab9b49a00c6abfded3a391791b08449a"
   },
   "14-accounts.account_info-existing.edit-dark.png" : {
@@ -151,7 +151,7 @@
   },
   "16-settings.accounts-index-dark.png" : {
     "lines" : 286,
-    "looks" : "82e262cbc7c7e6a0",
+    "looks" : "82e262c7c7c7e6a0",
     "text" : "5278c648f897fb7dbd7abd575898d9ae3b905c3abc327e53e6a2ebc231107326"
   },
   "16-settings.accounts-index-light.png" : {
@@ -161,17 +161,17 @@
   },
   "17-settings.account_groups-edit.reorder.protected-dark.png" : {
     "lines" : 288,
-    "looks" : "82e262cec7c7c3a0",
+    "looks" : "82e262c6c7c7c3a0",
     "text" : "700ab66c6463ead13535a1fbfe470bfb0c9a9646d3812719858f9e914006f3c1"
   },
   "17-settings.account_groups-edit.reorder.protected-light.png" : {
     "lines" : 288,
-    "looks" : "923cb8313038189a",
+    "looks" : "923cb8313030189a",
     "text" : "700ab66c6463ead13535a1fbfe470bfb0c9a9646d3812719858f9e914006f3c1"
   },
   "18-settings.account_list-upper.hidden_variant-dark.png" : {
     "lines" : 286,
-    "looks" : "82e262cbc7c7e6a0",
+    "looks" : "82e262c7c7c7e6a0",
     "text" : "5278c648f897fb7dbd7abd575898d9ae3b905c3abc327e53e6a2ebc231107326"
   },
   "18-settings.account_list-upper.hidden_variant-light.png" : {
@@ -181,12 +181,12 @@
   },
   "19-settings.account_list-tail-dark.png" : {
     "lines" : 287,
-    "looks" : "82e262cec7c7c3a2",
+    "looks" : "82e262c6c7c7c3a2",
     "text" : "bcd1c6027bbb508230251299de08407bb79d5ccbd2bdfabb6c111e4355550087"
   },
   "19-settings.account_list-tail-light.png" : {
     "lines" : 287,
-    "looks" : "923cb8313038189a",
+    "looks" : "923cb8313030109a",
     "text" : "bcd1c6027bbb508230251299de08407bb79d5ccbd2bdfabb6c111e4355550087"
   },
   "20-accounts.add-group_picker.open-dark.png" : {
@@ -196,7 +196,7 @@
   },
   "20-accounts.add-group_picker.open-light.png" : {
     "lines" : 171,
-    "looks" : "823cb8786830159a",
+    "looks" : "823cb8786830119a",
     "text" : "571cc4e446a34f6e06d296ba244e48f3ac514acac13538772032850485531464"
   },
   "21-accounts.add-name.focused-dark.png" : {
@@ -206,7 +206,7 @@
   },
   "21-accounts.add-name.focused-light.png" : {
     "lines" : 171,
-    "looks" : "823cb8786830159a",
+    "looks" : "823cb8786830119a",
     "text" : "571cc4e446a34f6e06d296ba244e48f3ac514acac13538772032850485531464"
   },
   "22-accounts.account_info-savings.edit-dark.png" : {
@@ -271,22 +271,22 @@
   },
   "key-bulk-done-dark.png" : {
     "lines" : 178,
-    "looks" : "a6a0a8890989a0a2",
+    "looks" : "a6a088a929892082",
     "text" : "40948a8d8668579dda850185ee9c9e60320bbc26f057b78bdfcd55b15fa0576f"
   },
   "key-bulk-done-light.png" : {
     "lines" : 178,
-    "looks" : "9c59414041415998",
+    "looks" : "dc594140c0405998",
     "text" : "40948a8d8668579dda850185ee9c9e60320bbc26f057b78bdfcd55b15fa0576f"
   },
   "key-bulk-selection-dark.png" : {
     "lines" : 182,
-    "looks" : "a6a1a88989a929a0",
+    "looks" : "a6a1a889a9a929a0",
     "text" : "4f519e92c58198677865f6327662e61f8c711e9b81ba3861bf6a39cdcfb4e329"
   },
   "key-bulk-selection-light.png" : {
     "lines" : 182,
-    "looks" : "9c59434444415198",
+    "looks" : "9c5943464640519a",
     "text" : "4f519e92c58198677865f6327662e61f8c711e9b81ba3861bf6a39cdcfb4e329"
   },
   "key-empty-dark.png" : {
@@ -351,7 +351,7 @@
   },
   "key-to-review-dark.png" : {
     "lines" : 60,
-    "looks" : "a4a0a88909196086",
+    "looks" : "a4a088a909096086",
     "text" : "d3269406e2a702f86f335413806c0a1e3c91fa0202213592a652607f3a639fa4"
   },
   "key-to-review-empty-dark.png" : {
@@ -366,7 +366,7 @@
   },
   "key-to-review-light.png" : {
     "lines" : 60,
-    "looks" : "9c594140410119b8",
+    "looks" : "dc594140410119b8",
     "text" : "d3269406e2a702f86f335413806c0a1e3c91fa0202213592a652607f3a639fa4"
   },
   "key-upcoming-empty-dark.png" : {

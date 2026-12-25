@@ -1830,7 +1830,7 @@ public final class LedgerJourney {
         SurfaceRow(
           id: "overview", title: "Overview",
           detail:
-            "\(snapshot.accounts.count) accounts · \(snapshot.transactions.count) transactions")
+            "\(ledgerCount(snapshot.accounts.count, "account", "accounts")) · \(ledgerCount(snapshot.transactions.count, "transaction", "transactions"))")
       ]
     case .accounts:
       let accounts = snapshot.accounts.map {
@@ -1845,7 +1845,7 @@ public final class LedgerJourney {
         SurfaceRow(
           id: "workspace", title: "Local workspace",
           detail:
-            "\(snapshot.accounts.count) accounts · \(snapshot.transactions.count) transactions")
+            "\(ledgerCount(snapshot.accounts.count, "account", "accounts")) · \(ledgerCount(snapshot.transactions.count, "transaction", "transactions"))")
       ]
     case .ledger:
       return snapshot.transactions.map {
@@ -1961,7 +1961,7 @@ public final class LedgerJourney {
         SurfaceRow(
           id: "schema", title: "Contents",
           detail:
-            "\(snapshot.accounts.count) accounts · \(snapshot.transactions.count) transactions"),
+            "\(ledgerCount(snapshot.accounts.count, "account", "accounts")) · \(ledgerCount(snapshot.transactions.count, "transaction", "transactions"))"),
         backupExportRow(),
       ]
     case .importReview:
