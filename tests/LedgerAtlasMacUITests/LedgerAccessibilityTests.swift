@@ -75,20 +75,21 @@ func everyControlOnEveryScreenHasAVoiceOverLabel(_ destination: AppDestination) 
   }
 }
 
-/// Day headers sit on a recessed plate (rows scroll under them): their two inks reach 4.5:1 on
-/// it, and 7:1 with Increase Contrast.
+/// List headers sit on a recessed plate (rows scroll under them): their two inks, and the accent
+/// of an account group's buttons, reach 4.5:1 on it, and 7:1 with Increase Contrast.
 @MainActor
-@Test func dayHeadersStayReadableOnTheirPlate() throws {
+@Test func listHeadersStayReadableOnTheirPlate() throws {
   for (normal, high) in themeAppearancePairs {
     for (appearance, minimum) in [(normal, 4.5), (high, 7.0)] {
       let plate = try resolvedThemeColor(LedgerTheme.recessed, appearance)
       for (name, ink) in [
         ("inkSecondary", LedgerTheme.inkSecondary), ("inkTertiary", LedgerTheme.inkTertiary),
+        ("accent", LedgerTheme.accent),
       ] {
         let ratio = contrastRatio(try resolvedThemeColor(ink, appearance), over: plate)
         #expect(
           ratio >= minimum,
-          "\(name) on a day header in \(appearance.rawValue) is \(ratio):1, needs \(minimum):1")
+          "\(name) on a list header in \(appearance.rawValue) is \(ratio):1, needs \(minimum):1")
       }
     }
   }
