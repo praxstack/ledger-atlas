@@ -6,9 +6,10 @@ import Foundation
 
 /// Rewords a question `LedgerQuestionReader` can't read, with Apple's model on this Mac.
 ///
-/// The model sees the question and the names of categories and tags. It never sees an amount, a
-/// date or an entry, nothing leaves the Mac, and it never works out a figure: its sentence goes
-/// back through the same rules, and the reading is shown beside the answer.
+/// The model sees the question as typed (which can hold an amount or a date) and up to 60 names
+/// of categories and tags. It never sees entries or balances, nothing leaves the Mac, and it
+/// never works out a figure: its sentence goes back through the same rules, and the reading is
+/// shown beside the answer.
 enum LedgerQuestionModel {
   /// False on a Mac without Apple Intelligence, or before macOS 26. Questions the rules can
   /// read work everywhere.

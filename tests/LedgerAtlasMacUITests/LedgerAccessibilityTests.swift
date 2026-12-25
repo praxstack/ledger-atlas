@@ -63,7 +63,10 @@ func everyControlOnEveryScreenHasAVoiceOverLabel(_ destination: AppDestination) 
   for (name, color) in LedgerTheme.textTokens {
     for (normal, high) in themeAppearancePairs {
       for (appearance, minimum) in [(normal, 4.5), (high, 7.0)] {
-        for (surfaceName, surface) in [("canvas", LedgerTheme.canvas), ("card", LedgerTheme.card)] {
+        for (surfaceName, surface) in [
+          ("canvas", LedgerTheme.canvas), ("card", LedgerTheme.card),
+          ("recessed", LedgerTheme.recessed),
+        ] {
           let background = try resolvedThemeColor(surface, appearance)
           let ratio = contrastRatio(try resolvedThemeColor(color, appearance), over: background)
           #expect(

@@ -67,13 +67,13 @@ public enum LedgerTheme {
     lightAlpha: 0.68, darkAlpha: 0.6, highContrastLightAlpha: 0.68, highContrastDarkAlpha: 0.67)
   public static let positiveQuiet = dynamic(
     light: 0x1B774A, dark: 0x4CC985, highContrastLight: 0x0C5F35, highContrastDark: 0x7BE0A8,
-    lightAlpha: 1, darkAlpha: 0.86, highContrastLightAlpha: 0.99, highContrastDarkAlpha: 0.87)
+    lightAlpha: 1, darkAlpha: 0.86, highContrastLightAlpha: 1, highContrastDarkAlpha: 0.87)
   public static let positiveBlueQuiet = dynamic(
     light: 0x2B67C0, dark: 0x6FA8FF, highContrastLight: 0x225198, highContrastDark: 0x8AB9FF,
-    lightAlpha: 1, darkAlpha: 0.94, highContrastLightAlpha: 0.99, highContrastDarkAlpha: 0.98)
+    lightAlpha: 1, darkAlpha: 0.94, highContrastLightAlpha: 1, highContrastDarkAlpha: 0.98)
   public static let negativeQuiet = dynamic(
     light: 0xBA3E2B, dark: 0xFF7A66, highContrastLight: 0x992918, highContrastDark: 0xFF9D8D,
-    lightAlpha: 1, darkAlpha: 0.97, highContrastLightAlpha: 0.98, highContrastDarkAlpha: 0.98)
+    lightAlpha: 1, darkAlpha: 0.97, highContrastLightAlpha: 1, highContrastDarkAlpha: 0.98)
   public static let inkSecondaryQuiet = dynamic(
     light: 0x515154, dark: 0xC7C7CC, highContrastLight: 0x2C2C2E, highContrastDark: 0xE5E5EA,
     lightAlpha: 0.9, darkAlpha: 0.76, highContrastLightAlpha: 0.82, highContrastDarkAlpha: 0.75)

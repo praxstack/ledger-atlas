@@ -157,6 +157,11 @@ extension LedgerRow where Leading == EmptyView, Trailing == EmptyView {
   }
 }
 
+/// "1 category", "4 categories": a count that agrees with its noun.
+func ledgerCount(_ count: Int, _ one: String, _ many: String) -> String {
+  "\(count) \(count == 1 ? one : many)"
+}
+
 /// A hairline between rows in a card, inset like the row text. One device pixel tall: on a 1x
 /// screen half a point lands between pixels, and some of a card's dividers vanished.
 struct LedgerRowDivider: View {

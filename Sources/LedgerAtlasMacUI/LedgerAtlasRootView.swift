@@ -933,7 +933,7 @@ public struct LedgerAtlasRootView: View {
       return
     }
     let contents =
-      "The backup contains \(preview.accounts.count) accounts, \(preview.transactions.count) transactions, and \(preview.categories.count) categories. The original backup stays unchanged."
+      "The backup contains \(ledgerCount(preview.accounts.count, "account", "accounts")), \(ledgerCount(preview.transactions.count, "transaction", "transactions")), and \(ledgerCount(preview.categories.count, "category", "categories")). The original backup stays unchanged."
     switch chooseRestoreMode(title: "Restore this backup?", contents: contents) {
     case .cancel: return
     case .merge:
