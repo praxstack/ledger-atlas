@@ -1,0 +1,81 @@
+name: macOS 27 check
+
+# Runs the DMG people download on macOS 27. CI and the DMG build run on macOS 26, so without this
+# nothing shows that a release opens, imports a backup and reopens the ledger on the newer macOS.
+#
+# It downloads a published release and checks it with the same scripts as the DMG build: a launch
+# from the DMG, then the demo tour with both import checks (made-up data only). It builds nothing
+# and publishes nothing.
+#
+# Start it by hand (Actions > macOS 27 check > Run workflow) with a release tag. It also runs on a
+# pull request that changes this file.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published release to check"
+        required: true
+        default: "v1.0.0-rc.1"
+  pull_request:
+    paths:
+      - ".github/workflows/macos-27-check.yml"
+
+concurrency:
+  group: macos-27-check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Launch and import (macOS 27)
+    runs-on: xcode-27   # GitHub's macOS 27 image (arm64); there is no macos-27 label
+    timeout-minutes: 45
+    env:
+      TAG: ${{ inputs.tag || 'v1.0.0-rc.1' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Check that this is macOS 27
+        # GitHub can move the label to a newer macOS; a pass there would say nothing about 27.
+        run: |
+          sw_vers
+          [ "$(sw_vers -productVersion | cut -d. -f1)" = 27 ]
+
+      - name: Download the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist \
+            --pattern '*.dmg' --pattern '*.dmg.sha256'
+          cd dist && shasum -a 256 -c ./*.dmg.sha256
+
+      - name: Launch from the DMG
+        run: ./scripts/ci/smoke-launch.sh dist/LedgerAtlas-*.dmg
+
+      - name: Demo tour and import checks
+        if: ${{ !cancelled() }}
+        run: ./scripts/ci/demo-tour.sh dist/LedgerAtlas-*.dmg
+
+      - name: Collect the app's system log
+        if: failure()
+        run: |
+          mkdir -p dist/demo-tour
+          log show --last 30m --style compact \
+            --predicate 'process == "LedgerAtlas" OR eventMessage CONTAINS "LedgerAtlas"' \
+            > dist/demo-tour/system.log 2>&1 || true
+          grep -iE "deny|denied|error|fault" dist/demo-tour/system.log | tail -60 || true
+
+      - name: Upload the tour
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: macos-27-check-${{ env.TAG }}
+          path: dist/demo-tour
+          retention-days: 30
+          if-no-files-found: ignore
