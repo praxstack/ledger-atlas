@@ -100,7 +100,7 @@ struct LedgerActionBar<Content: View>: View {
       .padding(.vertical, LedgerTheme.Space.s)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(LedgerTheme.recessed)
-      .overlay(alignment: .top) { Rectangle().fill(LedgerTheme.hairline).frame(height: 0.5) }
+      .overlay(alignment: .top) { LedgerRowDivider(color: LedgerTheme.hairline) }
   }
 }
 
@@ -157,10 +157,14 @@ extension LedgerRow where Leading == EmptyView, Trailing == EmptyView {
   }
 }
 
-/// A hairline between rows in a card, inset like the row text.
+/// A hairline between rows in a card, inset like the row text. One device pixel tall: on a 1x
+/// screen half a point lands between pixels, and some of a card's dividers vanished.
 struct LedgerRowDivider: View {
+  @Environment(\.displayScale) private var displayScale
+  var color = LedgerTheme.hairlineSoft
+
   var body: some View {
-    Rectangle().fill(LedgerTheme.hairlineSoft).frame(height: 0.5).accessibilityHidden(true)
+    Rectangle().fill(color).frame(height: 1 / max(displayScale, 1)).accessibilityHidden(true)
   }
 }
 
