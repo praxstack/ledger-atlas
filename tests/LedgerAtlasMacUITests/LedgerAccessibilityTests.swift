@@ -460,12 +460,12 @@ private let screensWithDemoLists: Set<AppDestination> = [
   #expect(after != before, "Down arrow left the sidebar on row \(before)")
 }
 
-/// The window is never shorter than what it shows: at the app's first size, with and without a
+/// The window is never shorter than what it shows: in a small window, with and without a
 /// ledger (the import card makes the sidebar tallest without one), nothing slides out of the
 /// window's top or foot. A CI recording showed the welcome screen's first rows under the toolbar.
 @MainActor
 @Test(arguments: [false, true])
-func theWindowHoldsItsContentAtTheDefaultSize(withLedger: Bool) async throws {
+func theWindowHoldsItsContentWhenSmall(withLedger: Bool) async throws {
   let mounted = try await MountedRoot(
     showing: .overview, withLedger: withLedger, size: NSSize(width: 980, height: 680),
     appWindow: true)
