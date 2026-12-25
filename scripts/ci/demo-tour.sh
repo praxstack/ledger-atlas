@@ -57,16 +57,19 @@ STARTED=$SECONDS
 sleep 1
 LEDGER_ATLAS_DEMO_TOUR=1 "$APP/Contents/MacOS/LedgerAtlas" >"$LOG" 2>&1 &
 PID=$!
-# One whole-screen still once the demo ledger is open.
-for _ in $(seq 1 60); do
-  grep -q "ledger opened" "$LOG" 2>/dev/null && break
-  sleep 1
-done
-sleep 2
-screencapture -x "$OUT/00-full-screen.png" 2>>"$LOG" || echo "screencapture unavailable" >>"$LOG"
-for _ in $(seq 1 120); do
+# Photograph the real screen each time the app says it shows another one. The app's own captures
+# leave out the glass sidebar and anything under a soft scroll edge.
+SHOTS=$(mktemp -d)
+LAST=
+for _ in $(seq 1 700); do
   kill -0 "$PID" 2>/dev/null || break
-  sleep 1
+  NOW=$(sed -n 's/^\[demo-tour\] showing //p' "$LOG" 2>/dev/null | tail -1)
+  if [ -n "$NOW" ] && [ "$NOW" != "$LAST" ]; then
+    LAST=$NOW
+    sleep 1.2
+    screencapture -x "$SHOTS/$NOW" 2>>"$OUT/recording.log" || true
+  fi
+  sleep 0.2
 done
 kill "$PID" 2>/dev/null || true
 PID=
@@ -90,17 +93,21 @@ SRC=$(sed -n 's/^\[demo-tour\] output //p' "$LOG" | head -1)
 [ -n "$SRC" ] && [ -d "$SRC" ] || { echo "demo tour wrote no output"; exit 1; }
 compgen -G "$SRC/*.png" >/dev/null || { echo "demo tour saved no screens"; exit 1; }
 cp "$SRC"/*.png "$OUT"/
+# The real-screen photographs replace the app's own captures where there are any.
+for f in "$SHOTS"/*.png; do [ -s "$f" ] && cp "$f" "$OUT"/; done
 [ -f "$SRC/tour.txt" ] && cp "$SRC/tour.txt" "$OUT"/
-# The app's screens are 01-…png onwards; 00-full-screen.png is the whole-screen still.
+# The screens are 01-…png onwards; 00-welcome.png is the first launch, before a ledger opens.
 screens() { ls "$OUT"/[0-9][0-9]-*.png 2>/dev/null | grep -v '/00-' || true; }
 count=$(screens | wc -l | tr -d ' ')
 echo "demo tour: $count screens"
 grep -q "ledger opened" "$LOG" || { echo "demo ledger did not open"; exit 1; }
-# Nothing may lie outside the window: rows then hide under the toolbar. A "band" line (the toolbar's
-# own background hanging over a screen) is only shown, because the names it goes by are macOS's own.
+# Nothing may lie outside the window: rows then hide under the toolbar, and the title bar's own
+# plate ends up in the wrong place. It fails the job at the end, after the videos are made.
+FAULT=
 grep "layout " "$LOG" | grep -v ": ok" || true
-if grep -q "layout .*: no window" "$LOG"; then echo "the layout check found no window"; exit 1; fi
-if grep -q "layout .*overflow" "$LOG"; then echo "a screen is taller than its window"; exit 1; fi
+if grep -q "layout .*: no window" "$LOG"; then FAULT="the layout check found no window"; fi
+if grep -q "layout .*overflow" "$LOG"; then FAULT="a screen is taller than its window"; fi
+if grep -q "layout .*band" "$LOG"; then FAULT="the title bar's plate hangs over a screen"; fi
 # The import check: a made-up Money Manager backup, imported and reopened by the shipped app.
 grep -q "import check: backup recognised true" "$LOG" || { echo "import check: Open Ledger did not recognise the backup"; exit 1; }
 grep -q "import check: approve imported, 1 transactions" "$LOG" || { echo "import check: the import did not finish"; exit 1; }
@@ -149,7 +156,11 @@ distinct=$(for f in $(screens); do shasum -a 256 "$f" | cut -d' ' -f1; done | so
 echo "demo tour: $distinct distinct screens"
 [ "$distinct" -ge 10 ] || { echo "too few distinct screens"; exit 1; }
 
-command -v ffmpeg >/dev/null || { echo "ffmpeg unavailable: no videos"; exit 0; }
+finish() {
+  if [ -n "$FAULT" ]; then echo "$FAULT (see the layout lines in tour.log)"; exit 1; fi
+  exit 0
+}
+command -v ffmpeg >/dev/null || { echo "ffmpeg unavailable: no videos"; finish; }
 
 # The screen recording. A recording without permission shows only the desktop, so count how
 # often the picture changes: the tour moves through 18 screens, so a real recording changes
@@ -179,3 +190,4 @@ for f in $(screens); do cp "$f" "$FRAMES/"; done
 ffmpeg -y -loglevel error -framerate 0.5 -pattern_type glob -i "$FRAMES/*.png" \
   -vf "scale=1280:-2:flags=lanczos,format=yuv420p" -r 30 -c:v libx264 -movflags +faststart \
   "$OUT/walkthrough.mp4" && echo "video: $OUT/walkthrough.mp4" || echo "walkthrough video: ffmpeg failed"
+finish

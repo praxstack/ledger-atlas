@@ -260,6 +260,7 @@ public struct LedgerAtlasRootView: View {
       // No opaque white band where a screen's scroll view meets the toolbar (macOS 26), but
       // scrolled content still fades under the toolbar so its items stay readable.
       .softScrollEdgeEffect(.top)
+      .toolbarOverBackdrop()
       // Fill the whole column, including the strip under the toolbar and, on macOS 26, the part
       // behind the floating sidebar; otherwise the system window colour shows there in light.
       // The backdrop is the canvas plus its colour field, which is what the glass refracts.
@@ -664,6 +665,8 @@ public struct LedgerAtlasRootView: View {
       log("reduce motion \(options.accessibilityDisplayShouldReduceMotion)")
       // The first-launch screen as a new person sees it, once the window has settled.
       try await Task.sleep(for: .milliseconds(1_500))
+      log("showing 00-welcome.png")
+      try await Task.sleep(for: .milliseconds(2_500))
       for line in LedgerDemoTour.layoutReport("Welcome") { log(line) }
       try LedgerDemoTour.makeDemoLedger(at: url)
       log("demo ledger created")
@@ -675,8 +678,10 @@ public struct LedgerAtlasRootView: View {
       var lines: [String] = []
       for (index, destination) in LedgerDemoTour.destinations.enumerated() {
         selection = destination
-        try await Task.sleep(for: .milliseconds(1_500))
         let name = String(format: "%02d-%@.png", index + 1, destination.rawValue)
+        // The CI script photographs the real screen when it reads this line.
+        log("showing \(name)")
+        try await Task.sleep(for: .milliseconds(2_500))
         let saved = LedgerDemoTour.capture(to: output.appendingPathComponent(name))
         for line in LedgerDemoTour.layoutReport(destination.title) { log(line) }
         lines.append("\(name)\t\(destination.title)\t\(saved ? "ok" : "failed")")

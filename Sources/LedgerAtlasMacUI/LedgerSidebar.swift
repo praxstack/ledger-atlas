@@ -273,8 +273,9 @@ struct LedgerImportCard: View {
             .foregroundStyle(LedgerTheme.ink)
           Text("You review everything first. The backup is never changed.")
             .font(LedgerTheme.Typeface.caption)
+            // No `fixedSize`: the sidebar doesn't scroll, and macOS measures it at almost no width,
+            // where this sentence was some 40 lines tall and made the window's content 937 pt high.
             .foregroundStyle(LedgerTheme.inkSecondary)
-            .fixedSize(horizontal: false, vertical: true)
         }
       }
       Button("Choose Backup…", action: importBackup)

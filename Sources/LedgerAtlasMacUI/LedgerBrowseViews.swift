@@ -1124,6 +1124,19 @@ extension View {
     }
   }
 
+  /// Leaves out the plate macOS 26 draws behind the whole toolbar on screens whose list starts
+  /// under a filter bar or a headline: it is near white and cut the backdrop off at the toolbar.
+  /// Glass capsules and the scroll edge effect keep the items readable. macOS 15 has neither, so
+  /// it keeps its own toolbar material.
+  @ViewBuilder
+  func toolbarOverBackdrop() -> some View {
+    if #available(macOS 26.0, *) {
+      toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+    } else {
+      self
+    }
+  }
+
   /// Uses the soft macOS 26 scroll edge effect on the given edges: content fades under the
   /// toolbar (so its items stay readable when scrolled) without the opaque band the hard
   /// style paints in the system window colour.

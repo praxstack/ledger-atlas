@@ -134,7 +134,9 @@ package enum LedgerDemoTour {
         || name.contains("TitlebarDecoration")
       {
         bands.append(describe(view))
-        if top > 1, top < toolbarBottom * 2.5, view.bounds.width > 400 {
+        // A list under a filter bar has a scroll pocket of its own; the title bar's plate
+        // belongs at the top edge and nowhere else.
+        if name.contains("TitlebarBackground"), abs(top) > 1 {
           faults.append("band \(describe(view))")
         }
       }
