@@ -479,7 +479,7 @@ struct LedgerBrowseList: View {
           }
           .buttonStyle(.plain)
           .accessibilityLabel(
-            "\(Self.dayTitle(day.date)), \(day.count) transactions. \(Self.describe(day.totals, hidingAmounts: formatter.hidesAmounts))")
+            "\(Self.dayTitle(day.date)), \(ledgerCount(day.count, "transaction", "transactions")). \(Self.describe(day.totals, hidingAmounts: formatter.hidesAmounts))")
           .accessibilityAddTraits(filter.day == day.date ? .isSelected : [])
         }
       }

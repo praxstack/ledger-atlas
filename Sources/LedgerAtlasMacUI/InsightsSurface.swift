@@ -243,7 +243,7 @@ struct InsightsSurface: View {
       let top = rows.filter { $0.depth == 0 }
       let largest = top.map(\.totalAmount).max().map(Self.double) ?? 0
       VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
-        LedgerCardHeader(title) { Text("\(top.count) categories") }
+        LedgerCardHeader(title) { Text(ledgerCount(top.count, "category", "categories")) }
         VStack(alignment: .leading, spacing: 0) {
           ForEach(rows) { row in
             Button {
@@ -564,7 +564,7 @@ struct InsightsDrillDown: View {
         LedgerColorKey(LedgerTheme.paletteColor(for: category.name))
         Text(category.name).font(LedgerTheme.Typeface.screenTitle).foregroundStyle(LedgerTheme.ink)
       }
-      Text("\(entries.count) entries in \(report.title(formatter))")
+      Text("\(ledgerCount(entries.count, "entry", "entries")) in \(report.title(formatter))")
         .font(LedgerTheme.Typeface.secondary)
         .foregroundStyle(LedgerTheme.inkSecondary)
       List(entries, id: \.id) { entry in
