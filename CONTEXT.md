@@ -1,6 +1,6 @@
 # Ledger Atlas durable context
 
-Updated: 2026-12-24, for `main` at f8521ab
+Updated: 2026-12-25, for `main` at 562259c
 Status: public test builds of the Mac app ship as GitHub pre-releases. v1.0.0 is not
 released yet.
 
@@ -62,6 +62,10 @@ The app is native Swift 6.2 for macOS 15 or later (ADR 0012).
 - **The phone and iPad view is read-only** (ADR 0013). It binds to loopback or the Mac's private
   home-network address, opens only with a pairing link, uses plain HTTP, and never edits a
   ledger. There is no iOS app; `IOSFacingLedgerClient` is a contract only.
+- **Questions in Search are answered by the ledger, not a model** (#252). Plain rules read the
+  question and Insights' rules do the sum. Apple's on-device model may only reword a question the
+  rules can't read, on macOS 26. It gets the question as typed and up to 60 category and tag
+  names, never entries or balances.
 - **An imported ledger is large.** A 2.5 MB backup becomes about 900 MB (#125).
 
 ## Money Manager compatibility
@@ -92,7 +96,8 @@ describes, never here.
 - **Mac app (DMG)** (`.github/workflows/mac-app.yml`) builds, launches and tours the app from its
   DMG. It publishes a release only when CI passed on the same commit.
 - `docs/RELEASING.md` is the release checklist.
-- CI builds with Xcode 26 and Swift 6.2. A newer local compiler can accept code that CI rejects.
+- CI builds with Xcode 26, whose compiler was Swift 6.3.3 in December 2026; the package needs Swift
+  6.2 tools. A newer local compiler can accept code that CI rejects.
 
 ## Release-one contract
 
