@@ -706,9 +706,15 @@ public struct LedgerAtlasRootView: View {
         }
       }
       LedgerAppearance.apply(productSettings.appearance)
-      selection = .ledger
+      // Transactions the way a new window shows it: at the default width, opened afresh.
+      selection = .overview
+      LedgerDemoTour.widenToDefaultWidth()
       try await Task.sleep(for: .milliseconds(1_000))
-      if let line = await LedgerDemoTour.toolbarReportAtDefaultWidth() { log(line) }
+      selection = .ledger
+      try await Task.sleep(for: .milliseconds(1_500))
+      log("showing \(number + 1)-ledger-default-width.png")
+      try await Task.sleep(for: .milliseconds(2_500))
+      log(LedgerDemoTour.toolbarReport())
       try lines.joined(separator: "\n").write(
         to: output.appendingPathComponent("tour.txt"), atomically: true, encoding: .utf8)
       await runImportCheck(log)

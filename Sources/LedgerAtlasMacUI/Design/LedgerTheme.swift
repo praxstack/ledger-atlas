@@ -14,7 +14,7 @@ public enum LedgerTheme {
   /// never on glass. Light is a shade off white so white cards stand out from it.
   public static let canvas = dynamic(
     light: 0xF5F5F4, dark: 0x121315, highContrastLight: 0xFBFBFA, highContrastDark: 0x121315)
-  /// Recessed surfaces: inspector, day headers, drop zones. Below the canvas in both looks
+  /// Recessed surfaces: inspector, drop zones. Below the canvas in both looks
   /// (darker than it in dark mode too), so they read as set in, never raised.
   public static let recessed = dynamic(
     light: 0xF0F0EE, dark: 0x0D0E10, highContrastLight: 0xF4F4F2, highContrastDark: 0x0B0C0E)

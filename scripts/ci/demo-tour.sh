@@ -107,9 +107,10 @@ grep -q "ledger opened" "$LOG" || { echo "demo ledger did not open"; exit 1; }
 # plate ends up in the wrong place. It fails the job at the end, after the videos are made.
 FAULT=
 grep "layout " "$LOG" | grep -v ": ok" || true
-if grep -q "layout .*: no window" "$LOG"; then FAULT="the layout check found no window"; fi
+if grep -q "layout .*: no window\|toolbar: no window" "$LOG" || ! grep -q "toolbar at " "$LOG"; then FAULT="the layout check found no window"; fi
 if grep -q "layout .*overflow" "$LOG"; then FAULT="a screen is taller than its window"; fi
 if grep -q "layout .*band" "$LOG"; then FAULT="the title bar's plate hangs over a screen"; fi
+if grep -q "toolbar at .*: hidden" "$LOG"; then FAULT="a toolbar button is in the overflow menu at the default width"; fi
 # The import check: a made-up Money Manager backup, imported and reopened by the shipped app.
 grep -q "import check: backup recognised true" "$LOG" || { echo "import check: Open Ledger did not recognise the backup"; exit 1; }
 grep -q "import check: approve imported, 1 transactions" "$LOG" || { echo "import check: the import did not finish"; exit 1; }

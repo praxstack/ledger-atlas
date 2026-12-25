@@ -171,26 +171,50 @@ package enum LedgerDemoTour {
       + (bands.isEmpty ? [] : ["bands \(screen): \(bands.joined(separator: "; "))"])
   }
 
-  /// Which of the toolbar's items show at the default window width, for the tour's log. GitHub's
-  /// screens are narrower than that window, so its photographs show the overflow menu a person
-  /// doesn't see; a window may still be set wider than the screen and measured.
+  /// Gives the window its default width, with its right edge on the screen. GitHub's screens are
+  /// narrower than that window, so the tour's other photographs show an overflow menu a person
+  /// doesn't see; a window may still be wider than its screen.
   @MainActor
-  package static func toolbarReportAtDefaultWidth() async -> String? {
+  package static func widenToDefaultWidth() {
+    guard
+      let window = NSApplication.shared.windows.first(where: {
+        $0.isVisible && $0.contentView != nil && $0.frame.width > 400
+      })
+    else { return }
+    var frame = window.frame
+    frame.size.width = LedgerAtlasRootView.defaultWindowSize.width
+    if let screen = window.screen { frame.origin.x = screen.frame.maxX - frame.width }
+    window.setFrame(frame, display: true)
+  }
+
+  /// Whether every button of the toolbar shows, for the tour's log (scripts/ci/demo-tour.sh
+  /// reads it): one that doesn't fit goes into the overflow menu. The items that only divide
+  /// the toolbar into sections are named too, but are no fault.
+  @MainActor
+  package static func toolbarReport() -> String {
     guard
       let window = NSApplication.shared.windows.first(where: {
         $0.isVisible && $0.contentView != nil && $0.frame.width > 400
       }), let toolbar = window.toolbar
-    else { return nil }
-    let before = window.frame
-    var wide = before
-    wide.size.width = LedgerAtlasRootView.defaultWindowSize.width
-    window.setFrame(wide, display: true)
-    try? await Task.sleep(for: .milliseconds(1_000))
-    defer { window.setFrame(before, display: true) }
+    else { return "toolbar: no window" }
     let shown = Set((toolbar.visibleItems ?? []).map { ObjectIdentifier($0) })
     let hidden = toolbar.items.filter { !shown.contains(ObjectIdentifier($0)) }
-    return "toolbar at \(Int(window.frame.width)) pt: \(shown.count) of \(toolbar.items.count) items show"
-      + (hidden.isEmpty ? "" : ", hidden: \(hidden.map(\.label).joined(separator: ", "))")
+    func divides(_ item: NSToolbarItem) -> Bool {
+      item is NSTrackingSeparatorToolbarItem
+        || [.space, .flexibleSpace].contains(item.itemIdentifier)
+        || item.itemIdentifier.rawValue.localizedCaseInsensitiveContains("separator")
+    }
+    func describe(_ item: NSToolbarItem) -> String {
+      let name = [item.label, item.toolTip ?? "", item.itemIdentifier.rawValue]
+        .first { !$0.isEmpty } ?? "unnamed"
+      return "\(type(of: item)) \(name)"
+    }
+    let buttons = hidden.filter { !divides($0) }.map(describe)
+    let dividers = hidden.filter(divides).map(describe)
+    return "toolbar at \(Int(window.frame.width)) pt: "
+      + (buttons.isEmpty ? "ok" : "hidden \(buttons.joined(separator: ", "))")
+      + " (\(shown.count) of \(toolbar.items.count) items"
+      + (dividers.isEmpty ? ")" : ", dividers left out: \(dividers.joined(separator: ", ")))")
   }
 
   private static func key(_ text: String) -> String {

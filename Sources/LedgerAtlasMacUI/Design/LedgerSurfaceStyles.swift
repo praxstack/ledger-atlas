@@ -39,17 +39,19 @@ extension View {
     modifier(LedgerHoverHighlight(radius: radius, outset: outset))
   }
 
-  /// The solid plate behind a list section's header (a day, a month, an account group). The
+  /// The solid band behind a list section's header (a day, a month, an account group). The
   /// header stays at the top of the list while its section scrolls under it, and macOS 26 draws
-  /// nothing behind it, so without a plate the header and the row passing under it are read on
-  /// top of each other.
+  /// nothing behind it, so without a band the header and the row passing under it are read on
+  /// top of each other. It is the canvas colour, so it only shows where the backdrop has colour,
+  /// and it fills the header's whole row: the list insets a header by 4 pt above and below and
+  /// 16 pt at the sides, where slivers of the passing row would show.
   func ledgerPinnedHeader() -> some View {
     padding(.vertical, LedgerTheme.Space.xs)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background {
-        RoundedRectangle(cornerRadius: LedgerTheme.Radius.row)
-          .fill(LedgerTheme.recessed)
-          .padding(.horizontal, -LedgerTheme.Space.s)
+        LedgerTheme.canvas
+          .padding(.horizontal, -LedgerTheme.Space.l)
+          .padding(.vertical, -LedgerTheme.Space.xs)
       }
   }
 }

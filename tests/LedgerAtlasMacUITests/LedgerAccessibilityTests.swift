@@ -75,26 +75,6 @@ func everyControlOnEveryScreenHasAVoiceOverLabel(_ destination: AppDestination) 
   }
 }
 
-/// List headers sit on a recessed plate (rows scroll under them): their two inks, and the accent
-/// of an account group's buttons, reach 4.5:1 on it, and 7:1 with Increase Contrast.
-@MainActor
-@Test func listHeadersStayReadableOnTheirPlate() throws {
-  for (normal, high) in themeAppearancePairs {
-    for (appearance, minimum) in [(normal, 4.5), (high, 7.0)] {
-      let plate = try resolvedThemeColor(LedgerTheme.recessed, appearance)
-      for (name, ink) in [
-        ("inkSecondary", LedgerTheme.inkSecondary), ("inkTertiary", LedgerTheme.inkTertiary),
-        ("accent", LedgerTheme.accent),
-      ] {
-        let ratio = contrastRatio(try resolvedThemeColor(ink, appearance), over: plate)
-        #expect(
-          ratio >= minimum,
-          "\(name) on a list header in \(appearance.rawValue) is \(ratio):1, needs \(minimum):1")
-      }
-    }
-  }
-}
-
 /// Text stays readable over the backdrop's colour field: every text colour reaches 4.5:1 at
 /// every point of the field, glows overlapping included. The field is nothing under Increase
 /// Contrast (`themeColoursHaveIncreaseContrastValues` covers the tokens), so the 7:1 check on
