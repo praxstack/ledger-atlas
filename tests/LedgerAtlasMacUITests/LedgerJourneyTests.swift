@@ -1379,12 +1379,16 @@ private func nativeJourney(in directory: URL) throws
   #expect(both.count == 2)
   #expect(both.allSatisfy { $0.currentRevision.draft.occurredAt.localDay == sunday })
   let stored = try #require(both.first { $0.id == saved.transfer.transactionID })
-  #expect(ChangeDateForm.companion(of: stored) == "The transfer's fee moves to this date too.")
+  let together = ChangeDateForm.companion(of: stored, in: both)
+  #expect(together == "The transfer's fee moves to this date too.")
 
   try journey.tombstoneTransaction(
     transactionID: saved.transfer.transactionID, createdAt: now)
   let closed = try #require(journey.snapshot?.transactions)
   #expect(closed.allSatisfy { $0.currentRevision.lifecycle == .tombstoned })
+  // A closed fee doesn't move, so the form no longer says it does.
+  let alone = ChangeDateForm.companion(of: stored, in: closed)
+  #expect(alone == nil)
 }
 
 @MainActor

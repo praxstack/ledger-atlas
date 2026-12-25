@@ -226,9 +226,30 @@ public struct LedgerApplication: LedgerClient {
     return transactions.filter { ids.contains($0.id) && $0.currentRevision.lifecycle == .active }
   }
 
+  /// What moves when `entry` changes date: a split's other lines, or a transfer's open fee that is
+  /// still on the transfer's day. A fee moved to its own day, as when a bank charges it later,
+  /// stays there.
+  package static func movingAlong(
+    with entry: LedgerTransactionSnapshot, in transactions: [LedgerTransactionSnapshot]
+  ) -> [LedgerTransactionSnapshot] {
+    if entry.currentRevision.draft.kind == .transfer {
+      let day = entry.currentRevision.draft.occurredAt.localDay
+      return fees(of: entry, in: transactions).filter {
+        $0.currentRevision.draft.occurredAt.localDay == day
+      }
+    }
+    // Every line links to the first one.
+    let parents = Set(entry.links.filter { $0.kind == .split }.map(\.fromTransactionID))
+    guard !parents.isEmpty else { return [] }
+    return transactions.filter { other in
+      other.id != entry.id && other.currentRevision.lifecycle == .active
+        && other.links.contains { $0.kind == .split && parents.contains($0.fromTransactionID) }
+    }
+  }
+
   /// Moves an entry to another day, keeping its time of day, zone and everything else. What was
-  /// recorded as one purchase moves together: a transfer takes its fee along, and a split line
-  /// the other lines. Installment payments and recurring occurrences each keep their own date.
+  /// recorded as one purchase moves together (`movingAlong`). Installment payments and recurring
+  /// occurrences each keep their own date.
   /// Returns the entry's new revision, or its current one when nothing changes.
   public func correctDate(
     transactionID: String, expectedCurrentRevisionID: String, day: SourceLocalDate,
@@ -238,18 +259,7 @@ public struct LedgerApplication: LedgerClient {
     guard let entry = transactions.first(where: { $0.id == transactionID }) else {
       throw Error.invalidCommand
     }
-    var group = [entry]
-    if entry.currentRevision.draft.kind == .transfer {
-      group += Self.fees(of: entry, in: transactions)
-    }
-    if entry.links.contains(where: { $0.kind == .split }) {
-      // Every line links to the first one.
-      let parents = Set(entry.links.filter { $0.kind == .split }.map(\.fromTransactionID))
-      group += transactions.filter { other in
-        other.id != entry.id && other.currentRevision.lifecycle == .active
-          && other.links.contains { $0.kind == .split && parents.contains($0.fromTransactionID) }
-      }
-    }
+    let group = [entry] + Self.movingAlong(with: entry, in: transactions)
     let requests = try group.compactMap { member -> LedgerStore.CorrectTransactionRequest? in
       let current = member.currentRevision
       let occurredAt = try current.draft.occurredAt.moved(to: day)

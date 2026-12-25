@@ -1,5 +1,6 @@
 import Foundation
 import LedgerCore
+import LedgerStore
 import SwiftUI
 
 /// The day an entry happened, for the entry forms (#188). A calendar day, not an instant: the
@@ -42,23 +43,23 @@ struct ChangeDateForm: View {
   @State private var day: SourceLocalDate
   private let original: SourceLocalDate
 
-  init(entry: LedgerTransactionSnapshot, onSave: @escaping (SourceLocalDate) -> Void) {
+  init(
+    entry: LedgerTransactionSnapshot, transactions: [LedgerTransactionSnapshot],
+    onSave: @escaping (SourceLocalDate) -> Void
+  ) {
     original = entry.currentRevision.draft.occurredAt.localDay
-    companion = Self.companion(of: entry)
+    companion = Self.companion(of: entry, in: transactions)
     self.onSave = onSave
     _day = State(initialValue: original)
   }
 
-  static func companion(of entry: LedgerTransactionSnapshot) -> String? {
-    if entry.links.contains(where: { $0.kind == .split }) {
-      return "The split's other lines move to this date too."
-    }
-    if entry.currentRevision.draft.kind == .transfer,
-      entry.links.contains(where: { $0.kind == .related })
-    {
-      return "The transfer's fee moves to this date too."
-    }
-    return nil
+  static func companion(
+    of entry: LedgerTransactionSnapshot, in transactions: [LedgerTransactionSnapshot]
+  ) -> String? {
+    guard !LedgerApplication.movingAlong(with: entry, in: transactions).isEmpty else { return nil }
+    return entry.currentRevision.draft.kind == .transfer
+      ? "The transfer's fee moves to this date too."
+      : "The split's other lines move to this date too."
   }
 
   var body: some View {

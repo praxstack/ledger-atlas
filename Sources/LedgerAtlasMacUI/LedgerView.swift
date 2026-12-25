@@ -278,7 +278,7 @@ struct LedgerView: View {
       isPresented: Binding(get: { datingID != nil }, set: { if !$0 { datingID = nil } })
     ) {
       if let id = datingID, let entry = transactions.first(where: { $0.id == id }) {
-        ChangeDateForm(entry: entry) { saveDate(id, $0) }
+        ChangeDateForm(entry: entry, transactions: transactions) { saveDate(id, $0) }
       }
     }
     .sheet(

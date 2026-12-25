@@ -188,6 +188,14 @@ private struct Fixture {
     createdAt: at(3))
   #expect(try fixture.current(saved.transfer.transactionID).draft.occurredAt.localDay == first)
   #expect(try fixture.current(fee.transactionID).draft.occurredAt.localDay == day(2026, 3, 4))
+  // From then on it has its own date, and moving the transfer leaves it there.
+  let transferNow = try fixture.current(saved.transfer.transactionID)
+  _ = try fixture.app.correctDate(
+    transactionID: transferNow.transactionID, expectedCurrentRevisionID: transferNow.id,
+    day: day(2026, 3, 2), createdAt: at(4))
+  #expect(
+    try fixture.current(transferNow.transactionID).draft.occurredAt.localDay == day(2026, 3, 2))
+  #expect(try fixture.current(fee.transactionID).draft.occurredAt.localDay == day(2026, 3, 4))
 }
 
 @Test func aSplitPurchaseMovesAsOnePurchaseFromAnyLine() throws {
