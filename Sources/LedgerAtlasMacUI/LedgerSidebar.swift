@@ -131,8 +131,12 @@ struct LedgerSidebar: View {
       .listStyle(.sidebar)
       // A screen opened from the menu, or by a link, can have its row below the fold, in a
       // folder that opens with it.
-      .onChange(of: selection) { _, destination in
-        Task { proxy.scrollTo(destination.id) }
+      .onChange(of: selection, initial: true) { _, destination in
+        Task {
+          // The folder's rows join the list a moment after it opens.
+          try? await Task.sleep(for: .milliseconds(100))
+          proxy.scrollTo(destination.id)
+        }
       }
     }
   }

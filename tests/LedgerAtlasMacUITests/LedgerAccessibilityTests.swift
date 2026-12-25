@@ -423,19 +423,19 @@ private func ownName(of element: NSObject) -> String? {
 func everyListRowOnEveryScreenIsSpoken(_ destination: AppDestination) async throws {
   let mounted = try await MountedRoot(showing: destination)
   defer { mounted.close() }
-  let sidebarRows = mounted.sidebarList()?.numberOfRows ?? 0
-  let rows = mounted.accessibilityRows()
+  let (rows, lists) = mounted.accessibilityRows()
   // "Says something" means at least one word or a date (a day's section header), not only
   // punctuation or a lone number.
   let silent = rows.filter {
     $0.range(of: #"\p{L}{2,}|\d{4}-\d{2}-\d{2}"#, options: .regularExpression) == nil
   }
-  print("A11Y ROWS \(destination.rawValue): \(rows.count) rows (\(sidebarRows) in the sidebar), \(silent.count) silent")
+  print("A11Y ROWS \(destination.rawValue): \(rows.count) rows in \(lists) lists, \(silent.count) silent")
   #expect(!rows.isEmpty, "\(destination.rawValue): no list rows at all (not even the sidebar)")
   #expect(silent.isEmpty, "\(destination.rawValue): \(silent.count) of \(rows.count) rows say nothing: \(silent)")
-  // Screens whose demo data fills a list must expose its rows, not only the sidebar's.
+  // Screens whose demo data fills a list must expose its rows, not only the sidebar's. Lists
+  // are counted, not rows: the sidebar scrolls, so how many of its rows are read varies.
   if screensWithDemoLists.contains(destination) {
-    #expect(rows.count > sidebarRows, "\(destination.rawValue): only the sidebar's rows are readable")
+    #expect(lists > 1, "\(destination.rawValue): only the sidebar's rows are readable")
   }
 }
 
@@ -979,19 +979,21 @@ final class MountedRoot {
 
   /// What VoiceOver says for each list row in this window: the row's own text plus the text
   /// of everything inside it, read through the system Accessibility API.
-  func accessibilityRows() -> [String] {
+  /// `lists` is how many lists have rows to read, the sidebar included.
+  func accessibilityRows() -> (texts: [String], lists: Int) {
     let pid = ProcessInfo.processInfo.processIdentifier
     let result = RowsBox()
     let identifier = identifier
     Thread.detachNewThread {
-      result.finish(accessibilityRowTexts(of: pid, windowIdentifier: identifier))
+      let read = accessibilityRowTexts(of: pid, windowIdentifier: identifier)
+      result.finish(read.texts, lists: read.lists)
     }
     let deadline = Date().addingTimeInterval(20)
     while !result.isDone, Date() < deadline {
       RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
     }
     if !result.isDone { readTimedOut = true }
-    return result.rows
+    return (result.rows, result.lists)
   }
 
   /// The element the system Accessibility API reports as focused (what VoiceOver follows): its
@@ -1037,13 +1039,22 @@ final class RowsBox: @unchecked Sendable {
   private let lock = NSLock()
   private var done = false
   private var found: [String] = []
+  private var listCount = 0
   var isDone: Bool { lock.withLock { done } }
   var rows: [String] { lock.withLock { found } }
-  func finish(_ rows: [String]) { lock.withLock { found = rows; done = true } }
+  /// How many lists the rows came from.
+  var lists: Int { lock.withLock { listCount } }
+  func finish(_ rows: [String], lists: Int = 0) {
+    lock.withLock {
+      found = rows
+      listCount = lists
+      done = true
+    }
+  }
 }
 
 /// Each AXRow in the window, as the text VoiceOver can read from it and its descendants.
-func accessibilityRowTexts(of pid: pid_t, windowIdentifier: String) -> [String] {
+func accessibilityRowTexts(of pid: pid_t, windowIdentifier: String) -> (texts: [String], lists: Int) {
   let app = AXUIElementCreateApplication(pid)
   AXUIElementSetMessagingTimeout(app, 5)
   func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
@@ -1065,6 +1076,7 @@ func accessibilityRowTexts(of pid: pid_t, windowIdentifier: String) -> [String] 
       .filter { !$0.isEmpty }.joined(separator: " ")
   }
   var rows: [String] = []
+  var lists = 0
   func visit(_ element: AXUIElement, depth: Int) {
     guard depth < 80 else { return }
     let role = text(element, kAXRoleAttribute)
@@ -1074,6 +1086,7 @@ func accessibilityRowTexts(of pid: pid_t, windowIdentifier: String) -> [String] 
       let visible = attribute(element, kAXVisibleRowsAttribute) as? [AXUIElement], !visible.isEmpty
     {
       rows += visible.map { spoken($0, depth: 0) }
+      lists += 1
       return
     }
     if role == kAXRowRole {
@@ -1087,7 +1100,7 @@ func accessibilityRowTexts(of pid: pid_t, windowIdentifier: String) -> [String] 
   for window in (windows as? [AXUIElement]) ?? [] where text(window, kAXIdentifierAttribute) == windowIdentifier {
     visit(window, depth: 0)
   }
-  return rows
+  return (rows, lists)
 }
 
 /// What VoiceOver names the focused element: its description or title, else the label next to it.

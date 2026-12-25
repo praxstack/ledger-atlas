@@ -129,8 +129,10 @@ public struct LedgerAtlasRootView: View {
       }
       .toolbar {
         // New and Open Ledger live in the File menu (⇧⌘N, ⌘O); the toolbar keeps the screen's
-        // own controls. Locked, there is nothing to act on, so the toolbar is empty.
-        if !appLock.isLocked, session.screen == .loaded {
+        // own controls. Locked, there is nothing to act on, so the toolbar is empty. Transactions
+        // goes without Import (File menu, ⇧⌘I): its views, Edit and the inspector fill the
+        // toolbar at the default window size, and the inspector went into the overflow menu.
+        if !appLock.isLocked, session.screen == .loaded, selection != .ledger {
           ToolbarItem {
             Button(action: chooseImportSource) {
               Label("Import", systemImage: "square.and.arrow.down")
