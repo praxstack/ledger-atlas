@@ -99,6 +99,7 @@ grep -q "ledger opened" "$LOG" || { echo "demo ledger did not open"; exit 1; }
 # Nothing may lie outside the window: rows then hide under the toolbar. A "band" line (the toolbar's
 # own background hanging over a screen) is only shown, because the names it goes by are macOS's own.
 grep "layout " "$LOG" | grep -v ": ok" || true
+if grep -q "layout .*: no window" "$LOG"; then echo "the layout check found no window"; exit 1; fi
 if grep -q "layout .*overflow" "$LOG"; then echo "a screen is taller than its window"; exit 1; fi
 # The import check: a made-up Money Manager backup, imported and reopened by the shipped app.
 grep -q "import check: backup recognised true" "$LOG" || { echo "import check: Open Ledger did not recognise the backup"; exit 1; }

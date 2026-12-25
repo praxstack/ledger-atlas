@@ -475,6 +475,9 @@ func theWindowHoldsItsContentAtTheDefaultSize(withLedger: Bool) async throws {
   let layout = try #require(report.first)
   #expect(layout.contains("toolbar"), "no window was measured: \(layout)")
   #expect(!layout.contains("overflow"), "\(layout)")
+  // A window that grew to fit its content would pass the line above.
+  let height = mounted.window.contentView?.frame.height ?? 0
+  #expect(abs(height - 680) <= 1, "the window became \(height) pt tall")
 }
 
 /// Guard for larger text: macOS has no Dynamic Type, so the app must not pin text sizes. Every font
