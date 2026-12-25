@@ -97,6 +97,28 @@ package enum LedgerDemoTour {
     return (try? png.write(to: url)) != nil
   }
 
+  /// Screens photographed again halfway down, in light and in dark, to see that the toolbar
+  /// stays readable over what scrolls under it.
+  package static let scrolled: [AppDestination] = [.overview, .ledger, .insights]
+
+  /// Scrolls the screen (the widest scroll view, so not the sidebar) to its middle.
+  @MainActor
+  package static func scrollToMiddle() {
+    func scrollViews(in view: NSView) -> [NSScrollView] {
+      ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews)
+    }
+    guard
+      let content = NSApplication.shared.windows.first(where: {
+        $0.isVisible && $0.contentView != nil && $0.frame.width > 400
+      })?.contentView,
+      let main = scrollViews(in: content).max(by: { $0.frame.width < $1.frame.width }),
+      let document = main.documentView
+    else { return }
+    let travel = max(0, document.frame.height - main.contentView.bounds.height)
+    main.contentView.scroll(to: NSPoint(x: main.contentView.bounds.origin.x, y: travel / 2))
+    main.reflectScrolledClipView(main.contentView)
+  }
+
   /// How the window is laid out, for the tour's log. `cacheDisplay` can't show these faults and
   /// nobody watches every recording, so CI reads the "layout" lines (scripts/ci/demo-tour.sh):
   /// the split view must lie inside the window, and the band macOS paints behind the toolbar

@@ -689,6 +689,20 @@ public struct LedgerAtlasRootView: View {
         lines.append("\(name)\t\(destination.title)\t\(saved ? "ok" : "failed")")
         log("\(destination.title): \(saved ? "saved" : "capture failed")")
       }
+      // Screen photographs only: the app's own captures can't show content under a soft edge.
+      var number = LedgerDemoTour.destinations.count
+      for appearance in [LedgerProductSettings.Appearance.light, .dark] {
+        LedgerAppearance.apply(appearance)
+        for destination in LedgerDemoTour.scrolled {
+          number += 1
+          selection = destination
+          try await Task.sleep(for: .milliseconds(1_000))
+          LedgerDemoTour.scrollToMiddle()
+          log("showing \(number)-\(destination.rawValue)-scrolled-\(appearance.rawValue).png")
+          try await Task.sleep(for: .milliseconds(2_500))
+        }
+      }
+      LedgerAppearance.apply(productSettings.appearance)
       try lines.joined(separator: "\n").write(
         to: output.appendingPathComponent("tour.txt"), atomically: true, encoding: .utf8)
       await runImportCheck(log)

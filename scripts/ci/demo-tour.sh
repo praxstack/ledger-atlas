@@ -45,12 +45,12 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then
   done
 fi
 
-# Record the screen for at most 150 s (longer than the 120 s tour wait). screencapture -v
+# Record the screen for at most 180 s (the tour takes about 100 s). screencapture -v
 # stops on a key press on stdin, not on SIGINT, so feed it a newline through a FIFO when the
 # tour ends. The video is also trimmed to the tour's length in case that stop is missed.
 KEYS=$(mktemp -d)/keys
 mkfifo "$KEYS"
-screencapture -x -v -V 150 "$RAW" <"$KEYS" >/dev/null 2>"$OUT/recording.log" &
+screencapture -x -v -V 180 "$RAW" <"$KEYS" >/dev/null 2>"$OUT/recording.log" &
 REC=$!
 exec 3>"$KEYS"
 STARTED=$SECONDS
@@ -61,7 +61,7 @@ PID=$!
 # leave out the glass sidebar and anything under a soft scroll edge.
 SHOTS=$(mktemp -d)
 LAST=
-for _ in $(seq 1 700); do
+for _ in $(seq 1 900); do
   kill -0 "$PID" 2>/dev/null || break
   NOW=$(sed -n 's/^\[demo-tour\] showing //p' "$LOG" 2>/dev/null | tail -1)
   if [ -n "$NOW" ] && [ "$NOW" != "$LAST" ]; then
@@ -93,7 +93,9 @@ SRC=$(sed -n 's/^\[demo-tour\] output //p' "$LOG" | head -1)
 [ -n "$SRC" ] && [ -d "$SRC" ] || { echo "demo tour wrote no output"; exit 1; }
 compgen -G "$SRC/*.png" >/dev/null || { echo "demo tour saved no screens"; exit 1; }
 cp "$SRC"/*.png "$OUT"/
-# The real-screen photographs replace the app's own captures where there are any.
+# The app's own captures stay beside the real-screen photographs, which take their names.
+mkdir -p "$OUT/app-captures"
+cp "$SRC"/*.png "$OUT/app-captures"/
 for f in "$SHOTS"/*.png; do [ -s "$f" ] && cp "$f" "$OUT"/; done
 [ -f "$SRC/tour.txt" ] && cp "$SRC/tour.txt" "$OUT"/
 # The screens are 01-…png onwards; 00-welcome.png is the first launch, before a ledger opens.
