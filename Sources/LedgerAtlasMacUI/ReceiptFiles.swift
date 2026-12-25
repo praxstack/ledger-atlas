@@ -55,6 +55,9 @@ public enum ReceiptAttachmentError: Error, Equatable, Sendable {
   /// The expense was recorded but linking the receipt to it failed. Confirming again with the
   /// same form links it without recording a second expense.
   case expenseRecordedButNotLinked
+  /// The same file is already the receipt of another transaction. A receipt has one link, so
+  /// adding it here would take it away from there.
+  case linkedToAnotherTransaction(String)
 }
 
 /// Reads picked receipt files and runs text recognition locally. Receipt bytes are kept in the

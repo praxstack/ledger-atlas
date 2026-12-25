@@ -40,6 +40,8 @@ struct LedgerBrowseList: View {
   @State private var pageIndex = 0
   @State private var page: LedgerBrowsePage?
   @State private var totals: [LedgerBrowseTotal] = []
+  /// The floating totals' measured height; the list leaves that much room under its last row.
+  @State private var totalsBarHeight: CGFloat = 0
   /// How many entries the view matches across all pages, for "Select All N".
   @State private var matchCount = 0
   /// What the selected entries add up to, when more than one is selected (#237).
@@ -105,9 +107,6 @@ struct LedgerBrowseList: View {
           .padding(.horizontal, LedgerTheme.Space.l)
           .padding(.bottom, LedgerTheme.Space.s)
       }
-      summaryStrip
-        .padding(.horizontal, LedgerTheme.Space.l)
-        .padding(.bottom, LedgerTheme.Space.m)
       bulkBar
       Divider().overlay(LedgerTheme.hairline)
       content
@@ -377,17 +376,35 @@ struct LedgerBrowseList: View {
       ? "\(page.matchCount) of \(total) \(noun)" : "\(page.matchCount) \(noun)"
   }
 
-  /// Money in, spending and net for what is shown, as figures: the first thing the eye
-  /// reads on the screen. One group per currency.
-  private var summaryStrip: some View {
-    LedgerSummaryStrip {
-      ForEach(totals, id: \.unitCode) { total in
+  /// Money in, spending and net for what is shown, in a bar that floats over the foot of the
+  /// list, so the rows start right under the filters and the totals stay in view while they
+  /// scroll. Solid, not glass: figures are never set on glass. One group per currency, side by
+  /// side while they fit and stacked when they do not.
+  private var totalsBar: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(alignment: .lastTextBaseline, spacing: LedgerTheme.Space.xxl) { totalsGroups }
+      VStack(alignment: .leading, spacing: LedgerTheme.Space.s) { totalsGroups }
+    }
+    .padding(.horizontal, LedgerTheme.Space.xxl)
+    .padding(.vertical, LedgerTheme.Space.s)
+    .background(LedgerTheme.card, in: .rect(cornerRadius: LedgerTheme.Radius.panel, style: .continuous))
+    .overlay {
+      RoundedRectangle(cornerRadius: LedgerTheme.Radius.panel, style: .continuous)
+        .strokeBorder(LedgerTheme.hairline)
+    }
+    .shadow(color: LedgerTheme.cardShadow, radius: 12, y: 4)
+    // Combined, so VoiceOver reads the captions and figures as one line.
+    .accessibilityElement(children: .combine)
+  }
+
+  @ViewBuilder private var totalsGroups: some View {
+    ForEach(totals, id: \.unitCode) { total in
+      HStack(alignment: .lastTextBaseline, spacing: LedgerTheme.Space.xl) {
         if let figures = Self.summaryFigures(total) {
-          // Money in is green with "+"; spending stays in ink; net carries its sign and is
-          // the one figure drawn large, so the eye lands on it.
+          // Money in is green with "+"; spending stays in ink; net carries its sign.
           LedgerSummaryFigure("Money in", MoneyText(figures.income, size: .row, sign: .always))
           LedgerSummaryFigure("Spending", MoneyText(figures.expense, size: .row, sign: .never, tone: .neutral))
-          LedgerSummaryFigure("Net", MoneyText(figures.net, size: .figure, sign: .always))
+          LedgerSummaryFigure("Net", MoneyText(figures.net, size: .row, sign: .always))
         } else {
           Text(Self.describe([total], formatter: formatter))
             .font(LedgerTheme.Typeface.secondary)
@@ -530,7 +547,9 @@ struct LedgerBrowseList: View {
         ForEach(page?.sections ?? []) { section in
           Section {
             ForEach(section.entries) { entry in
-              row(entry)
+              LedgerHoverReader(outset: LedgerTheme.Space.xs) { hovered in
+                row(entry, hovered: hovered)
+              }
                 .tag(entry.id)
                 .id(entry.id)
                 .contextMenu {
@@ -549,7 +568,7 @@ struct LedgerBrowseList: View {
           }
         }
         if !splitPurchases.isEmpty, page?.pageIndex == 0 {
-          Section("Split purchases") {
+          Section {
             ForEach(splitPurchases, id: \.id) { purchase in
               splitRow(purchase)
                 .contextMenu {
@@ -561,7 +580,28 @@ struct LedgerBrowseList: View {
                   }
                 }
             }
+          } header: {
+            Text("Split purchases")
+              .font(LedgerTheme.Typeface.captionEmphasis)
+              .foregroundStyle(LedgerTheme.inkSecondary)
+              .ledgerPinnedHeader()
           }
+        }
+      }
+      // The last row clears the floating totals, however tall they are (larger text, or
+      // several currencies stacked).
+      .contentMargins(
+        .bottom, totals.isEmpty ? 0 : totalsBarHeight + LedgerTheme.Space.xxl, for: .scrollContent)
+      .overlay(alignment: .bottom) {
+        if !totals.isEmpty {
+          totalsBar
+            .onGeometryChange(for: CGFloat.self) { proxy in
+              proxy.size.height
+            } action: { height in
+              totalsBarHeight = height
+            }
+            .padding(.horizontal, LedgerTheme.Space.l)
+            .padding(.bottom, LedgerTheme.Space.m)
         }
       }
       .onChange(of: page) { _, _ in
@@ -570,6 +610,21 @@ struct LedgerBrowseList: View {
         }
       }
     }
+  }
+
+  /// A quick action that shows on a row while the pointer is over it. The same actions are
+  /// in the row's context menu, which is how the keyboard and VoiceOver reach them.
+  private func rowAction(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Image(systemName: symbol)
+        .font(LedgerTheme.Typeface.caption)
+        .foregroundStyle(LedgerTheme.inkSecondary)
+        .frame(width: 26, height: 26)
+        .background(LedgerTheme.fieldFill, in: .rect(cornerRadius: LedgerTheme.Radius.control))
+    }
+    .buttonStyle(.plain)
+    .help(title)
+    .accessibilityLabel(title)
   }
 
   private func sectionHeader(_ section: LedgerBrowseSection) -> some View {
@@ -590,6 +645,7 @@ struct LedgerBrowseList: View {
           .foregroundStyle(LedgerTheme.inkTertiary)
       }
     }
+    .ledgerPinnedHeader()
     .accessibilityElement(children: .combine)
     .accessibilityLabel(totals.isEmpty ? title : "\(title), \(totals)")
   }
@@ -597,7 +653,7 @@ struct LedgerBrowseList: View {
   /// One entry in two short lines: what it was for, then where the money moved and how it is
   /// tagged; the signed amount on the right. The kind, time and markers are spoken, and shown in
   /// the inspector, so the row stays one glance tall.
-  private func row(_ entry: LedgerBrowseEntry) -> some View {
+  private func row(_ entry: LedgerBrowseEntry, hovered: Bool = false) -> some View {
     let category = entry.categoryID.flatMap { categoryNames[$0] }
     let account = entry.accountIDs.compactMap { accountNames[$0] }.joined(separator: " → ")
     let title = category ?? entry.kind.rawValue.capitalized
@@ -645,6 +701,14 @@ struct LedgerBrowseList: View {
         }
       }
       .accessibilityHidden(true)
+      if hovered, entry.lifecycle == .active {
+        HStack(spacing: LedgerTheme.Space.xs) {
+          rowAction("Copy transaction", symbol: "doc.on.doc") { copy(entry.id) }
+          if let editTags {
+            rowAction("Edit tags", symbol: "tag") { editTags(entry.id) }
+          }
+        }
+      }
       VStack(alignment: .trailing, spacing: LedgerTheme.Space.xxs) {
         MoneyText(signed.amount, size: .row, sign: signed.sign)
         if let conversion = entry.conversion {
@@ -1066,6 +1130,22 @@ extension View {
     }
   }
 
+  /// Puts the screen on the backdrop, toolbar included. macOS 26 draws a near white plate behind
+  /// the whole toolbar on screens whose list starts under a filter bar or a headline, which cut
+  /// the backdrop off there, so the plate is left out. The scroll edge effect goes with it, so
+  /// the backdrop itself is drawn once more over the toolbar's strip: content scrolls away under
+  /// it instead of behind the screen's title. macOS 15 keeps its own toolbar material.
+  @ViewBuilder
+  func toolbarOverBackdrop() -> some View {
+    if #available(macOS 26.0, *) {
+      toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .background { LedgerBackdrop().ignoresSafeArea() }
+        .overlay { BackdropToolbarCover() }
+    } else {
+      background { LedgerBackdrop().ignoresSafeArea() }
+    }
+  }
+
   /// Uses the soft macOS 26 scroll edge effect on the given edges: content fades under the
   /// toolbar (so its items stay readable when scrolled) without the opaque band the hard
   /// style paints in the system window colour.
@@ -1076,5 +1156,33 @@ extension View {
     } else {
       self
     }
+  }
+}
+
+/// The backdrop over the toolbar's strip only: whole behind the title and subtitle, fading out
+/// over the strip's last points. The same view in the same frame as the one behind the screen,
+/// so nothing shows while no content is under it.
+private struct BackdropToolbarCover: View {
+  /// Where the fade starts, as a fraction of the toolbar's height: just under the subtitle.
+  private static let fadeStart = 0.75
+
+  var body: some View {
+    GeometryReader { proxy in
+      let strip = proxy.safeAreaInsets.top
+      LedgerBackdrop()
+        .mask(alignment: .top) {
+          Rectangle()
+            .fill(
+              LinearGradient(
+                stops: [
+                  .init(color: LedgerTheme.canvas, location: Self.fadeStart),
+                  .init(color: .clear, location: 1),
+                ], startPoint: .top, endPoint: .bottom))
+            .frame(height: strip)
+        }
+        .ignoresSafeArea()
+    }
+    .allowsHitTesting(false)
+    .accessibilityHidden(true)
   }
 }

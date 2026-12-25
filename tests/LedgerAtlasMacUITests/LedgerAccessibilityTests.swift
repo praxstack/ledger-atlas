@@ -75,6 +75,71 @@ func everyControlOnEveryScreenHasAVoiceOverLabel(_ destination: AppDestination) 
   }
 }
 
+/// Text stays readable over the backdrop's colour field: every text colour reaches 4.5:1 at
+/// every point of the field, glows overlapping included. The field is nothing under Increase
+/// Contrast (`themeColoursHaveIncreaseContrastValues` covers the tokens), so the 7:1 check on
+/// the plain canvas above already covers that look.
+///
+/// The glows' sizes across are fractions of the width, so one width stands for all; the walk
+/// (`backdropFieldSamples`) covers three anyway.
+@MainActor
+@Test func themeTextColoursStayReadableOverTheBackdrop() throws {
+  for (look, _) in themeAppearancePairs {
+    let texts = try LedgerTheme.textTokens.map { ($0.name, try resolvedThemeColor($0.color, look)) }
+    var worst = (ratio: Double.infinity, name: "", place: "")
+    for (place, background) in try backdropFieldSamples(look) {
+      for (name, text) in texts {
+        let ratio = contrastRatio(text, over: background)
+        if ratio < worst.ratio { worst = (ratio, name, place) }
+      }
+    }
+    print("A11Y BACKDROP \(look.rawValue): lowest text contrast \(worst.ratio):1 (\(worst.name) at \(worst.place))")
+    #expect(
+      worst.ratio >= 4.5,
+      "\(worst.name) over the backdrop in \(look.rawValue) is \(worst.ratio):1 at \(worst.place), needs 4.5:1")
+  }
+}
+
+/// Category and account colours are keys, bars and icon tiles: graphics, which need 3:1 against
+/// what is behind them (WCAG 1.4.11). Each palette colour reaches it on the canvas, on cards
+/// and anywhere on the backdrop's colour field, in every look.
+@MainActor
+@Test func paletteColoursStandOutFromEverySurface() throws {
+  for (normal, high) in themeAppearancePairs {
+    for look in [normal, high] {
+      var surfaces = try [
+        ("canvas", resolvedThemeColor(LedgerTheme.canvas, look)),
+        ("card", resolvedThemeColor(LedgerTheme.card, look)),
+      ]
+      surfaces += try backdropFieldSamples(look).map { ("the backdrop at \($0.place)", $0.color) }
+      for (index, swatch) in LedgerTheme.palette.enumerated() {
+        let color = try resolvedThemeColor(swatch.color, look)
+        var worst = (ratio: Double.infinity, surface: "")
+        for (name, surface) in surfaces {
+          let ratio = contrastRatio(color, over: surface)
+          if ratio < worst.ratio { worst = (ratio, name) }
+        }
+        #expect(
+          worst.ratio >= 3,
+          "palette colour \(index) on \(worst.surface) in \(look.rawValue) is \(worst.ratio):1, needs 3:1")
+      }
+    }
+  }
+}
+
+/// The glows reach the canvas with nothing left: each is clear at its rim (so the field has no
+/// hard edge) and the field ends where the lowest rim does.
+@MainActor
+@Test func backdropGlowsFadeOutInsideTheField() {
+  for glow in LedgerBackdrop.glows {
+    let width: CGFloat = 1000
+    let rim = CGPoint(x: glow.centerX * width, y: glow.centerY + glow.radiusY)
+    #expect(glow.strength(at: rim, in: width) == 0)
+    #expect(glow.strength(at: CGPoint(x: glow.centerX * width, y: glow.centerY), in: width) == 1)
+    #expect(glow.centerY + glow.radiusY <= LedgerBackdrop.fieldHeight)
+  }
+}
+
 /// Text on the accent (primary buttons, the active filter chip) is readable in every look:
 /// 4.5:1, and 7:1 with Increase Contrast.
 @MainActor
@@ -123,6 +188,39 @@ private func resolvedThemeColor(_ color: Color, _ look: ThemeLook) throws -> NSC
     }
   }
   return result
+}
+
+/// The colours the backdrop shows across its colour field in `look`: the canvas with every glow
+/// laid over it, sampled in 10 pt steps down and 100 steps across at three window widths.
+@MainActor
+private func backdropFieldSamples(_ look: ThemeLook) throws -> [(place: String, color: NSColor)] {
+  let canvas = try resolvedThemeColor(LedgerTheme.canvas, look)
+  let glows = try LedgerBackdrop.glows.map { ($0, try resolvedThemeColor($0.color, look)) }
+  var samples: [(place: String, color: NSColor)] = []
+  for width in [CGFloat(700), 1200, 2400] {
+    for column in 0...100 {
+      for y in stride(from: CGFloat(0), through: LedgerBackdrop.fieldHeight, by: 10) {
+        let point = CGPoint(x: width * CGFloat(column) / 100, y: y)
+        var color = canvas
+        for (glow, wash) in glows {
+          color = composite(wash, strength: glow.strength(at: point, in: width), over: color)
+        }
+        samples.append(("x \(Int(point.x)) of \(Int(width)), y \(Int(y))", color))
+      }
+    }
+  }
+  return samples
+}
+
+/// `color` laid over an opaque `background` at `strength` of its own alpha, the way the
+/// backdrop's gradients fade a glow toward its rim.
+private func composite(_ color: NSColor, strength: CGFloat, over background: NSColor) -> NSColor {
+  let alpha = color.alphaComponent * strength
+  func channel(_ top: CGFloat, _ bottom: CGFloat) -> CGFloat { top * alpha + bottom * (1 - alpha) }
+  return NSColor(
+    srgbRed: channel(color.redComponent, background.redComponent),
+    green: channel(color.greenComponent, background.greenComponent),
+    blue: channel(color.blueComponent, background.blueComponent), alpha: 1)
 }
 
 /// WCAG 2 contrast of `foreground` composited over an opaque `background`.
@@ -325,19 +423,19 @@ private func ownName(of element: NSObject) -> String? {
 func everyListRowOnEveryScreenIsSpoken(_ destination: AppDestination) async throws {
   let mounted = try await MountedRoot(showing: destination)
   defer { mounted.close() }
-  let sidebarRows = mounted.sidebarList()?.numberOfRows ?? 0
-  let rows = mounted.accessibilityRows()
+  let (rows, lists) = mounted.accessibilityRows()
   // "Says something" means at least one word or a date (a day's section header), not only
   // punctuation or a lone number.
   let silent = rows.filter {
     $0.range(of: #"\p{L}{2,}|\d{4}-\d{2}-\d{2}"#, options: .regularExpression) == nil
   }
-  print("A11Y ROWS \(destination.rawValue): \(rows.count) rows (\(sidebarRows) in the sidebar), \(silent.count) silent")
+  print("A11Y ROWS \(destination.rawValue): \(rows.count) rows in \(lists) lists, \(silent.count) silent")
   #expect(!rows.isEmpty, "\(destination.rawValue): no list rows at all (not even the sidebar)")
   #expect(silent.isEmpty, "\(destination.rawValue): \(silent.count) of \(rows.count) rows say nothing: \(silent)")
-  // Screens whose demo data fills a list must expose its rows, not only the sidebar's.
+  // Screens whose demo data fills a list must expose its rows, not only the sidebar's. Lists
+  // are counted, not rows: the sidebar scrolls, so how many of its rows are read varies.
   if screensWithDemoLists.contains(destination) {
-    #expect(rows.count > sidebarRows, "\(destination.rawValue): only the sidebar's rows are readable")
+    #expect(lists > 1, "\(destination.rawValue): only the sidebar's rows are readable")
   }
 }
 
@@ -362,18 +460,83 @@ private let screensWithDemoLists: Set<AppDestination> = [
   #expect(after != before, "Down arrow left the sidebar on row \(before)")
 }
 
+/// The window is never shorter than what it shows: in a small window, with and without a
+/// ledger (the import card makes the sidebar tallest without one), nothing slides out of the
+/// window's top or foot. A CI recording showed the welcome screen's first rows under the toolbar.
+@MainActor
+@Test(arguments: [false, true])
+func theWindowHoldsItsContentWhenSmall(withLedger: Bool) async throws {
+  let mounted = try await MountedRoot(
+    showing: .overview, withLedger: withLedger, size: NSSize(width: 980, height: 680),
+    appWindow: true)
+  defer { mounted.close() }
+  let report = LedgerDemoTour.layoutReport(withLedger ? "Overview" : "Welcome", in: mounted.window)
+  print("A11Y LAYOUT \(report.joined(separator: " | "))")
+  let layout = try #require(report.first)
+  #expect(layout.contains("toolbar"), "no window was measured: \(layout)")
+  #expect(!layout.contains("overflow"), "\(layout)")
+  // A window that grew to fit its content would pass the line above.
+  let height = mounted.window.contentView?.frame.height ?? 0
+  #expect(abs(height - 680) <= 1, "the window became \(height) pt tall")
+}
+
 /// Guard for larger text: macOS has no Dynamic Type, so the app must not pin text sizes. Every font
 /// is a system text style (`.body`, `.caption`, ...), which follows the macOS text size and
-/// display zoom settings; a fixed point size or custom font fails here.
+/// display zoom settings; a fixed point size or custom font fails here. `LedgerTheme.swift` is
+/// the one exemption: it builds the hero figure's font, larger than any macOS text style, from a
+/// size its caller has already scaled with the Large Title style (`heroFigureScalesWithTextSize`).
 @Test func everyFontIsASystemTextStyle() throws {
-  let fixed = ["system(size:", ".custom(", "NSFont(name:", "systemFont(ofSize:"]
   var offenders: [String] = []
-  for (file, lines) in try appSources() {
-    for (index, line) in lines.enumerated() where fixed.contains(where: line.contains) {
+  for (file, lines) in try appSources() where file != "LedgerTheme.swift" {
+    for (index, line) in lines.enumerated() where fixedFontPatterns.contains(where: line.contains) {
       offenders.append("\(file):\(index + 1): \(line.trimmingCharacters(in: .whitespaces))")
     }
   }
   #expect(offenders.isEmpty, "\(offenders)")
+}
+
+/// Ways to write a font that does not follow the Mac's text size.
+private let fixedFontPatterns = ["system(size:", ".custom(", "NSFont(name:", "systemFont(ofSize:"]
+
+/// The hero figure's point size never reaches a view unscaled: the only caller of
+/// `heroFigure(scaledSize:)` is `MoneyText`, which scales it with `@ScaledMetric`, and the
+/// theme file has exactly one font that is not a text style, of any kind: the one that function
+/// builds from the size it is handed.
+@Test func heroFigureScalesWithTextSize() throws {
+  var callers: [String] = []
+  var fixedInTheme: [String] = []
+  for (file, lines) in try appSources() {
+    for line in lines {
+      if line.contains("heroFigure(scaledSize:") && !line.contains("func heroFigure") { callers.append(file) }
+      if file == "LedgerTheme.swift" && fixedFontPatterns.contains(where: line.contains) {
+        fixedInTheme.append(line.trimmingCharacters(in: .whitespaces))
+      }
+    }
+  }
+  #expect(callers == ["MoneyText.swift"], "\(callers)")
+  #expect(fixedInTheme == ["Font.system(size: scaledSize, weight: .semibold)"], "\(fixedInTheme)")
+  let money = try #require(try appSources().first { $0.0 == "MoneyText.swift" })
+  #expect(money.1.contains { $0.contains("@ScaledMetric(relativeTo: .largeTitle)") && $0.contains("heroPointSize") })
+}
+
+/// The hero figure really follows the text size: at a larger size it grows at least as much as
+/// a Large Title line does. Where this macOS leaves Large Title alone, the hero may stay too;
+/// the log line says which happened.
+@MainActor
+@Test func heroFigureGrowsWithLargeTitle() throws {
+  let amount = try CurrencyAmount(unitCode: "INR", amount: ExactDecimal("1234567.00"))
+  func height(_ view: some View, at size: DynamicTypeSize) -> CGFloat {
+    NSHostingView(rootView: view.fixedSize().environment(\.dynamicTypeSize, size)).fittingSize.height
+  }
+  let hero = MoneyText(amount, size: .hero)
+  let title = Text(verbatim: "1,234,567").font(.largeTitle)
+  let heroHeight = height(hero, at: .large), titleHeight = height(title, at: .large)
+  #expect(titleHeight > 0)
+  #expect(heroHeight > titleHeight, "the hero (\(heroHeight) pt) is no taller than Large Title (\(titleHeight) pt)")
+  let heroGrowth = height(hero, at: .accessibility3) / heroHeight
+  let titleGrowth = height(title, at: .accessibility3) / titleHeight
+  print("A11Y TEXT SIZE at accessibility3: hero x\(heroGrowth), Large Title x\(titleGrowth)")
+  #expect(heroGrowth >= 1 + (titleGrowth - 1) * 0.8, "hero x\(heroGrowth), Large Title x\(titleGrowth)")
 }
 
 /// Guard for not using colour alone: every coloured foreground in the app sits on text, or on a
@@ -816,19 +979,21 @@ final class MountedRoot {
 
   /// What VoiceOver says for each list row in this window: the row's own text plus the text
   /// of everything inside it, read through the system Accessibility API.
-  func accessibilityRows() -> [String] {
+  /// `lists` is how many lists have rows to read, the sidebar included.
+  func accessibilityRows() -> (texts: [String], lists: Int) {
     let pid = ProcessInfo.processInfo.processIdentifier
     let result = RowsBox()
     let identifier = identifier
     Thread.detachNewThread {
-      result.finish(accessibilityRowTexts(of: pid, windowIdentifier: identifier))
+      let read = accessibilityRowTexts(of: pid, windowIdentifier: identifier)
+      result.finish(read.texts, lists: read.lists)
     }
     let deadline = Date().addingTimeInterval(20)
     while !result.isDone, Date() < deadline {
       RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
     }
     if !result.isDone { readTimedOut = true }
-    return result.rows
+    return (result.rows, result.lists)
   }
 
   /// The element the system Accessibility API reports as focused (what VoiceOver follows): its
@@ -874,13 +1039,22 @@ final class RowsBox: @unchecked Sendable {
   private let lock = NSLock()
   private var done = false
   private var found: [String] = []
+  private var listCount = 0
   var isDone: Bool { lock.withLock { done } }
   var rows: [String] { lock.withLock { found } }
-  func finish(_ rows: [String]) { lock.withLock { found = rows; done = true } }
+  /// How many lists the rows came from.
+  var lists: Int { lock.withLock { listCount } }
+  func finish(_ rows: [String], lists: Int = 0) {
+    lock.withLock {
+      found = rows
+      listCount = lists
+      done = true
+    }
+  }
 }
 
 /// Each AXRow in the window, as the text VoiceOver can read from it and its descendants.
-func accessibilityRowTexts(of pid: pid_t, windowIdentifier: String) -> [String] {
+func accessibilityRowTexts(of pid: pid_t, windowIdentifier: String) -> (texts: [String], lists: Int) {
   let app = AXUIElementCreateApplication(pid)
   AXUIElementSetMessagingTimeout(app, 5)
   func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
@@ -902,6 +1076,7 @@ func accessibilityRowTexts(of pid: pid_t, windowIdentifier: String) -> [String] 
       .filter { !$0.isEmpty }.joined(separator: " ")
   }
   var rows: [String] = []
+  var lists = 0
   func visit(_ element: AXUIElement, depth: Int) {
     guard depth < 80 else { return }
     let role = text(element, kAXRoleAttribute)
@@ -911,6 +1086,7 @@ func accessibilityRowTexts(of pid: pid_t, windowIdentifier: String) -> [String] 
       let visible = attribute(element, kAXVisibleRowsAttribute) as? [AXUIElement], !visible.isEmpty
     {
       rows += visible.map { spoken($0, depth: 0) }
+      lists += 1
       return
     }
     if role == kAXRowRole {
@@ -924,7 +1100,7 @@ func accessibilityRowTexts(of pid: pid_t, windowIdentifier: String) -> [String] 
   for window in (windows as? [AXUIElement]) ?? [] where text(window, kAXIdentifierAttribute) == windowIdentifier {
     visit(window, depth: 0)
   }
-  return rows
+  return (rows, lists)
 }
 
 /// What VoiceOver names the focused element: its description or title, else the label next to it.

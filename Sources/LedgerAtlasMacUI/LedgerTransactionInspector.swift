@@ -1,5 +1,6 @@
 import LedgerCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Details of the selected transaction, beside the list: the amount, what and where, when,
 /// notes and tags, and where the entry came from.
@@ -9,6 +10,7 @@ struct LedgerTransactionInspector: View {
   let categoryNames: [String: String]
   let tagNames: [String: String]
   @Environment(\.ledgerFormatter) private var formatter
+  @Environment(\.ledgerAttachReceipt) private var attachReceipt
 
   var body: some View {
     ScrollView {
@@ -42,15 +44,28 @@ struct LedgerTransactionInspector: View {
       $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
     }
     return VStack(alignment: .leading, spacing: LedgerTheme.Space.l) {
-      VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
-        Text(entry.kind.rawValue.capitalized)
-          .font(LedgerTheme.Typeface.captionEmphasis)
-          .foregroundStyle(LedgerTheme.inkSecondary)
-        MoneyText(signed.amount, size: .large, sign: signed.sign)
-        Text(category ?? entry.kind.rawValue.capitalized)
-          .font(LedgerTheme.Typeface.cardTitle)
-          .foregroundStyle(LedgerTheme.ink)
-          .strikethrough(entry.lifecycle == .tombstoned)
+      VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
+        // What it was, with the same tile its row has; then the amount, the one figure this
+        // panel exists for.
+        HStack(spacing: LedgerTheme.Space.m) {
+          LedgerIconTile(
+            .symbol(LedgerCategorySymbol.name(for: category, kind: entry.kind)),
+            swatch: LedgerTheme.swatch(for: category ?? entry.kind.rawValue.capitalized), size: 36)
+          VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
+            Text(category ?? entry.kind.rawValue.capitalized)
+              .font(LedgerTheme.Typeface.cardTitle)
+              .foregroundStyle(LedgerTheme.ink)
+              .strikethrough(entry.lifecycle == .tombstoned)
+              .lineLimit(2)
+            Text(entry.kind.rawValue.capitalized)
+              .font(LedgerTheme.Typeface.caption)
+              .foregroundStyle(LedgerTheme.inkSecondary)
+          }
+        }
+        ViewThatFits(in: .horizontal) {
+          MoneyText(signed.amount, size: .hero, sign: signed.sign)
+          MoneyText(signed.amount, size: .large, sign: signed.sign)
+        }
         if entry.lifecycle == .tombstoned {
           Label("Closed. Kept in history, left out of totals.", systemImage: "xmark.circle")
             .font(LedgerTheme.Typeface.caption)
@@ -93,6 +108,12 @@ struct LedgerTransactionInspector: View {
         .accessibilityElement(children: .combine)
       }
 
+      if let attachReceipt, entry.lifecycle == .active {
+        InspectorReceiptDrop { attachReceipt($0, entry.id) }
+          // A fresh zone per entry, so one entry's result never shows under another.
+          .id(entry.id)
+      }
+
       Label(provenance(entry), systemImage: entry.revision > 1 ? "pencil" : "checkmark.seal")
         .font(LedgerTheme.Typeface.caption)
         .foregroundStyle(LedgerTheme.inkSecondary)
@@ -123,5 +144,76 @@ struct LedgerTransactionInspector: View {
     entry.revision > 1
       ? "Edited. This is revision \(entry.revision); earlier versions stay in the history."
       : "Unchanged since it was recorded or imported."
+  }
+}
+
+extension EnvironmentValues {
+  /// Keeps a file as a receipt linked to a transaction and says what happened. Nil while the
+  /// ledger is read-only, which hides the inspector's drop zone.
+  @Entry var ledgerAttachReceipt: LedgerReceiptAttacher?
+}
+
+/// A value rather than a closure, so views that read it update only when it really changes.
+struct LedgerReceiptAttacher: Equatable {
+  let journey: LedgerJourney
+  let hidesAmounts: Bool
+
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.journey === rhs.journey && lhs.hidesAmounts == rhs.hidesAmounts
+  }
+
+  @MainActor func callAsFunction(_ source: URL, _ transactionID: String) -> String {
+    ReceiptSurface.add(
+      source, linkedTo: transactionID, journey: journey, hidesAmounts: hidesAmounts
+    ).message
+  }
+}
+
+/// Drop a receipt on the entry it belongs to. The button does the same for the keyboard and
+/// VoiceOver.
+private struct InspectorReceiptDrop: View {
+  let attach: @MainActor (URL) -> String
+  @State private var isTargeted = false
+  @State private var isChoosing = false
+  @State private var message: String?
+
+  var body: some View {
+    VStack(spacing: LedgerTheme.Space.xs) {
+      Button {
+        isChoosing = true
+      } label: {
+        VStack(spacing: LedgerTheme.Space.xs) {
+          Image(systemName: "receipt").font(LedgerTheme.Typeface.cardTitle)
+          Text("Drop a receipt here, or choose a file")
+            .font(LedgerTheme.Typeface.caption)
+            .multilineTextAlignment(.center)
+        }
+        .foregroundStyle(isTargeted ? LedgerTheme.accent : LedgerTheme.inkSecondary)
+        .frame(maxWidth: .infinity, minHeight: 72)
+        .contentShape(.rect)
+      }
+      .buttonStyle(.plain)
+      .ledgerHoverHighlight(radius: LedgerTheme.Radius.group)
+      .overlay {
+        RoundedRectangle(cornerRadius: LedgerTheme.Radius.group)
+          .strokeBorder(
+            isTargeted ? LedgerTheme.accent : LedgerTheme.hairline,
+            style: StrokeStyle(lineWidth: isTargeted ? 2 : 1, dash: [5, 4]))
+          .allowsHitTesting(false)
+      }
+      .accessibilityLabel("Attach a receipt")
+      .accessibilityHint("Chooses a photo or PDF and links it to this transaction.")
+      if let message { LedgerStatusLine(status: message) }
+    }
+    .dropDestination(for: URL.self) { files, _ in
+      guard let file = files.first else { return false }
+      message = attach(file)
+      return true
+    } isTargeted: {
+      isTargeted = $0
+    }
+    .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.jpeg, .png, .heic, .pdf]) { result in
+      if case .success(let file) = result { message = attach(file) }
+    }
   }
 }

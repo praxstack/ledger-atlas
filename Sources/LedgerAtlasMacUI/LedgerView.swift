@@ -134,15 +134,28 @@ struct LedgerView: View {
           reviewBar(review)
         }
         bulkStatus
-        editBar
-          .padding(.horizontal, LedgerTheme.Space.l)
-          .padding(.vertical, LedgerTheme.Space.s)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .background(LedgerTheme.recessed)
-          .overlay(alignment: .top) { Divider().overlay(LedgerTheme.hairline) }
+        // Read-only, there is nothing to put in the bar: Begin Editing is in the toolbar.
+        if isEditing {
+          editBar
+            .padding(.horizontal, LedgerTheme.Space.l)
+            .padding(.vertical, LedgerTheme.Space.s)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(LedgerTheme.recessed)
+            .overlay(alignment: .top) { Divider().overlay(LedgerTheme.hairline) }
+        }
         }
         .navigationTitle(review == nil ? "Transactions" : LedgerReviewMode.title)
         .toolbar {
+          if !isEditing {
+            ToolbarItem {
+              // Title and icon: an icon alone did not say what it does (a lock read as App Lock).
+              Button(action: beginEditing) {
+                Label(Self.beginEditingTitle, systemImage: "pencil")
+              }
+              .labelStyle(.titleAndIcon)
+              .help("Begin editing. The ledger is read-only until you do.")
+            }
+          }
           if review == nil {
             ToolbarItem(placement: .primaryAction) {
               // The one primary action on the screen. Read-only, it begins editing first.
@@ -376,6 +389,8 @@ struct LedgerView: View {
 
   /// Short, so the toolbar keeps the view switcher and the inspector toggle at 1,000 pt.
   static let newTransactionTitle = "New"
+  /// The toolbar's way into editing, shown while the ledger is read-only. Short, like New.
+  static let beginEditingTitle = "Edit"
 
   /// The actions under the list: new entries, then what to do with the selected one.
   @ViewBuilder private var editBar: some View {
@@ -393,15 +408,6 @@ struct LedgerView: View {
           HStack(spacing: LedgerTheme.Space.s) { selectionActions }
           quickAdd
         }
-      }
-    } else {
-      HStack(spacing: LedgerTheme.Space.s) {
-        Button("Begin editing", action: beginEditing)
-          .buttonStyle(LedgerSecondaryButtonStyle())
-          .accessibilityLabel("Begin editing")
-        Text("The ledger is read-only until you begin editing.")
-          .font(LedgerTheme.Typeface.caption)
-          .foregroundStyle(LedgerTheme.inkTertiary)
       }
     }
   }

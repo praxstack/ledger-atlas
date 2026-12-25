@@ -42,9 +42,11 @@ struct LedgerSidebarAccount: Identifiable, Equatable, Sendable {
   }
 }
 
-/// The floating sidebar: the money screens, the accounts with live balances, then the tools
-/// that organise and keep the ledger. The Money Manager import card stays pinned at the bottom
-/// so importing is obvious from the first launch.
+/// The floating sidebar: search, the six places of daily use, the accounts with live balances,
+/// then two folders for the tools that organise and keep the ledger, with Settings pinned at
+/// the bottom and the maker's credit, which opens About, under it. The
+/// Money Manager import card sits above Settings until a ledger is open, so importing is obvious
+/// from the first launch.
 struct LedgerSidebar: View {
   @Binding var selection: AppDestination
   @Binding var focusedAccountID: String?
@@ -54,6 +56,11 @@ struct LedgerSidebar: View {
   let importBackup: () -> Void
   /// How many entries wait in To Review (#238); shown as the row's badge.
   var reviewCount = 0
+
+  /// Whether the person opened each folder. A folder is also open while one of its screens
+  /// is showing, so the selected row is never hidden.
+  @AppStorage("LedgerAtlas.sidebar.organiseOpen") private var organiseOpen = false
+  @AppStorage("LedgerAtlas.sidebar.ledgerOpen") private var ledgerOpen = false
 
   private var listSelection: Binding<SidebarItem?> {
     Binding(
@@ -75,11 +82,41 @@ struct LedgerSidebar: View {
       })
   }
 
+  /// The pinned rows sit above and below the list, not in its safe area: on macOS 26 a sidebar
+  /// list draws nothing behind an inset, so its rows scrolled through Settings and the credit.
   var body: some View {
-    List(selection: listSelection) {
-      section(.money)
-      if !accounts.isEmpty {
+    VStack(spacing: 0) {
+      LedgerSidebarPinnedRow(
+        destination: .search, shortcut: "⌘K", isSelected: selection == .search,
+        looksLikeField: true
+      ) { select(.search) }
+      .padding(.horizontal, LedgerTheme.Space.m)
+      .padding(.bottom, LedgerTheme.Space.s)
+      places
+      Divider().overlay(LedgerTheme.hairline)
+      VStack(spacing: LedgerTheme.Space.s) {
+        if showsImportCard {
+          LedgerImportCard(disabled: importDisabled, importBackup: importBackup)
+        }
+        LedgerSidebarPinnedRow(
+          destination: .settings, shortcut: "⌘,", isSelected: selection == .settings,
+          looksLikeField: false
+        ) { select(.settings) }
+        LedgerSidebarCredit(isSelected: selection == .about) { select(.about) }
+      }
+      .padding(.horizontal, LedgerTheme.Space.m)
+      .padding(.vertical, LedgerTheme.Space.m)
+    }
+  }
+
+  private var places: some View {
+    ScrollViewReader { proxy in
+      List(selection: listSelection) {
+        Section {
+          ForEach(AppDestination.SidebarSection.money.destinations) { row($0) }
+        }
         Section("Accounts") {
+          row(.accounts, title: accounts.isEmpty ? "Accounts" : "All Accounts")
           let swatches = LedgerTheme.accountSwatches(for: accounts.map(\.name))
           ForEach(accounts) { account in
             LedgerSidebarAccountRow(
@@ -88,33 +125,111 @@ struct LedgerSidebar: View {
               .tag(SidebarItem.account(account.id))
           }
         }
+        folder(.organise, isOpen: $organiseOpen)
+        folder(.ledger, isOpen: $ledgerOpen)
       }
-      section(.organise)
-      section(.ledger)
-    }
-    .listStyle(.sidebar)
-    .safeAreaInset(edge: .bottom, spacing: 0) {
-      if showsImportCard {
-        LedgerImportCard(disabled: importDisabled, importBackup: importBackup)
-          .padding(.horizontal, LedgerTheme.Space.m)
-          .padding(.bottom, LedgerTheme.Space.m)
+      .listStyle(.sidebar)
+      // A screen opened from the menu, or by a link, can have its row below the fold, in a
+      // folder that opens with it.
+      .onChange(of: selection, initial: true) { _, destination in
+        Task {
+          // The folder's rows join the list a moment after it opens.
+          try? await Task.sleep(for: .milliseconds(100))
+          proxy.scrollTo(destination.id)
+        }
       }
     }
   }
 
-  private func section(_ section: AppDestination.SidebarSection) -> some View {
-    Section(section.rawValue) {
-      ForEach(section.destinations) { destination in
-        Label(destination.sidebarTitle, systemImage: destination.systemImageName)
-          .badge(destination == .toReview ? reviewCount : 0)
-          .tag(SidebarItem.screen(destination))
-          .accessibilityLabel(
-            destination == .toReview && reviewCount > 0
-              ? "\(destination.accessibilityLabel), \(reviewCount) waiting"
-              : destination.accessibilityLabel)
-          .accessibilityHint(destination.accessibilityHint)
-      }
+  private func select(_ destination: AppDestination) {
+    focusedAccountID = nil
+    selection = destination
+  }
+
+  private func row(_ destination: AppDestination, title: String? = nil) -> some View {
+    Label(title ?? destination.sidebarTitle, systemImage: destination.systemImageName)
+      .badge(destination == .toReview ? reviewCount : 0)
+      .tag(SidebarItem.screen(destination))
+      .accessibilityLabel(
+        destination == .toReview && reviewCount > 0
+          ? "\(destination.accessibilityLabel), \(reviewCount) waiting"
+          : destination.accessibilityLabel)
+      .accessibilityHint(destination.accessibilityHint)
+  }
+
+  private func folder(_ section: AppDestination.SidebarSection, isOpen: Binding<Bool>) -> some View {
+    let holdsSelection = section.destinations.contains(selection)
+    let expanded = Binding(
+      get: { isOpen.wrappedValue || holdsSelection },
+      set: { isOpen.wrappedValue = $0 })
+    return Section(section.rawValue, isExpanded: expanded) {
+      ForEach(section.destinations) { row($0) }
     }
+  }
+}
+
+/// A screen pinned outside the sidebar's list: Search at the top, drawn like a field, and
+/// Settings at the bottom, drawn like a row. Each shows its keyboard shortcut.
+private struct LedgerSidebarPinnedRow: View {
+  let destination: AppDestination
+  let shortcut: String
+  let isSelected: Bool
+  let looksLikeField: Bool
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: LedgerTheme.Space.s) {
+        Image(systemName: destination.systemImageName)
+          .foregroundStyle(isSelected ? LedgerTheme.accent : LedgerTheme.inkSecondary)
+          .accessibilityHidden(true)
+        Text(destination.sidebarTitle)
+          .foregroundStyle(looksLikeField && !isSelected ? LedgerTheme.inkSecondary : LedgerTheme.ink)
+        Spacer(minLength: LedgerTheme.Space.xs)
+        Text(shortcut)
+          .font(LedgerTheme.Typeface.caption)
+          .foregroundStyle(LedgerTheme.inkTertiary)
+          .accessibilityHidden(true)
+      }
+      .font(LedgerTheme.Typeface.body)
+      .padding(.horizontal, LedgerTheme.Space.s)
+      .frame(maxWidth: .infinity, minHeight: LedgerTheme.Metrics.sidebarRow, alignment: .leading)
+      .contentShape(.rect(cornerRadius: LedgerTheme.Radius.row))
+    }
+    .buttonStyle(.plain)
+    .ledgerHoverHighlight(radius: LedgerTheme.Radius.row)
+    .background(
+      isSelected ? LedgerTheme.accentSoft : (looksLikeField ? LedgerTheme.fieldFill : .clear),
+      in: .rect(cornerRadius: LedgerTheme.Radius.row)
+    )
+    .accessibilityLabel(destination.accessibilityLabel)
+    .accessibilityHint(destination.accessibilityHint)
+    .accessibilityAddTraits(isSelected ? .isSelected : [])
+    .help("\(destination.sidebarTitle) (\(shortcut))")
+  }
+}
+
+/// "Made with ♥ by Prax" at the foot of the sidebar. It opens the About screen.
+private struct LedgerSidebarCredit: View {
+  let isSelected: Bool
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      LedgerMakerCredit()
+        .font(LedgerTheme.Typeface.caption)
+        .foregroundStyle(isSelected ? LedgerTheme.ink : LedgerTheme.inkSecondary)
+        .frame(maxWidth: .infinity, minHeight: LedgerTheme.Metrics.compactRow)
+        .contentShape(.rect(cornerRadius: LedgerTheme.Radius.row))
+    }
+    .buttonStyle(.plain)
+    .ledgerHoverHighlight(radius: LedgerTheme.Radius.row)
+    .background(isSelected ? LedgerTheme.accentSoft : .clear, in: .rect(cornerRadius: LedgerTheme.Radius.row))
+    // "About" first, so VoiceOver and Voice Control name the screen it opens.
+    .accessibilityLabel("\(AppDestination.about.accessibilityLabel). \(LedgerMakerCredit.spoken)")
+    .accessibilityHint(AppDestination.about.accessibilityHint)
+    .accessibilityAddTraits(isSelected ? .isSelected : [])
+    .help("About Ledger Atlas")
   }
 }
 
@@ -162,8 +277,9 @@ struct LedgerImportCard: View {
             .foregroundStyle(LedgerTheme.ink)
           Text("You review everything first. The backup is never changed.")
             .font(LedgerTheme.Typeface.caption)
+            // No `fixedSize`: the sidebar doesn't scroll, and macOS measures it at almost no width,
+            // where this sentence was some 40 lines tall and made the window's content 937 pt high.
             .foregroundStyle(LedgerTheme.inkSecondary)
-            .fixedSize(horizontal: false, vertical: true)
         }
       }
       Button("Choose Backup…", action: importBackup)

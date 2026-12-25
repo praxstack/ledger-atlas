@@ -85,7 +85,7 @@ import Testing
   #expect(Set(indices.values).count == names.count, "two accounts share a colour: \(indices)")
   #expect(!indices.values.contains(LedgerTheme.roseIndex))
   // The skipped slot is the rose, so reordering the palette can't silently move it.
-  #expect(LedgerTheme.paletteHex[LedgerTheme.roseIndex].light == 0xB5666A)
+  #expect(LedgerTheme.paletteHex[LedgerTheme.roseIndex].light == 0xD9487A)
   // Same accounts in another order: same colours, so the sidebar and Accounts screen agree.
   #expect(LedgerTheme.accountPaletteIndices(for: names.reversed()) == indices)
 }

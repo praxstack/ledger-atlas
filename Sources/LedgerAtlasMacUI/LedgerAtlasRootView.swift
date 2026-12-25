@@ -8,6 +8,9 @@ import os
 import UniformTypeIdentifiers
 
 public struct LedgerAtlasRootView: View {
+  /// The window's size on first launch: wide enough for every button of Transactions' toolbar
+  /// beside the sidebar. At 980 pt the inspector's button went into the overflow menu.
+  public static let defaultWindowSize = CGSize(width: 1120, height: 740)
   package static let createLedgerActionLabel = "Create Ledger"
   package static let openLedgerActionLabel = "Open Ledger"
   package static let createLedgerPanelMessage =
@@ -25,6 +28,17 @@ public struct LedgerAtlasRootView: View {
   @State private var journey = LedgerJourney()
   @State private var portal = LedgerPortalController()
   @State private var productSettings: LedgerProductSettings
+  /// Today for the planning screens, in the Mac's time zone; captures set their own.
+  private var planningToday: SourceLocalDate? {
+    todayOverride?()
+      ?? (try? LedgerJourney.localDate(
+        for: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()), in: .current))
+  }
+  /// Keeps a dropped file as a receipt of a transaction; nil while the ledger is read-only.
+  private var attachReceipt: LedgerReceiptAttacher? {
+    journey.isEditing
+      ? LedgerReceiptAttacher(journey: journey, hidesAmounts: productSettings.hidesAmounts) : nil
+  }
   /// macOS Reduce Motion, or always on when Settings says so.
   private var effectiveReduceMotion: Bool {
     productSettings.reduceMotion(systemReduceMotion: reduceMotion)
@@ -96,7 +110,111 @@ public struct LedgerAtlasRootView: View {
     self.todayOverride = today
   }
 
+  /// The window with its commands and life cycle. Kept apart from `window`: as one chain of
+  /// modifiers, the compiler could not type-check it in reasonable time.
   public var body: some View {
+    window
+      .task(id: journey.snapshotGeneration) {
+        // The balance sheet walks every entry, so it is built off the main thread; a newer
+        // snapshot cancels this task and its result is dropped.
+        let snapshot = journey.snapshot
+        let listed = await Task.detached(priority: .userInitiated) {
+          snapshot.map {
+            LedgerSidebarAccount.list(
+              accounts: $0.accounts, groups: $0.accountGroups, transactions: $0.transactions)
+          } ?? []
+        }.value
+        guard !Task.isCancelled else { return }
+        sidebarAccounts = listed
+        if let focused = focusedAccountID, !listed.contains(where: { $0.id == focused }) {
+          focusedAccountID = nil
+        }
+      }
+      .toolbar {
+        // New and Open Ledger live in the File menu (⇧⌘N, ⌘O); the toolbar keeps the screen's
+        // own controls. Locked, there is nothing to act on, so the toolbar is empty. Transactions
+        // goes without Import (File menu, ⇧⌘I): its views, Edit and the inspector fill the
+        // toolbar at the default window size, and the inspector went into the overflow menu.
+        if !appLock.isLocked, session.screen == .loaded, selection != .ledger {
+          ToolbarItem {
+            Button(action: chooseImportSource) {
+              Label("Import", systemImage: "square.and.arrow.down")
+            }
+            .accessibilityLabel(Self.importBackupActionTitle)
+            .accessibilityHint("Makes a new ledger from a Money Manager backup. The backup is not changed.")
+            .help("Import a Money Manager backup (⇧⌘I)")
+            .disabled(journey.backgroundWork != nil)
+          }
+        }
+      }
+      .fileImporter(
+        isPresented: $isChoosingImportSource, allowedContentTypes: Self.importTypes,
+        allowsMultipleSelection: false
+      ) { result in
+        guard case .success(let urls) = result, let url = urls.first else { return }
+        importBackup(from: url)
+      }
+      .task {
+        if LedgerDemoTour.isRequested {
+          await runDemoTour()
+          return
+        }
+        portal.lockDidChange(isLocked: appLock.isLocked)
+        if appLock.isLocked { closeLockedLedger() } else { startSavedLedgerReopen() }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: Self.importBackupRequested)) { _ in
+        chooseImportSource()
+      }
+      .onReceive(NotificationCenter.default.publisher(for: Self.showScreenRequested)) { note in
+        guard !appLock.isLocked, let name = note.object as? String,
+          let destination = AppDestination(rawValue: name)
+        else { return }
+        focusedAccountID = nil
+        selection = destination
+      }
+      .onReceive(NotificationCenter.default.publisher(for: Self.createLedgerRequested)) { _ in
+        guard !appLock.isLocked else { return }
+        createLedger()
+      }
+      .onReceive(NotificationCenter.default.publisher(for: Self.openLedgerRequested)) { _ in
+        guard !appLock.isLocked else { return }
+        openLedger()
+      }
+      .onReceive(NotificationCenter.default.publisher(for: LedgerIntentBridge.didEnqueueNotification)) { _ in
+        consumePendingIntentIfUnlocked()
+      }
+      .onReceive(NotificationCenter.default.publisher(for: LedgerReminderResponder.didOpenReminder)) { _ in
+        openReminderIfReady()
+      }
+      .onChange(of: journey.ledgerURL) { _, ledger in
+        portal.ledgerDidChange(to: ledger)
+      }
+      .onChange(of: selection) { _, destination in
+        if destination != .importReview { justImported = false }
+      }
+      .onChange(of: appLock.isLocked) { _, locked in
+        portal.lockDidChange(isLocked: locked)
+        if locked {
+          closeLockedLedger()
+        } else {
+          startSavedLedgerReopen()
+          consumePendingIntentIfUnlocked()
+        }
+      }
+      .onChange(of: journey.snapshotGeneration) { _, _ in
+        // Keep the widget's counts current after every edit.
+        guard !appLock.isLocked, journey.snapshot != nil else { return }
+        Self.publishWidget(.ready, publisher: widgetProjectionPublisher, journey: journey)
+      }
+      .onDisappear { lifecycleTask?.cancel() }
+      // Fills the window from its top edge: a screen that asks for more height than the window has
+      // must lose its foot, not slide its first rows and its title under the toolbar.
+      .frame(
+        minWidth: 900, maxWidth: .infinity, minHeight: 560, maxHeight: .infinity, alignment: .top)
+  }
+
+  /// The split view and the settings every screen under it reads.
+  private var window: some View {
     NavigationSplitView(columnVisibility: $columnVisibility) {
       LedgerSidebar(
         selection: $selection, focusedAccountID: $focusedAccountID,
@@ -144,13 +262,15 @@ public struct LedgerAtlasRootView: View {
       // Every screen sits on the same canvas: lists and forms drop their own white or grey
       // scroll background, so the base never changes shade from one screen to the next.
       .scrollContentBackground(.hidden)
-      // No opaque white band where a screen's scroll view meets the toolbar (macOS 26), but
-      // scrolled content still fades under the toolbar so its items stay readable.
+      // No opaque white band where a screen's scroll view meets the toolbar (macOS 26). What
+      // scrolls under the toolbar fades out there (`toolbarOverBackdrop`), so its title and
+      // items stay readable.
       .softScrollEdgeEffect(.top)
       // Fill the whole column, including the strip under the toolbar and, on macOS 26, the part
       // behind the floating sidebar; otherwise the system window colour shows there in light.
+      // The backdrop is the canvas plus its colour field, which is what the glass refracts.
       .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .background(LedgerTheme.canvas, ignoresSafeAreaEdges: .all)
+      .toolbarOverBackdrop()
     }
     // The window's own background is the canvas too: on macOS 26 the toolbar's scroll edge
     // effect is painted in the window colour, which left a white band above most screens.
@@ -167,96 +287,13 @@ public struct LedgerAtlasRootView: View {
       LedgerAppearance.apply(productSettings.appearance)
     }
     .environment(\.ledgerFormatter, LedgerDisplayFormatter(settings: productSettings))
+    .environment(\.ledgerReduceMotion, effectiveReduceMotion)
+    .environment(\.ledgerAttachReceipt, attachReceipt)
     .environment(\.ledgerAmountColors, productSettings.amountColors)
     .focusedSceneValue(\.ledgerHidesAmounts, $productSettings.hidesAmounts)
     .onChange(of: productSettings.hidesAmounts) { productSettings.save() }
     .onChange(of: productSettings, initial: true) { _, settings in portal.pageSettings = settings }
     .tint(LedgerTheme.accent)
-    .task(id: journey.snapshotGeneration) {
-      // The balance sheet walks every entry, so it is built off the main thread; a newer
-      // snapshot cancels this task and its result is dropped.
-      let snapshot = journey.snapshot
-      let listed = await Task.detached(priority: .userInitiated) {
-        snapshot.map {
-          LedgerSidebarAccount.list(
-            accounts: $0.accounts, groups: $0.accountGroups, transactions: $0.transactions)
-        } ?? []
-      }.value
-      guard !Task.isCancelled else { return }
-      sidebarAccounts = listed
-      if let focused = focusedAccountID, !listed.contains(where: { $0.id == focused }) {
-        focusedAccountID = nil
-      }
-    }
-    .toolbar {
-      // New and Open Ledger live in the File menu (⇧⌘N, ⌘O); the toolbar keeps the screen's
-      // own controls. Locked, there is nothing to act on, so the toolbar is empty.
-      if !appLock.isLocked, session.screen == .loaded {
-        ToolbarItem {
-          Button(action: chooseImportSource) {
-            Label("Import", systemImage: "square.and.arrow.down")
-          }
-          .accessibilityLabel(Self.importBackupActionTitle)
-          .accessibilityHint("Makes a new ledger from a Money Manager backup. The backup is not changed.")
-          .help("Import a Money Manager backup (⇧⌘I)")
-          .disabled(journey.backgroundWork != nil)
-        }
-      }
-    }
-    .fileImporter(
-      isPresented: $isChoosingImportSource, allowedContentTypes: Self.importTypes,
-      allowsMultipleSelection: false
-    ) { result in
-      guard case .success(let urls) = result, let url = urls.first else { return }
-      importBackup(from: url)
-    }
-    .task {
-      if LedgerDemoTour.isRequested {
-        await runDemoTour()
-        return
-      }
-      portal.lockDidChange(isLocked: appLock.isLocked)
-      if appLock.isLocked { closeLockedLedger() } else { startSavedLedgerReopen() }
-    }
-    .onReceive(NotificationCenter.default.publisher(for: Self.importBackupRequested)) { _ in
-      chooseImportSource()
-    }
-    .onReceive(NotificationCenter.default.publisher(for: Self.createLedgerRequested)) { _ in
-      guard !appLock.isLocked else { return }
-      createLedger()
-    }
-    .onReceive(NotificationCenter.default.publisher(for: Self.openLedgerRequested)) { _ in
-      guard !appLock.isLocked else { return }
-      openLedger()
-    }
-    .onReceive(NotificationCenter.default.publisher(for: LedgerIntentBridge.didEnqueueNotification)) { _ in
-      consumePendingIntentIfUnlocked()
-    }
-    .onReceive(NotificationCenter.default.publisher(for: LedgerReminderResponder.didOpenReminder)) { _ in
-      openReminderIfReady()
-    }
-    .onChange(of: journey.ledgerURL) { _, ledger in
-      portal.ledgerDidChange(to: ledger)
-    }
-    .onChange(of: selection) { _, destination in
-      if destination != .importReview { justImported = false }
-    }
-    .onChange(of: appLock.isLocked) { _, locked in
-      portal.lockDidChange(isLocked: locked)
-      if locked {
-        closeLockedLedger()
-      } else {
-        startSavedLedgerReopen()
-        consumePendingIntentIfUnlocked()
-      }
-    }
-    .onChange(of: journey.snapshotGeneration) { _, _ in
-      // Keep the widget's counts current after every edit.
-      guard !appLock.isLocked, journey.snapshot != nil else { return }
-      Self.publishWidget(.ready, publisher: widgetProjectionPublisher, journey: journey)
-    }
-    .onDisappear { lifecycleTask?.cancel() }
-    .frame(minWidth: 900, minHeight: 560)
   }
 
   private static var importTypes: [UTType] {
@@ -287,6 +324,9 @@ public struct LedgerAtlasRootView: View {
   /// File > New Ledger… and File > Open Ledger… (the app's menu commands post these).
   public static let createLedgerRequested = Notification.Name("LedgerAtlas.createLedgerRequested")
   public static let openLedgerRequested = Notification.Name("LedgerAtlas.openLedgerRequested")
+  /// Posted by the Go menu and Settings… (`LedgerGoCommands`) with the screen's raw name as the
+  /// object; the window shows that screen.
+  public static let showScreenRequested = Notification.Name("LedgerAtlas.showScreenRequested")
 
   /// Shows the import screen and its file panel.
   private func chooseImportSource() {
@@ -625,6 +665,14 @@ public struct LedgerAtlasRootView: View {
         bookmarkStore.clear()
         LedgerDemoTour.removeDemoLedger(at: url)
       }
+      let options = NSWorkspace.shared
+      log("reduce transparency \(options.accessibilityDisplayShouldReduceTransparency)")
+      log("reduce motion \(options.accessibilityDisplayShouldReduceMotion)")
+      // The first-launch screen as a new person sees it, once the window has settled.
+      try await Task.sleep(for: .milliseconds(1_500))
+      log("showing 00-welcome.png")
+      try await Task.sleep(for: .milliseconds(2_500))
+      for line in LedgerDemoTour.layoutReport("Welcome") { log(line) }
       try LedgerDemoTour.makeDemoLedger(at: url)
       log("demo ledger created")
       performLedgerSelection(.open, url: url)
@@ -635,12 +683,38 @@ public struct LedgerAtlasRootView: View {
       var lines: [String] = []
       for (index, destination) in LedgerDemoTour.destinations.enumerated() {
         selection = destination
-        try await Task.sleep(for: .milliseconds(1_500))
         let name = String(format: "%02d-%@.png", index + 1, destination.rawValue)
+        // The CI script photographs the real screen when it reads this line.
+        log("showing \(name)")
+        try await Task.sleep(for: .milliseconds(2_500))
         let saved = LedgerDemoTour.capture(to: output.appendingPathComponent(name))
+        for line in LedgerDemoTour.layoutReport(destination.title) { log(line) }
         lines.append("\(name)\t\(destination.title)\t\(saved ? "ok" : "failed")")
         log("\(destination.title): \(saved ? "saved" : "capture failed")")
       }
+      // Screen photographs only: the app's own captures can't show content under a soft edge.
+      var number = LedgerDemoTour.destinations.count
+      for appearance in [LedgerProductSettings.Appearance.light, .dark] {
+        LedgerAppearance.apply(appearance)
+        for destination in LedgerDemoTour.scrolled {
+          number += 1
+          selection = destination
+          try await Task.sleep(for: .milliseconds(1_000))
+          LedgerDemoTour.scrollToMiddle()
+          log("showing \(number)-\(destination.rawValue)-scrolled-\(appearance.rawValue).png")
+          try await Task.sleep(for: .milliseconds(2_500))
+        }
+      }
+      LedgerAppearance.apply(productSettings.appearance)
+      // Transactions the way a new window shows it: at the default width, opened afresh.
+      selection = .overview
+      LedgerDemoTour.widenToDefaultWidth()
+      try await Task.sleep(for: .milliseconds(1_000))
+      selection = .ledger
+      try await Task.sleep(for: .milliseconds(1_500))
+      log("showing \(number + 1)-ledger-default-width.png")
+      try await Task.sleep(for: .milliseconds(2_500))
+      log(LedgerDemoTour.toolbarReport())
       try lines.joined(separator: "\n").write(
         to: output.appendingPathComponent("tour.txt"), atomically: true, encoding: .utf8)
       await runImportCheck(log)
@@ -1497,7 +1571,10 @@ public struct LedgerAtlasRootView: View {
 
   @ViewBuilder
   private var destinationPreview: some View {
-    if selection != .importReview, selection != .onboarding, session.screen == .loading {
+    // About is the app's own page: it shows whatever state the ledger is in.
+    if selection == .about {
+      AboutSurface()
+    } else if selection != .importReview, selection != .onboarding, session.screen == .loading {
       OpeningLedgerView()
     } else if selection != .importReview, selection != .onboarding,
       session.screen == .noLedger, lifecycleMessage != nil || journey.lastFailure != nil
@@ -1861,7 +1938,9 @@ public struct LedgerAtlasRootView: View {
       InstallmentsView(
         state: session.state,
         plans: journey.snapshot?.installmentPlans ?? [], accounts: journey.snapshot?.accounts ?? [],
-        categories: journey.snapshot?.categories ?? [], isEditing: journey.isEditing,
+        categories: journey.snapshot?.categories ?? [],
+        transactions: journey.snapshot?.transactions ?? [], today: planningToday,
+        isEditing: journey.isEditing,
         lastFailure: lifecycleMessage ?? journey.lastFailure,
         beginEditing: { try? journey.performBeginEditing() },
         onCreate: { plan, occurredAt in
@@ -1882,10 +1961,7 @@ public struct LedgerAtlasRootView: View {
         state: session.state, budgets: journey.snapshot?.budgets ?? [],
         categories: journey.snapshot?.categories ?? [], accounts: journey.snapshot?.accounts ?? [],
         transactions: journey.snapshot?.transactions ?? [],
-        today: todayOverride?()
-          ?? (try? LedgerJourney.localDate(
-            for: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
-            in: .current)),
+        today: planningToday,
         isEditing: journey.isEditing, lastFailure: lifecycleMessage ?? journey.lastFailure,
         beginEditing: { try? journey.performBeginEditing() },
         onCreate: { budget in
@@ -1916,7 +1992,8 @@ public struct LedgerAtlasRootView: View {
         tagNames: Dictionary(
           (journey.snapshot?.tags ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a }),
         query: journey.searchQuery.textContains ?? journey.searchQuery.noteContains ?? "",
-        emptyMessage: selection.emptyStateMessage
+        emptyMessage: selection.emptyStateMessage, asker: asker,
+        ledgerGeneration: journey.snapshotGeneration
       ) { text in
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         journey.setSearch(LedgerSearchQuery(textContains: trimmed.isEmpty ? nil : trimmed))
@@ -1944,6 +2021,15 @@ public struct LedgerAtlasRootView: View {
       ) { openLedger() }
       .id(selection)
     }
+  }
+
+  /// Answers questions typed into Search, from the ledger that is open.
+  private var asker: LedgerAsker? {
+    guard let snapshot = journey.snapshot, let today = planningToday else { return nil }
+    return LedgerAsker(
+      accounts: snapshot.accounts, categories: snapshot.categories, tags: snapshot.tags,
+      transactions: snapshot.transactions, revisionTags: snapshot.revisionTags, today: today,
+      rule: productSettings.periodRule)
   }
 
   /// Search matches as Transactions entries, newest first, so a result reads like its row there.

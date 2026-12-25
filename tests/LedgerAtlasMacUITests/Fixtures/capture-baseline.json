@@ -1,263 +1,263 @@
 {
   "01-transactions.daily-dark.populated.root-dark.png" : {
-    "lines" : 530,
-    "looks" : "f2c26362c34263e2",
-    "text" : "0f7f3a8cd82496aa482ca1b25f562717e51cc8603359d83ccec18bb3fe50f2bc"
+    "lines" : 498,
+    "looks" : "e28ac342c3c3c8e8",
+    "text" : "2553468ba95cf1211ca0eccd354f7ad5f8d7d3950ee66aa2073ac8d6884689ab"
   },
   "01-transactions.daily-dark.populated.root-light.png" : {
-    "lines" : 530,
-    "looks" : "ac3dbcb83030119e",
-    "text" : "0f7f3a8cd82496aa482ca1b25f562717e51cc8603359d83ccec18bb3fe50f2bc"
+    "lines" : 498,
+    "looks" : "8a11b8b834301596",
+    "text" : "2553468ba95cf1211ca0eccd354f7ad5f8d7d3950ee66aa2073ac8d6884689ab"
   },
   "02-statistics.overview-monthly.expense-dark.png" : {
-    "lines" : 364,
-    "looks" : "da68e0e2626262e2",
-    "text" : "5870289145adcdc16507848908f79fdc205c6d62c10d34173437a9f9f06e9326"
+    "lines" : 328,
+    "looks" : "8ae3e1e2e2c2e2a0",
+    "text" : "ed5e97b192178f80701e37576a8f1be28dd494e13bc773b580eff2b086d06914"
   },
   "02-statistics.overview-monthly.expense-light.png" : {
-    "lines" : 364,
-    "looks" : "86963a3839385198",
-    "text" : "5870289145adcdc16507848908f79fdc205c6d62c10d34173437a9f9f06e9326"
+    "lines" : 328,
+    "looks" : "861c1cbc38391192",
+    "text" : "ed5e97b192178f80701e37576a8f1be28dd494e13bc773b580eff2b086d06914"
   },
   "03-statistics.overview-annual.expense-dark.png" : {
-    "lines" : 344,
-    "looks" : "ea72e0e0606062e4",
-    "text" : "7f743514e70989836f14ae358001fdf3cf770a247cc52b62e5a4d8eb23485023"
+    "lines" : 308,
+    "looks" : "9af0e2e4e1e4e2a0",
+    "text" : "2c76b354ff5c7528c69074cce2ee82fb229c02ad55fcbc1c718431fadd9f1e23"
   },
   "03-statistics.overview-annual.expense-light.png" : {
-    "lines" : 344,
-    "looks" : "86ac2c1c1c1a1c9c",
-    "text" : "4d9fb54fc4e6ccf1faaaeeeeab3623fb00d4d53eac3e3f4e27e5f99e42ce2ab7"
+    "lines" : 308,
+    "looks" : "a2232c9c1c321c8c",
+    "text" : "75d9d461ff0b672ba1051a4639b3b7112a80ece6f32bd2718911ea08b14afb78"
   },
   "04-statistics.overview-annual.income.scrolled-dark.png" : {
-    "lines" : 325,
-    "looks" : "fa6ae2e2e26263e2",
-    "text" : "39448959a002f2e7afea1beefef11b966cd2de2074e4e8e1a999cc1966c2203a"
+    "lines" : 289,
+    "looks" : "9aeac2c2c2c2e3a0",
+    "text" : "a1d964bb4e99af303ec31aaf9fa33520f41a6d2c2a8bd944d4d425e81f6f9e11"
   },
   "04-statistics.overview-annual.income.scrolled-light.png" : {
-    "lines" : 325,
-    "looks" : "86b13030303058b0",
-    "text" : "5dd25504ec11dc7d5c3a48e85f339686b03a71b0b4f4971b6e18b896f7ce6647"
+    "lines" : 289,
+    "looks" : "863130b0303038b0",
+    "text" : "400ad23ed90020e976381588a35122347ae098848e21f9bac45e1f2657150cb4"
   },
   "05-statistics.category_detail-annual.income.category-dark.png" : {
-    "lines" : 268,
-    "looks" : "ca624243c0d0a0ea",
-    "text" : "875b431b2efb4433bdd6488ebd3160b77d888b7eafbb8750f66504b4065f1192"
+    "lines" : 244,
+    "looks" : "82c24243c09080e8",
+    "text" : "ee72634b40ad25447de56db48d8dc0519336724f414e180838beeaffe6db2604"
   },
   "05-statistics.category_detail-annual.income.category-light.png" : {
-    "lines" : 268,
-    "looks" : "92b1bdb830205192",
-    "text" : "875b431b2efb4433bdd6488ebd3160b77d888b7eafbb8750f66504b4065f1192"
+    "lines" : 244,
+    "looks" : "9211bdb830205192",
+    "text" : "ee72634b40ad25447de56db48d8dc0519336724f414e180838beeaffe6db2604"
   },
   "06-statistics.category_detail-annual.income.capture_anomaly-dark.png" : {
-    "lines" : 268,
-    "looks" : "ca624243c0d0a0ea",
-    "text" : "875b431b2efb4433bdd6488ebd3160b77d888b7eafbb8750f66504b4065f1192"
+    "lines" : 244,
+    "looks" : "82c24243c09080e8",
+    "text" : "ee72634b40ad25447de56db48d8dc0519336724f414e180838beeaffe6db2604"
   },
   "06-statistics.category_detail-annual.income.capture_anomaly-light.png" : {
-    "lines" : 268,
-    "looks" : "92b1bdb830205192",
-    "text" : "875b431b2efb4433bdd6488ebd3160b77d888b7eafbb8750f66504b4065f1192"
+    "lines" : 244,
+    "looks" : "9211bdb830205192",
+    "text" : "ee72634b40ad25447de56db48d8dc0519336724f414e180838beeaffe6db2604"
   },
   "07-statistics.category_detail-annual.expense.subcategory-dark.png" : {
-    "lines" : 268,
-    "looks" : "ca624243c0d0a0ea",
-    "text" : "875b431b2efb4433bdd6488ebd3160b77d888b7eafbb8750f66504b4065f1192"
+    "lines" : 244,
+    "looks" : "82c24243c09080e8",
+    "text" : "ee72634b40ad25447de56db48d8dc0519336724f414e180838beeaffe6db2604"
   },
   "07-statistics.category_detail-annual.expense.subcategory-light.png" : {
-    "lines" : 268,
-    "looks" : "92b1bdb830205192",
-    "text" : "875b431b2efb4433bdd6488ebd3160b77d888b7eafbb8750f66504b4065f1192"
+    "lines" : 244,
+    "looks" : "9211bdb830205192",
+    "text" : "ee72634b40ad25447de56db48d8dc0519336724f414e180838beeaffe6db2604"
   },
   "08-statistics.total_balance-monthly.trend-dark.png" : {
-    "lines" : 206,
-    "looks" : "c260d040d04060ea",
-    "text" : "03eeb4f4f7f2ca7cc280e65e4466467f1849e0f3466dae901cb2d24a1415bd16"
+    "lines" : 200,
+    "looks" : "8ae2c6cec2c2caa8",
+    "text" : "69b5335a16689906eca9bb0385bfe9f4b80272fc5670e15f5b0f742eb71032f6"
   },
   "08-statistics.total_balance-monthly.trend-light.png" : {
-    "lines" : 206,
-    "looks" : "b29f22a020201192",
-    "text" : "03eeb4f4f7f2ca7cc280e65e4466467f1849e0f3466dae901cb2d24a1415bd16"
+    "lines" : 200,
+    "looks" : "a21939b0203c3192",
+    "text" : "69b5335a16689906eca9bb0385bfe9f4b80272fc5670e15f5b0f742eb71032f6"
   },
   "09-accounts.overview-upper.cards.totals-dark.png" : {
-    "lines" : 300,
-    "looks" : "e062c24bc34363e2",
-    "text" : "d4d30e110ef2ca48230c2d9d2ab95fce76ea388753c48647e15cf467e9dba3ef"
+    "lines" : 264,
+    "looks" : "82e262cbc3c3e3a0",
+    "text" : "7b06eb0db0c9a7a7c45a033a0c1093bbf65039f623ddecf1baa98620f1bdc5a8"
   },
   "09-accounts.overview-upper.cards.totals-light.png" : {
-    "lines" : 300,
-    "looks" : "b03c3cb034341192",
-    "text" : "d4d30e110ef2ca48230c2d9d2ab95fce76ea388753c48647e15cf467e9dba3ef"
+    "lines" : 264,
+    "looks" : "923cbc3034341192",
+    "text" : "7b06eb0db0c9a7a7c45a033a0c1093bbf65039f623ddecf1baa98620f1bdc5a8"
   },
   "10-accounts.overview-cards.savings.groups-dark.png" : {
-    "lines" : 302,
-    "looks" : "e062c24bc36363e2",
-    "text" : "713127d0043f84c27700045ab31f3289f05ab2b751bd6ad50c9c086885b62374"
+    "lines" : 266,
+    "looks" : "82e262cbc3c3c3a0",
+    "text" : "caa56e8f616fdc2e8d34d41436088cb43031961733f56bf1d87d0f6c4a5a1fab"
   },
   "10-accounts.overview-cards.savings.groups-light.png" : {
-    "lines" : 302,
-    "looks" : "b03c3cb430181492",
-    "text" : "713127d0043f84c27700045ab31f3289f05ab2b751bd6ad50c9c086885b62374"
+    "lines" : 266,
+    "looks" : "923cbc3430381492",
+    "text" : "caa56e8f616fdc2e8d34d41436088cb43031961733f56bf1d87d0f6c4a5a1fab"
   },
   "11-accounts.overview-lower.groups.active_scroll-dark.png" : {
-    "lines" : 301,
-    "looks" : "e062c24ac36363e2",
-    "text" : "574fbc834c7db0985597c43129bbc7b72c1355c1e44f656e3f53c2defdbea122"
+    "lines" : 265,
+    "looks" : "82e262cac3c3c3a2",
+    "text" : "064efe3ac4cb05eef880e05665c76d4aab9b49a00c6abfded3a391791b08449a"
   },
   "11-accounts.overview-lower.groups.active_scroll-light.png" : {
-    "lines" : 301,
-    "looks" : "b03c3cb430141092",
-    "text" : "574fbc834c7db0985597c43129bbc7b72c1355c1e44f656e3f53c2defdbea122"
+    "lines" : 265,
+    "looks" : "923cbc3430341092",
+    "text" : "064efe3ac4cb05eef880e05665c76d4aab9b49a00c6abfded3a391791b08449a"
   },
   "12-accounts.overview-restored.chrome-dark.png" : {
-    "lines" : 300,
-    "looks" : "e062c24bc34363e2",
-    "text" : "d4d30e110ef2ca48230c2d9d2ab95fce76ea388753c48647e15cf467e9dba3ef"
+    "lines" : 264,
+    "looks" : "82e262cbc3c3e3a0",
+    "text" : "7b06eb0db0c9a7a7c45a033a0c1093bbf65039f623ddecf1baa98620f1bdc5a8"
   },
   "12-accounts.overview-restored.chrome-light.png" : {
-    "lines" : 300,
-    "looks" : "b03c3cb034341192",
-    "text" : "d4d30e110ef2ca48230c2d9d2ab95fce76ea388753c48647e15cf467e9dba3ef"
+    "lines" : 264,
+    "looks" : "923cbc3034341192",
+    "text" : "7b06eb0db0c9a7a7c45a033a0c1093bbf65039f623ddecf1baa98620f1bdc5a8"
   },
   "13-accounts.overview-investments.others.boundary-dark.png" : {
-    "lines" : 301,
-    "looks" : "e062c24ac36363e2",
-    "text" : "574fbc834c7db0985597c43129bbc7b72c1355c1e44f656e3f53c2defdbea122"
+    "lines" : 265,
+    "looks" : "82e262cac3c3c3a2",
+    "text" : "064efe3ac4cb05eef880e05665c76d4aab9b49a00c6abfded3a391791b08449a"
   },
   "13-accounts.overview-investments.others.boundary-light.png" : {
-    "lines" : 301,
-    "looks" : "b03c3cb430141092",
-    "text" : "574fbc834c7db0985597c43129bbc7b72c1355c1e44f656e3f53c2defdbea122"
+    "lines" : 265,
+    "looks" : "923cbc3430341092",
+    "text" : "064efe3ac4cb05eef880e05665c76d4aab9b49a00c6abfded3a391791b08449a"
   },
   "14-accounts.account_info-existing.edit-dark.png" : {
-    "lines" : 191,
-    "looks" : "c262e063636362a2",
-    "text" : "c602a55542c00726ff32b827bc1c98ca3dad0b936073ff678e7e3cbcc3b1c702"
+    "lines" : 173,
+    "looks" : "82e260e3e1c362a0",
+    "text" : "44b8967fe4c0e711864f8802d471ab2a19f93d73b333cbdb4edcc3cec73b3bdf"
   },
   "14-accounts.account_info-existing.edit-light.png" : {
-    "lines" : 191,
-    "looks" : "a23d38787830119a",
-    "text" : "c602a55542c00726ff32b827bc1c98ca3dad0b936073ff678e7e3cbcc3b1c702"
+    "lines" : 173,
+    "looks" : "823cb8787830119a",
+    "text" : "44b8967fe4c0e711864f8802d471ab2a19f93d73b333cbdb4edcc3cec73b3bdf"
   },
   "15-settings.configuration-index-dark.png" : {
-    "lines" : 322,
-    "looks" : "c24b6665ca426eea",
-    "text" : "55d2feae3b4650f38d824feb8be9d6c2f420d488a6e5666fb4b4b13c9d3cc291"
+    "lines" : 286,
+    "looks" : "88cb66c5c2c2ceea",
+    "text" : "2400093486e4ac25838019999b57f9f27a15d9b6b66e55858e0b4799826f304d"
   },
   "15-settings.configuration-index-light.png" : {
-    "lines" : 322,
-    "looks" : "92b498b835351192",
-    "text" : "55d2feae3b4650f38d824feb8be9d6c2f420d488a6e5666fb4b4b13c9d3cc291"
+    "lines" : 286,
+    "looks" : "9234989835351192",
+    "text" : "2400093486e4ac25838019999b57f9f27a15d9b6b66e55858e0b4799826f304d"
   },
   "16-settings.accounts-index-dark.png" : {
-    "lines" : 322,
-    "looks" : "e062c647c74766e0",
-    "text" : "8f552065fa4afb4dd3886b9ea3d4f2623cb3b96f476c7ef03e3872d2729b2f4e"
+    "lines" : 286,
+    "looks" : "82e262cbc7c7e6a0",
+    "text" : "5278c648f897fb7dbd7abd575898d9ae3b905c3abc327e53e6a2ebc231107326"
   },
   "16-settings.accounts-index-light.png" : {
-    "lines" : 322,
-    "looks" : "b03c38b03030199a",
-    "text" : "8f552065fa4afb4dd3886b9ea3d4f2623cb3b96f476c7ef03e3872d2729b2f4e"
+    "lines" : 286,
+    "looks" : "923cb8303030199a",
+    "text" : "5278c648f897fb7dbd7abd575898d9ae3b905c3abc327e53e6a2ebc231107326"
   },
   "17-settings.account_groups-edit.reorder.protected-dark.png" : {
-    "lines" : 324,
-    "looks" : "e062c24ec76763e2",
-    "text" : "36ecde8a405f1c79dd7b2b84fbf67e529dadaaec2edbb0a0529322666280c3c2"
+    "lines" : 288,
+    "looks" : "82e262cec7c7c3a0",
+    "text" : "700ab66c6463ead13535a1fbfe470bfb0c9a9646d3812719858f9e914006f3c1"
   },
   "17-settings.account_groups-edit.reorder.protected-light.png" : {
-    "lines" : 324,
-    "looks" : "b03c38b13018189a",
-    "text" : "36ecde8a405f1c79dd7b2b84fbf67e529dadaaec2edbb0a0529322666280c3c2"
+    "lines" : 288,
+    "looks" : "923cb8313038189a",
+    "text" : "700ab66c6463ead13535a1fbfe470bfb0c9a9646d3812719858f9e914006f3c1"
   },
   "18-settings.account_list-upper.hidden_variant-dark.png" : {
-    "lines" : 322,
-    "looks" : "e062c647c74766e0",
-    "text" : "8f552065fa4afb4dd3886b9ea3d4f2623cb3b96f476c7ef03e3872d2729b2f4e"
+    "lines" : 286,
+    "looks" : "82e262cbc7c7e6a0",
+    "text" : "5278c648f897fb7dbd7abd575898d9ae3b905c3abc327e53e6a2ebc231107326"
   },
   "18-settings.account_list-upper.hidden_variant-light.png" : {
-    "lines" : 322,
-    "looks" : "b03c38b03030199a",
-    "text" : "8f552065fa4afb4dd3886b9ea3d4f2623cb3b96f476c7ef03e3872d2729b2f4e"
+    "lines" : 286,
+    "looks" : "923cb8303030199a",
+    "text" : "5278c648f897fb7dbd7abd575898d9ae3b905c3abc327e53e6a2ebc231107326"
   },
   "19-settings.account_list-tail-dark.png" : {
-    "lines" : 323,
-    "looks" : "e062c246c76763e2",
-    "text" : "b12785adaa4a7ad8991259e1d23e4ed852fd19ce8973f1e2b4b2ec568b5cfa30"
+    "lines" : 287,
+    "looks" : "82e262cec7c7c3a2",
+    "text" : "bcd1c6027bbb508230251299de08407bb79d5ccbd2bdfabb6c111e4355550087"
   },
   "19-settings.account_list-tail-light.png" : {
-    "lines" : 323,
-    "looks" : "b03c38b13018189a",
-    "text" : "b12785adaa4a7ad8991259e1d23e4ed852fd19ce8973f1e2b4b2ec568b5cfa30"
+    "lines" : 287,
+    "looks" : "923cb8313038189a",
+    "text" : "bcd1c6027bbb508230251299de08407bb79d5ccbd2bdfabb6c111e4355550087"
   },
   "20-accounts.add-group_picker.open-dark.png" : {
-    "lines" : 189,
-    "looks" : "8260e063734762a2",
-    "text" : "3813f6ba18bb38f1e0bbef1b5ad128a21c3f82d6a5a92e36aceee014d225528d"
+    "lines" : 171,
+    "looks" : "82e260e3f3c762a0",
+    "text" : "571cc4e446a34f6e06d296ba244e48f3ac514acac13538772032850485531464"
   },
   "20-accounts.add-group_picker.open-light.png" : {
-    "lines" : 189,
-    "looks" : "823c38786830159a",
-    "text" : "3813f6ba18bb38f1e0bbef1b5ad128a21c3f82d6a5a92e36aceee014d225528d"
+    "lines" : 171,
+    "looks" : "823cb8786830159a",
+    "text" : "571cc4e446a34f6e06d296ba244e48f3ac514acac13538772032850485531464"
   },
   "21-accounts.add-name.focused-dark.png" : {
-    "lines" : 189,
-    "looks" : "c262e063734762a2",
-    "text" : "3813f6ba18bb38f1e0bbef1b5ad128a21c3f82d6a5a92e36aceee014d225528d"
+    "lines" : 171,
+    "looks" : "82e260e3f3c762a0",
+    "text" : "571cc4e446a34f6e06d296ba244e48f3ac514acac13538772032850485531464"
   },
   "21-accounts.add-name.focused-light.png" : {
-    "lines" : 189,
-    "looks" : "a23d38786830159a",
-    "text" : "3813f6ba18bb38f1e0bbef1b5ad128a21c3f82d6a5a92e36aceee014d225528d"
+    "lines" : 171,
+    "looks" : "823cb8786830159a",
+    "text" : "571cc4e446a34f6e06d296ba244e48f3ac514acac13538772032850485531464"
   },
   "22-accounts.account_info-savings.edit-dark.png" : {
-    "lines" : 191,
-    "looks" : "c262e073636362a2",
-    "text" : "5f13dd915b9816e4687099e2335503a7f235e50710ed64478d7b277a6c2776ba"
+    "lines" : 173,
+    "looks" : "82e260f3e1c362a0",
+    "text" : "8e1c97761dbcf2f1f83a573fe6cb923cffb80fbc471aa2ef65269172b65026a6"
   },
   "22-accounts.account_info-savings.edit-light.png" : {
-    "lines" : 191,
-    "looks" : "a23d38787830119a",
-    "text" : "5f13dd915b9816e4687099e2335503a7f235e50710ed64478d7b277a6c2776ba"
+    "lines" : 173,
+    "looks" : "823cb8787830119a",
+    "text" : "8e1c97761dbcf2f1f83a573fe6cb923cffb80fbc471aa2ef65269172b65026a6"
   },
   "23-security.set_passcode-first_entry.empty-dark.png" : {
-    "lines" : 181,
-    "looks" : "82436571724066ea",
-    "text" : "3344881c135f357aadf1846b39bd8c38de09f352ca5825451f72f507cf1cc8c2"
+    "lines" : 163,
+    "looks" : "82cb6571f2cac6ea",
+    "text" : "99c14f69f04bfc6803ae4df0dcc677b2056f11c953456007b99cce4065f36b11"
   },
   "23-security.set_passcode-first_entry.empty-light.png" : {
-    "lines" : 181,
-    "looks" : "823090b839341192",
-    "text" : "3344881c135f357aadf1846b39bd8c38de09f352ca5825451f72f507cf1cc8c2"
+    "lines" : 163,
+    "looks" : "821090b839341192",
+    "text" : "99c14f69f04bfc6803ae4df0dcc677b2056f11c953456007b99cce4065f36b11"
   },
   "24-local_web_access.idle-passcode_off.service_stopped-dark.png" : {
-    "lines" : 224,
-    "looks" : "e2607860c45020a2",
-    "text" : "a041d4ccf210e4b84749fe42c6cd87f4ba14be0c27d8d589a7df023a1bd8850b"
+    "lines" : 200,
+    "looks" : "82e078e4c0d08080",
+    "text" : "709a92ed0c293f86a87168884fa6042e0587f9a3165dee7edada4946d67ef9ec"
   },
   "24-local_web_access.idle-passcode_off.service_stopped-light.png" : {
-    "lines" : 224,
-    "looks" : "9293a69c30204182",
-    "text" : "a041d4ccf210e4b84749fe42c6cd87f4ba14be0c27d8d589a7df023a1bd8850b"
+    "lines" : 200,
+    "looks" : "9213a69c30204182",
+    "text" : "709a92ed0c293f86a87168884fa6042e0587f9a3165dee7edada4946d67ef9ec"
   },
   "25-backup.hub-all_entries-dark.png" : {
-    "lines" : 284,
-    "looks" : "e0666660e26062e4",
-    "text" : "54db3543038865f68d7ea5b8d1df25ab7fa44402c764b1af0c3f6abfa7a77dad"
+    "lines" : 260,
+    "looks" : "8ae64660e2e0a2e4",
+    "text" : "55293d744801efd94b2fb1ad1aae201aabcb53b2ccd1561a0d2fc92f253f362b"
   },
   "25-backup.hub-all_entries-light.png" : {
-    "lines" : 284,
-    "looks" : "92b0b09e3c3c5c9a",
-    "text" : "54db3543038865f68d7ea5b8d1df25ab7fa44402c764b1af0c3f6abfa7a77dad"
+    "lines" : 260,
+    "looks" : "9230b09e3c3c5c9a",
+    "text" : "55293d744801efd94b2fb1ad1aae201aabcb53b2ccd1561a0d2fc92f253f362b"
   },
   "key-balance-receipt-dark.png" : {
-    "lines" : 125,
-    "looks" : "ea636c6cec6060e4",
-    "text" : "b628ec659a76451652d63a125b9ad8096734226c47f71944ef3ac5fdd6e31257"
+    "lines" : 113,
+    "looks" : "86e36ceccce0a0a0",
+    "text" : "ae17939fe579841f83c1d606554b4ab96a297b5355a6c60d32bc0e7b86f24863"
   },
   "key-balance-receipt-light.png" : {
-    "lines" : 125,
-    "looks" : "929ca2b2323e5a8a",
-    "text" : "b628ec659a76451652d63a125b9ad8096734226c47f71944ef3ac5fdd6e31257"
+    "lines" : 113,
+    "looks" : "921ca2b2323e5a8a",
+    "text" : "ae17939fe579841f83c1d606554b4ab96a297b5355a6c60d32bc0e7b86f24863"
   },
   "key-bulk-confirm-dark.png" : {
     "lines" : 7,
@@ -270,34 +270,34 @@
     "text" : "16bca73a8e572feea43419a5c6b2e3f554a6be07f13f37f739cd425961aa4d92"
   },
   "key-bulk-done-dark.png" : {
-    "lines" : 175,
-    "looks" : "a68088898828888a",
-    "text" : "3f088f7a0f906306d3f87392d5e27606b5ec011b4ff009df33d3b020e5ea2c05"
+    "lines" : 178,
+    "looks" : "a6a0a8890989a0a2",
+    "text" : "40948a8d8668579dda850185ee9c9e60320bbc26f057b78bdfcd55b15fa0576f"
   },
   "key-bulk-done-light.png" : {
-    "lines" : 175,
-    "looks" : "9c79614041414180",
-    "text" : "3f088f7a0f906306d3f87392d5e27606b5ec011b4ff009df33d3b020e5ea2c05"
+    "lines" : 178,
+    "looks" : "9c59414041415998",
+    "text" : "40948a8d8668579dda850185ee9c9e60320bbc26f057b78bdfcd55b15fa0576f"
   },
   "key-bulk-selection-dark.png" : {
-    "lines" : 179,
-    "looks" : "a680988989890888",
-    "text" : "f8c52c91fdddb751235365117f2a1793c04a97b85aae1be53c6254aa7eff73de"
+    "lines" : 182,
+    "looks" : "a6a1a88989a929a0",
+    "text" : "4f519e92c58198677865f6327662e61f8c711e9b81ba3861bf6a39cdcfb4e329"
   },
   "key-bulk-selection-light.png" : {
-    "lines" : 179,
-    "looks" : "dc794346444441c2",
-    "text" : "f8c52c91fdddb751235365117f2a1793c04a97b85aae1be53c6254aa7eff73de"
+    "lines" : 182,
+    "looks" : "9c59434444415198",
+    "text" : "4f519e92c58198677865f6327662e61f8c711e9b81ba3861bf6a39cdcfb4e329"
   },
   "key-empty-dark.png" : {
-    "lines" : 104,
-    "looks" : "cad8785955585892",
-    "text" : "e527a956fc8aff8c4ea142fb9cb4a17a986f1f831b6e90f2d287613e177040ca"
+    "lines" : 69,
+    "looks" : "8699b81919989880",
+    "text" : "2bc4c88e679571d69f376c41b3617a1a1e7d2058392145089ab0befee2cad6c2"
   },
   "key-empty-light.png" : {
-    "lines" : 104,
-    "looks" : "b62787a7a3a727e2",
-    "text" : "e527a956fc8aff8c4ea142fb9cb4a17a986f1f831b6e90f2d287613e177040ca"
+    "lines" : 69,
+    "looks" : "9a67c78787434782",
+    "text" : "2bc4c88e679571d69f376c41b3617a1a1e7d2058392145089ab0befee2cad6c2"
   },
   "key-entry-suggestion-dark.png" : {
     "lines" : 17,
@@ -310,49 +310,49 @@
     "text" : "b938d8c63592885831ff0da85e574586286325c120ba68acfa46d74708c569d4"
   },
   "key-error-dark.png" : {
-    "lines" : 95,
-    "looks" : "e0c15058585844a2",
-    "text" : "7aa9ba4d67ece76d00a71e674d750bb7b0504a1168c4578773296127ce504f5c"
+    "lines" : 60,
+    "looks" : "e2819838b8988480",
+    "text" : "bc8a1075ef3dd487a12775209902ca486c517eac1b833cf73afd824ac9b93aca"
   },
   "key-error-light.png" : {
-    "lines" : 95,
-    "looks" : "b02bb0b4a6a43182",
-    "text" : "7aa9ba4d67ece76d00a71e674d750bb7b0504a1168c4578773296127ce504f5c"
+    "lines" : 60,
+    "looks" : "b06bd09486845182",
+    "text" : "bc8a1075ef3dd487a12775209902ca486c517eac1b833cf73afd824ac9b93aca"
   },
   "key-lock-dark.png" : {
-    "lines" : 94,
-    "looks" : "e0c15058585846a2",
-    "text" : "6b25d82bf3a8eaff15ee1aea694f5a5f82db8166131abc7183d4d926cb7d020c"
+    "lines" : 59,
+    "looks" : "e2819038b8988680",
+    "text" : "e666b1fdcdb21e484e0aed86ec4a895818615945969ab6fd2e5d077480517394"
   },
   "key-lock-light.png" : {
-    "lines" : 94,
-    "looks" : "b021b0b4a6a43982",
-    "text" : "6b25d82bf3a8eaff15ee1aea694f5a5f82db8166131abc7183d4d926cb7d020c"
+    "lines" : 59,
+    "looks" : "b061d09486845982",
+    "text" : "e666b1fdcdb21e484e0aed86ec4a895818615945969ab6fd2e5d077480517394"
   },
   "key-recap-month-dark.png" : {
     "lines" : 49,
-    "looks" : "8c8d85ac8da5a584",
+    "looks" : "8c8d83ad8da787a4",
     "text" : "68e46bb59a67d1de5147d65bea8881e33a015bf347f87b3051743f903d2f518a"
   },
   "key-recap-month-light.png" : {
     "lines" : 49,
-    "looks" : "e2703cc240c840c2",
+    "looks" : "e2727842424060c2",
     "text" : "68e46bb59a67d1de5147d65bea8881e33a015bf347f87b3051743f903d2f518a"
   },
   "key-recap-year-dark.png" : {
     "lines" : 48,
-    "looks" : "8c8d85ac8da49898",
+    "looks" : "8c8d83ad8d879998",
     "text" : "5d8149bd25f14cf9ef515fe2a1cba3f2fe5a467afdba0729cf1b287a0b86d9fb"
   },
   "key-recap-year-light.png" : {
     "lines" : 48,
-    "looks" : "c0505cc240d046c6",
+    "looks" : "c2727842424047c6",
     "text" : "5d8149bd25f14cf9ef515fe2a1cba3f2fe5a467afdba0729cf1b287a0b86d9fb"
   },
   "key-to-review-dark.png" : {
-    "lines" : 61,
-    "looks" : "a680888988098286",
-    "text" : "7d8304c5a638ae7a914152388c0d514db6d78635a975dce4c79571eb872209e0"
+    "lines" : 60,
+    "looks" : "a4a0a88909196086",
+    "text" : "d3269406e2a702f86f335413806c0a1e3c91fa0202213592a652607f3a639fa4"
   },
   "key-to-review-empty-dark.png" : {
     "lines" : 5,
@@ -361,13 +361,13 @@
   },
   "key-to-review-empty-light.png" : {
     "lines" : 5,
-    "looks" : "8001000c0c040182",
+    "looks" : "c000000c0e040080",
     "text" : "d8c0b49667144adfd937d170d25afeda306b269746e57c2a1963a4cd2b735082"
   },
   "key-to-review-light.png" : {
-    "lines" : 61,
-    "looks" : "9c796140410169a2",
-    "text" : "7d8304c5a638ae7a914152388c0d514db6d78635a975dce4c79571eb872209e0"
+    "lines" : 60,
+    "looks" : "9c594140410119b8",
+    "text" : "d3269406e2a702f86f335413806c0a1e3c91fa0202213592a652607f3a639fa4"
   },
   "key-upcoming-empty-dark.png" : {
     "lines" : 20,

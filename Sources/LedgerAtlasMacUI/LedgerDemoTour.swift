@@ -24,12 +24,12 @@ package enum LedgerDemoTour {
     return name
   }
 
-  /// Screens shown in the tour, in order. Onboarding and import review come last because they
-  /// describe the empty and import states rather than the open ledger.
+  /// Screens shown in the tour, in order. Onboarding, import review and About come last because
+  /// they describe the empty and import states, or the app, rather than the open ledger.
   package static let destinations: [AppDestination] = [
     .overview, .ledger, .accounts, .categories, .tags, .transfers, .recurrence, .installments, .budgets,
     .insights, .search, .receipts, .backupRestore, .localAccess, .settings, .onboarding,
-    .importReview,
+    .importReview, .about,
   ]
 
   /// The tour only runs where no ledger exists yet (a fresh CI runner), so it can never touch
@@ -95,6 +95,126 @@ package enum LedgerDemoTour {
     view.cacheDisplay(in: view.bounds, to: rep)
     guard let png = rep.representation(using: .png, properties: [:]) else { return false }
     return (try? png.write(to: url)) != nil
+  }
+
+  /// Screens photographed again halfway down, in light and in dark, to see that the toolbar
+  /// stays readable over what scrolls under it.
+  package static let scrolled: [AppDestination] = [.overview, .ledger, .insights, .accounts]
+
+  /// Scrolls the screen (the widest scroll view, so not the sidebar) to its middle.
+  @MainActor
+  package static func scrollToMiddle() {
+    func scrollViews(in view: NSView) -> [NSScrollView] {
+      ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews)
+    }
+    guard
+      let content = NSApplication.shared.windows.first(where: {
+        $0.isVisible && $0.contentView != nil && $0.frame.width > 400
+      })?.contentView,
+      let main = scrollViews(in: content).max(by: { $0.frame.width < $1.frame.width }),
+      let document = main.documentView
+    else { return }
+    let travel = max(0, document.frame.height - main.contentView.bounds.height)
+    main.contentView.scroll(to: NSPoint(x: main.contentView.bounds.origin.x, y: travel / 2))
+    main.reflectScrolledClipView(main.contentView)
+  }
+
+  /// How the window is laid out, for the tour's log. `cacheDisplay` can't show these faults and
+  /// nobody watches every recording, so CI reads the "layout" lines (scripts/ci/demo-tour.sh):
+  /// the split view must lie inside the window, and the band macOS paints behind the toolbar
+  /// must not hang below it over a screen's first lines.
+  @MainActor
+  package static func layoutReport(_ screen: String, in given: NSWindow? = nil) -> [String] {
+    let shown =
+      given
+      ?? NSApplication.shared.windows.first(where: {
+        $0.isVisible && $0.contentView != nil && $0.frame.width > 400
+      })
+    guard let window = shown, let frameView = window.contentView?.superview ?? window.contentView
+    else { return ["layout \(screen): no window"] }
+    let height = frameView.bounds.height
+    /// Top edge, bottom edge: points down from the top of the window.
+    func span(_ view: NSView) -> (top: CGFloat, bottom: CGFloat) {
+      let rect = view.convert(view.bounds, to: nil)
+      return (height - rect.maxY, height - rect.minY)
+    }
+    func describe(_ view: NSView) -> String {
+      let (top, bottom) = span(view)
+      return "\(type(of: view)) \(Int(top.rounded()))–\(Int(bottom.rounded())) of \(Int(height.rounded()))"
+    }
+    let toolbarBottom = height - window.contentLayoutRect.maxY
+    var faults: [String] = []
+    var bands: [String] = []
+    func walk(_ view: NSView) {
+      guard !view.isHidden else { return }
+      let (top, bottom) = span(view)
+      if view is NSSplitView, top < -1 || bottom > height + 1 {
+        faults.append("overflow \(describe(view))")
+      }
+      let name = String(describing: type(of: view))
+      if name.contains("ScrollPocket") || name.contains("TitlebarBackground")
+        || name.contains("TitlebarDecoration")
+      {
+        bands.append(describe(view))
+        // A list under a filter bar has a scroll pocket of its own; the title bar's plate
+        // belongs at the top edge and nowhere else.
+        if name.contains("TitlebarBackground"), abs(top) > 1 {
+          faults.append("band \(describe(view))")
+        }
+      }
+      for subview in view.subviews { walk(subview) }
+    }
+    walk(frameView)
+    let state =
+      "toolbar \(Int(toolbarBottom.rounded())), full height \(window.styleMask.contains(.fullSizeContentView))"
+    return ["layout \(screen): \(faults.isEmpty ? "ok" : faults.joined(separator: "; ")) (\(state))"]
+      + (bands.isEmpty ? [] : ["bands \(screen): \(bands.joined(separator: "; "))"])
+  }
+
+  /// Gives the window its default width, with its right edge on the screen. GitHub's screens are
+  /// narrower than that window, so the tour's other photographs show an overflow menu a person
+  /// doesn't see; a window may still be wider than its screen.
+  @MainActor
+  package static func widenToDefaultWidth() {
+    guard
+      let window = NSApplication.shared.windows.first(where: {
+        $0.isVisible && $0.contentView != nil && $0.frame.width > 400
+      })
+    else { return }
+    var frame = window.frame
+    frame.size.width = LedgerAtlasRootView.defaultWindowSize.width
+    if let screen = window.screen { frame.origin.x = screen.frame.maxX - frame.width }
+    window.setFrame(frame, display: true)
+  }
+
+  /// Whether every button of the toolbar shows, for the tour's log (scripts/ci/demo-tour.sh
+  /// reads it): one that doesn't fit goes into the overflow menu. The items that only divide
+  /// the toolbar into sections are named too, but are no fault.
+  @MainActor
+  package static func toolbarReport() -> String {
+    guard
+      let window = NSApplication.shared.windows.first(where: {
+        $0.isVisible && $0.contentView != nil && $0.frame.width > 400
+      }), let toolbar = window.toolbar
+    else { return "toolbar: no window" }
+    let shown = Set((toolbar.visibleItems ?? []).map { ObjectIdentifier($0) })
+    let hidden = toolbar.items.filter { !shown.contains(ObjectIdentifier($0)) }
+    func divides(_ item: NSToolbarItem) -> Bool {
+      item is NSTrackingSeparatorToolbarItem
+        || [.space, .flexibleSpace].contains(item.itemIdentifier)
+        || item.itemIdentifier.rawValue.localizedCaseInsensitiveContains("separator")
+    }
+    func describe(_ item: NSToolbarItem) -> String {
+      let name = [item.label, item.toolTip ?? "", item.itemIdentifier.rawValue]
+        .first { !$0.isEmpty } ?? "unnamed"
+      return "\(type(of: item)) \(name)"
+    }
+    let buttons = hidden.filter { !divides($0) }.map(describe)
+    let dividers = hidden.filter(divides).map(describe)
+    return "toolbar at \(Int(window.frame.width)) pt: "
+      + (buttons.isEmpty ? "ok" : "hidden \(buttons.joined(separator: ", "))")
+      + " (\(shown.count) of \(toolbar.items.count) items"
+      + (dividers.isEmpty ? ")" : ", dividers left out: \(dividers.joined(separator: ", ")))")
   }
 
   private static func key(_ text: String) -> String {

@@ -14,7 +14,7 @@ struct LedgerAtlasMacApp: App {
     Window("Ledger Atlas", id: "main") {
       LedgerAtlasRootView()
     }
-    .defaultSize(width: 980, height: 680)
+    .defaultSize(LedgerAtlasRootView.defaultWindowSize)
     .commands {
       CommandGroup(after: .newItem) {
         Button("New Ledger…") {
@@ -34,6 +34,7 @@ struct LedgerAtlasMacApp: App {
         }
         .keyboardShortcut("i", modifiers: [.command, .shift])
       }
+      LedgerGoCommands()
       LedgerHideAmountsCommands()
       LedgerViewExportCommands()
       BulkEditCommands()

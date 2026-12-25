@@ -54,6 +54,7 @@ struct AccountsView: View {
                 moveUp: index > 0 ? { move(group, in: orderedGroups, by: -1) } : nil,
                 moveDown: index < orderedGroups.count - 1
                   ? { move(group, in: orderedGroups, by: 1) } : nil)
+                .ledgerPinnedHeader()
             }
           }
           Section {
@@ -74,6 +75,8 @@ struct AccountsView: View {
               Text(AccountAmountText.subtotal(sheet?.groupTotals[nil] ?? [:], formatter))
                 .monospacedDigit()
             }
+            .foregroundStyle(LedgerTheme.inkSecondary)
+            .ledgerPinnedHeader()
             .accessibilityElement(children: .combine)
           }
         }
@@ -493,7 +496,7 @@ struct AccountGroupHeader: View {
 
   var body: some View {
     HStack {
-      Text(group.name)
+      Text(group.name).foregroundStyle(LedgerTheme.inkSecondary)
       if group.lifecycle == .tombstoned {
         Text("Closed").font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
       }
@@ -501,6 +504,7 @@ struct AccountGroupHeader: View {
       if !subtotal.isEmpty {
         Text(AccountAmountText.subtotal(subtotal, formatter))
           .monospacedDigit()
+          .foregroundStyle(LedgerTheme.inkSecondary)
           .accessibilityLabel("Group total \(AccountAmountText.subtotal(subtotal, formatter))")
       }
       if isEditing {

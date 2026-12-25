@@ -95,6 +95,7 @@ struct TransferSurface: View {
               .font(LedgerTheme.Typeface.caption)
               .foregroundStyle(LedgerTheme.inkTertiary)
           }
+          .ledgerPinnedHeader()
           .accessibilityElement(children: .combine)
           .accessibilityAddTraits(.isHeader)
         }

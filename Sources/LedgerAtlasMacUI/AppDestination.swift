@@ -17,6 +17,7 @@ public enum AppDestination: String, CaseIterable, Hashable, Identifiable, Sendab
   case search
   case backupRestore
   case settings
+  case about
 
   public static let defaultSelection: AppDestination = .overview
 
@@ -60,6 +61,8 @@ public enum AppDestination: String, CaseIterable, Hashable, Identifiable, Sendab
       "Backup"
     case .settings:
       "Settings"
+    case .about:
+      "About"
     }
   }
 
@@ -78,21 +81,31 @@ public enum AppDestination: String, CaseIterable, Hashable, Identifiable, Sendab
     }
   }
 
-  /// The sidebar's sections, in order. Accounts with their balances sit between the first
-  /// two (see `LedgerSidebar`).
+  /// The sidebar's sections, in order. The six places of daily use come first and are always
+  /// open. Accounts with their balances sit after them (see `LedgerSidebar`). The other two
+  /// sections are folders: closed until wanted, so the sidebar is a short list and not a
+  /// site map.
   public enum SidebarSection: String, CaseIterable, Sendable {
     case money = "Money"
     case organise = "Organise"
-    case ledger = "Ledger"
+    case ledger = "Import & Backup"
 
     public var destinations: [AppDestination] {
       switch self {
-      case .money: [.overview, .ledger, .toReview, .accounts, .budgets, .insights, .recurrence]
-      case .organise: [.categories, .tags, .transfers, .installments, .receipts, .search]
-      case .ledger: [.importReview, .backupRestore, .localAccess, .onboarding, .settings]
+      case .money: [.overview, .ledger, .toReview, .budgets, .insights, .recurrence]
+      case .organise: [.categories, .tags, .transfers, .installments, .receipts]
+      case .ledger: [.importReview, .backupRestore, .localAccess, .onboarding]
       }
     }
+
+    /// A folder starts closed and opens on a click, or when one of its screens is showing.
+    public var isFolder: Bool { self != .money }
   }
+
+  /// Screens the sidebar reaches outside its sections: Accounts heads the list of accounts,
+  /// Search is the field at the top (⌘K), Settings is pinned at the bottom (⌘,) and About is the
+  /// credit line under it.
+  public static let pinnedInSidebar: [AppDestination] = [.accounts, .search, .settings, .about]
 
   public var accessibilityHint: String {
     switch self {
@@ -132,6 +145,8 @@ public enum AppDestination: String, CaseIterable, Hashable, Identifiable, Sendab
       "Back up or restore a ledger package."
     case .settings:
       "Show Ledger Atlas settings."
+    case .about:
+      "Show who makes Ledger Atlas, how to get in touch, the version and the licence."
     }
   }
 
@@ -173,6 +188,8 @@ public enum AppDestination: String, CaseIterable, Hashable, Identifiable, Sendab
       "externaldrive"
     case .settings:
       "gearshape"
+    case .about:
+      "info.circle"
     }
   }
 
@@ -214,6 +231,8 @@ public enum AppDestination: String, CaseIterable, Hashable, Identifiable, Sendab
       "Save an exact canonical SQLite backup. Portable packages are limited to Mac-native ledgers."
     case .settings:
       "Reduced motion and privacy redaction stay enabled."
+    case .about:
+      "About needs no ledger."
     }
   }
 }

@@ -36,9 +36,18 @@ struct SearchSurface: View {
   let tagNames: [String: String]
   let query: String
   let emptyMessage: String
+  /// Answers typed questions; nil until a ledger is open.
+  let asker: LedgerAsker?
+  /// Changes with the ledger, so an answer on screen is worked out again after an edit.
+  let ledgerGeneration: Int
   let onQuery: (String) -> Void
   let open: () -> Void
   @State private var draft = ""
+  @State private var asked = LedgerAsked.search
+  /// The person asked to see text matches for this wording instead of an answer.
+  @State private var textOnly: String?
+  /// `results` as it is now, for the task that asks: it outlives the view value it started from.
+  @State private var hasTextMatches = false
   @FocusState private var fieldIsFocused: Bool
   @Environment(\.ledgerFormatter) private var formatter
 
@@ -62,7 +71,7 @@ struct SearchSurface: View {
   }
 
   private var subtitle: String {
-    if query.isEmpty { return "" }
+    if query.isEmpty || showsAnswer { return "" }
     return results.count == 1 ? "1 result" : "\(results.count) results"
   }
 
@@ -73,14 +82,49 @@ struct SearchSurface: View {
         .padding(.top, LedgerTheme.Space.m)
         .padding(.bottom, LedgerTheme.Space.m)
       Divider().overlay(LedgerTheme.hairline)
-      if results.isEmpty {
+      if showsAnswer {
+        switch asked {
+        case .answer(let answer, let reworded):
+          List {
+            LedgerAnswerView(
+              answer: answer, reworded: reworded, categoryNames: categoryNames,
+              showTextMatches: { textOnly = draft }
+            )
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            ForEach(answered) { entry in
+              SearchResultRow(
+                entry: entry, accountNames: accountNames, categoryNames: categoryNames,
+                tagNames: tagNames)
+            }
+          }
+          .listStyle(.plain)
+          .scrollContentBackground(.hidden)
+        case .unclear(let isRewording, let unknown):
+          LedgerQuestionHelp(isRewording: isRewording, unknown: unknown) { draft = $0 }
+        case .tooLarge, .search:
+          LedgerEmptyState(
+            "This is too large to add up", systemImage: "sum",
+            message: "The entries are fine. Ask about a shorter time to see an exact figure."
+          ) {
+            Button("Show text matches") { textOnly = draft }.buttonStyle(LedgerSecondaryButtonStyle())
+          }
+        }
+      } else if results.isEmpty {
         LedgerEmptyState(
-          query.isEmpty ? "Search the ledger" : "No matching transactions", systemImage: "magnifyingglass",
+          query.isEmpty ? (asker == nil ? "Search the ledger" : "Search, or ask a question")
+            : "No matching transactions",
+          systemImage: "magnifyingglass",
           message: query.isEmpty
-            ? emptyMessage : "Nothing matches “\(query)”. Try a memo, a tag, a kind or a status."
+            ? (asker == nil ? emptyMessage : "Type a word to find entries, or ask in your own words.")
+            : "Nothing matches “\(query)”. Try a memo, a tag, a kind or a status."
         ) {
           if query.isEmpty {
-            Button("Open…", action: open).buttonStyle(LedgerSecondaryButtonStyle())
+            if asker == nil {
+              Button("Open…", action: open).buttonStyle(LedgerSecondaryButtonStyle())
+            } else {
+              LedgerQuestionExamples { draft = $0 }
+            }
           }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -105,6 +149,7 @@ struct SearchSurface: View {
                 .font(LedgerTheme.Typeface.caption.weight(.semibold))
                 .foregroundStyle(LedgerTheme.inkSecondary)
                 .accessibilityAddTraits(.isHeader)
+                .ledgerPinnedHeader()
             }
           }
         }
@@ -119,6 +164,68 @@ struct SearchSurface: View {
       draft = query
       fieldIsFocused = true
     }
+    .onChange(of: results.isEmpty, initial: true) { _, isEmpty in hasTextMatches = !isEmpty }
+    // Runs again for a new wording or a changed ledger, and stops the one before.
+    .task(id: Asking(text: draft, generation: ledgerGeneration)) { await ask() }
+  }
+
+  private struct Asking: Equatable {
+    let text: String
+    let generation: Int
+  }
+
+  private var showsAnswer: Bool {
+    textOnly != draft && asked.isShown(whenTextMatches: !results.isEmpty)
+  }
+
+  /// The entries behind the answer, newest first.
+  private var answered: [LedgerBrowseEntry] {
+    guard case .answer(let answer, _) = asked, let asker else { return [] }
+    let ids = Set(answer.transactionIDs)
+    return LedgerBrowser(
+      transactions: asker.transactions.filter { ids.contains($0.id) }, accountNames: accountNames,
+      categoryNames: categoryNames, revisionTags: asker.revisionTags, tagNames: tagNames
+    ).entries
+  }
+
+  private func ask() async {
+    guard let asker else {
+      asked = .search
+      return
+    }
+    let text = draft
+    // Adding up a large ledger takes longer than a key press, so it waits for a pause in the
+    // typing and runs off the main actor.
+    try? await Task.sleep(for: .milliseconds(150))
+    guard !Task.isCancelled else { return }
+    let first = await Self.answer(text, reworded: nil, by: asker)
+    guard !Task.isCancelled else { return }
+    guard case .unclear(let isRewording, let unknown) = first else {
+      asked = first
+      return
+    }
+    // Half a question isn't a question yet: wait for the typing to stop.
+    try? await Task.sleep(for: .milliseconds(550))
+    guard !Task.isCancelled else { return }
+    // With text matches on screen a rewording would not be shown.
+    let rewords = isRewording && !hasTextMatches
+    asked = .unclear(isRewording: rewords, unknown: unknown)
+    guard rewords else { return }
+    let reworded = await LedgerQuestionModel.reword(text, names: asker.knownNames)
+    guard !Task.isCancelled else { return }
+    var second = LedgerAsked.unclear(isRewording: false, unknown: unknown)
+    if let reworded, case .answer(let answer, _) = await Self.answer(text, reworded: reworded, by: asker) {
+      second = .answer(answer, reworded: reworded)
+    }
+    guard !Task.isCancelled else { return }
+    asked = second
+  }
+
+  /// Off the main actor, and stopped with the task that asks.
+  private nonisolated static func answer(_ text: String, reworded: String?, by asker: LedgerAsker) async
+    -> LedgerAsked
+  {
+    asker.ask(text, reworded: reworded)
   }
 
   private var field: some View {
@@ -126,13 +233,14 @@ struct SearchSurface: View {
       Image(systemName: "magnifyingglass")
         .foregroundStyle(LedgerTheme.inkTertiary)
         .accessibilityHidden(true)
-      TextField("Search memos, tags, accounts and status", text: $draft)
+      TextField("Search, or ask “How much did I spend on food last month?”", text: $draft)
         .textFieldStyle(.plain)
         .font(LedgerTheme.Typeface.body)
         .focused($fieldIsFocused)
         .onChange(of: draft) { _, value in onQuery(value) }
         .accessibilityLabel("Search ledger")
-        .accessibilityHint("Filters transactions by memo, tag, kind, or status.")
+        .accessibilityHint(
+          "Filters transactions by memo, tag, kind, or status, or answers a question about them.")
       if !draft.isEmpty {
         Button {
           draft = ""

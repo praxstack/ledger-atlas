@@ -59,6 +59,8 @@ public struct MoneyText: View {
 
   @Environment(\.ledgerFormatter) private var formatter
   @Environment(\.ledgerAmountColors) private var amountColors
+  /// The hero figure is larger than any macOS text style, so its size scales with Large Title.
+  @ScaledMetric(relativeTo: .largeTitle) private var heroPointSize = LedgerTheme.Typeface.heroPointSize
 
   public init(
     _ amount: CurrencyAmount, size: Size = .row, sign: LedgerDisplayFormatter.SignStyle = .negativeOnly,
@@ -74,7 +76,8 @@ public struct MoneyText: View {
   public var body: some View {
     let parts = formatter.parts(amount, sign: sign)
     let colors = palette(for: parts)
-    MoneyText.compose(parts, size: size, color: colors.main, quiet: colors.quiet)
+    let heroFont = size == .hero ? LedgerTheme.Typeface.heroFigure(scaledSize: heroPointSize) : nil
+    MoneyText.compose(parts, size: size, color: colors.main, quiet: colors.quiet, font: heroFont)
       .lineLimit(1)
       .fixedSize(horizontal: true, vertical: false)
       .accessibilityElement(children: .ignore)
@@ -105,8 +108,10 @@ public struct MoneyText: View {
 
   /// Builds the styled text. The symbol and fraction take the quiet colour so the whole units
   /// read first, while the figure stays one object.
-  static func compose(_ parts: MoneyParts, size: Size, color: Color, quiet: Color) -> Text {
-    let font = size.font.monospacedDigit()
+  static func compose(
+    _ parts: MoneyParts, size: Size, color: Color, quiet: Color, font override: Font? = nil
+  ) -> Text {
+    let font = (override ?? size.font).monospacedDigit()
     let head = Text(parts.sign.rawValue).font(font).foregroundStyle(color)
     let symbol = Text(parts.leading).font(font).foregroundStyle(quiet)
     let whole = Text(parts.whole).font(font).foregroundStyle(color)

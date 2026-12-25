@@ -33,28 +33,43 @@ RAW=$(mktemp -d)/tour-recording.mov
 # not recorded. Both videos are optional, so a failed install only skips them.
 if ! command -v ffmpeg >/dev/null; then brew install ffmpeg >/dev/null 2>&1 || true; fi
 
-# Record the screen for at most 150 s (longer than the 120 s tour wait). screencapture -v
+# GitHub's Macs run with Reduce Transparency and Reduce Motion on, which turns off the glass, the
+# colour behind it and the soft toolbar edge. People see the app without them, so record that.
+# Only on a throwaway CI machine, never on a person's Mac. Best effort: the app logs which
+# setting it saw ("reduce transparency ...").
+if [ "${GITHUB_ACTIONS:-}" = true ]; then
+  for setting in reduceTransparency reduceMotion; do
+    defaults write com.apple.universalaccess "$setting" -bool false 2>/dev/null \
+      || sudo -n defaults write "$HOME/Library/Preferences/com.apple.universalaccess" "$setting" -bool false 2>/dev/null \
+      || echo "could not turn off $setting"
+  done
+fi
+
+# Record the screen for at most 180 s (the tour takes about 100 s). screencapture -v
 # stops on a key press on stdin, not on SIGINT, so feed it a newline through a FIFO when the
 # tour ends. The video is also trimmed to the tour's length in case that stop is missed.
 KEYS=$(mktemp -d)/keys
 mkfifo "$KEYS"
-screencapture -x -v -V 150 "$RAW" <"$KEYS" >/dev/null 2>"$OUT/recording.log" &
+screencapture -x -v -V 180 "$RAW" <"$KEYS" >/dev/null 2>"$OUT/recording.log" &
 REC=$!
 exec 3>"$KEYS"
 STARTED=$SECONDS
 sleep 1
 LEDGER_ATLAS_DEMO_TOUR=1 "$APP/Contents/MacOS/LedgerAtlas" >"$LOG" 2>&1 &
 PID=$!
-# One whole-screen still once the demo ledger is open.
-for _ in $(seq 1 60); do
-  grep -q "ledger opened" "$LOG" 2>/dev/null && break
-  sleep 1
-done
-sleep 2
-screencapture -x "$OUT/00-full-screen.png" 2>>"$LOG" || echo "screencapture unavailable" >>"$LOG"
-for _ in $(seq 1 120); do
+# Photograph the real screen each time the app says it shows another one. The app's own captures
+# leave out the glass sidebar and anything under a soft scroll edge.
+SHOTS=$(mktemp -d)
+LAST=
+for _ in $(seq 1 900); do
   kill -0 "$PID" 2>/dev/null || break
-  sleep 1
+  NOW=$(sed -n 's/^\[demo-tour\] showing //p' "$LOG" 2>/dev/null | tail -1)
+  if [ -n "$NOW" ] && [ "$NOW" != "$LAST" ]; then
+    LAST=$NOW
+    sleep 1.2
+    screencapture -x "$SHOTS/$NOW" 2>>"$OUT/recording.log" || true
+  fi
+  sleep 0.2
 done
 kill "$PID" 2>/dev/null || true
 PID=
@@ -78,12 +93,24 @@ SRC=$(sed -n 's/^\[demo-tour\] output //p' "$LOG" | head -1)
 [ -n "$SRC" ] && [ -d "$SRC" ] || { echo "demo tour wrote no output"; exit 1; }
 compgen -G "$SRC/*.png" >/dev/null || { echo "demo tour saved no screens"; exit 1; }
 cp "$SRC"/*.png "$OUT"/
+# The app's own captures stay beside the real-screen photographs, which take their names.
+mkdir -p "$OUT/app-captures"
+cp "$SRC"/*.png "$OUT/app-captures"/
+for f in "$SHOTS"/*.png; do [ -s "$f" ] && cp "$f" "$OUT"/; done
 [ -f "$SRC/tour.txt" ] && cp "$SRC/tour.txt" "$OUT"/
-# The app's screens are 01-…png onwards; 00-full-screen.png is the whole-screen still.
+# The screens are 01-…png onwards; 00-welcome.png is the first launch, before a ledger opens.
 screens() { ls "$OUT"/[0-9][0-9]-*.png 2>/dev/null | grep -v '/00-' || true; }
 count=$(screens | wc -l | tr -d ' ')
 echo "demo tour: $count screens"
 grep -q "ledger opened" "$LOG" || { echo "demo ledger did not open"; exit 1; }
+# Nothing may lie outside the window: rows then hide under the toolbar, and the title bar's own
+# plate ends up in the wrong place. It fails the job at the end, after the videos are made.
+FAULT=
+grep "layout " "$LOG" | grep -v ": ok" || true
+if grep -qE "layout .*: no window|toolbar: no window" "$LOG" || ! grep -q "toolbar at " "$LOG"; then FAULT="the layout check found no window"; fi
+if grep -q "layout .*overflow" "$LOG"; then FAULT="a screen is taller than its window"; fi
+if grep -q "layout .*band" "$LOG"; then FAULT="the title bar's plate hangs over a screen"; fi
+if grep -q "toolbar at .*: hidden" "$LOG"; then FAULT="a toolbar button is in the overflow menu at the default width"; fi
 # The import check: a made-up Money Manager backup, imported and reopened by the shipped app.
 grep -q "import check: backup recognised true" "$LOG" || { echo "import check: Open Ledger did not recognise the backup"; exit 1; }
 grep -q "import check: approve imported, 1 transactions" "$LOG" || { echo "import check: the import did not finish"; exit 1; }
@@ -132,10 +159,14 @@ distinct=$(for f in $(screens); do shasum -a 256 "$f" | cut -d' ' -f1; done | so
 echo "demo tour: $distinct distinct screens"
 [ "$distinct" -ge 10 ] || { echo "too few distinct screens"; exit 1; }
 
-command -v ffmpeg >/dev/null || { echo "ffmpeg unavailable: no videos"; exit 0; }
+finish() {
+  if [ -n "$FAULT" ]; then echo "$FAULT (see the layout lines in tour.log)"; exit 1; fi
+  exit 0
+}
+command -v ffmpeg >/dev/null || { echo "ffmpeg unavailable: no videos"; finish; }
 
 # The screen recording. A recording without permission shows only the desktop, so count how
-# often the picture changes: the tour moves through 17 screens, so a real recording changes
+# often the picture changes: the tour moves through 18 screens, so a real recording changes
 # many times, while a desktop-only one barely changes.
 if [ -s "$RAW" ]; then
   if ffmpeg -y -loglevel error -i "$RAW" -t "$TOUR_SECONDS" \
@@ -162,3 +193,4 @@ for f in $(screens); do cp "$f" "$FRAMES/"; done
 ffmpeg -y -loglevel error -framerate 0.5 -pattern_type glob -i "$FRAMES/*.png" \
   -vf "scale=1280:-2:flags=lanczos,format=yuv420p" -r 30 -c:v libx264 -movflags +faststart \
   "$OUT/walkthrough.mp4" && echo "video: $OUT/walkthrough.mp4" || echo "walkthrough video: ffmpeg failed"
+finish

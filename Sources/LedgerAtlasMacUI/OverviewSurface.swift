@@ -3,9 +3,9 @@ import LedgerCore
 import LedgerStore
 import SwiftUI
 
-/// The first screen once a ledger is open: net worth and how it moved, this month's money in
-/// and out, where it went, budgets, and the latest entries. Each chart has a spoken summary,
-/// and every figure also appears as text.
+/// The first screen once a ledger is open: net worth and how it moved across the top, then
+/// where this month's money went, the latest entries, budgets and six months of cash flow.
+/// Each chart has a spoken summary, and every figure also appears as text.
 struct OverviewSurface: View {
   let snapshot: LedgerStore.LedgerReadSnapshot?
   /// `LedgerJourney.snapshotGeneration`: moves on every new snapshot, including another ledger.
@@ -23,16 +23,27 @@ struct OverviewSurface: View {
     ScrollViewReader { proxy in
     ScrollView {
       if let model {
-        ViewThatFits(in: .horizontal) {
-          HStack(alignment: .top, spacing: LedgerTheme.Space.l) {
-            // Two columns from about 730 pt of content width, so a 1000 pt window with the
-            // sidebar open still gets them: 380 + 16 + 280 + 2 × 24 padding.
-            leftColumn(model).frame(minWidth: 380, idealWidth: 380, maxWidth: .infinity)
-            rightColumn(model).frame(width: 280)
-          }
-          VStack(spacing: LedgerTheme.Space.l) {
-            leftColumn(model)
-            rightColumn(model)
+        VStack(spacing: LedgerTheme.Space.xxl) {
+          NetWorthHero(model: model)
+          // Three columns from about 890 pt of content width, two from about 630, else one.
+          ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: LedgerTheme.Space.l) {
+              spendingCard(model).frame(minWidth: 300, idealWidth: 300, maxWidth: .infinity)
+              recentCard(model).frame(minWidth: 300, idealWidth: 300, maxWidth: .infinity)
+              sideColumn(model).frame(width: 260)
+            }
+            VStack(spacing: LedgerTheme.Space.l) {
+              HStack(alignment: .top, spacing: LedgerTheme.Space.l) {
+                spendingCard(model).frame(minWidth: 300, idealWidth: 300, maxWidth: .infinity)
+                recentCard(model).frame(minWidth: 300, idealWidth: 300, maxWidth: .infinity)
+              }
+              sideColumn(model, sideBySide: true)
+            }
+            VStack(spacing: LedgerTheme.Space.l) {
+              spendingCard(model)
+              recentCard(model)
+              sideColumn(model)
+            }
           }
         }
         .padding(LedgerTheme.Space.xxl)
@@ -77,20 +88,28 @@ struct OverviewSurface: View {
 
   // MARK: Columns
 
-  private func leftColumn(_ model: OverviewModel) -> some View {
-    VStack(spacing: LedgerTheme.Space.l) {
-      NetWorthCard(model: model)
-      RecentCard(lines: model.recent, focus: $focusedLink) { show(.ledger) }
-    }
+  private func spendingCard(_ model: OverviewModel) -> some View {
+    SpendingCard(model: model, focus: $focusedLink) { show(.insights) }
   }
 
-  private func rightColumn(_ model: OverviewModel) -> some View {
-    VStack(spacing: LedgerTheme.Space.l) {
-      CashFlowCard(model: model)
-      SpendingCard(model: model, focus: $focusedLink) { show(.insights) }
+  private func recentCard(_ model: OverviewModel) -> some View {
+    RecentCard(lines: model.recent, focus: $focusedLink) { show(.ledger) }
+  }
+
+  /// Budgets and cash flow: stacked as the third column, or side by side when they sit under
+  /// the other two cards.
+  @ViewBuilder
+  private func sideColumn(_ model: OverviewModel, sideBySide: Bool = false) -> some View {
+    let layout =
+      sideBySide
+      ? AnyLayout(HStackLayout(alignment: .top, spacing: LedgerTheme.Space.l))
+      : AnyLayout(VStackLayout(spacing: LedgerTheme.Space.l))
+    layout {
       if !model.budgets.isEmpty {
-        BudgetsCard(lines: Array(model.budgets.prefix(5)), focus: $focusedLink) { show(.budgets) }
+        BudgetsCard(lines: Array(model.budgets.prefix(4)), focus: $focusedLink) { show(.budgets) }
+          .frame(maxWidth: .infinity)
       }
+      CashFlowCard(model: model).frame(maxWidth: .infinity)
     }
   }
 }
@@ -122,94 +141,194 @@ private struct OverviewCardLink: View {
 
 // MARK: - Net worth
 
-private struct NetWorthCard: View {
+/// The months the net worth chart shows.
+private enum NetWorthRange: Int, CaseIterable, Identifiable {
+  case threeMonths = 3
+  case sixMonths = 6
+  case year = 12
+
+  var id: Int { rawValue }
+  var title: String {
+    switch self {
+    case .threeMonths: "3M"
+    case .sixMonths: "6M"
+    case .year: "1Y"
+    }
+  }
+  var spokenName: String {
+    switch self {
+    case .threeMonths: "3 months"
+    case .sixMonths: "6 months"
+    case .year: "1 year"
+    }
+  }
+}
+
+/// The top of the Overview: net worth as the screen's one hero figure, how it moved, and the
+/// month's money in, spending and what was kept. It sits straight on the window backdrop, with
+/// no card around it (DESIGN.md, "One hero per screen").
+private struct NetWorthHero: View {
   let model: OverviewModel
+  @State private var range: NetWorthRange = .year
+  @Environment(\.ledgerReduceMotion) private var reduceMotion
   @Environment(\.ledgerFormatter) private var formatter
 
   var body: some View {
     VStack(alignment: .leading, spacing: LedgerTheme.Space.l) {
-      VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
-        Text("Net worth")
-          .font(LedgerTheme.Typeface.captionEmphasis)
-          .foregroundStyle(LedgerTheme.inkSecondary)
-          .accessibilityAddTraits(.isHeader)
-        HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.m) {
-          MoneyText(model.netWorth, size: .hero, negativeIsAlert: true)
+      HStack(alignment: .bottom, spacing: LedgerTheme.Space.l) {
+        VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
+          Text("Net worth")
+            .font(LedgerTheme.Typeface.captionEmphasis)
+            .foregroundStyle(LedgerTheme.inkSecondary)
+            .accessibilityAddTraits(.isHeader)
+          // A figure too long for the column (crores in a narrow window) steps down a size
+          // instead of running off the edge.
+          ViewThatFits(in: .horizontal) {
+            MoneyText(model.netWorth, size: .hero, negativeIsAlert: true)
+            MoneyText(model.netWorth, size: .large, negativeIsAlert: true)
+          }
           if let change = model.monthChange, change.amount.isPositive || change.amount.isNegative {
-            HStack(spacing: LedgerTheme.Space.xxs) {
+            HStack(spacing: LedgerTheme.Space.xs) {
               Image(systemName: change.amount.isNegative ? "arrow.down.right" : "arrow.up.right")
                 .accessibilityHidden(true)
               MoneyText(change, size: .small, sign: .always, tone: .automatic, negativeIsAlert: true)
-              Text("this month").foregroundStyle(LedgerTheme.inkTertiary)
+              Text("this month").foregroundStyle(LedgerTheme.inkSecondary)
             }
+            // Plain text, no chip behind it: a fill here would sit on the backdrop's colour
+            // field, where only the text colours themselves are checked for contrast.
             .font(LedgerTheme.Typeface.secondary)
           }
+          if model.includesLaterEntries {
+            Text("Includes entries dated after this month.")
+              .font(LedgerTheme.Typeface.caption)
+              .foregroundStyle(LedgerTheme.inkTertiary)
+          }
         }
-        if model.includesLaterEntries {
-          Text("Includes entries dated after this month.")
-            .font(LedgerTheme.Typeface.caption)
-            .foregroundStyle(LedgerTheme.inkTertiary)
+        Spacer(minLength: LedgerTheme.Space.s)
+        Picker("Chart range", selection: $range) {
+          ForEach(NetWorthRange.allCases) { option in
+            Text(option.title).accessibilityLabel(option.spokenName).tag(option)
+          }
         }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        .accessibilityLabel("Net worth chart range")
       }
-      NetWorthChart(points: model.history, unitCode: model.unitCode)
-        .frame(height: 170)
+      NetWorthChart(points: Array(model.history.suffix(range.rawValue)), unitCode: model.unitCode)
+        .frame(height: 220)
+        .animation(MotionPolicy.valueAnimation(reduceMotion: reduceMotion), value: range)
       Divider().overlay(LedgerTheme.hairlineSoft)
-      HStack(spacing: 0) {
-        figure("Money in", model.month.statistics.income, sign: .always, positive: true)
-        Divider().frame(height: 36)
-        figure("Spending", model.month.statistics.expense, sign: .never, positive: false)
-        Divider().frame(height: 36)
-        figure("Saved", model.month.statistics.net, sign: .always, positive: false)
+      HStack(alignment: .top, spacing: 0) {
+        figure(
+          "Money in", model.month.statistics.income, sign: .always, positive: true,
+          detail: Self.entries(model.month.statistics.incomeCount))
+        Divider().frame(height: 52)
+        figure(
+          "Spending", model.month.statistics.expense, sign: .never, positive: false,
+          detail: Self.entries(model.month.statistics.expenseCount))
+        Divider().frame(height: 52)
+        figure(
+          "Saved", model.month.statistics.net, sign: .always, positive: false,
+          detail: Self.savedDetail(model.month.statistics))
       }
     }
-    .ledgerCard()
+    .padding(.horizontal, LedgerTheme.Space.xs)
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 
   private func figure(
-    _ label: String, _ value: ExactDecimal, sign: LedgerDisplayFormatter.SignStyle, positive: Bool
+    _ label: String, _ value: ExactDecimal, sign: LedgerDisplayFormatter.SignStyle, positive: Bool,
+    detail: String
   ) -> some View {
     VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
-      Text(label).font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkTertiary)
+      Text(label).font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
       if let amount = try? CurrencyAmount(unitCode: model.unitCode, amount: value) {
         MoneyText(amount, size: .figure, sign: sign, tone: positive ? .automatic : .neutral)
       }
+      Text(detail).font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkTertiary)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.horizontal, LedgerTheme.Space.m)
     .accessibilityElement(children: .combine)
   }
+
+  static func entries(_ count: Int) -> String {
+    count == 1 ? "1 entry" : "\(count) entries"
+  }
+
+  /// What "Saved" means next to money in: the share kept, or that the month ran over.
+  static func savedDetail(_ statistics: LedgerPeriodStatistics) -> String {
+    let income = OverviewModel.double(statistics.income)
+    let net = OverviewModel.double(statistics.net)
+    guard income > 0 else { return net < 0 ? "No money in yet" : "Nothing in or out yet" }
+    guard net >= 0 else { return "Spent more than came in" }
+    return "\((net / income).formatted(.percent.precision(.fractionLength(0)))) of money in"
+  }
 }
 
+/// Net worth month by month. Moving the pointer over the chart picks a month and shows its
+/// closing figure; VoiceOver gets the whole run as one sentence.
 private struct NetWorthChart: View {
   let points: [OverviewModel.NetWorthPoint]
   let unitCode: String
+  /// The month label under the pointer, nil when the pointer is elsewhere.
+  @State private var selection: String?
   @Environment(\.ledgerFormatter) private var formatter
 
+  private var selected: OverviewModel.NetWorthPoint? {
+    guard let selection else { return nil }
+    return points.first { formatter.shortMonth($0.month) == selection }
+  }
+
   var body: some View {
-    Chart(points) { point in
-      AreaMark(
-        x: .value("Month", formatter.shortMonth(point.month)),
-        y: .value("Net worth", OverviewModel.double(point.value))
-      )
-      .foregroundStyle(
-        LinearGradient(colors: [LedgerTheme.accentSoft, .clear], startPoint: .top, endPoint: .bottom))
-      .interpolationMethod(.monotone)
-      LineMark(
-        x: .value("Month", formatter.shortMonth(point.month)),
-        y: .value("Net worth", OverviewModel.double(point.value))
-      )
-      .foregroundStyle(LedgerTheme.accent)
-      .lineStyle(StrokeStyle(lineWidth: 1.75, lineCap: .round))
-      .interpolationMethod(.monotone)
-      if point.id == points.last?.id {
-        PointMark(
+    Chart {
+      ForEach(points) { point in
+        AreaMark(
+          x: .value("Month", formatter.shortMonth(point.month)),
+          y: .value("Net worth", OverviewModel.double(point.value))
+        )
+        .foregroundStyle(
+          LinearGradient(colors: [LedgerTheme.accentSoft, .clear], startPoint: .top, endPoint: .bottom))
+        .interpolationMethod(.monotone)
+        LineMark(
           x: .value("Month", formatter.shortMonth(point.month)),
           y: .value("Net worth", OverviewModel.double(point.value))
         )
         .foregroundStyle(LedgerTheme.accent)
-        .symbolSize(40)
+        .lineStyle(StrokeStyle(lineWidth: 2.25, lineCap: .round))
+        .interpolationMethod(.monotone)
+        if selected == nil, point.id == points.last?.id {
+          PointMark(
+            x: .value("Month", formatter.shortMonth(point.month)),
+            y: .value("Net worth", OverviewModel.double(point.value))
+          )
+          .foregroundStyle(LedgerTheme.accent)
+          .symbolSize(40)
+        }
+      }
+      if let selected {
+        RuleMark(x: .value("Month", formatter.shortMonth(selected.month)))
+          .foregroundStyle(LedgerTheme.hairline)
+          .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+          .annotation(
+            position: .top, spacing: 0,
+            overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
+          ) {
+            readout(selected)
+          }
+        PointMark(
+          x: .value("Month", formatter.shortMonth(selected.month)),
+          y: .value("Net worth", OverviewModel.double(selected.value))
+        )
+        .foregroundStyle(LedgerTheme.accent)
+        .symbolSize(70)
       }
     }
+    .chartXSelection(value: $selection)
+    // Net worth rarely sits near zero, so the scale follows the figures: the line shows how
+    // it moved, and the axis labels say where it is.
+    .chartYScale(domain: .automatic(includesZero: false))
     .chartYAxis {
       AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { value in
         AxisGridLine().foregroundStyle(LedgerTheme.hairlineSoft)
@@ -230,6 +349,20 @@ private struct NetWorthChart: View {
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("Net worth over the last \(points.count) months")
     .accessibilityValue(summary)
+  }
+
+  /// The figure for the month under the pointer: a small solid card, so it stays sharp over
+  /// the line and the backdrop.
+  private func readout(_ point: OverviewModel.NetWorthPoint) -> some View {
+    VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
+      Text(formatter.monthTitle(point.month))
+        .font(LedgerTheme.Typeface.caption)
+        .foregroundStyle(LedgerTheme.inkSecondary)
+      if let amount = try? CurrencyAmount(unitCode: unitCode, amount: point.value) {
+        MoneyText(amount, size: .row, negativeIsAlert: true)
+      }
+    }
+    .modifier(LedgerChartReadout())
   }
 
   private var summary: String {
@@ -336,7 +469,7 @@ private struct SpendingCard: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
-      LedgerCardHeader("Spending by category") {
+      LedgerCardHeader("Where it went") {
         OverviewCardLink(
           title: "Insights", spokenName: "Open Insights",
           hint: "Shows every category on the Insights screen.", link: .insights, focus: focus,
@@ -348,22 +481,27 @@ private struct SpendingCard: View {
           .foregroundStyle(LedgerTheme.inkTertiary)
       }
       ForEach(model.spending) { line in
-        VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
-          HStack(spacing: LedgerTheme.Space.s) {
-            LedgerColorKey(LedgerTheme.paletteColor(for: line.name))
-            Text(line.name).font(LedgerTheme.Typeface.body).foregroundStyle(LedgerTheme.ink).lineLimit(1)
-            Spacer(minLength: LedgerTheme.Space.s)
-            if let amount = try? CurrencyAmount(unitCode: model.unitCode, amount: line.amount) {
-              MoneyText(amount, size: .small, sign: .never, tone: .neutral)
+        // The same tile a category has on every other screen: its symbol in its colour.
+        HStack(spacing: LedgerTheme.Space.m) {
+          LedgerIconTile(
+            .symbol(LedgerCategorySymbol.name(for: line.name, kind: .expense)),
+            swatch: LedgerTheme.swatch(for: line.name))
+          VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
+            HStack(spacing: LedgerTheme.Space.s) {
+              Text(line.name).font(LedgerTheme.Typeface.body).foregroundStyle(LedgerTheme.ink).lineLimit(1)
+              Spacer(minLength: LedgerTheme.Space.s)
+              if let amount = try? CurrencyAmount(unitCode: model.unitCode, amount: line.amount) {
+                MoneyText(amount, size: .small, sign: .never, tone: .neutral)
+              }
             }
-            Text(line.share.formatted(.percent.precision(.fractionLength(0))))
-              .font(LedgerTheme.Typeface.caption)
-              .monospacedDigit()
-              .foregroundStyle(LedgerTheme.inkTertiary)
-              .frame(minWidth: 36, alignment: .trailing)
+            LedgerProgressTrack(
+              fraction: line.share, tint: LedgerTheme.paletteColor(for: line.name), height: 4)
           }
-          LedgerProgressTrack(
-            fraction: line.share, tint: LedgerTheme.paletteColor(for: line.name), height: 4)
+          Text(line.share.formatted(.percent.precision(.fractionLength(0))))
+            .font(LedgerTheme.Typeface.caption)
+            .monospacedDigit()
+            .foregroundStyle(LedgerTheme.inkTertiary)
+            .frame(minWidth: 36, alignment: .trailing)
         }
         .accessibilityElement(children: .combine)
       }
@@ -387,7 +525,29 @@ private struct BudgetsCard: View {
           title: "All budgets", spokenName: "All budgets", hint: "Shows the Budgets screen.",
           link: .budgets, focus: focus, action: showAll)
       }
-      ForEach(lines) { line in
+      // The budget closest to its limit leads, as a ring with what is left; the rest follow
+      // as thin tracks.
+      if let lead = lines.first {
+        HStack(spacing: LedgerTheme.Space.m) {
+          LedgerProgressRing(
+            fraction: lead.fraction, tint: LedgerTheme.paletteColor(for: lead.name))
+          VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
+            Text(lead.name).font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
+              .lineLimit(1)
+            HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.xs) {
+              MoneyText(lead.remaining, size: .figure, sign: .never, tone: .neutral)
+              Text(lead.isOver ? "over" : "left")
+                .font(LedgerTheme.Typeface.secondary)
+                .foregroundStyle(lead.isOver ? LedgerTheme.negative : LedgerTheme.inkSecondary)
+            }
+            Text(spentOfAvailable(lead))
+              .font(LedgerTheme.Typeface.caption)
+              .foregroundStyle(LedgerTheme.inkTertiary)
+          }
+        }
+        .accessibilityElement(children: .combine)
+      }
+      ForEach(lines.dropFirst()) { line in
         VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
           HStack(alignment: .firstTextBaseline) {
             Text(line.name).font(LedgerTheme.Typeface.body).foregroundStyle(LedgerTheme.ink).lineLimit(1)
@@ -396,12 +556,17 @@ private struct BudgetsCard: View {
               .font(LedgerTheme.Typeface.caption)
               .foregroundStyle(line.isOver ? LedgerTheme.negative : LedgerTheme.inkTertiary)
           }
-          LedgerProgressTrack(fraction: line.fraction, tint: LedgerTheme.ink, height: 6)
+          LedgerProgressTrack(
+            fraction: line.fraction, tint: LedgerTheme.paletteColor(for: line.name), height: 6)
         }
         .accessibilityElement(children: .combine)
       }
     }
     .ledgerCard()
+  }
+
+  private func spentOfAvailable(_ line: OverviewModel.BudgetLine) -> String {
+    "\(formatter.parts(line.spent, sign: .never).text) of \(formatter.parts(line.available, sign: .never).text) spent"
   }
 
   private func status(_ line: OverviewModel.BudgetLine) -> String {
@@ -424,7 +589,7 @@ private struct RecentCard: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: LedgerTheme.Space.s) {
-      LedgerCardHeader("Recent transactions") {
+      LedgerCardHeader("Recent") {
         OverviewCardLink(
           title: "All transactions", spokenName: "All transactions",
           hint: "Shows the Transactions screen.", link: .transactions, focus: focus, action: showAll)
@@ -437,7 +602,8 @@ private struct RecentCard: View {
       ForEach(lines) { line in
         HStack(spacing: LedgerTheme.Space.m) {
           LedgerIconTile(
-            .initials(Self.initials(line.title)), swatch: LedgerTheme.swatch(for: line.title))
+            .symbol(LedgerCategorySymbol.name(for: line.category, kind: line.kind)),
+            swatch: LedgerTheme.swatch(for: line.category ?? line.title))
           VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
             Text(line.title).font(LedgerTheme.Typeface.body).foregroundStyle(LedgerTheme.ink).lineLimit(1)
             Text(line.detail).font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkTertiary)
@@ -457,11 +623,5 @@ private struct RecentCard: View {
       }
     }
     .ledgerCard()
-  }
-
-  static func initials(_ title: String) -> String {
-    let words = title.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).prefix(2)
-    let letters = words.compactMap(\.first).map { String($0).uppercased() }.joined()
-    return letters.isEmpty ? "·" : letters
   }
 }

@@ -27,9 +27,117 @@ extension View {
     modifier(LedgerGlassModifier(shape: .rounded(cornerRadius)))
   }
 
-  /// The solid window canvas behind content.
+  /// Marks a screen that sits straight on the window backdrop. The root view paints the
+  /// backdrop (`LedgerBackdrop`: the canvas plus its colour field) once behind every screen, so
+  /// a screen adds no fill of its own; an opaque one here would hide the colour field.
   public func ledgerCanvas() -> some View {
-    background(LedgerTheme.canvas)
+    self
+  }
+
+  /// Pointer feedback for rows and quiet controls: a soft fill while the pointer is over them.
+  public func ledgerHoverHighlight(radius: CGFloat = LedgerTheme.Radius.row, outset: CGFloat = 0) -> some View {
+    modifier(LedgerHoverHighlight(radius: radius, outset: outset))
+  }
+
+  /// The solid band behind a list section's header (a day, a month, an account group). The
+  /// header stays at the top of the list while its section scrolls under it, and macOS 26 draws
+  /// nothing behind it, so without a band the header and the row passing under it are read on
+  /// top of each other. It is the canvas colour, so it only shows where the backdrop has colour,
+  /// and it fills the header's whole row: the list insets a header by 4 pt above and below and
+  /// 16 pt at the sides, where slivers of the passing row would show.
+  func ledgerPinnedHeader() -> some View {
+    padding(.vertical, LedgerTheme.Space.xs)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background {
+        LedgerTheme.canvas
+          .padding(.horizontal, -LedgerTheme.Space.l)
+          .padding(.vertical, -LedgerTheme.Space.xs)
+      }
+  }
+}
+
+/// Hands its content whether the pointer is over it, and draws the hover fill behind it: for a
+/// selectable row that shows quick actions while hovered.
+struct LedgerHoverReader<Content: View>: View {
+  let radius: CGFloat
+  /// How far the fill reaches past the content's edges (a row inside list insets).
+  let outset: CGFloat
+  let content: (Bool) -> Content
+  @State private var isHovered = false
+
+  init(
+    radius: CGFloat = LedgerTheme.Radius.row, outset: CGFloat = 0,
+    @ViewBuilder content: @escaping (Bool) -> Content
+  ) {
+    self.radius = radius
+    self.outset = outset
+    self.content = content
+  }
+
+  var body: some View {
+    content(isHovered)
+      .background {
+        if isHovered {
+          RoundedRectangle(cornerRadius: radius)
+            .fill(LedgerTheme.hoverFill)
+            .padding(-outset)
+            .allowsHitTesting(false)
+        }
+      }
+      .contentShape(.rect)
+      .onHover { isHovered = $0 }
+  }
+}
+
+/// The small card a chart shows beside the pointer. Solid, so its figures stay sharp over the
+/// marks and the backdrop.
+struct LedgerChartReadout: ViewModifier {
+  func body(content: Content) -> some View {
+    content
+      .padding(.horizontal, LedgerTheme.Space.m)
+      .padding(.vertical, LedgerTheme.Space.s)
+      .background(LedgerTheme.card, in: .rect(cornerRadius: LedgerTheme.Radius.group))
+      .overlay {
+        RoundedRectangle(cornerRadius: LedgerTheme.Radius.group).strokeBorder(LedgerTheme.hairline)
+      }
+  }
+}
+
+/// A card that is one row of a `List`: the list keeps its rows for the keyboard and VoiceOver,
+/// and draws no separators or fill of its own.
+struct LedgerCardRow: ViewModifier {
+  func body(content: Content) -> some View {
+    content
+      .ledgerCard(padding: LedgerTheme.Space.l)
+      .listRowSeparator(.hidden)
+      .listRowBackground(Color.clear)
+      .listRowInsets(
+        EdgeInsets(
+          top: LedgerTheme.Space.xs, leading: LedgerTheme.Space.xl, bottom: LedgerTheme.Space.xs,
+          trailing: LedgerTheme.Space.xl))
+  }
+}
+
+/// A soft fill under a view while the pointer is over it. The fill appears at once and has no
+/// animation, so it needs no Reduce Motion branch. A disabled control shows none.
+struct LedgerHoverHighlight: ViewModifier {
+  let radius: CGFloat
+  /// How far the fill reaches past the view's edges (a row inside a padded card).
+  let outset: CGFloat
+  @Environment(\.isEnabled) private var isEnabled
+  @State private var isHovered = false
+
+  func body(content: Content) -> some View {
+    content
+      .background {
+        if isHovered && isEnabled {
+          RoundedRectangle(cornerRadius: radius)
+            .fill(LedgerTheme.hoverFill)
+            .padding(-outset)
+            .allowsHitTesting(false)
+        }
+      }
+      .onHover { isHovered = $0 }
   }
 }
 
@@ -101,6 +209,18 @@ struct LedgerGlassModifier: ViewModifier {
   }
 }
 
+/// A filled button gives a little under the pointer while it is held down.
+struct LedgerPressFeedback: ViewModifier {
+  let isPressed: Bool
+  @Environment(\.ledgerReduceMotion) private var reduceMotion
+
+  func body(content: Content) -> some View {
+    content
+      .scaleEffect(isPressed && !reduceMotion ? 0.97 : 1)
+      .animation(MotionPolicy.pressAnimation(reduceMotion: reduceMotion), value: isPressed)
+  }
+}
+
 /// The one primary action on a surface: accent fill, white label.
 public struct LedgerPrimaryButtonStyle: ButtonStyle {
   public var large: Bool
@@ -118,6 +238,7 @@ public struct LedgerPrimaryButtonStyle: ButtonStyle {
         in: .rect(cornerRadius: large ? 9 : LedgerTheme.Radius.control)
       )
       .contentShape(.rect)
+      .modifier(LedgerPressFeedback(isPressed: configuration.isPressed))
   }
 }
 
@@ -131,10 +252,12 @@ public struct LedgerSecondaryButtonStyle: ButtonStyle {
       .foregroundStyle(LedgerTheme.ink)
       .padding(.horizontal, 11)
       .frame(height: 26)
+      .ledgerHoverHighlight(radius: LedgerTheme.Radius.control)
       .background(
         configuration.isPressed ? LedgerTheme.fieldFillPressed : LedgerTheme.fieldFill,
         in: .rect(cornerRadius: LedgerTheme.Radius.control)
       )
+      .modifier(LedgerPressFeedback(isPressed: configuration.isPressed))
       .contentShape(.rect)
   }
 }
@@ -150,10 +273,12 @@ public struct LedgerDestructiveButtonStyle: ButtonStyle {
       .foregroundStyle(LedgerTheme.negative)
       .padding(.horizontal, 11)
       .frame(height: 26)
+      .ledgerHoverHighlight(radius: LedgerTheme.Radius.control)
       .background(
         configuration.isPressed ? LedgerTheme.fieldFillPressed : LedgerTheme.fieldFill,
         in: .rect(cornerRadius: LedgerTheme.Radius.control)
       )
+      .modifier(LedgerPressFeedback(isPressed: configuration.isPressed))
       .modifier(LedgerFocusRing(radius: LedgerTheme.Radius.control))
       .contentShape(.rect)
   }
@@ -280,11 +405,46 @@ public struct LedgerIconTile: View {
   }
 }
 
+/// A progress ring for the one budget a card leads with. Over 100% the ring is full and red,
+/// like `LedgerProgressTrack`. Decoration: the figures beside it say the same in words.
+public struct LedgerProgressRing: View {
+  let fraction: Double
+  let tint: Color
+  let diameter: CGFloat
+  let lineWidth: CGFloat
+  @Environment(\.ledgerReduceMotion) private var reduceMotion
+
+  public init(fraction: Double, tint: Color = LedgerTheme.ink, diameter: CGFloat = 52, lineWidth: CGFloat = 6) {
+    self.fraction = fraction
+    self.tint = tint
+    self.diameter = diameter
+    self.lineWidth = lineWidth
+  }
+
+  public var body: some View {
+    ZStack {
+      Circle().stroke(LedgerTheme.track, lineWidth: lineWidth)
+      Circle()
+        .trim(from: 0, to: min(max(fraction, 0), 1))
+        .stroke(
+          fraction > 1 ? LedgerTheme.negative : tint,
+          style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+        )
+        .rotationEffect(.degrees(-90))
+    }
+    .animation(MotionPolicy.valueAnimation(reduceMotion: reduceMotion), value: fraction)
+    .padding(lineWidth / 2)
+    .frame(width: diameter, height: diameter)
+    .accessibilityHidden(true)
+  }
+}
+
 /// A thin progress track (budgets, category share). Over 100% turns red and marks the limit.
 public struct LedgerProgressTrack: View {
   let fraction: Double
   let tint: Color
   let height: CGFloat
+  @Environment(\.ledgerReduceMotion) private var reduceMotion
 
   public init(fraction: Double, tint: Color = LedgerTheme.ink, height: CGFloat = 6) {
     self.fraction = fraction
@@ -305,6 +465,7 @@ public struct LedgerProgressTrack: View {
         }
       }
     }
+    .animation(MotionPolicy.valueAnimation(reduceMotion: reduceMotion), value: fraction)
     .frame(height: height)
     .accessibilityHidden(true)
   }

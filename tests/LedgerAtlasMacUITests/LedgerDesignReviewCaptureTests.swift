@@ -106,7 +106,7 @@ import Testing
   let welcome = try await MountedRoot(
     showing: .overview, withLedger: false, size: captureSize, appWindow: true, readsInProcess: true)
   defer { welcome.close() }
-  try record(welcome, "18-welcome", note: "First launch: no ledger open yet.")
+  try record(welcome, "19-welcome", note: "First launch: no ledger open yet.")
 
   let lock = LedgerAppLock(reader: { _ in nil }, writer: { _, _ in }, kdfIterations: 1_000)
   try lock.setPasscode("2468")
@@ -115,7 +115,7 @@ import Testing
   let locked = try await MountedRoot(
     showing: .overview, appLock: lock, size: captureSize, appWindow: true, readsInProcess: true)
   defer { locked.close() }
-  try record(locked, "19-locked", note: "App Lock on: ledger content hidden until unlock.")
+  try record(locked, "20-locked", note: "App Lock on: ledger content hidden until unlock.")
 
   let data = try JSONSerialization.data(
     withJSONObject: ["captures": index, "window": ["width": 1000, "height": 700]],

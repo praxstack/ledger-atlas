@@ -23,12 +23,13 @@ struct LedgerEmptyState<Actions: View>: View {
   var body: some View {
     VStack(spacing: LedgerTheme.Space.m) {
       ZStack {
-        RoundedRectangle(cornerRadius: LedgerTheme.Radius.tile, style: .continuous).fill(LedgerTheme.fieldFill)
+        // The accent, not grey: an empty screen is an invitation, not a dead end.
+        RoundedRectangle(cornerRadius: LedgerTheme.Radius.card, style: .continuous).fill(LedgerTheme.accentSoft)
         Image(systemName: systemImage)
           .font(LedgerTheme.Typeface.figure)
-          .foregroundStyle(LedgerTheme.inkSecondary)
+          .foregroundStyle(LedgerTheme.accent)
       }
-      .frame(width: 44, height: 44)
+      .frame(width: 56, height: 56)
       .accessibilityHidden(true)
       Text(title)
         .font(LedgerTheme.Typeface.screenTitle)
@@ -99,7 +100,7 @@ struct LedgerActionBar<Content: View>: View {
       .padding(.vertical, LedgerTheme.Space.s)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(LedgerTheme.recessed)
-      .overlay(alignment: .top) { Rectangle().fill(LedgerTheme.hairline).frame(height: 0.5) }
+      .overlay(alignment: .top) { LedgerRowDivider(color: LedgerTheme.hairline) }
   }
 }
 
@@ -156,10 +157,14 @@ extension LedgerRow where Leading == EmptyView, Trailing == EmptyView {
   }
 }
 
-/// A hairline between rows in a card, inset like the row text.
+/// A hairline between rows in a card, inset like the row text. One device pixel tall: on a 1x
+/// screen half a point lands between pixels, and some of a card's dividers vanished.
 struct LedgerRowDivider: View {
+  @Environment(\.displayScale) private var displayScale
+  var color = LedgerTheme.hairlineSoft
+
   var body: some View {
-    Rectangle().fill(LedgerTheme.hairlineSoft).frame(height: 0.5).accessibilityHidden(true)
+    Rectangle().fill(color).frame(height: 1 / max(displayScale, 1)).accessibilityHidden(true)
   }
 }
 

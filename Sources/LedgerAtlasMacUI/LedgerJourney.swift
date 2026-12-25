@@ -1460,7 +1460,8 @@ public final class LedgerJourney {
     return try store.receiptBytes(receiptID)
   }
 
-  /// Copies a picked file into the ledger. The same image added twice is one receipt.
+  /// Copies a picked file into the ledger. The same image added twice is one receipt, and it
+  /// is never moved here from another transaction: that takes `linkReceipt`.
   @discardableResult
   public func addReceipt(
     from source: URL, linkedTo transactionID: String? = nil, createdAt: UTCInstant
@@ -1469,8 +1470,17 @@ public final class LedgerJourney {
       throw LedgerApplication.Error.invalidCommand
     }
     let data = try ReceiptFiles.read(source)
+    let origin = try LedgerOrigin.macNative()
+    if let transactionID {
+      let id = LedgerReceiptAttachment.id(
+        origin: origin, sha256: LedgerReceiptAttachment.digest(data))
+      let stored = try store.receiptAttachments().first { $0.id == id && $0.lifecycle == .active }
+      if let other = stored?.transactionID, other != transactionID {
+        throw ReceiptAttachmentError.linkedToAnotherTransaction(other)
+      }
+    }
     return try store.addReceipt(
-      data, origin: LedgerOrigin.macNative(), linkedTo: transactionID, createdAt: createdAt)
+      data, origin: origin, linkedTo: transactionID, createdAt: createdAt)
   }
 
   /// Links a receipt to a transaction, or unlinks it with nil.
@@ -1853,7 +1863,7 @@ public final class LedgerJourney {
       }
     case .receipts:
       return []
-    case .localAccess:
+    case .localAccess, .about:
       return []
     case .categories:
       let categories = snapshot.categories.map {
