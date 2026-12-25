@@ -14,9 +14,7 @@ struct LedgerAtlasMacApp: App {
     Window("Ledger Atlas", id: "main") {
       LedgerAtlasRootView()
     }
-    // Wide enough for every button of Transactions' toolbar beside the sidebar; at 980 pt the
-    // inspector's button went into the overflow menu.
-    .defaultSize(width: 1120, height: 740)
+    .defaultSize(LedgerAtlasRootView.defaultWindowSize)
     .commands {
       CommandGroup(after: .newItem) {
         Button("New Ledger…") {

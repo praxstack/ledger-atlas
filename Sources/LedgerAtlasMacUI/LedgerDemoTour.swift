@@ -99,7 +99,7 @@ package enum LedgerDemoTour {
 
   /// Screens photographed again halfway down, in light and in dark, to see that the toolbar
   /// stays readable over what scrolls under it.
-  package static let scrolled: [AppDestination] = [.overview, .ledger, .insights]
+  package static let scrolled: [AppDestination] = [.overview, .ledger, .insights, .accounts]
 
   /// Scrolls the screen (the widest scroll view, so not the sidebar) to its middle.
   @MainActor
@@ -169,6 +169,28 @@ package enum LedgerDemoTour {
       "toolbar \(Int(toolbarBottom.rounded())), full height \(window.styleMask.contains(.fullSizeContentView))"
     return ["layout \(screen): \(faults.isEmpty ? "ok" : faults.joined(separator: "; ")) (\(state))"]
       + (bands.isEmpty ? [] : ["bands \(screen): \(bands.joined(separator: "; "))"])
+  }
+
+  /// Which of the toolbar's items show at the default window width, for the tour's log. GitHub's
+  /// screens are narrower than that window, so its photographs show the overflow menu a person
+  /// doesn't see; a window may still be set wider than the screen and measured.
+  @MainActor
+  package static func toolbarReportAtDefaultWidth() async -> String? {
+    guard
+      let window = NSApplication.shared.windows.first(where: {
+        $0.isVisible && $0.contentView != nil && $0.frame.width > 400
+      }), let toolbar = window.toolbar
+    else { return nil }
+    let before = window.frame
+    var wide = before
+    wide.size.width = LedgerAtlasRootView.defaultWindowSize.width
+    window.setFrame(wide, display: true)
+    try? await Task.sleep(for: .milliseconds(1_000))
+    defer { window.setFrame(before, display: true) }
+    let shown = Set((toolbar.visibleItems ?? []).map { ObjectIdentifier($0) })
+    let hidden = toolbar.items.filter { !shown.contains(ObjectIdentifier($0)) }
+    return "toolbar at \(Int(window.frame.width)) pt: \(shown.count) of \(toolbar.items.count) items show"
+      + (hidden.isEmpty ? "" : ", hidden: \(hidden.map(\.label).joined(separator: ", "))")
   }
 
   private static func key(_ text: String) -> String {

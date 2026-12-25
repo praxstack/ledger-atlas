@@ -54,6 +54,7 @@ struct AccountsView: View {
                 moveUp: index > 0 ? { move(group, in: orderedGroups, by: -1) } : nil,
                 moveDown: index < orderedGroups.count - 1
                   ? { move(group, in: orderedGroups, by: 1) } : nil)
+                .ledgerPinnedHeader()
             }
           }
           Section {
@@ -74,6 +75,7 @@ struct AccountsView: View {
               Text(AccountAmountText.subtotal(sheet?.groupTotals[nil] ?? [:], formatter))
                 .monospacedDigit()
             }
+            .ledgerPinnedHeader()
             .accessibilityElement(children: .combine)
           }
         }

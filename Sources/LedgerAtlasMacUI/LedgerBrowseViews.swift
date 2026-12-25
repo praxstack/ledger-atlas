@@ -568,7 +568,7 @@ struct LedgerBrowseList: View {
           }
         }
         if !splitPurchases.isEmpty, page?.pageIndex == 0 {
-          Section("Split purchases") {
+          Section {
             ForEach(splitPurchases, id: \.id) { purchase in
               splitRow(purchase)
                 .contextMenu {
@@ -580,6 +580,11 @@ struct LedgerBrowseList: View {
                   }
                 }
             }
+          } header: {
+            Text("Split purchases")
+              .font(LedgerTheme.Typeface.captionEmphasis)
+              .foregroundStyle(LedgerTheme.inkSecondary)
+              .ledgerPinnedHeader()
           }
         }
       }
@@ -640,6 +645,7 @@ struct LedgerBrowseList: View {
           .foregroundStyle(LedgerTheme.inkTertiary)
       }
     }
+    .ledgerPinnedHeader()
     .accessibilityElement(children: .combine)
     .accessibilityLabel(totals.isEmpty ? title : "\(title), \(totals)")
   }
@@ -1124,16 +1130,19 @@ extension View {
     }
   }
 
-  /// Leaves out the plate macOS 26 draws behind the whole toolbar on screens whose list starts
-  /// under a filter bar or a headline: it is near white and cut the backdrop off at the toolbar.
-  /// Glass capsules and the scroll edge effect keep the items readable. macOS 15 has neither, so
-  /// it keeps its own toolbar material.
+  /// Puts the screen on the backdrop, toolbar included. macOS 26 draws a near white plate behind
+  /// the whole toolbar on screens whose list starts under a filter bar or a headline, which cut
+  /// the backdrop off there, so the plate is left out. The scroll edge effect goes with it, so
+  /// the backdrop itself is drawn once more over the toolbar's strip: content scrolls away under
+  /// it instead of behind the screen's title. macOS 15 keeps its own toolbar material.
   @ViewBuilder
   func toolbarOverBackdrop() -> some View {
     if #available(macOS 26.0, *) {
       toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .background { LedgerBackdrop().ignoresSafeArea() }
+        .overlay { BackdropToolbarCover() }
     } else {
-      self
+      background { LedgerBackdrop().ignoresSafeArea() }
     }
   }
 
@@ -1147,5 +1156,33 @@ extension View {
     } else {
       self
     }
+  }
+}
+
+/// The backdrop over the toolbar's strip only: whole behind the title and subtitle, fading out
+/// over the strip's last points. The same view in the same frame as the one behind the screen,
+/// so nothing shows while no content is under it.
+private struct BackdropToolbarCover: View {
+  /// Where the fade starts, as a fraction of the toolbar's height: just under the subtitle.
+  private static let fadeStart = 0.75
+
+  var body: some View {
+    GeometryReader { proxy in
+      let strip = proxy.safeAreaInsets.top
+      LedgerBackdrop()
+        .mask(alignment: .top) {
+          Rectangle()
+            .fill(
+              LinearGradient(
+                stops: [
+                  .init(color: LedgerTheme.canvas, location: Self.fadeStart),
+                  .init(color: .clear, location: 1),
+                ], startPoint: .top, endPoint: .bottom))
+            .frame(height: strip)
+        }
+        .ignoresSafeArea()
+    }
+    .allowsHitTesting(false)
+    .accessibilityHidden(true)
   }
 }

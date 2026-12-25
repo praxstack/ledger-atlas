@@ -149,6 +149,7 @@ struct SearchSurface: View {
                 .font(LedgerTheme.Typeface.caption.weight(.semibold))
                 .foregroundStyle(LedgerTheme.inkSecondary)
                 .accessibilityAddTraits(.isHeader)
+                .ledgerPinnedHeader()
             }
           }
         }

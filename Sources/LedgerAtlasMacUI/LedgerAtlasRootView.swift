@@ -8,6 +8,9 @@ import os
 import UniformTypeIdentifiers
 
 public struct LedgerAtlasRootView: View {
+  /// The window's size on first launch: wide enough for every button of Transactions' toolbar
+  /// beside the sidebar. At 980 pt the inspector's button went into the overflow menu.
+  public static let defaultWindowSize = CGSize(width: 1120, height: 740)
   package static let createLedgerActionLabel = "Create Ledger"
   package static let openLedgerActionLabel = "Open Ledger"
   package static let createLedgerPanelMessage =
@@ -259,15 +262,15 @@ public struct LedgerAtlasRootView: View {
       // Every screen sits on the same canvas: lists and forms drop their own white or grey
       // scroll background, so the base never changes shade from one screen to the next.
       .scrollContentBackground(.hidden)
-      // No opaque white band where a screen's scroll view meets the toolbar (macOS 26), but
-      // scrolled content still fades under the toolbar so its items stay readable.
+      // No opaque white band where a screen's scroll view meets the toolbar (macOS 26). What
+      // scrolls under the toolbar fades out there (`toolbarOverBackdrop`), so its title and
+      // items stay readable.
       .softScrollEdgeEffect(.top)
-      .toolbarOverBackdrop()
       // Fill the whole column, including the strip under the toolbar and, on macOS 26, the part
       // behind the floating sidebar; otherwise the system window colour shows there in light.
       // The backdrop is the canvas plus its colour field, which is what the glass refracts.
       .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .background { LedgerBackdrop().ignoresSafeArea() }
+      .toolbarOverBackdrop()
     }
     // The window's own background is the canvas too: on macOS 26 the toolbar's scroll edge
     // effect is painted in the window colour, which left a white band above most screens.
@@ -703,6 +706,9 @@ public struct LedgerAtlasRootView: View {
         }
       }
       LedgerAppearance.apply(productSettings.appearance)
+      selection = .ledger
+      try await Task.sleep(for: .milliseconds(1_000))
+      if let line = await LedgerDemoTour.toolbarReportAtDefaultWidth() { log(line) }
       try lines.joined(separator: "\n").write(
         to: output.appendingPathComponent("tour.txt"), atomically: true, encoding: .utf8)
       await runImportCheck(log)

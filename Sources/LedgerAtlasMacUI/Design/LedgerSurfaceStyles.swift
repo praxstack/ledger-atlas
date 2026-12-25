@@ -38,6 +38,20 @@ extension View {
   public func ledgerHoverHighlight(radius: CGFloat = LedgerTheme.Radius.row, outset: CGFloat = 0) -> some View {
     modifier(LedgerHoverHighlight(radius: radius, outset: outset))
   }
+
+  /// The solid plate behind a list section's header (a day, a month, an account group). The
+  /// header stays at the top of the list while its section scrolls under it, and macOS 26 draws
+  /// nothing behind it, so without a plate the header and the row passing under it are read on
+  /// top of each other.
+  func ledgerPinnedHeader() -> some View {
+    padding(.vertical, LedgerTheme.Space.xs)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background {
+        RoundedRectangle(cornerRadius: LedgerTheme.Radius.row)
+          .fill(LedgerTheme.recessed)
+          .padding(.horizontal, -LedgerTheme.Space.s)
+      }
+  }
 }
 
 /// Hands its content whether the pointer is over it, and draws the hover fill behind it: for a
