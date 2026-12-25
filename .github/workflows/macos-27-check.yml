@@ -16,7 +16,7 @@ on:
       tag:
         description: "Published release to check"
         required: true
-        default: "v1.0.0-rc.1"
+        default: "v1.0.0"
   pull_request:
     paths:
       - ".github/workflows/macos-27-check.yml"
@@ -34,7 +34,7 @@ jobs:
     runs-on: xcode-27   # GitHub's macOS 27 image (arm64); there is no macos-27 label
     timeout-minutes: 45
     env:
-      TAG: ${{ inputs.tag || 'v1.0.0-rc.1' }}
+      TAG: ${{ inputs.tag || 'v1.0.0' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
