@@ -151,7 +151,8 @@ enum LedgerWebPages {
   ) throws -> LedgerWebInsights {
     let shownDay = day.flatMap(Self.date) ?? InsightsReport.openingDay(in: snapshot, today: context.today, .month, rule: context.rule)
     let report = try InsightsReport(
-      snapshot: snapshot, kind: .month, containing: shownDay, unitCode: nil, rule: context.rule)
+      snapshot: snapshot, kind: .month, containing: shownDay, unitCode: nil, rule: context.rule,
+      today: context.today)
     let statistics = report.statistics
     let unit = report.unitCode
     func bars(_ categories: [LedgerCategoryStatistic], total: ExactDecimal) -> [LedgerWebBar] {

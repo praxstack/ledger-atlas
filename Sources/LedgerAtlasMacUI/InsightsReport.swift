@@ -25,7 +25,7 @@ public struct InsightsReport: Equatable, Sendable {
 
   public init(
     snapshot: LedgerStore.LedgerReadSnapshot, kind: InsightsPeriodKind, containing date: SourceLocalDate,
-    unitCode: String?, rule: LedgerPeriodRule
+    unitCode: String?, rule: LedgerPeriodRule, today: SourceLocalDate
   ) throws {
     let units = LedgerStatement.unitCodes(in: snapshot)
     let unit = unitCode.flatMap { units.contains($0) ? $0 : nil }
@@ -39,7 +39,7 @@ public struct InsightsReport: Equatable, Sendable {
     self.units = units
     self.statistics = try LedgerPeriodStatistics(
       accounts: snapshot.accounts, categories: snapshot.categories,
-      transactions: snapshot.transactions, unitCode: unit, period: period)
+      transactions: snapshot.transactions, unitCode: unit, period: period, today: today)
     self.trend = try LedgerPeriodStatistics.trend(
       accounts: snapshot.accounts, categories: snapshot.categories,
       transactions: snapshot.transactions, unitCode: unit, periods: periods)

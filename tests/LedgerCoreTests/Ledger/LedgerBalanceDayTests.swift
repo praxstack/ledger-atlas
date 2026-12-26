@@ -147,6 +147,56 @@ struct LedgerBalanceDayTests {
     #expect(closes == [try decimal("10")])
   }
 
+  /// Net worth at the end of February and of today (10 March), Insights' balance for February,
+  /// and the headline, for a bank holding 10 and a closed account with these entries.
+  private func figures(_ old: LedgerAccount, _ entries: [LedgerTransactionSnapshot]) throws
+    -> (chart: [ExactDecimal], february: ExactDecimal?, headline: ExactDecimal?)
+  {
+    let bank = try account("b")
+    let accounts = [old, bank]
+    let transactions = entries + [try entry("9", bank, "10", .increase, on: date(2, 1))]
+    let today = try date(3, 10)
+    let chart = try LedgerNetWorthHistory.closing(
+      accounts: accounts, transactions: transactions, unitCode: "INR",
+      before: [date(3, 1), date(3, 11)])
+    let february = try LedgerPeriodStatistics(
+      accounts: accounts, categories: [], transactions: transactions, unitCode: "INR",
+      period: LedgerStatisticsPeriod(start: date(2, 1), end: date(3, 1)), today: today)
+    let headline = try LedgerAccountBalanceSheet(
+      accounts: accounts, transactions: transactions, through: today)
+    return (chart, february.closingBalance?.net, headline.summaries.first?.net)
+  }
+
+  @Test("a closed account that a later entry will empty still holds money today, so it stays out")
+  func laterEntryDoesNotEmptyAClosedAccount() throws {
+    let old = try account("a", lifecycle: .tombstoned)
+    let found = try figures(
+      old,
+      [
+        try entry("1", old, "500", .increase, on: date(2, 1)),
+        try entry("2", old, "500", on: date(4, 1)),
+      ])
+    let ten = try decimal("10")
+    #expect(found.chart == [ten, ten])
+    #expect(found.february == ten)
+    #expect(found.headline == ten)
+  }
+
+  @Test("a closed account at zero keeps its past with a payment still ahead")
+  func laterEntryDoesNotEraseAClosedAccountsPast() throws {
+    let old = try account("a", lifecycle: .tombstoned)
+    let found = try figures(
+      old,
+      [
+        try entry("1", old, "500", .increase, on: date(2, 1)),
+        try entry("2", old, "500", on: date(3, 1)),
+        try entry("3", old, "100", on: date(4, 1)),
+      ])
+    #expect(found.chart == [try decimal("510"), try decimal("10")])
+    #expect(found.february == (try decimal("510")))
+    #expect(found.headline == (try decimal("10")))
+  }
+
   @Test("hiding an account still takes its entries out of reports")
   func hiddenAccountsStayOut() throws {
     let hidden = try account("a", hidden: true)

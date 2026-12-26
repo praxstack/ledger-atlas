@@ -214,7 +214,10 @@ struct AccountsView: View {
     account: LedgerAccount, balance: CurrencyAmount, _ formatter: LedgerDisplayFormatter
   ) -> String {
     let amount = formatter.parts(balance, sign: .never).text
-    let state = balance.amount.isNegative ? "still owes \(amount)" : "still holds \(amount)"
+    // With amounts hidden, not even which side of zero it is on.
+    let state =
+      formatter.hidesAmounts
+      ? "isn't at zero" : balance.amount.isNegative ? "still owes \(amount)" : "still holds \(amount)"
     return
       "\(account.name) \(state). Closing it takes that out of net worth. If the money moved, record the transfer first. Its past entries still count in reports, and you can restore it later."
   }

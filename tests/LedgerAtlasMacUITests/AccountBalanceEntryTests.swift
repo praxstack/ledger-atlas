@@ -139,6 +139,12 @@ private func balance(_ account: LedgerAccount, in journey: LedgerJourney) throws
     account: bank, balance: try CurrencyAmount(unitCode: "INR", amount: ExactDecimal("-500")),
     formatter)
   #expect(owed.hasPrefix("Old bank still owes ₹500."))
+  // Hidden amounts keep the direction hidden too.
+  let hiding = LedgerDisplayFormatter(locale: Locale(identifier: "en_IN"), hidesAmounts: true)
+  let hidden = AccountsView.closingMessage(
+    account: bank, balance: try CurrencyAmount(unitCode: "INR", amount: ExactDecimal("-500")),
+    hiding)
+  #expect(hidden.hasPrefix("Old bank isn't at zero."))
 }
 
 @Test func theMainCurrencyIsTheOneMostEntriesUse() throws {
@@ -166,7 +172,8 @@ private func balance(_ account: LedgerAccount, in journey: LedgerJourney) throws
     accounts: [euros, rupees], transactions: transactions,
     revisionHistory: transactions.map(\.currentRevision), undisplayedImportedEventCount: 0)
   let report = try InsightsReport(
-    snapshot: ledger, kind: .month, containing: today, unitCode: nil, rule: LedgerPeriodRule())
+    snapshot: ledger, kind: .month, containing: today, unitCode: nil, rule: LedgerPeriodRule(),
+    today: today)
   #expect(report.unitCode == "INR")
   #expect(report.units == ["EUR", "INR"])
   let empty = LedgerStore.LedgerReadSnapshot(

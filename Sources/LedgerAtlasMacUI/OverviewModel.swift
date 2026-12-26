@@ -65,7 +65,8 @@ struct OverviewModel: Sendable {
   ) throws {
     let day = InsightsReport.openingDay(in: snapshot, today: today, .month, rule: rule)
     let month = try InsightsReport(
-      snapshot: snapshot, kind: .month, containing: day, unitCode: nil, rule: rule)
+      snapshot: snapshot, kind: .month, containing: day, unitCode: nil, rule: rule,
+      today: today)
     let unit = month.unitCode
     self.unitCode = unit
     self.month = month

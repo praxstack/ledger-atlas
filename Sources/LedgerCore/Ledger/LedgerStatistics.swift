@@ -86,9 +86,12 @@ public struct LedgerPeriodStatistics: Equatable, Sendable {
   private let ownTransactionIDs: [String: [String]]
   private let childrenByID: [String: [String]]
 
+  /// `today` decides which closed accounts belong in `closingBalance` (see
+  /// `LedgerNetWorthHistory.countedAccountIDs`); nil judges them by every entry.
   public init(
     accounts: [LedgerAccount], categories: [LedgerCategory],
-    transactions: [LedgerTransactionSnapshot], unitCode: String, period: LedgerStatisticsPeriod
+    transactions: [LedgerTransactionSnapshot], unitCode: String, period: LedgerStatisticsPeriod,
+    today: SourceLocalDate? = nil
   ) throws {
     let zero = try ExactDecimal("0")
     // Every account whose activity counts; an effect counts when it is in this currency, the
@@ -184,7 +187,7 @@ public struct LedgerPeriodStatistics: Equatable, Sendable {
     let sheet = try LedgerAccountBalanceSheet(
       accounts: Array(counted.values), transactions: balanceTransactions,
       counting: try LedgerNetWorthHistory.countedAccountIDs(
-        accounts: Array(counted.values), transactions: transactions))
+        accounts: Array(counted.values), transactions: transactions, through: today))
     self.closingBalance = sheet.summaries.first { $0.unitCode == unitCode }
 
     for account in counted.values {
