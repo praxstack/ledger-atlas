@@ -461,6 +461,17 @@ public final class LedgerJourney {
     }
   }
 
+  public func performCorrectDate(
+    transactionID: String, day: SourceLocalDate, createdAt: UTCInstant
+  ) {
+    do {
+      lastFailure = nil
+      try correctDate(transactionID: transactionID, day: day, createdAt: createdAt)
+    } catch {
+      failClosed(message: Self.editFailureMessage(for: error, otherwise: "Date could not be saved."))
+    }
+  }
+
   /// A stale edit is not a failure of the ledger: say what happened and show the latest version.
   package static func editFailureMessage(for error: Error, otherwise message: String) -> String {
     if case LedgerStore.Error.revisionConflict = error {
@@ -715,13 +726,37 @@ public final class LedgerJourney {
       createdAt: createdAt)
   }
 
+  /// Moves an entry to another day (#188), with a transfer's fee or a split's other lines.
+  public func correctDate(
+    transactionID: String, day: SourceLocalDate, createdAt: UTCInstant
+  ) throws {
+    guard let application,
+      let current = snapshot?.transactions.first(where: { $0.id == transactionID })?.currentRevision
+    else { throw LedgerApplication.Error.invalidCommand }
+    do {
+      _ = try application.correctDate(
+        transactionID: transactionID, expectedCurrentRevisionID: current.id, day: day,
+        createdAt: createdAt)
+      snapshot = try application.snapshot()
+    } catch {
+      snapshot = try? application.snapshot()
+      throw error
+    }
+  }
+
+  /// Closes an entry. Closing a transfer closes its fee with it.
   public func tombstoneTransaction(transactionID: String, createdAt: UTCInstant) throws {
     guard let application,
       let current = snapshot?.transactions.first(where: { $0.id == transactionID })?.currentRevision
     else { throw LedgerApplication.Error.invalidCommand }
     do {
-      _ = try application.tombstoneTransaction(
-        transactionID: transactionID, expectedCurrentRevisionID: current.id, createdAt: createdAt)
+      if current.draft.kind == .transfer {
+        _ = try application.tombstoneTransfer(
+          transactionID: transactionID, expectedCurrentRevisionID: current.id, createdAt: createdAt)
+      } else {
+        _ = try application.tombstoneTransaction(
+          transactionID: transactionID, expectedCurrentRevisionID: current.id, createdAt: createdAt)
+      }
       snapshot = try application.snapshot()
     } catch {
       snapshot = try? application.snapshot()
@@ -793,7 +828,8 @@ public final class LedgerJourney {
   /// behind it, says when nothing was written.
   package func saveNativeEntry(
     amountLiteral: String, kind: LedgerTransactionKind, accountID: String, categoryID: String?,
-    note: String?, createdAt: UTCInstant, submissionID: String, tags: LedgerTagLinks
+    note: String?, day: SourceLocalDate? = nil, createdAt: UTCInstant, submissionID: String,
+    tags: LedgerTagLinks
   ) -> NativeEntrySaveResult {
     guard (try? ExactDecimal(amountLiteral)) != nil else {
       return .notSaved(Self.entryAmountNotANumberMessage)
@@ -801,7 +837,7 @@ public final class LedgerJourney {
     do {
       _ = try createNativeTransaction(
         amountLiteral: amountLiteral, kind: kind, accountID: accountID, categoryID: categoryID,
-        note: note, createdAt: createdAt, submissionID: submissionID, tags: tags)
+        note: note, day: day, createdAt: createdAt, submissionID: submissionID, tags: tags)
       clearEntrySaveFailure()
       return .saved
     } catch {
@@ -812,7 +848,7 @@ public final class LedgerJourney {
         clearEntrySaveFailure()
         let same = storedEntry(
           stored, matchesAmount: amountLiteral, kind: kind, accountID: accountID,
-          categoryID: categoryID, note: note, tags: tags)
+          categoryID: categoryID, note: note, day: day, tags: tags)
         return same ? .saved : .savedEarlier(Self.entrySavedEarlierMessage)
       }
       failClosed(message: Self.entrySaveFailure)
@@ -820,14 +856,15 @@ public final class LedgerJourney {
     }
   }
 
-  /// Whether the stored entry holds what the form now says (its day aside).
+  /// Whether the stored entry holds what the form now says; the day only when one was picked.
   private func storedEntry(
     _ stored: LedgerTransactionSnapshot, matchesAmount amountLiteral: String,
     kind: LedgerTransactionKind, accountID: String, categoryID: String?, note: String?,
-    tags: LedgerTagLinks
+    day: SourceLocalDate?, tags: LedgerTagLinks
   ) -> Bool {
     let draft = stored.currentRevision.draft
     guard draft.kind == kind, draft.categoryID == categoryID, draft.note == note,
+      day == nil || draft.occurredAt.localDay == day,
       draft.effects.count == 1, draft.effects[0].accountID == accountID,
       let account = snapshot?.accounts.first(where: { $0.id == accountID }),
       let amount = try? CurrencyAmount(
@@ -858,10 +895,11 @@ public final class LedgerJourney {
     return fresh.transactions.first { $0.id == id }
   }
 
+  /// `day` is when it happened; nil means the day of `createdAt`.
   public func createNativeTransaction(
     amountLiteral: String, kind: LedgerTransactionKind, accountID: String,
-    categoryID: String?, note: String?, createdAt: UTCInstant, submissionID: String? = nil,
-    tags: LedgerTagLinks = .empty
+    categoryID: String?, note: String?, day: SourceLocalDate? = nil, createdAt: UTCInstant,
+    submissionID: String? = nil, tags: LedgerTagLinks = .empty
   ) throws -> LedgerTransactionRevision {
     guard application != nil, let snapshot,
       let account = snapshot.accounts.first(where: { $0.id == accountID }),
@@ -870,7 +908,7 @@ public final class LedgerJourney {
     let origin = try LedgerOrigin.macNative()
     let amount = try CurrencyAmount(
       unitCode: account.currencyUnit, amount: ExactDecimal(amountLiteral))
-    let when = try Self.nativeTemporal(for: createdAt)
+    let when = try Self.nativeTemporal(on: day, orFor: createdAt)
     // A form submission keys on its own ID, so pressing Save twice records one transaction.
     let key =
       submissionID.map(Self.nativeSubmissionKey)
@@ -892,7 +930,8 @@ public final class LedgerJourney {
   public func createNativeTransfer(
     sourceAccountID: String, destinationAccountID: String,
     sourceAmountLiteral: String, destinationAmountLiteral: String?, rateLiteral: String?,
-    rateScale: Int = 10, feeAmountLiteral: String?, feeAccountID: String?, createdAt: UTCInstant,
+    rateScale: Int = 10, feeAmountLiteral: String?, feeAccountID: String?,
+    feeCategoryID: String? = nil, day: SourceLocalDate? = nil, createdAt: UTCInstant,
     submissionID: String? = nil
   ) throws -> (transfer: LedgerTransactionRevision, fee: LedgerTransactionRevision?) {
     guard application != nil, let snapshot,
@@ -936,7 +975,11 @@ public final class LedgerJourney {
     {
       guard let feeAccountID,
         let feeAccount = snapshot.accounts.first(where: { $0.id == feeAccountID }),
-        feeAccount.lifecycle == .active
+        feeAccount.lifecycle == .active,
+        // The fee is spending, so it needs a category to count in.
+        snapshot.categories.contains(where: {
+          $0.id == feeCategoryID && $0.kind.accepts(.expense) && $0.lifecycle == .active
+        })
       else { throw LedgerApplication.Error.invalidCommand }
       fee = try CurrencyAmount(
         unitCode: feeAccount.currencyUnit, amount: ExactDecimal(feeLiteral))
@@ -948,7 +991,7 @@ public final class LedgerJourney {
     }
     let keyMaterial =
       submissionID.map { "mac-native-transfer-submission:\($0)" }
-      ?? "mac-native-transfer:\(createdAt.epochMilliseconds):\(sourceAccountID):\(destinationAccountID):\(sourceAmountLiteral):\(destinationAmountLiteral ?? ""):\(rateLiteral ?? ""):\(feeAmountLiteral ?? ""):\(feeAccountID ?? "")"
+      ?? "mac-native-transfer:\(createdAt.epochMilliseconds):\(sourceAccountID):\(destinationAccountID):\(sourceAmountLiteral):\(destinationAmountLiteral ?? ""):\(rateLiteral ?? ""):\(feeAmountLiteral ?? ""):\(feeAccountID ?? ""):\(feeCategoryID ?? "")"
     let key = SHA256.hash(data: Data(keyMaterial.utf8)).map { String(format: "%02x", $0) }
       .joined()
     return try createTransfer(
@@ -956,8 +999,9 @@ public final class LedgerJourney {
       destinationAccountID: destinationAccountID, sourceAmount: sourceAmount,
       destinationAmount: destinationAmount, conversion: conversion, fee: fee,
       feeAccountID: fee == nil ? nil : feeAccountID,
-      occurredAt: try Self.nativeTemporal(for: createdAt), origin: try LedgerOrigin.macNative(),
-      createdAt: createdAt)
+      feeCategoryID: fee == nil ? nil : feeCategoryID,
+      occurredAt: try Self.nativeTemporal(on: day, orFor: createdAt),
+      origin: try LedgerOrigin.macNative(), createdAt: createdAt)
   }
 
   /// "1 USD = 83.25 INR" for the transfer form, from the two typed amounts; nil until both parse.
@@ -989,12 +1033,21 @@ public final class LedgerJourney {
   }
 
   package static func nativeTemporal(for instant: UTCInstant) throws -> SourceTemporal {
-    let foundationTimeZone = TimeZone.current
-    let localDate = try localDate(for: instant, in: foundationTimeZone)
-    let nativeTimeZone = try SourceTimeZone(ianaIdentifier: foundationTimeZone.identifier)
+    try nativeTemporal(on: localDate(for: instant, in: .current))
+  }
+
+  /// `day` in this Mac's time zone.
+  package static func nativeTemporal(on day: SourceLocalDate) throws -> SourceTemporal {
     // Day precision: a zone whose clocks change at midnight (Havana, Beirut, Santiago,
     // Asunción) has no or two midnights on that day; `startOf` picks the first instant either way.
-    return try SourceTemporal(startOf: localDate, in: nativeTimeZone)
+    try SourceTemporal(
+      startOf: day, in: SourceTimeZone(ianaIdentifier: TimeZone.current.identifier))
+  }
+
+  private static func nativeTemporal(on day: SourceLocalDate?, orFor instant: UTCInstant) throws
+    -> SourceTemporal
+  {
+    try day.map { try nativeTemporal(on: $0) } ?? nativeTemporal(for: instant)
   }
 
   /// Shown before any plaintext copy of the ledger leaves the app (LA-004).
@@ -1604,8 +1657,8 @@ public final class LedgerJourney {
   public func createTransfer(
     idempotencyKey: String, sourceAccountID: String, destinationAccountID: String,
     sourceAmount: CurrencyAmount, destinationAmount: CurrencyAmount, conversion: LedgerConversion?,
-    fee: CurrencyAmount?, feeAccountID: String?, occurredAt: SourceTemporal, origin: LedgerOrigin,
-    createdAt: UTCInstant
+    fee: CurrencyAmount?, feeAccountID: String?, feeCategoryID: String?,
+    occurredAt: SourceTemporal, origin: LedgerOrigin, createdAt: UTCInstant
   ) throws -> (transfer: LedgerTransactionRevision, fee: LedgerTransactionRevision?) {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     do {
@@ -1613,7 +1666,8 @@ public final class LedgerJourney {
         idempotencyKey: idempotencyKey, sourceAccountID: sourceAccountID,
         destinationAccountID: destinationAccountID, sourceAmount: sourceAmount,
         destinationAmount: destinationAmount, conversion: conversion, fee: fee,
-        feeAccountID: feeAccountID, occurredAt: occurredAt, origin: origin, createdAt: createdAt)
+        feeAccountID: feeAccountID, feeCategoryID: feeCategoryID, occurredAt: occurredAt,
+        origin: origin, createdAt: createdAt)
       snapshot = try application.snapshot()
       return result
     } catch {

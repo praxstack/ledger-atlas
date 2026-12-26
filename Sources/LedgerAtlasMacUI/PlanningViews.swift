@@ -463,6 +463,7 @@ private struct InstallmentForm: View {
   @State private var categoryID: String?
   @State private var principal = ""
   @State private var occurrenceCount = "2"
+  @State private var firstDay = EntryDateField.today()
 
   var body: some View {
     Form {
@@ -478,6 +479,7 @@ private struct InstallmentForm: View {
       }
       TextField("Principal amount", text: $principal)
       TextField("Number of monthly entries", text: $occurrenceCount)
+      EntryDateField("First payment", day: $firstDay)
       HStack {
         Button("Cancel", role: .cancel) { dismiss() }
         Spacer()
@@ -497,8 +499,7 @@ private struct InstallmentForm: View {
       let plan = try? LedgerInstallmentPlan(
         id: id, origin: origin, accountID: accountID, categoryID: categoryID,
         principal: amount, occurrenceCount: count),
-      let occurredAt = try? LedgerJourney.nativeTemporal(
-        for: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
+      let occurredAt = try? LedgerJourney.nativeTemporal(on: firstDay)
     else { return }
     onSave(plan, occurredAt)
     dismiss()
@@ -551,7 +552,7 @@ struct BudgetsView: View {
     let entries = self.entries
     let summary = Self.summary(
       of: entries.compactMap { entry in entry.status.map { (budget: entry.budget, status: $0) } },
-      today: today)
+      categories: categories, today: today)
     let nextBudget = suggestion(unit: summary?.available.unitCode ?? mainUnit)
     VStack(alignment: .leading, spacing: 0) {
       if budgets.isEmpty {
@@ -583,7 +584,7 @@ struct BudgetsView: View {
           if let summary, let period = summary.period {
             let days = PlanningInsights.spendingByDay(
               categoryIDs: summary.categoryIDs, unit: summary.available.unitCode, from: period.start,
-              through: period.end, transactions: transactions)
+              through: period.end, transactions: transactions, accounts: accounts)
             if !days.isEmpty {
               BudgetDaysCard(days: days, summary: summary).modifier(LedgerCardRow())
             }
@@ -629,7 +630,8 @@ struct BudgetsView: View {
   private func suggestion(unit: String?) -> PlanningInsights.BudgetSuggestion? {
     guard state.isLoaded, let unit, let today else { return nil }
     return PlanningInsights.budgetSuggestion(
-      budgets: budgets, categories: categories, transactions: transactions, unit: unit, today: today)
+      budgets: budgets, accounts: accounts, categories: categories, transactions: transactions,
+      unit: unit, today: today)
   }
 
   /// Opens the form filled in with the suggestion. Read-only, it begins editing first.
@@ -651,7 +653,8 @@ struct BudgetsView: View {
 
   private func status(of budget: LedgerBudget) -> LedgerBudgetStatus? {
     guard let today else { return nil }
-    return try? budget.status(on: today, transactions: transactions)
+    return try? budget.status(
+      on: today, transactions: transactions, accounts: accounts, categories: categories)
   }
 
   static func fraction(_ status: LedgerBudgetStatus) -> Double {
@@ -692,7 +695,7 @@ struct BudgetsView: View {
     let spent: CurrencyAmount
     let available: CurrencyAmount
     let segments: [Segment]
-    /// The categories these budgets watch.
+    /// The categories these budgets watch, subcategories included.
     let categoryIDs: Set<String>
     /// The one period every budget shares, when they do.
     let period: (start: SourceLocalDate, end: SourceLocalDate)?
@@ -710,18 +713,28 @@ struct BudgetsView: View {
   }
 
   /// The totals for the currency most budgets use; amounts in different currencies are never
-  /// added together. Nil when no budget is running today.
+  /// added together. Nil when no budget is running today. A budget on a subcategory of another
+  /// budget's category is part of that budget, so it is listed but not added in again.
   static func summary(
-    of standing: [(budget: LedgerBudget, status: LedgerBudgetStatus)], today: SourceLocalDate?
+    of standing: [(budget: LedgerBudget, status: LedgerBudgetStatus)],
+    categories: [LedgerCategory], today: SourceLocalDate?
   ) -> Summary? {
     let byUnit = Dictionary(grouping: standing, by: { $0.budget.amount.unitCode })
     guard
-      let lead = byUnit.max(by: { ($0.value.count, $1.key) < ($1.value.count, $0.key) }),
-      let first = lead.value.first,
+      let lead = byUnit.max(by: { ($0.value.count, $1.key) < ($1.value.count, $0.key) })
+    else { return nil }
+    let watched = lead.value.map { $0.budget.watchedCategoryIDs(in: categories) }
+    let counted = lead.value.filter { item in
+      !zip(lead.value, watched).contains { other, ids in
+        other.budget.categoryID != item.budget.categoryID && ids.contains(item.budget.categoryID)
+      }
+    }
+    guard
+      let first = counted.first,
       var spent = try? ExactDecimal("0"),
       var available = try? ExactDecimal("0")
     else { return nil }
-    for item in lead.value {
+    for item in counted {
       guard let nextSpent = try? spent.adding(item.status.spent),
         let nextAvailable = try? available.adding(item.status.available)
       else { return nil }
@@ -737,14 +750,14 @@ struct BudgetsView: View {
     else { return nil }
 
     let limit = Double(available.description) ?? 0
-    let segments = lead.value.map { item in
+    let segments = counted.map { item in
       Summary.Segment(
         id: item.budget.id, name: item.budget.name,
         share: limit > 0 ? (Double(item.status.spent.description) ?? 0) / limit : 0)
     }
     var day: Int?
     var length: Int?
-    let onePeriod = lead.value.allSatisfy {
+    let onePeriod = counted.allSatisfy {
       $0.status.periodStart == first.status.periodStart && $0.status.periodEnd == first.status.periodEnd
     }
     if onePeriod, let today {
@@ -757,7 +770,7 @@ struct BudgetsView: View {
     }
     return Summary(
       headline: headline, isOver: isOver, spent: spentAmount, available: availableAmount,
-      segments: segments, categoryIDs: Set(lead.value.map(\.budget.categoryID)),
+      segments: segments, categoryIDs: watched.reduce(into: []) { $0.formUnion($1) },
       period: onePeriod ? (first.status.periodStart, first.status.periodEnd) : nil,
       day: day, periodLength: length,
       otherCurrencies: standing.count - lead.value.count)

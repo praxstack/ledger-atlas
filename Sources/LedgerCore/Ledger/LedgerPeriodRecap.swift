@@ -210,7 +210,9 @@ public struct LedgerPeriodRecap: Equatable, Sendable {
     var kept = 0
     var overspent = 0
     for budget in budgets {
-      guard let status = try budget.status(on: lastDay, transactions: transactions),
+      guard
+        let status = try budget.status(
+          on: lastDay, transactions: transactions, accounts: accounts, categories: categories),
         status.periodStart == range.start, status.periodEnd == lastDay
       else { continue }
       if status.isOverBudget { overspent += 1 } else { kept += 1 }

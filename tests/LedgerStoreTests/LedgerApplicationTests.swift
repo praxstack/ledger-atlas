@@ -463,7 +463,8 @@ private func makeApplicationStore(seedSQL: String? = nil) throws -> LedgerStore 
   let result = try app.createTransfer(
     idempotencyKey: String(repeating: "e", count: 64), sourceAccountID: cash.id,
     destinationAccountID: savings.id, sourceAmount: amount, destinationAmount: amount,
-    conversion: nil, fee: nil, feeAccountID: nil, occurredAt: when, origin: origin,
+    conversion: nil, fee: nil, feeAccountID: nil, feeCategoryID: nil,
+    occurredAt: when, origin: origin,
     createdAt: UTCInstant(epochMilliseconds: 1))
   #expect(result.transfer.draft.kind == LedgerTransactionKind.transfer)
   #expect(result.fee == nil)
@@ -481,6 +482,10 @@ private func makeApplicationStore(seedSQL: String? = nil) throws -> LedgerStore 
     name: "Savings", currencyUnit: "USD", origin: origin)
   try app.createAccount(cash)
   try app.createAccount(savings)
+  let charges = try LedgerCategory(
+    id: StableLedgerID.category(origin: origin, localKey: String(repeating: "c", count: 64)),
+    name: "Bank charges", kind: .expense, origin: origin)
+  try app.createCategory(charges)
   let before = try app.checksum()
   let when = try SourceTemporal(
     resolving: SourceLocalDateTime(date: SourceLocalDate(year: 2026, month: 3, day: 4)),
@@ -491,7 +496,8 @@ private func makeApplicationStore(seedSQL: String? = nil) throws -> LedgerStore 
     _ = try app.createTransfer(
       idempotencyKey: String(repeating: "f", count: 64), sourceAccountID: cash.id,
       destinationAccountID: savings.id, sourceAmount: amount, destinationAmount: amount,
-      conversion: nil, fee: mismatchedFee, feeAccountID: cash.id, occurredAt: when, origin: origin,
+      conversion: nil, fee: mismatchedFee, feeAccountID: cash.id, feeCategoryID: charges.id,
+      occurredAt: when, origin: origin,
       createdAt: UTCInstant(epochMilliseconds: 1))
     Issue.record("expected mismatched fee currency to fail")
   } catch {
@@ -513,6 +519,10 @@ private func makeApplicationStore(seedSQL: String? = nil) throws -> LedgerStore 
     name: "Savings", currencyUnit: "USD", origin: origin)
   try app.createAccount(cash)
   try app.createAccount(savings)
+  let charges = try LedgerCategory(
+    id: StableLedgerID.category(origin: origin, localKey: String(repeating: "c", count: 64)),
+    name: "Bank charges", kind: .expense, origin: origin)
+  try app.createCategory(charges)
   let before = try app.checksum()
   let when = try SourceTemporal(
     resolving: SourceLocalDateTime(date: SourceLocalDate(year: 2026, month: 3, day: 4)),
@@ -523,7 +533,8 @@ private func makeApplicationStore(seedSQL: String? = nil) throws -> LedgerStore 
     _ = try app.createTransfer(
       idempotencyKey: String(repeating: "f", count: 64), sourceAccountID: cash.id,
       destinationAccountID: savings.id, sourceAmount: amount, destinationAmount: amount,
-      conversion: nil, fee: fee, feeAccountID: nil, occurredAt: when, origin: origin,
+      conversion: nil, fee: fee, feeAccountID: nil, feeCategoryID: charges.id,
+      occurredAt: when, origin: origin,
       createdAt: UTCInstant(epochMilliseconds: 1))
   }
   #expect(try app.checksum() == before)
@@ -552,7 +563,8 @@ private func makeApplicationStore(seedSQL: String? = nil) throws -> LedgerStore 
     _ = try app.createTransfer(
       idempotencyKey: String(repeating: "f", count: 64), sourceAccountID: cash.id,
       destinationAccountID: savings.id, sourceAmount: amount, destinationAmount: amount,
-      conversion: nil, fee: nil, feeAccountID: cash.id, occurredAt: when, origin: origin,
+      conversion: nil, fee: nil, feeAccountID: cash.id, feeCategoryID: nil,
+      occurredAt: when, origin: origin,
       createdAt: UTCInstant(epochMilliseconds: 1))
   }
   #expect(try app.checksum() == before)
@@ -684,14 +696,16 @@ private func makeApplicationStore(seedSQL: String? = nil) throws -> LedgerStore 
       idempotencyKey: String(repeating: "e", count: 64), sourceAccountID: usd.id,
       destinationAccountID: eur.id, sourceAmount: sourceAmount, destinationAmount: destAmount,
       conversion: conversion, fee: CurrencyAmount(unitCode: "USD", amount: ExactDecimal("0.30")),
-      feeAccountID: usd.id, occurredAt: when, origin: origin,
+      feeAccountID: usd.id, feeCategoryID: groceries.id,
+      occurredAt: when, origin: origin,
       createdAt: UTCInstant(epochMilliseconds: 1))
   } catch {
     Issue.record("createTransfer failed: \(error)")
     throw error
   }
   #expect(transfer.transfer.draft.kind == LedgerTransactionKind.transfer)
-  #expect(transfer.fee != nil)
+  #expect(transfer.fee?.draft.kind == .expense)
+  #expect(transfer.fee?.draft.categoryID == groceries.id)
 
   let split = try app.createSplit(
     idempotencyKey: String(repeating: "f", count: 64), accountID: usd.id,
@@ -1353,7 +1367,8 @@ private func makeApplicationStore(seedSQL: String? = nil) throws -> LedgerStore 
     let transfer = try client.createTransfer(
       idempotencyKey: String(repeating: "e", count: 64), sourceAccountID: cash.id,
       destinationAccountID: savings.id, sourceAmount: amount, destinationAmount: amount,
-      conversion: nil, fee: nil, feeAccountID: nil, occurredAt: when, origin: origin,
+      conversion: nil, fee: nil, feeAccountID: nil, feeCategoryID: nil,
+      occurredAt: when, origin: origin,
       createdAt: UTCInstant(epochMilliseconds: 1))
     _ = try client.createSplit(
       idempotencyKey: String(repeating: "f", count: 64), accountID: cash.id,
@@ -2196,7 +2211,8 @@ private func writeEmptyCanonicalFile(to url: URL) throws {
     conversion: LedgerConversion(
       sourceAmount: ten, convertedAmount: nine, rate: ExactDecimal("1.1111"), rateScale: 4,
       rounding: .halfEven),
-    fee: nil, feeAccountID: nil, occurredAt: when, origin: origin,
+    fee: nil, feeAccountID: nil, feeCategoryID: nil,
+    occurredAt: when, origin: origin,
     createdAt: UTCInstant(epochMilliseconds: 1))
   _ = try app.createSplit(
     idempotencyKey: String(repeating: "f", count: 64), accountID: usd.id,
@@ -2441,6 +2457,7 @@ func b08RecurrenceGenerationIsBoundedAndAtomic(candidateCount: Int) throws {
     idempotencyKey: String(repeating: "e", count: 64), sourceAccountID: first.id,
     destinationAccountID: second.id, sourceAmount: amount("25"),
     destinationAmount: amount("25"), conversion: nil, fee: nil, feeAccountID: nil,
+    feeCategoryID: nil,
     occurredAt: when, origin: origin, createdAt: UTCInstant(epochMilliseconds: 3))
 
   let report = try app.report(unitCode: "USD")
@@ -2525,7 +2542,8 @@ func activityReportCountsEachTransferOncePerTransaction(_ scenario: String) thro
     _ = try app.createTransfer(
       idempotencyKey: String(repeating: String(next), count: 64), sourceAccountID: from.id,
       destinationAccountID: to.id, sourceAmount: source, destinationAmount: destination,
-      conversion: conversion, fee: nil, feeAccountID: nil, occurredAt: when, origin: origin,
+      conversion: conversion, fee: nil, feeAccountID: nil, feeCategoryID: nil,
+      occurredAt: when, origin: origin,
       createdAt: UTCInstant(epochMilliseconds: next))
   }
   let expectedTransfer: String

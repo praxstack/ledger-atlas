@@ -194,13 +194,125 @@ public struct LedgerApplication: LedgerClient {
     ).revision
   }
 
+  /// Closes a transfer and its fee in one step. A fee closed earlier is left as it is.
+  public func tombstoneTransfer(
+    transactionID: String, expectedCurrentRevisionID: String, createdAt: UTCInstant
+  ) throws -> LedgerTransactionRevision {
+    let transactions = try snapshot().transactions
+    guard let transfer = transactions.first(where: { $0.id == transactionID }),
+      transfer.currentRevision.draft.kind == .transfer
+    else { throw Error.invalidCommand }
+    let requests =
+      [
+        LedgerStore.TombstoneTransactionRequest(
+          transactionID: transactionID, expectedCurrentRevisionID: expectedCurrentRevisionID,
+          createdAt: createdAt)
+      ]
+      + Self.fees(of: transfer, in: transactions).map {
+        .init(
+          transactionID: $0.id, expectedCurrentRevisionID: $0.currentRevision.id,
+          createdAt: max(createdAt, $0.currentRevision.createdAt))
+      }
+    return try store.tombstoneLinkedTransactions(requests)[0].revision
+  }
+
+  /// The open fee entries a transfer points at.
+  private static func fees(
+    of transfer: LedgerTransactionSnapshot, in transactions: [LedgerTransactionSnapshot]
+  ) -> [LedgerTransactionSnapshot] {
+    let ids = Set(
+      transfer.links.filter { $0.kind == .related && $0.fromTransactionID == transfer.id }
+        .map(\.toTransactionID))
+    return transactions.filter { ids.contains($0.id) && $0.currentRevision.lifecycle == .active }
+  }
+
+  /// What moves when `entry` changes date: a split's other lines, or a transfer's open fee that is
+  /// still on the transfer's day. A fee moved to its own day, as when a bank charges it later,
+  /// stays there.
+  package static func movingAlong(
+    with entry: LedgerTransactionSnapshot, in transactions: [LedgerTransactionSnapshot]
+  ) -> [LedgerTransactionSnapshot] {
+    if entry.currentRevision.draft.kind == .transfer {
+      let day = entry.currentRevision.draft.occurredAt.localDay
+      return fees(of: entry, in: transactions).filter {
+        $0.currentRevision.draft.occurredAt.localDay == day
+      }
+    }
+    // Every line links to the first one.
+    let parents = Set(entry.links.filter { $0.kind == .split }.map(\.fromTransactionID))
+    guard !parents.isEmpty else { return [] }
+    return transactions.filter { other in
+      other.id != entry.id && other.currentRevision.lifecycle == .active
+        && other.links.contains { $0.kind == .split && parents.contains($0.fromTransactionID) }
+    }
+  }
+
+  /// Moves an entry to another day, keeping its time of day, zone and everything else. What was
+  /// recorded as one purchase moves together (`movingAlong`). Installment payments and recurring
+  /// occurrences each keep their own date.
+  /// Returns the entry's new revision, or its current one when nothing changes.
+  public func correctDate(
+    transactionID: String, expectedCurrentRevisionID: String, day: SourceLocalDate,
+    createdAt: UTCInstant
+  ) throws -> LedgerTransactionRevision {
+    let transactions = try snapshot().transactions
+    guard let entry = transactions.first(where: { $0.id == transactionID }) else {
+      throw Error.invalidCommand
+    }
+    // An old version can only repeat an answer already given or be refused. Nothing moves along
+    // with it, so a late repeat never leaves a split or a fee on another day than its entry.
+    let isCurrent = expectedCurrentRevisionID == entry.currentRevision.id
+    let group = [entry] + (isCurrent ? Self.movingAlong(with: entry, in: transactions) : [])
+    let requests = try group.compactMap { member -> LedgerStore.CorrectTransactionRequest? in
+      let current = member.currentRevision
+      let occurredAt = try current.draft.occurredAt.moved(to: day)
+      // The named entry is always sent, so an edit made from an old version is still refused.
+      guard member.id == entry.id || occurredAt != current.draft.occurredAt else { return nil }
+      return .init(
+        transactionID: member.id,
+        expectedCurrentRevisionID: member.id == entry.id
+          ? expectedCurrentRevisionID : current.id,
+        draft: try Self.draft(current.draft, occurredAt: occurredAt),
+        createdAt: max(createdAt, current.createdAt))
+    }
+    guard
+      requests.count > 1 || !isCurrent
+        || entry.currentRevision.draft.occurredAt.localDay != day
+    else { return entry.currentRevision }
+    return try store.correctLinkedTransactions(requests)[0].revision
+  }
+
+  /// The draft on another date. Import receipt markers stay on the imported revision, as for
+  /// any correction. A recurring occurrence keeps the date its rule gave it, so the rule's date
+  /// still reads as entered.
+  private static func draft(
+    _ draft: LedgerTransactionDraft, occurredAt: SourceTemporal
+  ) throws -> LedgerTransactionDraft {
+    var literals = draft.sourceLiterals.filter { !$0.field.hasPrefix("import.") }
+    if literals.contains(where: { $0.field == "recurrence.ruleID" }),
+      !literals.contains(where: { $0.field == LedgerUpcoming.recurrenceDateField })
+    {
+      literals.append(
+        try LedgerSourceLiteral(
+          field: LedgerUpcoming.recurrenceDateField,
+          literal: LedgerUpcoming.literal(for: draft.occurredAt.localDay)))
+    }
+    return try LedgerTransactionDraft(
+      effects: draft.effects, categoryID: draft.categoryID, kind: draft.kind,
+      occurredAt: occurredAt, note: draft.note, roundingPolicy: draft.roundingPolicy,
+      sourceLiterals: literals, origin: draft.origin)
+  }
+
+  /// Records a transfer. A fee is spending: it is saved as an expense in `feeCategoryID`, linked
+  /// to the transfer.
   public func createTransfer(
     idempotencyKey: String, sourceAccountID: String, destinationAccountID: String,
     sourceAmount: CurrencyAmount, destinationAmount: CurrencyAmount, conversion: LedgerConversion?,
-    fee: CurrencyAmount?, feeAccountID: String?, occurredAt: SourceTemporal, origin: LedgerOrigin,
-    createdAt: UTCInstant
+    fee: CurrencyAmount?, feeAccountID: String?, feeCategoryID: String?,
+    occurredAt: SourceTemporal, origin: LedgerOrigin, createdAt: UTCInstant
   ) throws -> (transfer: LedgerTransactionRevision, fee: LedgerTransactionRevision?) {
-    if (fee == nil) != (feeAccountID == nil) { throw Error.invalidCommand }
+    guard (fee == nil) == (feeAccountID == nil), (fee == nil) == (feeCategoryID == nil)
+    else { throw Error.invalidCommand }
     if let conversion {
       guard conversion.sourceAmount == sourceAmount, conversion.convertedAmount == destinationAmount
       else { throw Error.invalidCommand }
@@ -216,12 +328,12 @@ public struct LedgerApplication: LedgerClient {
       effects: [source, destination], categoryID: nil, kind: .transfer, occurredAt: occurredAt,
       roundingPolicy: conversion?.rounding, sourceLiterals: literals, origin: origin)
     var feeRequest: LedgerStore.CreateTransactionRequest?
-    if let fee, let feeAccountID {
+    if let fee, let feeAccountID, let feeCategoryID {
       let feeDraft = try LedgerTransactionDraft(
         effects: [
           try LedgerTransactionEffect(
             accountID: feeAccountID, direction: .decrease, amount: fee)
-        ], categoryID: nil, kind: .adjustment, occurredAt: occurredAt, origin: origin)
+        ], categoryID: feeCategoryID, kind: .expense, occurredAt: occurredAt, origin: origin)
       let feeKey = SHA256.hash(data: Data((idempotencyKey + ":fee").utf8)).map {
         String(format: "%02x", $0)
       }.joined()
@@ -528,9 +640,7 @@ public struct LedgerApplication: LedgerClient {
     _ plan: LedgerInstallmentPlan, occurredAt: SourceTemporal, createdAt: UTCInstant
   ) throws -> [LedgerTransactionRevision] {
     guard plan.lifecycle == .active, plan.occurrenceCount > 0 else { throw Error.invalidCommand }
-    let share = try plan.principal.amount.divided(
-      by: ExactDecimal(String(plan.occurrenceCount)), scale: plan.principal.amount.sourceScale,
-      rounding: .towardZero)
+    let share = try Self.installmentShare(of: plan)
     var allocated = try ExactDecimal("0")
     var requests: [LedgerStore.CreateTransactionRequest] = []
     for index in 0..<plan.occurrenceCount {
@@ -566,6 +676,20 @@ public struct LedgerApplication: LedgerClient {
       requests.append(.init(idempotencyKey: key, draft: draft, createdAt: createdAt))
     }
     return try store.createInstallment(requests, plan: plan).map(\.revision)
+  }
+
+  /// What every payment but the last costs, to the currency's smallest unit; the last takes the
+  /// rest. How the total was typed (`100` or `100.00`) makes no difference.
+  private static func installmentShare(of plan: LedgerInstallmentPlan) throws -> ExactDecimal {
+    let count = try ExactDecimal(String(plan.occurrenceCount))
+    func share(_ rounding: RoundingPolicy) throws -> ExactDecimal {
+      try plan.principal.amount.divided(
+        by: count, scale: plan.principal.shareScale, rounding: rounding)
+    }
+    let even = try share(.halfEven)
+    // Rounded up over many small payments, the earlier ones could use up the whole total.
+    let before = try even.multiplied(by: ExactDecimal(String(plan.occurrenceCount - 1)))
+    return before < plan.principal.amount ? even : try share(.towardZero)
   }
 
   public func createRecurrence(_ rule: LedgerRecurrenceRule) throws {
@@ -1057,14 +1181,15 @@ public struct IOSFacingLedgerClient: LedgerClient {
   public func createTransfer(
     idempotencyKey: String, sourceAccountID: String, destinationAccountID: String,
     sourceAmount: CurrencyAmount, destinationAmount: CurrencyAmount, conversion: LedgerConversion?,
-    fee: CurrencyAmount?, feeAccountID: String?, occurredAt: SourceTemporal, origin: LedgerOrigin,
-    createdAt: UTCInstant
+    fee: CurrencyAmount?, feeAccountID: String?, feeCategoryID: String?,
+    occurredAt: SourceTemporal, origin: LedgerOrigin, createdAt: UTCInstant
   ) throws -> (transfer: LedgerTransactionRevision, fee: LedgerTransactionRevision?) {
     try application.createTransfer(
       idempotencyKey: idempotencyKey, sourceAccountID: sourceAccountID,
       destinationAccountID: destinationAccountID, sourceAmount: sourceAmount,
       destinationAmount: destinationAmount, conversion: conversion, fee: fee,
-      feeAccountID: feeAccountID, occurredAt: occurredAt, origin: origin, createdAt: createdAt)
+      feeAccountID: feeAccountID, feeCategoryID: feeCategoryID, occurredAt: occurredAt,
+      origin: origin, createdAt: createdAt)
   }
   public func createSplit(
     idempotencyKey: String, accountID: String, parentAmount: CurrencyAmount,

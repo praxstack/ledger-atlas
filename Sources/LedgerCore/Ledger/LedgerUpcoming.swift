@@ -24,7 +24,7 @@ public struct LedgerUpcoming: Equatable, Sendable {
     public let isOverdue: Bool
 
     public var id: String {
-      let day = String(format: "%04d-%02d-%02d", date.year, date.month, date.day)
+      let day = LedgerUpcoming.literal(for: date)
       switch source {
       case .recurrence(let ruleID): return "recurrence:\(ruleID):\(day)"
       case .installment(_, let transactionID): return "installment:\(transactionID)"
@@ -74,7 +74,11 @@ public struct LedgerUpcoming: Equatable, Sendable {
       for literal in draft.sourceLiterals {
         switch literal.field {
         case "recurrence.ruleID":
-          entered[literal.literal, default: []].insert(draft.occurredAt.localDay)
+          // An occurrence whose date was changed still stands for the date the rule gave it.
+          let due =
+            draft.sourceLiterals.first { $0.field == Self.recurrenceDateField }
+            .flatMap { Self.date(fromLiteral: $0.literal) } ?? draft.occurredAt.localDay
+          entered[literal.literal, default: []].insert(due)
         case "installment.planID":
           installmentEntries[literal.literal, default: []].append(transaction)
         default: break
@@ -133,6 +137,21 @@ public struct LedgerUpcoming: Equatable, Sendable {
     self.days = grouped
     self.totals = Self.totals(items)
     self.olderOverdueCount = olderOverdue
+  }
+
+  /// The literal a generated occurrence keeps once its date is changed: the date its rule gave
+  /// it, as YYYY-MM-DD.
+  public static let recurrenceDateField = "recurrence.date"
+
+  public static func literal(for date: SourceLocalDate) -> String {
+    String(format: "%04d-%02d-%02d", date.year, date.month, date.day)
+  }
+
+  static func date(fromLiteral literal: String) -> SourceLocalDate? {
+    let parts = literal.split(separator: "-", omittingEmptySubsequences: false).map { Int($0) }
+    guard parts.count == 3, let year = parts[0], let month = parts[1], let day = parts[2]
+    else { return nil }
+    return try? SourceLocalDate(year: year, month: month, day: day)
   }
 
   private static func totals(_ items: [Item]) -> [LedgerBrowseTotal] {
