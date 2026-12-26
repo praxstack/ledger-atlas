@@ -89,7 +89,7 @@ struct LedgerTransactionInspector: View {
           Divider().overlay(LedgerTheme.hairlineSoft)
           row("Tags", tags.map { "#\($0)" }.joined(separator: " "))
         }
-        if let conversion = entry.conversion {
+        if let conversion = formatter.conversion(of: entry) {
           Divider().overlay(LedgerTheme.hairlineSoft)
           row("Conversion", conversion)
         }

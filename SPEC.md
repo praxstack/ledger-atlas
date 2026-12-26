@@ -1,6 +1,6 @@
 # Ledger Atlas milestone one specification
 
-Status: living milestone-one contract. Test builds are published; v1.0.0 is not
+Status: living milestone-one contract. v1.0.0 was published on 2026-12-25
 Scope: the import foundations and the native Mac app. `CONTEXT.md` has the current state
 
 ## Out of scope

@@ -1,8 +1,8 @@
 # Ledger Atlas durable context
 
-Updated: 2026-12-25, for `main` at 562259c
-Status: public test builds of the Mac app ship as GitHub pre-releases. v1.0.0 is not
-released yet.
+Updated: 2026-12-26, for v1.0.1
+Status: the Mac app ships as GitHub releases, signed ad hoc and not notarized. v1.0.0, the first
+full release, came out on 2026-12-25; test builds and candidates are pre-releases.
 
 This file says what exists and which rules hold. Release notes in `docs/releases/` say what
 changed, GitHub Issues say what is open, and `docs/history/` keeps superseded status files.

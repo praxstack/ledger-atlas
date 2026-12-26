@@ -45,6 +45,12 @@ public struct LedgerDisplayFormatter: Sendable {
     plain(value.amount, unitCode: value.unitCode)
   }
 
+  /// What a transfer between currencies received and at what rate, or nil when amounts are
+  /// hidden. Views read it here, never from the entry, so no screen can forget to hide it.
+  func conversion(of entry: LedgerBrowseEntry) -> String? {
+    hidesAmounts ? nil : entry.conversion
+  }
+
   /// A sign, an optional currency symbol, then digits with their grouping and decimal
   /// separators. Everything but the symbol becomes the mask, so "−₹4,83,676.30" and "₹5" read
   /// the same.

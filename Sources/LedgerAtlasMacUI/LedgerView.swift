@@ -320,15 +320,8 @@ struct LedgerView: View {
       \.revertBulkEdit,
       lastBulkEdit != nil && revertBulkEdit != nil && bulkWork == nil
         ? RevertBulkEditAction(perform: { revertBulkEdit?() }) : nil)
-    .onChange(of: selectedID) { _, id in
-      // Start an amount edit from the selected entry's current amount. With amounts hidden
-      // (#173), selecting an entry must not show its amount, so the field starts empty.
-      guard let id, !formatter.hidesAmounts,
-        let amount = transactions.first(where: { $0.id == id })?.currentRevision.draft.effects
-          .first?.amount.amount.rawLiteral
-      else { return }
-      amountLiteral = amount
-    }
+    .onChange(of: selectedID) { startAmountEdit() }
+    .onChange(of: formatter.hidesAmounts) { startAmountEdit() }
     .onChange(of: isEditing) { _, editing in
       guard editing, opensFormWhenEditing else { return }
       opensFormWhenEditing = false
@@ -436,6 +429,23 @@ struct LedgerView: View {
     Button("New Split…") { showingSplitForm = true }
       .buttonStyle(LedgerSecondaryButtonStyle())
       .accessibilityLabel("New split purchase")
+  }
+
+  /// Puts the selected entry's own amount in the correction field. It always replaces the text:
+  /// an amount left from another entry could be saved onto this one.
+  private func startAmountEdit() {
+    amountLiteral = Self.amountToCorrect(
+      selectedID, in: transactions, hidesAmounts: formatter.hidesAmounts)
+  }
+
+  /// The selected entry's current amount, or nothing when no entry is selected or amounts are
+  /// hidden (#173), because selecting an entry must not show its amount.
+  nonisolated static func amountToCorrect(
+    _ id: String?, in transactions: [LedgerTransactionSnapshot], hidesAmounts: Bool
+  ) -> String {
+    guard let id, !hidesAmounts else { return "" }
+    return transactions.first { $0.id == id }?.currentRevision.draft.effects.first?
+      .amount.amount.rawLiteral ?? ""
   }
 
   @ViewBuilder private var selectionActions: some View {
