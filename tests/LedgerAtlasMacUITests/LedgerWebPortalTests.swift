@@ -280,6 +280,15 @@ private func freshSession() -> URLSession {
   #expect((try? await fetch(base.appending(path: "/"), session: phone)) == nil, "nothing listens after stop")
 }
 
+/// #195: "ready" can arrive after stop(). It must not bring back a pairing address.
+@Test func aListenerThatWasStoppedNeverGoesLive() throws {
+  let portal = LedgerWebPortal(idleTimeout: 30)
+  let stopped = try NWListener(using: .tcp)
+  let wentLive = portal.goLive(LedgerWebGate(authority: "127.0.0.1:1"), on: stopped)
+  #expect(!wentLive)
+  #expect(portal.url == nil)
+}
+
 @MainActor
 @Test func homeNetworkNeedsAPrivateAddress() async throws {
   for address in [nil, "8.8.8.8", "169.254.3.4", "not an address"] as [String?] {

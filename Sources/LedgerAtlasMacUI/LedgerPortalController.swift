@@ -62,7 +62,14 @@ public final class LedgerPortalController {
     let generation = startGeneration
     isStarting = true
     defer { isStarting = false }
-    let started = try await portal.start(scope: scope, pages: pages)
+    let started: URL
+    do {
+      started = try await portal.start(scope: scope, pages: pages)
+    } catch {
+      // A lock during the start cancels the listener: say that, not that it failed.
+      if isLocked { throw Error.locked }
+      throw error
+    }
     // The app may have locked, or opened another ledger, while the listener was coming up.
     guard !isLocked else {
       stop(.locked)
