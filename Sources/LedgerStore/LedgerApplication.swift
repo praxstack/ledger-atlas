@@ -780,6 +780,46 @@ public struct LedgerApplication: LedgerClient {
     try store.persistInstallment(plan)
   }
 
+  /// The payments cancelling a plan on `today` closes: its open ones dated after that day.
+  /// What was due by then was paid, so it stays.
+  public static func paymentsToClose(
+    planID: String, after today: SourceLocalDate, in transactions: [LedgerTransactionSnapshot]
+  ) -> [LedgerTransactionSnapshot] {
+    transactions.filter { transaction in
+      let revision = transaction.currentRevision
+      return revision.lifecycle == .active && revision.draft.occurredAt.localDay > today
+        && revision.draft.sourceLiterals.contains {
+          $0.field == "installment.planID" && $0.literal == planID
+        }
+    }
+  }
+
+  /// Cancels a plan and closes the payments it still had ahead (#266). Those payments are real
+  /// entries, so leaving them would keep taking money the person no longer owes. A plan already
+  /// cancelled may still have some, left by versions before 1.1.
+  /// Returns how many it closed.
+  @discardableResult
+  public func cancelInstallmentPlan(
+    id: String, after today: SourceLocalDate, createdAt: UTCInstant
+  ) throws -> Int {
+    let current = try snapshot()
+    guard let plan = current.installmentPlans.first(where: { $0.id == id }),
+      plan.lifecycle != .completed
+    else { throw Error.invalidCommand }
+    let payments = Self.paymentsToClose(planID: id, after: today, in: current.transactions)
+    try store.persistInstallment(
+      LedgerInstallmentPlan(
+        id: plan.id, origin: plan.origin, accountID: plan.accountID, categoryID: plan.categoryID,
+        principal: plan.principal, occurrenceCount: plan.occurrenceCount,
+        completedCount: plan.completedCount, lifecycle: .cancelled),
+      closing: payments.map {
+        .init(
+          transactionID: $0.id, expectedCurrentRevisionID: $0.currentRevision.id,
+          createdAt: createdAt)
+      })
+    return payments.count
+  }
+
   public func search(_ query: LedgerSearchQuery) throws -> [LedgerTransactionSnapshot] {
     Self.search(query, in: try store.readSnapshot())
   }
@@ -905,9 +945,7 @@ public struct LedgerApplication: LedgerClient {
       let draft = transaction.currentRevision.draft
       let matching = draft.effects.filter {
         $0.amount.unitCode == unitCode
-          && accounts[$0.accountID].map {
-            $0.lifecycle == .active && !$0.hidden && $0.includeInTotals
-          } == true
+          && accounts[$0.accountID]?.countsInActivity == true
       }
       guard !matching.isEmpty else { continue }
       var entry = totals[draft.kind] ?? (zero, zero, 0)
@@ -963,9 +1001,7 @@ public struct LedgerApplication: LedgerClient {
       guard let categoryID = draft.categoryID else { continue }
       let matching = draft.effects.filter {
         $0.amount.unitCode == unitCode
-          && accounts[$0.accountID].map {
-            $0.lifecycle == .active && !$0.hidden && $0.includeInTotals
-          } == true
+          && accounts[$0.accountID]?.countsInActivity == true
       }
       guard !matching.isEmpty else { continue }
       var ancestors: Set<String> = []

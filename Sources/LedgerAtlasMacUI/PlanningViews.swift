@@ -324,7 +324,19 @@ struct InstallmentsView: View {
   let beginEditing: () -> Void
   let onCreate: (LedgerInstallmentPlan, SourceTemporal) -> Void
   let onUpdate: (LedgerInstallmentPlan) -> Void
+  /// Cancels a plan and closes its payments dated after the day given. A plan cancelled by an
+  /// older version, which left its payments counting, is closed the same way.
+  let onCancelPlan: (LedgerInstallmentPlan, SourceLocalDate) -> Void
   let open: () -> Void
+  @State private var cancelling: Cancellation?
+
+  /// What cancelling a plan will do, worked out before asking.
+  private struct Cancellation {
+    let plan: LedgerInstallmentPlan
+    let title: String
+    let day: SourceLocalDate
+    let payments: Int
+  }
   @State private var showingForm = false
 
   var body: some View {
@@ -383,6 +395,62 @@ struct InstallmentsView: View {
     .sheet(isPresented: $showingForm) {
       InstallmentForm(accounts: accounts, categories: categories, onSave: onCreate)
     }
+    .confirmationDialog(
+      "Stop this plan's payments?",
+      isPresented: Binding(get: { cancelling != nil }, set: { if !$0 { cancelling = nil } }),
+      presenting: cancelling
+    ) { item in
+      Button("Stop \(item.title)", role: .destructive) {
+        onCancelPlan(item.plan, item.day)
+        cancelling = nil
+      }
+      Button("Keep plan", role: .cancel) { cancelling = nil }
+    } message: { item in
+      Text(Self.cancelMessage(payments: item.payments))
+    }
+  }
+
+  static func cancelMessage(payments: Int) -> String {
+    switch payments {
+    case 0: "No payments are left after today. The ones already made stay in your ledger."
+    case 1: "The 1 payment dated after today is closed and stops counting. Payments already made stay. This can't be undone."
+    default: "The \(payments) payments dated after today are closed and stop counting. Payments already made stay. This can't be undone."
+    }
+  }
+
+  /// Restore is offered only while every payment is still in the ledger: cancelling closes the
+  /// ones ahead, and a plan without them would show the wrong amount left.
+  @ViewBuilder private func actions(
+    for plan: LedgerInstallmentPlan, title: String, progress: PlanningInsights.InstallmentProgress?
+  ) -> some View {
+    if plan.lifecycle == .active || progress?.nextDate != nil {
+      Button(plan.lifecycle == .active ? "Cancel plan" : "Stop payments") {
+        askToCancel(plan, title: title)
+      }
+      .buttonStyle(LedgerSecondaryButtonStyle())
+      .accessibilityLabel("Stop the payments of \(title)")
+    }
+    if plan.lifecycle == .cancelled, progress?.left != nil {
+      Button("Restore") {
+        guard let revised = try? LedgerInstallmentPlan(
+          id: plan.id, origin: plan.origin, accountID: plan.accountID, categoryID: plan.categoryID,
+          principal: plan.principal, occurrenceCount: plan.occurrenceCount,
+          completedCount: plan.completedCount, lifecycle: .active)
+        else { return }
+        onUpdate(revised)
+      }
+      .buttonStyle(LedgerSecondaryButtonStyle())
+      .accessibilityLabel("Restore installment plan \(title)")
+    }
+  }
+
+  private func askToCancel(_ plan: LedgerInstallmentPlan, title: String) {
+    let day = today ?? EntryDateField.today()
+    cancelling = Cancellation(
+      plan: plan, title: title, day: day,
+      payments: LedgerApplication.paymentsToClose(
+        planID: plan.id, after: day, in: transactions
+      ).count)
   }
 
   private func row(_ plan: LedgerInstallmentPlan, progress: PlanningInsights.InstallmentProgress?)
@@ -432,17 +500,7 @@ struct InstallmentsView: View {
       LedgerProgressRing(
         fraction: progress?.fraction ?? Double(paid) / Double(plan.occurrenceCount),
         tint: LedgerTheme.paletteColor(for: title), diameter: 40, lineWidth: 5)
-      if isEditing {
-        Button(isActive ? "Cancel" : "Restore") {
-          guard let revised = try? LedgerInstallmentPlan(
-            id: plan.id, origin: plan.origin, accountID: plan.accountID, categoryID: plan.categoryID,
-            principal: plan.principal, occurrenceCount: plan.occurrenceCount,
-            completedCount: plan.completedCount, lifecycle: isActive ? .cancelled : .active)
-          else { return }
-          onUpdate(revised)
-        }
-        .buttonStyle(LedgerSecondaryButtonStyle())
-      }
+      if isEditing { actions(for: plan, title: title, progress: progress) }
     }
     .accessibilityElement(children: .combine)
     .accessibilityLabel(

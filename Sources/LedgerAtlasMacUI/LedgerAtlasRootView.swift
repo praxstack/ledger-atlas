@@ -34,6 +34,17 @@ public struct LedgerAtlasRootView: View {
       ?? (try? LedgerJourney.localDate(
         for: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()), in: .current))
   }
+  /// The day balances are as of (#264), in the time zone Settings names. It moves at midnight
+  /// with `dayChanges`, so an entry dated tomorrow counts tomorrow without a restart.
+  private var balanceDay: SourceLocalDate {
+    _ = dayChanges
+    return todayOverride?() ?? LedgerPeriodRule.today(in: productSettings.timeZone)
+  }
+  @State private var dayChanges = 0
+  private struct SidebarKey: Equatable {
+    let generation: Int
+    let day: SourceLocalDate
+  }
   /// Keeps a dropped file as a receipt of a transaction; nil while the ledger is read-only.
   private var attachReceipt: LedgerReceiptAttacher? {
     journey.isEditing
@@ -114,14 +125,16 @@ public struct LedgerAtlasRootView: View {
   /// modifiers, the compiler could not type-check it in reasonable time.
   public var body: some View {
     window
-      .task(id: journey.snapshotGeneration) {
+      .task(id: SidebarKey(generation: journey.snapshotGeneration, day: balanceDay)) {
         // The balance sheet walks every entry, so it is built off the main thread; a newer
         // snapshot cancels this task and its result is dropped.
         let snapshot = journey.snapshot
+        let day = balanceDay
         let listed = await Task.detached(priority: .userInitiated) {
           snapshot.map {
             LedgerSidebarAccount.list(
-              accounts: $0.accounts, groups: $0.accountGroups, transactions: $0.transactions)
+              accounts: $0.accounts, groups: $0.accountGroups, transactions: $0.transactions,
+              today: day)
           } ?? []
         }.value
         guard !Task.isCancelled else { return }
@@ -272,6 +285,9 @@ public struct LedgerAtlasRootView: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .toolbarOverBackdrop()
     }
+    .onReceive(
+      NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)
+    ) { _ in dayChanges += 1 }
     // The window's own background is the canvas too: on macOS 26 the toolbar's scroll edge
     // effect is painted in the window colour, which left a white band above most screens.
     .containerBackground(LedgerTheme.canvas, for: .window)
@@ -1626,7 +1642,7 @@ public struct LedgerAtlasRootView: View {
     } else if selection == .overview {
       OverviewSurface(
         snapshot: journey.snapshot, generation: journey.snapshotGeneration,
-        settings: productSettings, show: { selection = $0 })
+        settings: productSettings, today: balanceDay, show: { selection = $0 })
     } else if selection == .ledger || selection == .toReview {
       let listing = splitListing
       LedgerView(
@@ -1838,20 +1854,33 @@ public struct LedgerAtlasRootView: View {
       AccountsView(
         state: session.state, rows: journey.rows(for: .accounts, hidesAmounts: productSettings.hidesAmounts),
         accounts: journey.snapshot?.accounts ?? [], groups: journey.snapshot?.accountGroups ?? [],
-        transactions: journey.snapshot?.transactions ?? [],
+        transactions: journey.snapshot?.transactions ?? [], today: balanceDay,
         isEditing: journey.isEditing, lastFailure: lifecycleMessage ?? journey.lastFailure,
         beginEditing: { try? journey.performBeginEditing() },
         saveAccount: { account in
           do { try journey.updateAccount(account) }
           catch { journey.recordFailure("Account could not be saved.") }
         },
+        setBalance: { account, balance in
+          do {
+            try journey.setBalance(
+              accountID: account.id, to: balance, on: balanceDay,
+              createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
+          } catch { journey.recordFailure("Balance could not be saved. Nothing was changed.") }
+        },
         saveGroup: { group in
           do { try journey.updateAccountGroup(group) }
           catch { journey.recordFailure("Account group could not be saved.") }
         },
-        createAccount: { account in
-          do { try journey.createAccount(account) }
-          catch { journey.recordFailure("Account could not be created.") }
+        createAccount: { account, opening in
+          do {
+            guard let opening else { return try journey.createAccount(account) }
+            try journey.createAccount(
+              account, openingBalance: opening.amount, on: opening.day,
+              createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
+          } catch is LedgerJourney.OpeningBalanceNotSaved {
+            journey.recordFailure(LedgerJourney.openingBalanceFailureMessage)
+          } catch { journey.recordFailure("Account could not be created.") }
         },
         createGroup: { group in
           do { try journey.createAccountGroup(group) }
@@ -1960,6 +1989,15 @@ public struct LedgerAtlasRootView: View {
         onUpdate: { plan in
           do { try journey.updateInstallmentPlan(plan) }
           catch { journey.recordFailure("Installment plan could not be updated.") }
+        },
+        onCancelPlan: { plan, day in
+          do {
+            try journey.cancelInstallmentPlan(
+              id: plan.id, after: day,
+              createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
+          } catch {
+            journey.recordFailure("Installment plan could not be cancelled. Nothing was changed.")
+          }
         },
         open: openLedger)
       .id(selection)

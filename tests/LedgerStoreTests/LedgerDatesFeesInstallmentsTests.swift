@@ -409,3 +409,64 @@ func aTotalIsSharedTheSameHoweverItIsTyped(_ total: String) throws {
   #expect(payments.dropLast().allSatisfy { $0 == "0.01" })
   #expect(payments.last == "0.56")
 }
+
+// MARK: - #266: cancelling a plan stops its payments
+
+private func makePlan(_ fixture: Fixture) throws -> LedgerInstallmentPlan {
+  let plan = try LedgerInstallmentPlan(
+    id: hex(90), origin: fixture.origin, accountID: fixture.cash.id, categoryID: fixture.food.id,
+    principal: fixture.money("400"), occurrenceCount: 4)
+  // 10 March, April, May and June.
+  _ = try fixture.app.createInstallmentPlan(plan, occurredAt: fixture.when, createdAt: at(1))
+  return plan
+}
+
+@Test func cancellingAPlanClosesOnlyThePaymentsStillAhead() throws {
+  let fixture = try Fixture()
+  let plan = try makePlan(fixture)
+  let lunch = try fixture.expense(10)
+  // On the day the second payment is due, that payment has been made.
+  let closed = try fixture.app.cancelInstallmentPlan(
+    id: plan.id, after: day(2026, 4, 10), createdAt: at(2))
+  #expect(closed == 2)
+  let snapshot = try fixture.app.snapshot()
+  #expect(snapshot.installmentPlans.first?.lifecycle == .cancelled)
+  #expect(snapshot.installmentPlans.first?.principal == plan.principal)
+  let open = snapshot.transactions.filter { $0.currentRevision.lifecycle == .active }
+  #expect(open.count == 3)
+  #expect(open.contains { $0.id == lunch.transactionID })
+  // 200 of the plan and the 250 lunch.
+  #expect(try fixture.spent() == "450")
+  // Nothing is erased: the closed payments keep their history.
+  #expect(snapshot.transactions.count == 5)
+  // Asking again finds nothing more to close.
+  #expect(
+    try fixture.app.cancelInstallmentPlan(
+      id: plan.id, after: day(2026, 4, 10), createdAt: at(3)) == 0)
+}
+
+@Test func aPlanCancelledByAnOlderVersionCanStillStopItsPayments() throws {
+  let fixture = try Fixture()
+  let plan = try makePlan(fixture)
+  try fixture.app.updateInstallmentPlan(
+    LedgerInstallmentPlan(
+      id: plan.id, origin: plan.origin, accountID: plan.accountID, categoryID: plan.categoryID,
+      principal: plan.principal, occurrenceCount: plan.occurrenceCount, lifecycle: .cancelled))
+  #expect(try fixture.spent() == "400")
+  let closed = try fixture.app.cancelInstallmentPlan(
+    id: plan.id, after: day(2026, 3, 10), createdAt: at(2))
+  #expect(closed == 3)
+  #expect(try fixture.spent() == "100")
+}
+
+@Test func aCancelThatCannotCloseEveryPaymentChangesNothing() throws {
+  let fixture = try Fixture()
+  let plan = try makePlan(fixture)
+  // Dated before the payments were written, so the store refuses to close them.
+  #expect(throws: (any Error).self) {
+    try fixture.app.cancelInstallmentPlan(id: plan.id, after: day(2026, 3, 10), createdAt: at(0))
+  }
+  let snapshot = try fixture.app.snapshot()
+  #expect(snapshot.installmentPlans.first?.lifecycle == .active)
+  #expect(snapshot.transactions.allSatisfy { $0.currentRevision.lifecycle == .active })
+}

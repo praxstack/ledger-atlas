@@ -20,15 +20,31 @@ public struct LedgerStatement: Equatable, Sendable {
     }
   }
 
-  /// Currencies of open, visible accounts that count toward totals, plus any other currency
-  /// their transactions use. Falls back to a single currency so an empty ledger still shows
-  /// its record counts.
-  public static func unitCodes(in snapshot: LedgerStore.LedgerReadSnapshot) -> [String] {
-    let counted = snapshot.accounts.filter {
-      $0.lifecycle == .active && !$0.hidden && $0.includeInTotals
+  /// The currency a screen opens on: the one with the most entries on open accounts that count
+  /// in totals, so one euro wallet doesn't lead a rupee ledger because E sorts before I.
+  public static func mainUnitCode(
+    of units: [String], in snapshot: LedgerStore.LedgerReadSnapshot
+  ) -> String {
+    guard units.count > 1 else { return units[0] }
+    let unitByAccount = Dictionary(
+      snapshot.accounts.filter(\.countsInTotals).map { ($0.id, $0.currencyUnit) },
+      uniquingKeysWith: { first, _ in first })
+    var counts: [String: Int] = [:]
+    for transaction in snapshot.transactions where transaction.currentRevision.lifecycle == .active {
+      for effect in transaction.currentRevision.draft.effects {
+        if let unit = unitByAccount[effect.accountID] { counts[unit, default: 0] += 1 }
+      }
     }
-    let countedIDs = Set(counted.map(\.id))
-    var units = Set(counted.map(\.currencyUnit))
+    let most = units.compactMap { counts[$0] }.max()
+    return units.first { counts[$0] == most && most != nil } ?? units[0]
+  }
+
+  /// Currencies of open, visible accounts that count toward totals, plus any other currency
+  /// used by the transactions the report counts. Falls back to a single currency so an empty
+  /// ledger still shows its record counts.
+  public static func unitCodes(in snapshot: LedgerStore.LedgerReadSnapshot) -> [String] {
+    let countedIDs = Set(snapshot.accounts.filter(\.countsInActivity).map(\.id))
+    var units = Set(snapshot.accounts.filter(\.countsInTotals).map(\.currencyUnit))
     for transaction in snapshot.transactions where transaction.currentRevision.lifecycle == .active {
       for effect in transaction.currentRevision.draft.effects where countedIDs.contains(effect.accountID) {
         units.insert(effect.amount.unitCode)

@@ -28,7 +28,8 @@ public struct InsightsReport: Equatable, Sendable {
     unitCode: String?, rule: LedgerPeriodRule
   ) throws {
     let units = LedgerStatement.unitCodes(in: snapshot)
-    let unit = unitCode.flatMap { units.contains($0) ? $0 : nil } ?? units[0]
+    let unit = unitCode.flatMap { units.contains($0) ? $0 : nil } 
+      ?? LedgerStatement.mainUnitCode(of: units, in: snapshot)
     let period = try Self.period(kind, containing: date, rule: rule)
     var periods = [period]
     for _ in 1..<(kind == .month ? 6 : 5) {

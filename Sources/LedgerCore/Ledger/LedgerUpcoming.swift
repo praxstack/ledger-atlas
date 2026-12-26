@@ -66,11 +66,14 @@ public struct LedgerUpcoming: Equatable, Sendable {
     let end = (try? LedgerSchedule.addingDays(ahead - 1, to: today)) ?? today
     let lookBackStart = (try? LedgerSchedule.addingDays(-max(0, lookBackDays), to: today)) ?? today
 
-    // Dates a rule has already been entered on, read from the entries it generated.
+    // Dates a rule has already been entered on, read from the entries it generated. An entry
+    // closed since still answers for its date: generating never brings it back, so listing the
+    // date again would leave it overdue for good (#270).
     var entered: [String: Set<SourceLocalDate>] = [:]
     var installmentEntries: [String: [LedgerTransactionSnapshot]] = [:]
-    for transaction in transactions where transaction.currentRevision.lifecycle == .active {
+    for transaction in transactions {
       let draft = transaction.currentRevision.draft
+      let isOpen = transaction.currentRevision.lifecycle == .active
       for literal in draft.sourceLiterals {
         switch literal.field {
         case "recurrence.ruleID":
@@ -79,7 +82,7 @@ public struct LedgerUpcoming: Equatable, Sendable {
             draft.sourceLiterals.first { $0.field == Self.recurrenceDateField }
             .flatMap { Self.date(fromLiteral: $0.literal) } ?? draft.occurredAt.localDay
           entered[literal.literal, default: []].insert(due)
-        case "installment.planID":
+        case "installment.planID" where isOpen:
           installmentEntries[literal.literal, default: []].append(transaction)
         default: break
         }

@@ -12,21 +12,34 @@ struct AccountsView: View {
   let accounts: [LedgerAccount]
   let groups: [LedgerAccountGroup]
   let transactions: [LedgerTransactionSnapshot]
+  /// Balances are as of this day: an entry dated later isn't counted until then (#264).
+  let today: SourceLocalDate
   let isEditing: Bool
   let lastFailure: String?
   let beginEditing: () -> Void
   let saveAccount: (LedgerAccount) -> Void
+  let setBalance: (LedgerAccount, ExactDecimal) -> Void
   let saveGroup: (LedgerAccountGroup) -> Void
-  let createAccount: (LedgerAccount) -> Void
+  let createAccount: (LedgerAccount, OpeningBalance?) -> Void
   let createGroup: (LedgerAccountGroup) -> Void
   let open: () -> Void
   @State private var showingAccountForm = false
   @State private var showingGroupForm = false
   @State private var editingAccount: LedgerAccount?
   @State private var renamingGroup: LedgerAccountGroup?
+  @State private var settingBalance: AccountWithBalance?
+  @State private var closing: AccountWithBalance?
+
+  /// An account and what it holds today, for the forms that need both.
+  struct AccountWithBalance: Identifiable {
+    let account: LedgerAccount
+    let balance: CurrencyAmount
+    var id: String { account.id }
+  }
 
   var body: some View {
-    let sheet = try? LedgerAccountBalanceSheet(accounts: accounts, transactions: transactions)
+    let sheet = try? LedgerAccountBalanceSheet(
+      accounts: accounts, transactions: transactions, through: today)
     let orderedGroups = Self.sortedGroups(groups)
     VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
       if !accounts.isEmpty {
@@ -112,11 +125,15 @@ struct AccountsView: View {
     }
     .navigationTitle("Accounts")
     .sheet(isPresented: $showingAccountForm) {
-      AccountForm(groups: groups, onSave: { account in
-        createAccount(account)
+      AccountForm(accounts: accounts, groups: groups, onSave: { account, opening in
+        createAccount(account, opening)
         showingAccountForm = false
       })
     }
+    .modifier(
+      AccountBalanceSheets(
+        settingBalance: $settingBalance, closing: $closing, setBalance: setBalance,
+        saveAccount: saveAccount))
     .sheet(isPresented: $showingGroupForm) {
       AccountGroupForm(onSave: { group in
         createGroup(group)
@@ -175,8 +192,31 @@ struct AccountsView: View {
       swatch: tileSwatches[account.name] ?? LedgerTheme.swatch(for: account.name),
       isEditing: isEditing, save: saveAccount,
       edit: { editingAccount = $0 },
+      setBalance: balance.map { balance in
+        { settingBalance = AccountWithBalance(account: account, balance: balance) }
+      },
+      close: { close(account, balance: balance) },
       moveUp: position > 0 ? { move(account, in: members, by: -1) } : nil,
       moveDown: position < members.count - 1 ? { move(account, in: members, by: 1) } : nil)
+  }
+
+  /// Closing takes an account out of net worth, so one that still holds or owes money asks
+  /// first (#267). An empty account closes at once.
+  private func close(_ account: LedgerAccount, balance: CurrencyAmount?) {
+    if let balance, balance.amount.isPositive || balance.amount.isNegative {
+      closing = AccountWithBalance(account: account, balance: balance)
+    } else if let closed = account.changing(lifecycle: .tombstoned) {
+      saveAccount(closed)
+    }
+  }
+
+  nonisolated static func closingMessage(
+    account: LedgerAccount, balance: CurrencyAmount, _ formatter: LedgerDisplayFormatter
+  ) -> String {
+    let amount = formatter.parts(balance, sign: .never).text
+    let state = balance.amount.isNegative ? "still owes \(amount)" : "still holds \(amount)"
+    return
+      "\(account.name) \(state). Closing it takes that out of net worth. If the money moved, record the transfer first. Its past entries still count in reports, and you can restore it later."
   }
 
   /// Moves one account within its section and saves every account whose order changed.
@@ -284,6 +324,11 @@ struct AccountTotalsSummary: View {
           .font(LedgerTheme.Typeface.caption)
           .foregroundStyle(LedgerTheme.warning)
       }
+      if !sheet.laterChanges.isEmpty {
+        Text("Entries dated after today aren't counted yet.")
+          .font(LedgerTheme.Typeface.caption)
+          .foregroundStyle(LedgerTheme.inkTertiary)
+      }
       Text("Totals count open, visible accounts that are included in totals.")
         .font(LedgerTheme.Typeface.caption)
         .foregroundStyle(LedgerTheme.inkTertiary)
@@ -317,6 +362,9 @@ struct AccountRow: View {
   let isEditing: Bool
   let save: (LedgerAccount) -> Void
   let edit: (LedgerAccount) -> Void
+  /// Nil when the balance isn't known, so there is nothing to correct.
+  var setBalance: (() -> Void)? = nil
+  let close: () -> Void
   var moveUp: (() -> Void)? = nil
   var moveDown: (() -> Void)? = nil
 
@@ -345,6 +393,9 @@ struct AccountRow: View {
       }
       Menu {
         Button("Edit account") { edit(account) }
+        if account.lifecycle == .active, let setBalance {
+          Button("Set balance…", action: setBalance)
+        }
         if let moveUp { Button("Move up", action: moveUp) }
         if let moveDown { Button("Move down", action: moveDown) }
         Button(account.hidden ? "Show account" : "Hide account") {
@@ -354,7 +405,7 @@ struct AccountRow: View {
           update(includeInTotals: !account.includeInTotals)
         }
         Button(account.lifecycle == .active ? "Close account" : "Restore account") {
-          update(lifecycle: account.lifecycle == .active ? .tombstoned : .active)
+          if account.lifecycle == .active { close() } else { update(lifecycle: .active) }
         }
       } label: {
         LedgerRowActionsLabel()
@@ -411,14 +462,11 @@ struct AccountRow: View {
   }
 
   private func update(
-    name: String? = nil, lifecycle: LedgerLifecycleState? = nil, hidden: Bool? = nil,
-    includeInTotals: Bool? = nil
+    lifecycle: LedgerLifecycleState? = nil, hidden: Bool? = nil, includeInTotals: Bool? = nil
   ) {
-    guard let revised = try? LedgerAccount(
-      id: account.id, name: name ?? account.name, currencyUnit: account.currencyUnit,
-      origin: account.origin, lifecycle: lifecycle ?? account.lifecycle, groupID: account.groupID,
-      displayOrder: account.displayOrder, hidden: hidden ?? account.hidden,
-      includeInTotals: includeInTotals ?? account.includeInTotals, variant: account.variant)
+    guard
+      let revised = account.changing(
+        lifecycle: lifecycle, hidden: hidden, includeInTotals: includeInTotals)
     else { return }
     save(revised)
   }
@@ -536,61 +584,6 @@ struct AccountGroupHeader: View {
     }
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Account group \(group.name), \(group.lifecycle.rawValue)")
-  }
-}
-
-struct AccountForm: View {
-  let groups: [LedgerAccountGroup]
-  let onSave: (LedgerAccount) -> Void
-  @Environment(\.dismiss) private var dismiss
-  @State private var name = ""
-  @State private var currency = "USD"
-  @State private var groupID: String?
-  @State private var variant: LedgerAccountVariant = .standard
-  @State private var includeInTotals = true
-
-  var body: some View {
-    Form {
-      TextField("Account name", text: $name)
-      TextField("Currency code", text: $currency)
-        .textCase(.uppercase)
-      Picker("Group", selection: $groupID) {
-        Text("No group").tag(String?.none)
-        ForEach(groups.filter { $0.lifecycle == .active }, id: \.id) { group in
-          Text(group.name).tag(Optional(group.id))
-        }
-      }
-      Picker("Account type", selection: $variant) {
-        ForEach(LedgerAccountVariant.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-      }
-      Toggle("Include in totals", isOn: $includeInTotals)
-      HStack {
-        Button("Cancel", role: .cancel) { dismiss() }
-        Spacer()
-        Button("Create") { create() }
-          .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || currency.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-      }
-    }
-    .padding(20)
-    .frame(width: 420)
-    .accessibilityElement(children: .contain)
-  }
-
-  private func create() {
-    let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-    let unit = currency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-    guard let origin = try? LedgerOrigin.macNative(),
-      let id = try? StableLedgerID.account(origin: origin, localKey: Self.generatedID()),
-      let account = try? LedgerAccount(
-      id: id, name: trimmedName, currencyUnit: unit, origin: origin,
-        groupID: groupID, includeInTotals: includeInTotals, variant: variant)
-    else { return }
-    onSave(account)
-    dismiss()
-  }
-
-  private static func generatedID() -> String {
-    SHA256.hash(data: Data("ledger-atlas/account/\(UUID().uuidString)".utf8)).map { String(format: "%02x", $0) }.joined()
   }
 }
 
