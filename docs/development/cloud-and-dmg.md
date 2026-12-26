@@ -63,8 +63,8 @@ Swift feedback comes from the `CI` workflow on the pull request.
   category back. Select a transfer with an expense and set a category: it is refused with
   nothing changed.
 
-For a tagged release: `git tag v0.2.0 && git push origin v0.2.0` publishes a GitHub
-Release (marked pre-release) with the DMG and its SHA-256.
+For a release, follow `docs/RELEASING.md`: a `v*` tag publishes a GitHub Release with the DMG and
+its SHA-256.
 
 The same script works on a Mac: `./scripts/package-dmg.sh` writes `dist/LedgerAtlas-<version>.dmg`.
 
