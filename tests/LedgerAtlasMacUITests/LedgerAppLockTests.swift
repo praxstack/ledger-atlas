@@ -94,7 +94,9 @@ private let testIterations: UInt32 = 1_000
   var now = Date(timeIntervalSince1970: 1_800_000_000)
   let writer: LedgerAppLock.Writer = { storage[$0] = $1 }
   func restart() -> LedgerAppLock {
-    LedgerAppLock(reader: { storage[$0] }, writer: writer, now: { now }, kdfIterations: testIterations)
+    LedgerAppLock(
+      reader: { storage[$0] }, writer: writer, now: { now }, uptime: { now.timeIntervalSince1970 },
+      kdfIterations: testIterations)
   }
   var lock = restart()
   try lock.setPasscode("correct")
@@ -116,6 +118,56 @@ private let testIterations: UInt32 = 1_000
   now = now.addingTimeInterval(1)
   #expect(lock.unlock(with: "correct"))
   #expect(lock.failedAttempts == 0 && lock.lockedUntil == nil)
+}
+
+/// #205: the wait runs on the Mac's running time, so its clock can't be used to skip it.
+@MainActor
+@Test func changingTheMacsClockNeitherEndsNorStretchesTheLockout() throws {
+  var storage: [String: Data] = [:]
+  var now = Date(timeIntervalSince1970: 1_800_000_000)
+  var uptime: TimeInterval = 5_000
+  let writer: LedgerAppLock.Writer = { storage[$0] = $1 }
+  func restart() -> LedgerAppLock {
+    LedgerAppLock(
+      reader: { storage[$0] }, writer: writer, now: { now }, uptime: { uptime },
+      kdfIterations: testIterations)
+  }
+  var lock = restart()
+  try lock.setPasscode("correct")
+  for _ in 0..<5 { #expect(!lock.unlock(with: "wrong")) }
+
+  // The clock set a day ahead, then a day back: still 60 seconds, also after reopening the app.
+  for shift in [86_400.0, -172_800.0] {
+    now = now.addingTimeInterval(shift)
+    lock = restart()
+    #expect(lock.lockoutMessage == "Too many attempts. Try again in 60 seconds.")
+    #expect(!lock.unlock(with: "correct"))
+  }
+  // A restarted Mac counts from its start again: 20 seconds in, at least 20 have passed.
+  uptime = 20
+  lock = restart()
+  #expect(lock.lockoutMessage == "Too many attempts. Try again in 40 seconds.")
+  uptime = 60
+  #expect(lock.lockoutMessage == nil)
+  #expect(lock.unlock(with: "correct"))
+}
+
+@MainActor
+@Test func aLockoutFromAnEarlierVersionStillHolds() throws {
+  var storage: [String: Data] = [:]
+  var now = Date(timeIntervalSince1970: 1_800_000_000)
+  func restart() -> LedgerAppLock {
+    LedgerAppLock(
+      reader: { storage[$0] }, writer: { storage[$0] = $1 }, now: { now }, uptime: { 1 },
+      kdfIterations: testIterations)
+  }
+  try restart().setPasscode("correct")
+  let until = now.addingTimeInterval(60).timeIntervalSinceReferenceDate
+  storage["lock-state"] = Data(#"{"failedAttempts":5,"lockedUntil":\#(until),"locked":true}"#.utf8)
+  let lock = restart()
+  #expect(!lock.unlock(with: "correct"))
+  now = now.addingTimeInterval(60)
+  #expect(lock.unlock(with: "correct"))
 }
 
 @MainActor
@@ -245,7 +297,8 @@ private let testIterations: UInt32 = 1_000
   var storage: [String: Data] = [:]
   var now = Date(timeIntervalSince1970: 1_800_000_000)
   let lock = LedgerAppLock(
-    reader: { storage[$0] }, writer: { storage[$0] = $1 }, now: { now }, kdfIterations: testIterations)
+    reader: { storage[$0] }, writer: { storage[$0] = $1 }, now: { now },
+    uptime: { now.timeIntervalSince1970 }, kdfIterations: testIterations)
   try lock.setPasscode("correct")
   let original = storage["passcode-digest"]
   #expect(throws: LedgerAppLock.Error.incorrectPasscode) { try lock.removePasscode(current: "wrong") }
