@@ -2575,6 +2575,86 @@ func b08RecurrenceGenerationIsBoundedAndAtomic(candidateCount: Int) throws {
   #expect(try ExactDecimal(report.totalLiteral) == ExactDecimal("60"))
 }
 
+/// #205: search reads the tags people make, and the words Transactions shows.
+@Test func searchFindsTagsAmountsAccountsAndCategories() throws {
+  let app = LedgerApplication(store: try makeApplicationStore())
+  let origin = try LedgerOrigin(id: String(repeating: "1", count: 64), label: "local")
+  let account = try LedgerAccount(
+    id: StableLedgerID.account(origin: origin, localKey: String(repeating: "a", count: 64)),
+    name: "Cash", currencyUnit: "USD", origin: origin)
+  let food = try LedgerCategory(
+    id: StableLedgerID.category(origin: origin, localKey: String(repeating: "b", count: 64)),
+    name: "Food", kind: .expense, origin: origin)
+  let trip = try LedgerTag(
+    id: StableLedgerID.tag(origin: origin, localKey: String(repeating: "c", count: 64)),
+    name: "Trip", origin: origin)
+  try app.createAccount(account)
+  try app.createCategory(food)
+  try app.createTag(trip)
+  let entry = try app.createTransaction(
+    idempotencyKey: String(repeating: "2", count: 64),
+    draft: expenseDraft(
+      accountID: account.id, categoryID: food.id, origin: origin, amount: "12.75", year: 2026,
+      month: 1, day: 5),
+    createdAt: UTCInstant(epochMilliseconds: 1), tags: LedgerTagLinks([trip.id]))
+
+  #expect(
+    try app.search(LedgerSearchQuery(tagContains: "trip")).map(\.id) == [entry.transactionID])
+  for text in ["trip", "12.75", "cash", "food"] {
+    let found = try app.search(LedgerSearchQuery(textContains: text))
+    #expect(found.map(\.id) == [entry.transactionID], "every shown word finds the entry")
+  }
+  #expect(try app.search(LedgerSearchQuery(textContains: "rent")).isEmpty)
+}
+
+/// #205: refused when saved, so a ledger that already holds one still opens.
+@Test func impossibleRulesAndBudgetsAreRefused() throws {
+  let app = LedgerApplication(store: try makeApplicationStore())
+  let origin = try LedgerOrigin(id: String(repeating: "1", count: 64), label: "local")
+  let account = try LedgerAccount(
+    id: StableLedgerID.account(origin: origin, localKey: String(repeating: "a", count: 64)),
+    name: "Cash", currencyUnit: "USD", origin: origin)
+  let food = try LedgerCategory(
+    id: StableLedgerID.category(origin: origin, localKey: String(repeating: "b", count: 64)),
+    name: "Food", kind: .expense, origin: origin)
+  try app.createAccount(account)
+  try app.createCategory(food)
+  let start = try SourceLocalDate(year: 2026, month: 3, day: 1)
+  func rule(_ amount: String, until: SourceLocalDate? = nil) throws -> LedgerRecurrenceRule {
+    try LedgerRecurrenceRule(
+      id: StableLedgerID.recurrenceRule(origin: origin, localKey: String(repeating: "2", count: 64)),
+      origin: origin, accountID: account.id, categoryID: food.id, kind: .expense,
+      amount: CurrencyAmount(unitCode: "USD", amount: ExactDecimal(amount)), frequency: .monthly,
+      interval: 1, timeZone: SourceTimeZone(fixedOffsetSeconds: 0), start: start, until: until)
+  }
+  func budget(_ amount: String) throws -> LedgerBudget {
+    try LedgerBudget(
+      id: StableLedgerID.budget(origin: origin, localKey: String(repeating: "3", count: 64)),
+      origin: origin, name: "Food", categoryID: food.id,
+      amount: CurrencyAmount(unitCode: "USD", amount: ExactDecimal(amount)), period: .monthly,
+      rollover: false, start: start)
+  }
+  let nothing = try rule("0")
+  let backwards = try rule("5", until: SourceLocalDate(year: 2026, month: 2, day: 28))
+  let negative = try budget("-1")
+  #expect(throws: LedgerCommandError.invalidRecurrence) { try app.createRecurrence(nothing) }
+  #expect(throws: LedgerCommandError.invalidRecurrence) { try app.createRecurrence(backwards) }
+  #expect(throws: LedgerCommandError.invalidBudget) { try app.createBudget(negative) }
+  try app.createRecurrence(rule("5", until: start))
+  try app.createBudget(budget("0"))
+  #expect(throws: LedgerCommandError.invalidRecurrence) {
+    try app.updateRecurrence(nothing, scope: .thisAndFuture)
+  }
+  #expect(throws: LedgerCommandError.invalidBudget) { try app.updateBudget(negative) }
+}
+
+@Test func packagesSayWhenTheyWereMade() throws {
+  let before = UTCInstant.currentEpochMilliseconds()
+  let exported = try LedgerApplication(store: try makeApplicationStore()).exportPackage()
+  #expect(exported.manifest.createdAtMilliseconds >= before)
+  #expect(exported.manifest.createdAtMilliseconds <= UTCInstant.currentEpochMilliseconds())
+}
+
 /// #193: the report's category rows and Insights must agree on the same ledger.
 @Test func activityReportCategoriesMatchInsights() throws {
   let app = LedgerApplication(store: try makeApplicationStore())

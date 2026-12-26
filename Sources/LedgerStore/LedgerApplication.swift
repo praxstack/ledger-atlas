@@ -692,7 +692,24 @@ public struct LedgerApplication: LedgerClient {
     return before < plan.principal.amount ? even : try share(.towardZero)
   }
 
+  /// A rule that would post nothing, or end before it starts. Checked when a live rule is saved
+  /// and not in the type itself, so a ledger that already holds one still opens and can end it.
+  private static func requirePostable(_ rule: LedgerRecurrenceRule) throws {
+    guard rule.lifecycle == .active, !rule.paused else { return }
+    guard rule.amount.amount.isPositive, rule.until.map({ $0 >= rule.start }) != false else {
+      throw LedgerCommandError.invalidRecurrence
+    }
+  }
+
+  /// The same for a budget: zero is a budget to spend nothing, less than zero means nothing.
+  private static func requireSpendable(_ budget: LedgerBudget) throws {
+    guard try budget.lifecycle != .active || budget.amount.amount >= ExactDecimal("0") else {
+      throw LedgerCommandError.invalidBudget
+    }
+  }
+
   public func createRecurrence(_ rule: LedgerRecurrenceRule) throws {
+    try Self.requirePostable(rule)
     try store.persistRecurrence(rule)
   }
 
@@ -714,6 +731,7 @@ public struct LedgerApplication: LedgerClient {
           lifecycle: existing.lifecycle))
       return
     }
+    try Self.requirePostable(rule)
     try store.persistRecurrence(rule)
   }
 
@@ -763,6 +781,7 @@ public struct LedgerApplication: LedgerClient {
   public static let maximumOccurrencesPerBatch = 366
 
   public func createBudget(_ budget: LedgerBudget) throws {
+    try Self.requireSpendable(budget)
     try store.persistBudget(budget)
   }
 
@@ -770,6 +789,7 @@ public struct LedgerApplication: LedgerClient {
     guard try snapshot().budgets.contains(where: { $0.id == budget.id }) else {
       throw Error.invalidCommand
     }
+    try Self.requireSpendable(budget)
     try store.persistBudget(budget)
   }
 
@@ -788,7 +808,16 @@ public struct LedgerApplication: LedgerClient {
     _ query: LedgerSearchQuery, in snapshot: LedgerStore.LedgerReadSnapshot
   ) -> [LedgerTransactionSnapshot] {
     let accounts = Dictionary(uniqueKeysWithValues: snapshot.accounts.map { ($0.id, $0) })
-    return snapshot.transactions.filter { matches($0, accounts: accounts, query: query) }
+    let categoryNames = Dictionary(
+      snapshot.categories.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+    let tagNames = Dictionary(
+      snapshot.tags.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+    return snapshot.transactions.filter { transaction in
+      matches(
+        transaction, accounts: accounts, query: query, categoryNames: categoryNames,
+        tagNames: snapshot.tags(forRevision: transaction.currentRevision.id).tagIDs
+          .compactMap { tagNames[$0] })
+    }
   }
 
   /// `search`, with each matching line of a readable split purchase folded into that purchase,
@@ -821,7 +850,7 @@ public struct LedgerApplication: LedgerClient {
 
   static func matches(
     _ snapshot: LedgerTransactionSnapshot, accounts: [String: LedgerAccount],
-    query: LedgerSearchQuery
+    query: LedgerSearchQuery, categoryNames: [String: String] = [:], tagNames: [String] = []
   ) -> Bool {
     let revision = snapshot.currentRevision
     let draft = revision.draft
@@ -847,19 +876,27 @@ public struct LedgerApplication: LedgerClient {
         return false
       }
     }
-    let tags = draft.sourceLiterals.filter {
-      $0.field == "tag" || $0.field.hasPrefix("tag.")
-    }.map(\.literal)
+    // Tags are records linked to the revision; ledgers from before v12 kept them as literals.
+    let tags =
+      tagNames
+      + draft.sourceLiterals.filter {
+        $0.field == "tag" || $0.field.hasPrefix("tag.")
+      }.map(\.literal)
     if let tagContains = query.tagContains {
       guard tags.contains(where: { $0.localizedCaseInsensitiveContains(tagContains) }) else {
         return false
       }
     }
     if let textContains = query.textContains {
+      // The words Transactions searches (`LedgerBrowser`), so both screens find the same entry.
+      let category = draft.categoryID.flatMap { categoryNames[$0] }
       let haystacks =
-        [draft.note, draft.kind.rawValue, revision.lifecycle.rawValue].compactMap {
+        [draft.note, draft.kind.rawValue, revision.lifecycle.rawValue, category].compactMap {
           $0
         } + tags
+        + draft.effects.flatMap {
+          [$0.amount.amount.rawLiteral, $0.amount.unitCode, accounts[$0.accountID]?.name ?? ""]
+        }
       guard haystacks.contains(where: { $0.localizedCaseInsensitiveContains(textContains) }) else {
         return false
       }
@@ -1080,7 +1117,7 @@ public struct LedgerApplication: LedgerClient {
     let manifest = LedgerExportManifest(
       formatVersion: LedgerPortablePackageFormat.version,
       formatFingerprint: LedgerPortablePackageFormat.fingerprint, payloadSHA256: digest,
-      createdAtMilliseconds: 0)
+      createdAtMilliseconds: UTCInstant.currentEpochMilliseconds())
     return (manifest, payload)
   }
 
@@ -2194,7 +2231,7 @@ extension LedgerApplication {
       LedgerExportManifest(
         formatVersion: LedgerPortablePackageFormat.version,
         formatFingerprint: LedgerPortablePackageFormat.fingerprint, payloadSHA256: digest,
-        createdAtMilliseconds: 0),
+        createdAtMilliseconds: UTCInstant.currentEpochMilliseconds()),
       payload
     )
   }
