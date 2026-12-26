@@ -1203,6 +1203,10 @@ private enum FlowTestError: Error { case sqlite, injected }
   #expect(
     LedgerAtlasRootView.recoveryKeyFailureMessage(for: LedgerReceiptTrustError.conflictingKeys)
       .contains("nothing was changed"))
+  // The person has to be able to find the key that is in the way (#226).
+  let conflict = LedgerAtlasRootView.recoveryKeyFailureMessage(
+    for: LedgerReceiptTrustError.conflictingKeys)
+  #expect(conflict.contains("Keys folder") && conflict.contains("Keychain"))
   #expect(
     LedgerAtlasRootView.recoveryKeyFailureMessage(for: LedgerStore.Error.incompatibleCanonicalStore)
       .hasPrefix("This recovery key doesn't open this ledger"))
@@ -1210,6 +1214,34 @@ private enum FlowTestError: Error { case sqlite, injected }
     LedgerAtlasRootView.backupSavedMessage(sha256: "ab", needsRecoveryKey: true)
       .contains("Save recovery key…"))
   #expect(!LedgerAtlasRootView.backupSavedMessage(sha256: "ab").contains("recovery key"))
+}
+
+/// #190: a busy ledger, a full disk and a failing disk each say what to do, and none of them is
+/// called damage or loses the copy in app storage.
+@MainActor
+@Test func storageFailuresSayWhatToDoNext() {
+  let save = "Amount could not be saved."
+  func edit(_ error: LedgerStore.Error) -> String {
+    LedgerJourney.editFailureMessage(for: error, otherwise: save)
+  }
+  #expect(edit(.busy).contains("Wait a moment, then try again."))
+  #expect(edit(.storageFull).contains("Free some space, then try again."))
+  #expect(edit(.ioFailure(code: 778)).contains("Check that it is still connected"))
+  #expect(!edit(.ioFailure(code: 778)).contains("778"))
+  #expect(
+    LedgerAtlasRootView.backupFailureMessage(for: LedgerStore.Error.storageFull)
+      == "Backup could not be saved. The disk is full. Free some space, then try again.")
+  #expect(
+    LedgerAtlasRootView.backupPreviewFailureMessage(for: LedgerStore.Error.schemaMismatch)
+      .contains("a different version of Ledger Atlas"))
+  let failures: [LedgerStoreLifecycle.Error] = [.busy, .storageFull, .ioFailure(code: 778)]
+  for failure in failures {
+    let message = LedgerAtlasRootView.lifecycleFailureMessage(.open, failure)
+    #expect(!message.contains("damaged"))
+    #expect(
+      !LedgerAtlasRootView.shouldRemoveRefusedCopy(
+        .init(kind: .failed, recoveryImageExists: false, message: nil, failure: failure)))
+  }
 }
 
 @MainActor

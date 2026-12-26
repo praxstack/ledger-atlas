@@ -377,7 +377,7 @@ public final class LedgerJourney {
       phase = snapshot == nil ? .failed : .imported
     } catch {
       disconnectLedger()
-      lastFailure = "Ledger could not be opened."
+      lastFailure = Self.failureMessage(for: error, otherwise: "Ledger could not be opened.")
       phase = .failed
     }
   }
@@ -391,7 +391,7 @@ public final class LedgerJourney {
       return snapshot
     } catch {
       disconnectLedger()
-      lastFailure = "Ledger could not be opened."
+      lastFailure = Self.failureMessage(for: error, otherwise: "Ledger could not be opened.")
       phase = .failed
       throw error
     }
@@ -477,7 +477,23 @@ public final class LedgerJourney {
     if case LedgerStore.Error.revisionConflict = error {
       return "This transaction changed since you opened it. The latest version is shown; edit it again."
     }
-    return message
+    return failureMessage(for: error, otherwise: message)
+  }
+
+  /// `message`, plus the reason when the Mac stopped the work rather than the ledger (#190).
+  nonisolated package static func failureMessage(for error: Error, otherwise message: String)
+    -> String
+  {
+    switch error as? LedgerStore.Error {
+    case .busy:
+      "\(message) Something else is using this ledger. Wait a moment, then try again."
+    case .storageFull:
+      "\(message) The disk is full. Free some space, then try again."
+    case .ioFailure:
+      "\(message) The disk could not be read or written. Check that it is still connected, then try again."
+    default:
+      message
+    }
   }
 
   public func checksum() throws -> String {
@@ -489,6 +505,11 @@ public final class LedgerJourney {
 
   public func recordFailure(_ message: String) {
     failClosed(message: message)
+  }
+
+  /// Records `message` with the reason in `error`, when it is one the person can act on.
+  package func recordFailure(_ message: String, for error: any Error) {
+    failClosed(message: Self.failureMessage(for: error, otherwise: message))
   }
 
   func closeLedger() {
@@ -684,7 +705,8 @@ public final class LedgerJourney {
     case LedgerStore.Error.revisionConflict:
       return "Some of these entries changed while you were choosing. Nothing was changed; try again."
     default:
-      return "The change could not be saved. Nothing was changed."
+      return failureMessage(
+        for: error, otherwise: "The change could not be saved. Nothing was changed.")
     }
   }
 
@@ -852,7 +874,7 @@ public final class LedgerJourney {
         return same ? .saved : .savedEarlier(Self.entrySavedEarlierMessage)
       }
       failClosed(message: Self.entrySaveFailure)
-      return .notSaved(Self.entryNotSavedMessage)
+      return .notSaved(Self.failureMessage(for: error, otherwise: Self.entryNotSavedMessage))
     }
   }
 
@@ -1075,6 +1097,8 @@ public final class LedgerJourney {
       return digest
     } catch LedgerStore.Error.backupPublicationCompleted {
       throw LedgerStore.Error.backupPublicationCompleted
+    } catch let error as LedgerStore.Error where error.isStorageFailure {
+      throw error
     } catch {
       throw LedgerApplication.Error.invalidCommand
     }
@@ -1304,7 +1328,8 @@ public final class LedgerJourney {
       return
         "This package's imported history doesn't match the ledger it was exported from, so it may be damaged or edited. Restore the SQLite backup instead. Nothing was changed."
     default:
-      return "The portable package could not be imported without changing the source."
+      return failureMessage(
+        for: error, otherwise: "The portable package could not be imported without changing the source.")
     }
   }
 
@@ -1401,6 +1426,9 @@ public final class LedgerJourney {
     if case LedgerMergeError.importedHistory = error {
       return
         "One of these ledgers holds imported Money Manager history, which can be restored but not merged. Restore the backup as a separate ledger instead. Nothing was changed."
+    }
+    if let storage = error as? LedgerStore.Error, storage.isStorageFailure {
+      return failureMessage(for: storage, otherwise: "Nothing was merged.")
     }
     return
       "This backup can't be merged. Merging needs ledgers made in Ledger Atlas; imported ledgers can be restored as a separate ledger. Nothing was changed."
@@ -1651,7 +1679,7 @@ public final class LedgerJourney {
     if case LedgerStore.Error.duplicateTagName = error {
       return "Another tag already has that name."
     }
-    return message
+    return failureMessage(for: error, otherwise: message)
   }
 
   public func createTransfer(
