@@ -8,7 +8,10 @@ enum SyntheticV19Backup {
   /// valid at schema v11, which has no transfer pairs.
   /// `marker` adds one preserved settings row, which gives the backup (and so its import
   /// receipt) an identity no other test shares.
-  static func write(to url: URL, includingTransfers: Bool = true, marker: String? = nil) throws {
+  /// `changes` is SQL run last, such as what happened on the phone before a newer backup.
+  static func write(
+    to url: URL, includingTransfers: Bool = true, marker: String? = nil, changes: String? = nil
+  ) throws {
     let ddlURL = URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent()
@@ -76,6 +79,21 @@ enum SyntheticV19Backup {
       try execute(
         url, "INSERT INTO ZETC (uid, ZDATATYPE, ZDATA) VALUES ('etc-marker', 100, '\(marker)')")
     }
+    if let changes { try execute(url, changes) }
+  }
+
+  /// One more expense on the wallet, as the phone writes it.
+  static func expense(
+    _ uid: String, amount: String, category: String = "cat-snacks", note: String = "",
+    account: String = "acct-a", day: String = "2025-02-05", at milliseconds: Int64 = 1_738_720_000_000
+  ) -> String {
+    """
+    INSERT INTO INOUTCOME
+      (uid, assetUid, ctgUid, DO_TYPE, ZMONEY, IN_ZMONEY, AMOUNT_ACCOUNT, ZDATE, WDATE, ZCONTENT,
+       ZDATA, CARDDIVIDMONTH, currencyUid, UTIME)
+    VALUES ('\(uid)', '\(account)', '\(category)', '1', '\(amount)', '\(amount)', \(amount),
+       '\(milliseconds)', '\(day)', '\(note)', '', '0', 'cur-main', \(milliseconds));
+    """
   }
 
   private static func dropTransfers(_ url: URL) throws {
