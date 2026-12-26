@@ -15,19 +15,21 @@ enum PlanningInsights {
     var id: Int { number }
   }
 
-  /// One entry per day from `start` through `end` with what the categories cost in `unit`.
+  /// One entry per day from `start` through `end` with what the categories cost in `unit`, on
+  /// accounts that count in totals, as budgets count it.
   /// Empty when the period is longer than `maximumDays` (a yearly budget has no readable
   /// day-by-day chart) or a sum cannot be made.
   static func spendingByDay(
     categoryIDs: Set<String>, unit: String, from start: SourceLocalDate, through end: SourceLocalDate,
-    transactions: [LedgerTransactionSnapshot], maximumDays: Int = 31
+    transactions: [LedgerTransactionSnapshot], accounts: [LedgerAccount], maximumDays: Int = 31
   ) -> [SpendingDay] {
     let first = LedgerPeriodRule.days(from: start)
     let count = LedgerPeriodRule.days(from: end) - first + 1
     guard count > 0, count <= maximumDays, let zero = try? ExactDecimal("0") else { return [] }
+    let counted = Set(accounts.filter(\.countsInTotals).map(\.id))
     var sums = [ExactDecimal](repeating: zero, count: count)
     for transaction in transactions {
-      guard let expense = expense(of: transaction), let categoryID = expense.categoryID,
+      guard let expense = expense(of: transaction, on: counted), let categoryID = expense.categoryID,
         categoryIDs.contains(categoryID)
       else { continue }
       let index = LedgerPeriodRule.days(from: expense.day) - first
@@ -47,45 +49,66 @@ enum PlanningInsights {
   struct BudgetSuggestion: Equatable, Sendable {
     let categoryID: String
     let categoryName: String
-    /// What the category cost in an average month, rounded up to a whole unit.
+    /// What the category and its subcategories cost in an average month, rounded up to a whole
+    /// unit: what a budget on it would count.
     let monthly: CurrencyAmount
   }
 
   /// The category without a budget that costs the most in an average month, over the three
-  /// calendar months before `today`'s. It must show up in at least two of them, so a one-off
-  /// purchase is never suggested.
+  /// calendar months before `today`'s, its subcategories included. It must show up in at least two
+  /// of them, so a one-off purchase is never suggested. Spending that a budget already watches
+  /// has a limit, so it doesn't count towards the choice.
   static func budgetSuggestion(
-    budgets: [LedgerBudget], categories: [LedgerCategory], transactions: [LedgerTransactionSnapshot],
-    unit: String, today: SourceLocalDate
+    budgets: [LedgerBudget], accounts: [LedgerAccount], categories: [LedgerCategory],
+    transactions: [LedgerTransactionSnapshot], unit: String, today: SourceLocalDate
   ) -> BudgetSuggestion? {
-    let budgeted = Set(budgets.filter { $0.lifecycle == .active }.map(\.categoryID))
+    // A budget only limits spending in its own currency.
+    let budgeted = budgets.filter { $0.lifecycle == .active && $0.amount.unitCode == unit }
+      .reduce(into: Set<String>()) { $0.formUnion($1.watchedCategoryIDs(in: categories)) }
+    let counted = Set(accounts.filter(\.countsInTotals).map(\.id))
     let candidates = Dictionary(
       categories.filter { $0.lifecycle == .active && !$0.hidden && !budgeted.contains($0.id) }
         .map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+    guard let zero = try? ExactDecimal("0"), let three = try? ExactDecimal("3") else { return nil }
+    let tree = CategoryTree(categories)
     let thisMonth = today.year * 12 + today.month
-    var totals: [String: Double] = [:]
+    // A budget counts its subcategories, so each amount counts for its category and every one
+    // above it. `whole` is what a budget there would count, `open` the part with no limit yet.
+    var whole: [String: ExactDecimal] = [:]
+    var open: [String: ExactDecimal] = [:]
     var months: [String: Set<Int>] = [:]
     for transaction in transactions {
-      guard let expense = expense(of: transaction), let categoryID = expense.categoryID,
-        candidates[categoryID] != nil
+      guard let expense = expense(of: transaction, on: counted), let categoryID = expense.categoryID
       else { continue }
       let month = expense.day.year * 12 + expense.day.month
       guard (thisMonth - 3..<thisMonth).contains(month) else { continue }
+      let path = tree.path(to: categoryID).map(\.id)
       for amount in expense.amounts where amount.unitCode == unit {
-        totals[categoryID, default: 0] += Double(amount.amount.description) ?? 0
-        months[categoryID, default: []].insert(month)
+        for id in path {
+          guard let sum = try? (whole[id] ?? zero).adding(amount.amount) else { return nil }
+          whole[id] = sum
+          guard !budgeted.contains(categoryID) else { continue }
+          guard let left = try? (open[id] ?? zero).adding(amount.amount) else { return nil }
+          open[id] = left
+          months[id, default: []].insert(month)
+        }
       }
     }
-    let regular = totals.filter { (months[$0.key]?.count ?? 0) >= 2 && $0.value > 0 }
-    // Equal totals fall back to the identifier, so the suggestion never flickers.
-    guard let top = regular.max(by: { ($0.value, $1.key) < ($1.value, $0.key) }),
-      let name = candidates[top.key]
+    let regular = open.filter {
+      candidates[$0.key] != nil && (months[$0.key]?.count ?? 0) >= 2 && $0.value > zero
+    }
+    // A category that only spends through one subcategory ties with it: the subcategory wins.
+    // Other ties fall back to the identifier, so the suggestion never flickers.
+    let ranked = regular.map { (id: $0.key, cost: $0.value, depth: tree.path(to: $0.key).count) }
+    let top = ranked.max { lhs, rhs in
+      if lhs.cost != rhs.cost { return lhs.cost < rhs.cost }
+      return lhs.depth != rhs.depth ? lhs.depth < rhs.depth : lhs.id > rhs.id
+    }
+    guard let top, let name = candidates[top.id], let total = whole[top.id], total > zero,
+      let monthly = try? total.divided(by: three, scale: 0, rounding: .ceiling),
+      let amount = try? CurrencyAmount(unitCode: unit, amount: monthly)
     else { return nil }
-    let monthly = (top.value / 3).rounded(.up)
-    guard monthly >= 1, monthly < 1e15, let whole = try? ExactDecimal(String(Int(monthly))),
-      let amount = try? CurrencyAmount(unitCode: unit, amount: whole)
-    else { return nil }
-    return BudgetSuggestion(categoryID: top.key, categoryName: name, monthly: amount)
+    return BudgetSuggestion(categoryID: top.id, categoryName: name, monthly: amount)
   }
 
   // MARK: Installments
@@ -202,15 +225,20 @@ enum PlanningInsights {
 
   // MARK: Reading an expense
 
-  /// A live expense's day, category and outgoing amounts; nil for anything else.
-  private static func expense(of transaction: LedgerTransactionSnapshot)
+  /// A live expense's day, category and outgoing amounts; nil for anything else. With
+  /// `accountIDs`, only amounts leaving those accounts.
+  private static func expense(
+    of transaction: LedgerTransactionSnapshot, on accountIDs: Set<String>? = nil
+  )
     -> (day: SourceLocalDate, categoryID: String?, amounts: [CurrencyAmount])?
   {
     let revision = transaction.currentRevision
     guard revision.lifecycle == .active, revision.draft.kind == .expense else { return nil }
     return (
       revision.draft.occurredAt.localDay, revision.draft.categoryID,
-      revision.draft.effects.filter { $0.direction == .decrease }.map(\.amount)
+      revision.draft.effects.filter {
+        $0.direction == .decrease && accountIDs?.contains($0.accountID) != false
+      }.map(\.amount)
     )
   }
 }

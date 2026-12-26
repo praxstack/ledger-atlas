@@ -10,7 +10,8 @@ public struct LedgerBudgetStatus: Equatable, Sendable {
   public let carried: ExactDecimal
   /// The budget amount plus what was carried in.
   public let available: ExactDecimal
-  /// Active expenses in the budget's category and currency during this period.
+  /// Active expenses in the budget's category and its subcategories, in its currency, during this
+  /// period, from accounts that count in totals.
   public let spent: ExactDecimal
   /// `available - spent`; negative when over budget.
   public let remaining: ExactDecimal
@@ -28,9 +29,13 @@ extension LedgerBudget {
   /// Periods start on the budget's start date and repeat monthly or yearly from it (a budget
   /// starting on the 31st runs to the day before the next month's 31st, or its last day).
   /// With rollover, each period's unused amount carries forward; overspending does not.
-  public func status(on day: SourceLocalDate, transactions: [LedgerTransactionSnapshot]) throws
-    -> LedgerBudgetStatus?
-  {
+  /// Spending counts by the same rules as `LedgerPeriodStatistics`, so a budget agrees with the
+  /// category's total in Insights: subcategories are included, and accounts left out of totals
+  /// are not.
+  public func status(
+    on day: SourceLocalDate, transactions: [LedgerTransactionSnapshot], accounts: [LedgerAccount],
+    categories: [LedgerCategory]
+  ) throws -> LedgerBudgetStatus? {
     guard lifecycle == .active, day >= start else { return nil }
     let frequency: LedgerRecurrenceFrequency = period == .monthly ? .monthly : .yearly
     func periodStart(_ index: Int) throws -> SourceLocalDate {
@@ -46,17 +51,22 @@ extension LedgerBudget {
     let currentEnd = try LedgerSchedule.addingDays(-1, to: periodStart(starts.count))
 
     let zero = try ExactDecimal("0")
+    let counted = Set(accounts.filter(\.countsInTotals).map(\.id))
+    let watched = watchedCategoryIDs(in: categories)
     var spentByPeriod = [ExactDecimal](repeating: zero, count: starts.count)
     for transaction in transactions {
       let revision = transaction.currentRevision
       let draft = revision.draft
-      guard revision.lifecycle == .active, draft.kind == .expense, draft.categoryID == categoryID
+      guard revision.lifecycle == .active, draft.kind == .expense,
+        let spentIn = draft.categoryID, watched.contains(spentIn)
       else { continue }
       let date = draft.occurredAt.localDay
       guard date >= start, date <= currentEnd else { continue }
       let index = Self.periodIndex(of: date, in: starts)
       for effect in draft.effects
-      where effect.direction == .decrease && effect.amount.unitCode == amount.unitCode {
+      where effect.direction == .decrease && effect.amount.unitCode == amount.unitCode
+        && counted.contains(effect.accountID)
+      {
         spentByPeriod[index] = try spentByPeriod[index].adding(effect.amount.amount)
       }
     }
@@ -72,6 +82,22 @@ extension LedgerBudget {
       budgetID: id, periodStart: starts[starts.count - 1], periodEnd: currentEnd,
       carried: carried, available: available, spent: spent,
       remaining: try available.subtracting(spent))
+  }
+
+  /// The categories whose spending counts against this budget: its own and every subcategory.
+  public func watchedCategoryIDs(in categories: [LedgerCategory]) -> Set<String> {
+    let parents = LedgerPeriodStatistics.acyclicParents(
+      Dictionary(categories.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }))
+    var children: [String: [String]] = [:]
+    for (child, parent) in parents { children[parent, default: []].append(child) }
+    var watched: Set<String> = [categoryID]
+    var pending = [categoryID]
+    while let current = pending.popLast() {
+      for child in children[current] ?? [] where watched.insert(child).inserted {
+        pending.append(child)
+      }
+    }
+    return watched
   }
 
   /// Index of the last period start on or before `date` (starts are ascending).

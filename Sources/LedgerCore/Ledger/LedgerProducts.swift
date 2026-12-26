@@ -686,8 +686,8 @@ public protocol LedgerClient {
   func createTransfer(
     idempotencyKey: String, sourceAccountID: String, destinationAccountID: String,
     sourceAmount: CurrencyAmount, destinationAmount: CurrencyAmount, conversion: LedgerConversion?,
-    fee: CurrencyAmount?, feeAccountID: String?, occurredAt: SourceTemporal, origin: LedgerOrigin,
-    createdAt: UTCInstant
+    fee: CurrencyAmount?, feeAccountID: String?, feeCategoryID: String?,
+    occurredAt: SourceTemporal, origin: LedgerOrigin, createdAt: UTCInstant
   ) throws -> (transfer: LedgerTransactionRevision, fee: LedgerTransactionRevision?)
   func createSplit(
     idempotencyKey: String, accountID: String, parentAmount: CurrencyAmount,

@@ -270,7 +270,7 @@ private func captureKeyStates(
     rootView: NativeTransactionForm(
       accounts: ledger.accounts, categories: ledger.categories,
       intent: LedgerIntentRequest(kind: .addExpense, amountLiteral: "24000.00", note: "Flat rent"),
-      entries: ledger.transactions, onSave: { _, _, _, _, _, _, _ in .saved }))
+      entries: ledger.transactions, onSave: { _, _, _, _, _, _, _, _ in .saved }))
   form.makeKeyAndOrderFront(nil)
   defer { form.close() }
   var formText: [String] = []
@@ -307,7 +307,7 @@ private func captureKeyStates(
           form: NativeTransactionForm(
             accounts: ledger.accounts, categories: ledger.categories,
             intent: LedgerIntentRequest(kind: .addExpense, showsUpcoming: true),
-            entries: ledger.transactions, onSave: { _, _, _, _, _, _, _ in .saved }),
+            entries: ledger.transactions, onSave: { _, _, _, _, _, _, _, _ in .saved }),
           upcoming: dueSoon, accounts: ledger.accounts, categories: ledger.categories)),
       NSSize(width: 780, height: 520),
       ["Upcoming", "Overdue", "Rent", "Total"],
@@ -319,7 +319,7 @@ private func captureKeyStates(
           form: NativeTransactionForm(
             accounts: ledger.accounts, categories: ledger.categories,
             intent: LedgerIntentRequest(kind: .addExpense, showsUpcoming: true),
-            entries: ledger.transactions, onSave: { _, _, _, _, _, _, _ in .saved }),
+            entries: ledger.transactions, onSave: { _, _, _, _, _, _, _, _ in .saved }),
           upcoming: nothingDue, accounts: ledger.accounts, categories: ledger.categories)),
       NSSize(width: 780, height: 520),
       ["Upcoming", UpcomingPanel.emptyText],
@@ -395,8 +395,9 @@ private func captureKeyStates(
           transactions: ledger.transactions, splitPurchases: [], splitTransactionIDs: [],
           splitNotice: nil, intentRequest: nil, consumeIntent: {}, open: {},
           lifecycleMessage: nil, lastFailure: nil, beginEditing: {}, saveAmount: { _, _ in },
+          saveDate: { _, _ in },
           tombstone: { _ in }, copy: { _ in }, addMacTransaction: { _ in },
-          createTransaction: { _, _, _, _, _, _, _ in .saved }, createSplit: { _ in },
+          createTransaction: { _, _, _, _, _, _, _, _ in .saved }, createSplit: { _ in },
           tags: ledger.tags, revisionTags: ledger.revisionTags,
           review: LedgerReviewMode(
             waitingIDs: waiting, markReviewed: { _ in }, markAllReviewed: {}))

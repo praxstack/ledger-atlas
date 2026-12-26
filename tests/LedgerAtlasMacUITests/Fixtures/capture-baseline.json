@@ -21,53 +21,53 @@
   },
   "03-statistics.overview-annual.expense-dark.png" : {
     "lines" : 308,
-    "looks" : "9af2e2e4e1e4e2a0",
-    "text" : "b6e9d84bf064511d720d9ebfa7b90a617ecd99bc84cd635f45228eb2220022d0"
+    "looks" : "9af0f2e4e1e4e2e0",
+    "text" : "e9deade4d85f5bb4e471f5b2658340b17aeb50690f30b889e0767fa2d9a7b0fb"
   },
   "03-statistics.overview-annual.expense-light.png" : {
     "lines" : 308,
-    "looks" : "a2232c9c1c321c9c",
-    "text" : "b696e6516fc1771a4fb5b4cb376d88ef2c9e7973ba19eeeb44781c528775b1f6"
+    "looks" : "a6232cbc1c36189c",
+    "text" : "da45fffccaac715b2d4f107de580f5c99faba8c4e963a3c458d8125039e34ecb"
   },
   "04-statistics.overview-annual.income.scrolled-dark.png" : {
-    "lines" : 289,
+    "lines" : 288,
     "looks" : "9aeac2c2c2c2e3a0",
-    "text" : "d6981167c6718aadeb12aa5a866d6dec5eb7a80ab0d89e2eacf46522222450b5"
+    "text" : "36418132f0d3280a32211c32e37772304250033ccd42c0142ed5524839f7e83f"
   },
   "04-statistics.overview-annual.income.scrolled-light.png" : {
-    "lines" : 289,
+    "lines" : 292,
     "looks" : "863130b0303038b0",
-    "text" : "07a28fe27919c466ed2a154bd935871ac1753820312176237397911e83e7f544"
+    "text" : "80e53cb0175dd3c515a6a40bfd9bef83d1bc8a0200e7dd10613d22765b4f77a2"
   },
   "05-statistics.category_detail-annual.income.category-dark.png" : {
-    "lines" : 244,
-    "looks" : "82c24243c09080e8",
-    "text" : "ee72634b40ad25447de56db48d8dc0519336724f414e180838beeaffe6db2604"
+    "lines" : 254,
+    "looks" : "82ca4243c39080e8",
+    "text" : "b18beeff8495a034e1cdd7d2dfe2affb90b9307434f508ea396e6f9cce495148"
   },
   "05-statistics.category_detail-annual.income.category-light.png" : {
-    "lines" : 244,
-    "looks" : "9211bdb830205192",
-    "text" : "ee72634b40ad25447de56db48d8dc0519336724f414e180838beeaffe6db2604"
+    "lines" : 254,
+    "looks" : "92119db430215192",
+    "text" : "b18beeff8495a034e1cdd7d2dfe2affb90b9307434f508ea396e6f9cce495148"
   },
   "06-statistics.category_detail-annual.income.capture_anomaly-dark.png" : {
-    "lines" : 244,
-    "looks" : "82c24243c09080e8",
-    "text" : "ee72634b40ad25447de56db48d8dc0519336724f414e180838beeaffe6db2604"
+    "lines" : 254,
+    "looks" : "82ca4243c39080e8",
+    "text" : "b18beeff8495a034e1cdd7d2dfe2affb90b9307434f508ea396e6f9cce495148"
   },
   "06-statistics.category_detail-annual.income.capture_anomaly-light.png" : {
-    "lines" : 244,
-    "looks" : "9211bdb830205192",
-    "text" : "ee72634b40ad25447de56db48d8dc0519336724f414e180838beeaffe6db2604"
+    "lines" : 254,
+    "looks" : "92119db430215192",
+    "text" : "b18beeff8495a034e1cdd7d2dfe2affb90b9307434f508ea396e6f9cce495148"
   },
   "07-statistics.category_detail-annual.expense.subcategory-dark.png" : {
-    "lines" : 244,
-    "looks" : "82c24243c09080e8",
-    "text" : "ee72634b40ad25447de56db48d8dc0519336724f414e180838beeaffe6db2604"
+    "lines" : 254,
+    "looks" : "82ca4243c39080e8",
+    "text" : "b18beeff8495a034e1cdd7d2dfe2affb90b9307434f508ea396e6f9cce495148"
   },
   "07-statistics.category_detail-annual.expense.subcategory-light.png" : {
-    "lines" : 244,
-    "looks" : "9211bdb830205192",
-    "text" : "ee72634b40ad25447de56db48d8dc0519336724f414e180838beeaffe6db2604"
+    "lines" : 254,
+    "looks" : "92119db430215192",
+    "text" : "b18beeff8495a034e1cdd7d2dfe2affb90b9307434f508ea396e6f9cce495148"
   },
   "08-statistics.total_balance-monthly.trend-dark.png" : {
     "lines" : 200,
@@ -300,14 +300,14 @@
     "text" : "2bc4c88e679571d69f376c41b3617a1a1e7d2058392145089ab0befee2cad6c2"
   },
   "key-entry-suggestion-dark.png" : {
-    "lines" : 17,
-    "looks" : "92c1e4e0c18862c2",
-    "text" : "b938d8c63592885831ff0da85e574586286325c120ba68acfa46d74708c569d4"
+    "lines" : 22,
+    "looks" : "92e9e0e0c0c8eae2",
+    "text" : "5f6eb10867342855476833b120717d76d316031e169aec68c76ee3529eda8f11"
   },
   "key-entry-suggestion-light.png" : {
-    "lines" : 17,
-    "looks" : "8010181e3c3d9590",
-    "text" : "b938d8c63592885831ff0da85e574586286325c120ba68acfa46d74708c569d4"
+    "lines" : 22,
+    "looks" : "80101c1e1c371590",
+    "text" : "5f6eb10867342855476833b120717d76d316031e169aec68c76ee3529eda8f11"
   },
   "key-error-dark.png" : {
     "lines" : 60,
@@ -331,23 +331,23 @@
   },
   "key-recap-month-dark.png" : {
     "lines" : 49,
-    "looks" : "8c8d83ad8da787a4",
-    "text" : "68e46bb59a67d1de5147d65bea8881e33a015bf347f87b3051743f903d2f518a"
+    "looks" : "8c9593ad8da787a4",
+    "text" : "b2465afabfbcf1d44aec5de3df041dfa022958d73900d42770e293616cc411bb"
   },
   "key-recap-month-light.png" : {
     "lines" : 49,
-    "looks" : "e2727842424060c2",
-    "text" : "68e46bb59a67d1de5147d65bea8881e33a015bf347f87b3051743f903d2f518a"
+    "looks" : "e2626c52424060c2",
+    "text" : "b2465afabfbcf1d44aec5de3df041dfa022958d73900d42770e293616cc411bb"
   },
   "key-recap-year-dark.png" : {
-    "lines" : 48,
+    "lines" : 49,
     "looks" : "8c8d83ad8d879998",
-    "text" : "5d8149bd25f14cf9ef515fe2a1cba3f2fe5a467afdba0729cf1b287a0b86d9fb"
+    "text" : "5a92376906a716b4723e2855c9c7eac5529bf149a8bd34042fe0a3e3976600c3"
   },
   "key-recap-year-light.png" : {
-    "lines" : 48,
-    "looks" : "c2727842424047c6",
-    "text" : "5d8149bd25f14cf9ef515fe2a1cba3f2fe5a467afdba0729cf1b287a0b86d9fb"
+    "lines" : 49,
+    "looks" : "c2727842624047c6",
+    "text" : "5a92376906a716b4723e2855c9c7eac5529bf149a8bd34042fe0a3e3976600c3"
   },
   "key-to-review-dark.png" : {
     "lines" : 60,
@@ -370,23 +370,23 @@
     "text" : "d3269406e2a702f86f335413806c0a1e3c91fa0202213592a652607f3a639fa4"
   },
   "key-upcoming-empty-dark.png" : {
-    "lines" : 20,
+    "lines" : 25,
     "looks" : "aac8c09040000182",
-    "text" : "bad759880717a01d302717482e16eb672847a772517c90e0cb931c568dc83fdf"
+    "text" : "f1397e4d6cbabc0903a2a6d4022b1ae875108772dfbe9d2f39ff1c8db24201c5"
   },
   "key-upcoming-empty-light.png" : {
-    "lines" : 20,
-    "looks" : "8433386c00000080",
-    "text" : "bad759880717a01d302717482e16eb672847a772517c90e0cb931c568dc83fdf"
+    "lines" : 25,
+    "looks" : "8433306c20000080",
+    "text" : "f1397e4d6cbabc0903a2a6d4022b1ae875108772dfbe9d2f39ff1c8db24201c5"
   },
   "key-upcoming-reminder-dark.png" : {
-    "lines" : 24,
+    "lines" : 29,
     "looks" : "aac8c89a40000182",
-    "text" : "41888a61609ce72ce449f7ec306ac171e0fc28bcdad617f26025c204de63cf46"
+    "text" : "de9c8c465566e1b666a650a92854a9d9485e5ec5251286420227606364c835fd"
   },
   "key-upcoming-reminder-light.png" : {
-    "lines" : 24,
-    "looks" : "8037376500000080",
-    "text" : "41888a61609ce72ce449f7ec306ac171e0fc28bcdad617f26025c204de63cf46"
+    "lines" : 29,
+    "looks" : "8037376520000080",
+    "text" : "de9c8c465566e1b666a650a92854a9d9485e5ec5251286420227606364c835fd"
   }
 }

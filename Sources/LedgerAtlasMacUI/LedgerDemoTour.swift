@@ -268,7 +268,10 @@ package enum LedgerDemoTour {
     let rent = try category("Rent", .expense)
     let transport = try category("Transport", .expense)
     let fun = try category("Entertainment", .expense)
-    for item in [salary, food, groceries, rent, transport, fun] { try app.createCategory(item) }
+    let charges = try category("Bank charges", .expense)
+    for item in [salary, food, groceries, rent, transport, fun, charges] {
+      try app.createCategory(item)
+    }
 
     let zone = try SourceTimeZone(ianaIdentifier: "Asia/Kolkata")
     func when(_ month: Int, _ day: Int, _ hour: Int = 12) throws -> SourceTemporal {
@@ -325,7 +328,7 @@ package enum LedgerDemoTour {
         idempotencyKey: key("demo-transfer-\(month)"), sourceAccountID: bank.id,
         destinationAccountID: cash.id, sourceAmount: try inr("3000.00"),
         destinationAmount: try inr("3000.00"), conversion: nil, fee: nil, feeAccountID: nil,
-        occurredAt: try when(month, 15), origin: origin,
+        feeCategoryID: nil, occurredAt: try when(month, 15), origin: origin,
         createdAt: UTCInstant(epochMilliseconds: 1_790_100_000_000 + Int64(month)))
     }
     // A currency transfer: 41,625 INR left the bank and 500 USD arrived in the travel wallet.
@@ -338,8 +341,9 @@ package enum LedgerDemoTour {
         sourceAmount: sent, convertedAmount: received,
         rate: try LedgerConversion.impliedRate(sourceAmount: sent, convertedAmount: received, scale: 4),
         rateScale: 4, rounding: .halfEven),
-      fee: try inr("150.00"), feeAccountID: bank.id, occurredAt: try when(9, 20),
-      origin: origin, createdAt: UTCInstant(epochMilliseconds: 1_790_200_000_000))
+      fee: try inr("150.00"), feeAccountID: bank.id, feeCategoryID: charges.id,
+      occurredAt: try when(9, 20), origin: origin,
+      createdAt: UTCInstant(epochMilliseconds: 1_790_200_000_000))
     for (index, body) in ["Pay electricity before the 10th", "Trip budget: 500 USD"].enumerated() {
       try app.saveMemo(
         LedgerMemo(

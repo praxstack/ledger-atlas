@@ -128,7 +128,10 @@ struct OverviewModel: Sendable {
     snapshot.budgets
       .filter { $0.lifecycle == .active && $0.amount.unitCode == unit }
       .compactMap { budget -> BudgetLine? in
-        guard let status = try? budget.status(on: day, transactions: snapshot.transactions),
+        guard
+          let status = try? budget.status(
+            on: day, transactions: snapshot.transactions, accounts: snapshot.accounts,
+            categories: snapshot.categories),
           let spent = try? CurrencyAmount(unitCode: unit, amount: status.spent),
           let available = try? CurrencyAmount(unitCode: unit, amount: status.available),
           let remaining = try? CurrencyAmount(unitCode: unit, amount: status.remaining)

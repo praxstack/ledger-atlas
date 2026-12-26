@@ -18,6 +18,7 @@ struct LedgerBrowseList: View {
   var tags: [LedgerTag] = []
   /// Tag links by revision ID, from the snapshot.
   var revisionTags: [String: LedgerTagLinks] = [:]
+  var changeDate: ((String) -> Void)?
   var editTags: ((String) -> Void)?
   var saveAsTemplate: ((String) -> Void)?
   var editSplit: ((LedgerSplitPurchase) -> Void)?
@@ -554,6 +555,9 @@ struct LedgerBrowseList: View {
                 .id(entry.id)
                 .contextMenu {
                   Button("Copy transaction") { copy(entry.id) }
+                  if let changeDate, entry.lifecycle == .active {
+                    Button("Change date…") { changeDate(entry.id) }
+                  }
                   if let editTags, entry.lifecycle == .active {
                     Button("Edit tags…") { editTags(entry.id) }
                   }

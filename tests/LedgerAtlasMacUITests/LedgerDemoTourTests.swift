@@ -17,7 +17,7 @@ import Testing
   #expect(snapshot.accountGroups.count == 3)
   #expect(snapshot.accounts.filter(\.hidden).count == 1)
   #expect(snapshot.categories.filter { $0.parentID != nil }.count == 1)
-  #expect(snapshot.categories.count == 6)
+  #expect(snapshot.categories.count == 7)
   #expect(snapshot.tags.count == 3)
   #expect(snapshot.memos.count == 2)
   #expect(snapshot.recurrenceRules.count == 1)

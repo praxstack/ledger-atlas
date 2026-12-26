@@ -17,14 +17,20 @@ extension RedactedWidgetProjection {
       state: .ready,
       summary: .init(
         entriesThisMonth: entries,
-        budgets: budgetBucket(snapshot.budgets, transactions: snapshot.transactions, on: today)))
+        budgets: budgetBucket(
+          snapshot.budgets, transactions: snapshot.transactions, accounts: snapshot.accounts,
+          categories: snapshot.categories, on: today)))
   }
 
   /// Over if any budget is over; near its limit if any has less than a tenth left.
   static func budgetBucket(
-    _ budgets: [LedgerBudget], transactions: [LedgerTransactionSnapshot], on day: SourceLocalDate
+    _ budgets: [LedgerBudget], transactions: [LedgerTransactionSnapshot],
+    accounts: [LedgerAccount], categories: [LedgerCategory], on day: SourceLocalDate
   ) -> BudgetBucket {
-    let statuses = budgets.compactMap { try? $0.status(on: day, transactions: transactions) }
+    let statuses = budgets.compactMap {
+      try? $0.status(
+        on: day, transactions: transactions, accounts: accounts, categories: categories)
+    }
     guard !statuses.isEmpty else { return .none }
     if statuses.contains(where: \.isOverBudget) { return .over }
     let tenth = try? ExactDecimal("0.1")
