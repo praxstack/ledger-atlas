@@ -167,6 +167,73 @@ struct PlanningInsightsTests {
     #expect(next == nil)
   }
 
+  @Test("categories are compared with their subcategories included (#192)")
+  func suggestionRanksWholeCategories() throws {
+    let snacks = String(repeating: "7", count: 64)
+    let categories = [
+      try Self.category(Self.food, "Food"), try Self.category(snacks, "Snacks", parent: Self.food),
+      try Self.category(Self.rent, "Rent"),
+    ]
+    let rent = [
+      try Self.spend(1, "500", on: Self.date(2026, 9, 1), category: Self.rent),
+      try Self.spend(2, "500", on: Self.date(2026, 10, 1), category: Self.rent),
+    ]
+    let snacking = [
+      try Self.spend(3, "450", on: Self.date(2026, 9, 2), category: snacks),
+      try Self.spend(4, "450", on: Self.date(2026, 10, 2), category: snacks),
+    ]
+    // Food shows up in one month only by itself, and in two with its subcategory.
+    let food = [try Self.spend(5, "600", on: Self.date(2026, 10, 3))]
+    let today = try Self.date(2026, 11, 5)
+    func suggestion(
+      _ transactions: [LedgerTransactionSnapshot], budgets: [LedgerBudget] = []
+    ) -> PlanningInsights.BudgetSuggestion? {
+      PlanningInsights.budgetSuggestion(
+        budgets: budgets, accounts: [Self.cash], categories: categories,
+        transactions: transactions, unit: "INR", today: today)
+    }
+    let whole = suggestion(rent + snacking + food)
+    let wholeAmount = try Self.money("500")
+    #expect(whole?.categoryName == "Food")
+    #expect(whole?.monthly == wholeAmount)
+
+    // When all of it is in one subcategory, the subcategory is the better budget.
+    let narrow = suggestion(snacking)
+    #expect(narrow?.categoryName == "Snacks")
+
+    // Spending that already has a limit does not push its parent up the list.
+    let snacksBudget = try LedgerBudget(
+      id: String(repeating: "b", count: 64), origin: Self.origin, name: "Snacks",
+      categoryID: snacks, amount: Self.money("400"), period: .monthly, rollover: false,
+      start: Self.date(2026, 8, 1))
+    let limited = suggestion(rent + snacking + food, budgets: [snacksBudget])
+    #expect(limited?.categoryName == "Rent")
+  }
+
+  @Test("the suggested amount is added up exactly, in any order (#192)")
+  func suggestionAddsUpExactly() throws {
+    let snacks = String(repeating: "7", count: 64)
+    let lunch = String(repeating: "8", count: 64)
+    let categories = [
+      try Self.category(Self.food, "Food"), try Self.category(snacks, "Snacks", parent: Self.food),
+      try Self.category(lunch, "Lunch", parent: Self.food),
+    ]
+    // Exactly 3.00. As binary fractions, 1.50 + 1.07 + 0.43 comes to a little more.
+    let transactions = [
+      try Self.spend(1, "0.75", on: Self.date(2026, 9, 3)),
+      try Self.spend(2, "0.75", on: Self.date(2026, 10, 3)),
+      try Self.spend(3, "1.07", on: Self.date(2026, 10, 4), category: snacks),
+      try Self.spend(4, "0.43", on: Self.date(2026, 10, 5), category: lunch),
+    ]
+    let expected = try Self.money("1")
+    for order in [transactions, transactions.reversed()] {
+      let suggestion = PlanningInsights.budgetSuggestion(
+        budgets: [], accounts: [Self.cash], categories: categories,
+        transactions: order, unit: "INR", today: try Self.date(2026, 11, 5))
+      #expect(suggestion?.monthly == expected)
+    }
+  }
+
   @MainActor
   @Test("a budget inside another budget's category is not added to the totals twice (#192)")
   func nestedBudgetsAreCountedOnce() throws {

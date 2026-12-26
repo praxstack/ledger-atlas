@@ -55,8 +55,9 @@ enum PlanningInsights {
   }
 
   /// The category without a budget that costs the most in an average month, over the three
-  /// calendar months before `today`'s. It must show up in at least two of them, so a one-off
-  /// purchase is never suggested. A subcategory of a budgeted category already has a limit.
+  /// calendar months before `today`'s, its subcategories included. It must show up in at least two
+  /// of them, so a one-off purchase is never suggested. Spending that a budget already watches
+  /// has a limit, so it doesn't count towards the choice.
   static func budgetSuggestion(
     budgets: [LedgerBudget], accounts: [LedgerAccount], categories: [LedgerCategory],
     transactions: [LedgerTransactionSnapshot], unit: String, today: SourceLocalDate
@@ -68,33 +69,46 @@ enum PlanningInsights {
     let candidates = Dictionary(
       categories.filter { $0.lifecycle == .active && !$0.hidden && !budgeted.contains($0.id) }
         .map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+    guard let zero = try? ExactDecimal("0"), let three = try? ExactDecimal("3") else { return nil }
+    let tree = CategoryTree(categories)
     let thisMonth = today.year * 12 + today.month
-    var totals: [String: Double] = [:]
+    // A budget counts its subcategories, so each amount counts for its category and every one
+    // above it. `whole` is what a budget there would count, `open` the part with no limit yet.
+    var whole: [String: ExactDecimal] = [:]
+    var open: [String: ExactDecimal] = [:]
     var months: [String: Set<Int>] = [:]
     for transaction in transactions {
       guard let expense = expense(of: transaction, on: counted), let categoryID = expense.categoryID
       else { continue }
       let month = expense.day.year * 12 + expense.day.month
       guard (thisMonth - 3..<thisMonth).contains(month) else { continue }
+      let path = tree.path(to: categoryID).map(\.id)
       for amount in expense.amounts where amount.unitCode == unit {
-        totals[categoryID, default: 0] += Double(amount.amount.description) ?? 0
-        months[categoryID, default: []].insert(month)
+        for id in path {
+          guard let sum = try? (whole[id] ?? zero).adding(amount.amount) else { return nil }
+          whole[id] = sum
+          guard !budgeted.contains(categoryID) else { continue }
+          guard let left = try? (open[id] ?? zero).adding(amount.amount) else { return nil }
+          open[id] = left
+          months[id, default: []].insert(month)
+        }
       }
     }
-    let regular = totals.filter {
-      candidates[$0.key] != nil && (months[$0.key]?.count ?? 0) >= 2 && $0.value > 0
+    let regular = open.filter {
+      candidates[$0.key] != nil && (months[$0.key]?.count ?? 0) >= 2 && $0.value > zero
     }
-    // Equal totals fall back to the identifier, so the suggestion never flickers.
-    guard let top = regular.max(by: { ($0.value, $1.key) < ($1.value, $0.key) }),
-      let name = candidates[top.key]
+    // A category that only spends through one subcategory ties with it: the subcategory wins.
+    // Other ties fall back to the identifier, so the suggestion never flickers.
+    let ranked = regular.map { (id: $0.key, cost: $0.value, depth: tree.path(to: $0.key).count) }
+    let top = ranked.max { lhs, rhs in
+      if lhs.cost != rhs.cost { return lhs.cost < rhs.cost }
+      return lhs.depth != rhs.depth ? lhs.depth < rhs.depth : lhs.id > rhs.id
+    }
+    guard let top, let name = candidates[top.id], let total = whole[top.id], total > zero,
+      let monthly = try? total.divided(by: three, scale: 0, rounding: .ceiling),
+      let amount = try? CurrencyAmount(unitCode: unit, amount: monthly)
     else { return nil }
-    let tree = CategoryTree(categories)
-    let whole = tree.descendantIDs(of: top.key).reduce(top.value) { $0 + (totals[$1] ?? 0) }
-    let monthly = (whole / 3).rounded(.up)
-    guard monthly >= 1, monthly < 1e15, let rounded = try? ExactDecimal(String(Int(monthly))),
-      let amount = try? CurrencyAmount(unitCode: unit, amount: rounded)
-    else { return nil }
-    return BudgetSuggestion(categoryID: top.key, categoryName: name, monthly: amount)
+    return BudgetSuggestion(categoryID: top.id, categoryName: name, monthly: amount)
   }
 
   // MARK: Installments
