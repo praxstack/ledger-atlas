@@ -148,7 +148,8 @@ import Testing
     }
     #expect(hidden.count == 1)
     let remaining = try FileManager.default.contentsOfDirectory(atPath: directory.path)
-    #expect(remaining.allSatisfy { !$0.hasSuffix(".tmp") && $0 != "ledger.sqlite" })
+    let leftovers = remaining.filter { $0.hasSuffix(".tmp") || $0 == "ledger.sqlite" }
+    #expect(leftovers == [])
 
     let retried = try LedgerStoreLifecycle.create(at: url)
     #expect(retried.disposition == .created)
@@ -164,9 +165,11 @@ import Testing
         if phase == .beforeCreateRename { try sentinel.write(to: url) }
       }
     }
-    #expect(try Data(contentsOf: url) == sentinel)
+    let kept = try Data(contentsOf: url)
+    #expect(kept == sentinel)
     let remaining = try FileManager.default.contentsOfDirectory(atPath: directory.path)
-    #expect(remaining.allSatisfy { !$0.hasSuffix(".tmp") })
+    let leftovers = remaining.filter { $0.hasSuffix(".tmp") }
+    #expect(leftovers == [])
   }
 }
 

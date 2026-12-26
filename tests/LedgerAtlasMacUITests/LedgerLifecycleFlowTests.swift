@@ -1212,6 +1212,14 @@ private enum FlowTestError: Error { case sqlite, injected }
   #expect(!LedgerAtlasRootView.backupSavedMessage(sha256: "ab").contains("recovery key"))
 }
 
+/// An old recovery copy stops an upgrade; the words say how to clear it (#196).
+@MainActor
+@Test func anOldRecoveryCopyInTheWayIsNamed() {
+  let message = LedgerAtlasRootView.lifecycleFailureMessage(
+    .open, LedgerStoreLifecycle.Error.recoveryImageExists)
+  #expect(message.hasPrefix("A recovery copy from an earlier upgrade is in the way"))
+}
+
 @MainActor
 @Test func anUpgradeWithoutRoomSaysSo() {
   let message = LedgerAtlasRootView.lifecycleFailureMessage(

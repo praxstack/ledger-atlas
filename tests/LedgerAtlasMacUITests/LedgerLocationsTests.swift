@@ -69,3 +69,90 @@ import Testing
   #expect(published.lastPathComponent == "Home.sqlite")
   #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["Home.sqlite"])
 }
+
+/// A copy that can't be finished leaves nothing behind, and its name stays free (#196).
+@Test func aFailedCopyLeavesNothingInStorage() throws {
+  let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: base) }
+  let directory = try LedgerLocations.ledgersDirectory(base: base)
+  // What a crash in an earlier copy left.
+  try Data("half".utf8).write(
+    to: directory.appendingPathComponent(LedgerLocations.copyInProgressPrefix + "old.sqlite"))
+  let missing = base.appendingPathComponent("Unplugged.sqlite")
+
+  #expect(throws: (any Error).self) {
+    try LedgerLocations.importCopy(of: missing, into: directory)
+  }
+
+  let left = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+  #expect(left == [])
+}
+
+/// A ledger must not inherit the recovery copy or journal of one that is gone (#196).
+@Test func aNameWithLeftoverCompanionsIsNotFree() throws {
+  let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: base) }
+  let directory = try LedgerLocations.ledgersDirectory(base: base)
+  for suffix in LedgerLocations.companionSuffixes {
+    let leftover = directory.appendingPathComponent("Home.sqlite" + suffix)
+    try Data("old".utf8).write(to: leftover)
+    let name = LedgerLocations.availableURL(named: "Home", in: directory).lastPathComponent
+    #expect(name == "Home 2.sqlite")
+    try FileManager.default.removeItem(at: leftover)
+  }
+}
+
+@Test func theLedgerListShowsNamesSizesAndRecoveryCopies() throws {
+  let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: base) }
+  let directory = try LedgerLocations.ledgersDirectory(base: base)
+  func write(_ name: String, _ count: Int, changed: TimeInterval) throws {
+    let url = directory.appendingPathComponent(name)
+    try Data(count: count).write(to: url)
+    try FileManager.default.setAttributes(
+      [.modificationDate: Date(timeIntervalSince1970: changed)], ofItemAtPath: url.path)
+  }
+  try write("Home.sqlite", 100, changed: 1_000)
+  try write("Home.sqlite.v10-recovery", 40, changed: 1_000)
+  try write("Trip.sqlite", 10, changed: 2_000)
+  try write(".copying-1.sqlite", 5, changed: 3_000)
+
+  let ledgers = LedgerLocations.ledgers(in: directory)
+
+  #expect(ledgers.map(\.name) == ["Trip", "Home"])
+  #expect(ledgers.map(\.bytes) == [10, 140])
+  #expect(ledgers.map(\.recoveryBytes) == [nil, 40])
+}
+
+@Test func onlyALedgerThatIsNotOpenGoesToTheTrashWithItsCompanions() throws {
+  let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: base) }
+  let directory = try LedgerLocations.ledgersDirectory(base: base)
+  let home = directory.appendingPathComponent("Home.sqlite")
+  let other = directory.appendingPathComponent("Home 2.sqlite")
+  let outside = base.appendingPathComponent("Outside.sqlite")
+  for url in [home, other, outside] { try Data("ledger".utf8).write(to: url) }
+  for suffix in LedgerLocations.companionSuffixes {
+    try Data("beside".utf8).write(to: URL(fileURLWithPath: home.path + suffix))
+  }
+  var trashed: [String] = []
+  let trash = { (url: URL) throws in
+    trashed.append(url.lastPathComponent)
+    try FileManager.default.removeItem(at: url)
+  }
+
+  #expect(throws: LedgerLocations.TrashError.notRemovable) {
+    try LedgerLocations.moveToTrash(home, in: directory, openLedger: home, trash: trash)
+  }
+  #expect(throws: LedgerLocations.TrashError.notRemovable) {
+    try LedgerLocations.moveToTrash(outside, in: directory, openLedger: nil, trash: trash)
+  }
+  #expect(trashed.isEmpty)
+
+  try LedgerLocations.moveRecoveryImageToTrash(of: home, in: directory, trash: trash)
+  #expect(trashed == ["Home.sqlite.v10-recovery"])
+
+  try LedgerLocations.moveToTrash(home, in: directory, openLedger: other, trash: trash)
+  let left = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+  #expect(left == ["Home 2.sqlite"])
+}

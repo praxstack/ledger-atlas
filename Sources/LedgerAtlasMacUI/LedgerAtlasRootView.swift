@@ -50,6 +50,8 @@ public struct LedgerAtlasRootView: View {
   @State private var justImported = false
   @State private var lifecycleMessage: String?
   @State private var lifecycleRetryOperation: LedgerLifecycleOperation?
+  /// The open ledger opened as it was saved, so an earlier upgrade's recovery copy can go (#196).
+  @State private var openedWithoutUpgrade = false
   @State private var lifecycleGeneration = 0
   @State private var lifecycleTask: Task<Void, Never>?
   /// Starts as this Mac's zone, which is where a phone backup was usually made; the import
@@ -289,11 +291,22 @@ public struct LedgerAtlasRootView: View {
     .environment(\.ledgerFormatter, LedgerDisplayFormatter(settings: productSettings))
     .environment(\.ledgerReduceMotion, effectiveReduceMotion)
     .environment(\.ledgerAttachReceipt, attachReceipt)
+    .environment(\.ledgerFiles, ledgerFiles)
     .environment(\.ledgerAmountColors, productSettings.amountColors)
     .focusedSceneValue(\.ledgerHidesAmounts, $productSettings.hidesAmounts)
     .onChange(of: productSettings.hidesAmounts) { productSettings.save() }
     .onChange(of: productSettings, initial: true) { _, settings in portal.pageSettings = settings }
     .tint(LedgerTheme.accent)
+  }
+
+  /// The app's ledger storage for the Backup screen's list, when the open ledger is in it.
+  private var ledgerFiles: LedgerFilesAccess? {
+    guard selection == .backupRestore, !appLock.isLocked, let open = journey.ledgerURL,
+      let directory = try? LedgerLocations.ledgersDirectory(),
+      LedgerLocations.isInside(open, directory)
+    else { return nil }
+    return LedgerFilesAccess(
+      directory: directory, openLedger: open, canRemoveRecoveryCopy: openedWithoutUpgrade)
   }
 
   private static var importTypes: [UTType] {
@@ -498,6 +511,7 @@ public struct LedgerAtlasRootView: View {
       }
       lifecycleMessage = outcome.message
       lifecycleRetryOperation = outcome.retryOperation
+      openedWithoutUpgrade = outcome.kind == .opened
       if [.created, .opened, .upgraded].contains(outcome.kind) {
         selection = productSettings.startScreen
       } else if outcome.failure == .receiptKeyMissing, let url, let key = chooseRecoveryKey() {
@@ -507,7 +521,27 @@ public struct LedgerAtlasRootView: View {
         }.value
         guard lifecycleGeneration == generation, recoveryKeyInstalled(installed) else { return }
         performLedgerSelection(.open, url: url, removingCopyIfRefused: removingCopyIfRefused)
+      } else if outcome.failure == .recoveryImageExists, let url, clearOldRecoveryCopy(of: url) {
+        performLedgerSelection(.open, url: url)
       }
+    }
+  }
+
+  /// A recovery copy from an earlier upgrade stops the next one (#196). Offers to move it to the
+  /// Trash; true when it is gone and the ledger can be opened again.
+  private func clearOldRecoveryCopy(of url: URL) -> Bool {
+    guard let directory = try? LedgerLocations.ledgersDirectory(),
+      LedgerFilesCard.confirm(
+        "An old recovery copy is in the way",
+        "This ledger needs an upgrade, and the copy kept by an earlier upgrade is still beside it. Move that old copy to the Trash and open the ledger again? The ledger itself isn't touched, and the upgrade keeps a new copy.")
+    else { return false }
+    do {
+      try LedgerLocations.moveRecoveryImageToTrash(of: url, in: directory)
+      return true
+    } catch {
+      lifecycleMessage = nil
+      journey.recordFailure("The old recovery copy could not be moved to the Trash. Nothing was changed.")
+      return false
     }
   }
 
@@ -620,6 +654,7 @@ public struct LedgerAtlasRootView: View {
       }
       lifecycleMessage = outcome.message
       lifecycleRetryOperation = outcome.retryOperation
+      openedWithoutUpgrade = outcome.kind == .opened
       // Reopening at launch or after unlock lands on the start screen chosen in Settings.
       if [.opened, .upgraded].contains(outcome.kind) { selection = productSettings.startScreen }
       // A Shortcuts request that launched the app was queued before this view listened, so it
@@ -1272,6 +1307,8 @@ public struct LedgerAtlasRootView: View {
       return "Temporary files left beside this ledger by an earlier session were not recognised, so it was not opened. \(retry)"
     case .receiptKeyMissing:
       return receiptKeyMissingExplanation
+    case .recoveryImageExists:
+      return "A recovery copy from an earlier upgrade is in the way of this one. Nothing was changed. Choose Open Ledger and pick this ledger to clear the old copy."
     case .insufficientSpace:
       return "There isn't enough free space on this Mac to upgrade this ledger. For a short while the upgrade needs about three times the ledger's size. Free some space, then open it again. Nothing was changed."
     default:

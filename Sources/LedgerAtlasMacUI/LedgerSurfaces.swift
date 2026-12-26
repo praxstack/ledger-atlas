@@ -413,6 +413,7 @@ struct DataBackedSurface: View {
 
 struct BackupSurface: View {
   @Environment(\.ledgerFormatter) private var formatter
+  @Environment(\.ledgerFiles) private var ledgerFiles
 
   static func exportStatusSymbol(for rowID: String) -> (symbol: String, tint: Color)? {
     switch rowID {
@@ -534,6 +535,8 @@ struct BackupSurface: View {
         }
         .ledgerCard()
       }
+
+      if let ledgerFiles { LedgerFilesCard(access: ledgerFiles) }
 
       if let reset {
         VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
