@@ -134,14 +134,14 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination, sub
   #expect(root.click(named: "Edit accounts"))
   try await root.settle()
 
-  #expect(root.click(named: "New group"))
+  #expect(root.click(named: "New account group"))
   let first = try #require(try await root.sheet(isOpen: true), "New group opened nothing")
   sendKey("\r", keyCode: 36, into: first)
   #expect(root.window.attachedSheet != nil, "Return saved a group without a name")
   sendKey("\u{1b}", keyCode: 53, into: first)
   #expect(try await root.sheet(isOpen: false) == nil, "Escape left the form open")
 
-  #expect(root.click(named: "New group"))
+  #expect(root.click(named: "New account group"))
   let second = try #require(try await root.sheet(isOpen: true), "New group opened nothing")
   let field = try #require(textField(in: second), "the form has no text field")
   #expect(second.makeFirstResponder(field))
