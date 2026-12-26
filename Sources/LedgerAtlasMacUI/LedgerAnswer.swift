@@ -65,7 +65,7 @@ struct LedgerAnswer: Equatable, Sendable {
     tags: [LedgerTag], transactions: [LedgerTransactionSnapshot],
     revisionTags: [String: LedgerTagLinks], today: SourceLocalDate
   ) {
-    let counted = question.account?.ids ?? Set(accounts.filter(\.countsInTotals).map(\.id))
+    let counted = question.account?.ids ?? Set(accounts.filter(\.countsInActivity).map(\.id))
     let accountNames = Dictionary(accounts.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
     let categoryNames = Dictionary(categories.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
     let tagNames = Dictionary(tags.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })

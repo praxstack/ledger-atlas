@@ -47,16 +47,21 @@ struct LedgerFormSheet<Fields: View>: View {
   }
 }
 
-/// A quiet sentence under a field, saying what a choice does.
+/// A line under a form's fields: what a value means, or why the form can't be saved yet.
 struct LedgerFormNote: View {
   let text: String
+  let isProblem: Bool
 
-  init(_ text: String) { self.text = text }
+  init(_ text: String, isProblem: Bool = false) {
+    self.text = text
+    self.isProblem = isProblem
+  }
 
   var body: some View {
     Text(text)
       .font(LedgerTheme.Typeface.caption)
-      .foregroundStyle(LedgerTheme.inkSecondary)
+      .foregroundStyle(isProblem ? LedgerTheme.negative : LedgerTheme.inkSecondary)
+      .fixedSize(horizontal: false, vertical: true)
   }
 }
 

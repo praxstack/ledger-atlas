@@ -191,7 +191,8 @@ struct CategoryMonthFigures: Sendable {
   init(snapshot: LedgerStore.LedgerReadSnapshot, today: SourceLocalDate, rule: LedgerPeriodRule) throws {
     let day = InsightsReport.openingDay(in: snapshot, today: today, .month, rule: rule)
     let report = try InsightsReport(
-      snapshot: snapshot, kind: .month, containing: day, unitCode: nil, rule: rule)
+      snapshot: snapshot, kind: .month, containing: day, unitCode: nil, rule: rule,
+      today: today)
     unitCode = report.unitCode
     month = report.period.start
     expenseTotals = Dictionary(

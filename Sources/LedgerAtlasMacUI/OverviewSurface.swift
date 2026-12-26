@@ -11,6 +11,8 @@ struct OverviewSurface: View {
   /// `LedgerJourney.snapshotGeneration`: moves on every new snapshot, including another ledger.
   let generation: Int
   let settings: LedgerProductSettings
+  /// The person's calendar day; a new one rebuilds the figures, as entries fall due.
+  let today: SourceLocalDate
   let show: (AppDestination) -> Void
 
   @State private var model: OverviewModel?
@@ -239,8 +241,8 @@ private struct NetWorthHero: View {
             // field, where only the text colours themselves are checked for contrast.
             .font(LedgerTheme.Typeface.secondary)
           }
-          if model.includesLaterEntries {
-            Text("Includes entries dated after this month.")
+          if model.hasLaterEntries {
+            Text("Entries dated after today aren't counted yet.")
               .font(LedgerTheme.Typeface.caption)
               .foregroundStyle(LedgerTheme.inkTertiary)
           }

@@ -1166,6 +1166,21 @@ public final class LedgerStore {
     }
   }
 
+  /// Saves a plan and closes the payments it no longer makes, in one database transaction: the
+  /// plan never reads as cancelled while its payments still count, or the other way round (#266).
+  public func persistInstallment(
+    _ plan: LedgerInstallmentPlan, closing payments: [TombstoneTransactionRequest]
+  ) throws {
+    guard Set(payments.map(\.transactionID)).count == payments.count else {
+      throw Error.incompatibleCanonicalStore
+    }
+    _ = try mutate { snapshot in
+      for payment in payments { _ = try applyTombstone(payment, in: snapshot) }
+      try Self.writeInstallment(plan, on: database)
+      return try Self.placeholderResult(origin: plan.origin)
+    }
+  }
+
   public func createInstallment(
     _ requests: [CreateTransactionRequest], plan: LedgerInstallmentPlan
   ) throws -> [MutationResult] {

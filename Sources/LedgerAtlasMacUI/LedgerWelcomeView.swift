@@ -13,12 +13,19 @@ struct LedgerWelcomeView: View {
   let trySampleData: () -> Void
   /// The screen picked in the sidebar while no ledger is open. The welcome stays, so it says why.
   var waitingScreen: String? = nil
+  /// Ledgers already in the app's storage, listed first so a person whose ledger wasn't reopened
+  /// can go straight back to it.
+  var savedLedgers: [SavedLedger] = []
+  var openSavedLedger: (URL) -> Void = { _ in }
 
   var body: some View {
     ScrollView {
       VStack(spacing: LedgerTheme.Space.xxl) {
         if let waitingScreen { waitingNotice(waitingScreen) }
         header
+        if !savedLedgers.isEmpty {
+          SavedLedgerList(ledgers: savedLedgers, open: openSavedLedger)
+        }
         importPanel
         steps
         alternatives
@@ -80,12 +87,14 @@ struct LedgerWelcomeView: View {
       .accessibilityHint("Opens a file panel. The backup is read, never changed.")
       .help("Import a Money Manager backup (⇧⌘I)")
 
-      Text("A .mmbak file from Money Manager on iPhone or Mac.")
+      Text("A backup from Money Manager on Android, iPhone or Mac, such as a .mmbak file.")
         .font(LedgerTheme.Typeface.caption)
         .foregroundStyle(LedgerTheme.inkTertiary)
 
       Picker("Times in the backup are in", selection: $sourceTimeZoneIdentifier) {
-        ForEach(TimeZone.knownTimeZoneIdentifiers, id: \.self) { identifier in
+        ForEach(
+          TimeZoneChoices.identifiers(including: sourceTimeZoneIdentifier), id: \.self
+        ) { identifier in
           Text(identifier).tag(identifier)
         }
       }

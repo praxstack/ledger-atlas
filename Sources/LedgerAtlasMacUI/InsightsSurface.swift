@@ -50,6 +50,7 @@ struct InsightsSurface: View {
         ledger.combine(account.id)
         ledger.combine(account.currencyUnit)
         ledger.combine(account.countsInTotals)
+        ledger.combine(account.countsInActivity)
         ledger.combine(account.variant.rawValue)
       }
       for category in snapshot.categories {
@@ -111,10 +112,11 @@ struct InsightsSurface: View {
         return
       }
       let key = reportKey
+      let today = LedgerPeriodRule.today(in: settings.timeZone)
       let built = await Task.detached(priority: .userInitiated) {
         try? InsightsReport(
           snapshot: snapshot, kind: key.kind, containing: key.day, unitCode: key.unitCode,
-          rule: key.rule)
+          rule: key.rule, today: today)
       }.value
       // A newer key started its own task; this result is for an older one.
       guard !Task.isCancelled else { return }
