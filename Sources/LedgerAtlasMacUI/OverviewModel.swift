@@ -46,12 +46,13 @@ struct OverviewModel: Sendable {
 
   let unitCode: String
   let netWorth: CurrencyAmount
-  /// Change since the close of last month, nil without a previous month.
+  /// Change since the close of last month, nil without a previous month. Like `netWorth`, it
+  /// counts nothing dated after today.
   let monthChange: CurrencyAmount?
-  /// True when entries dated after the shown month count in `netWorth` (it matches Accounts),
-  /// so the headline is above the chart's last point.
-  let includesLaterEntries: Bool
-  /// Twelve month-end closes, oldest first.
+  /// True when entries dated after today will still change net worth. They aren't in
+  /// `netWorth` or the chart until their day (#264), so the screen says so.
+  let hasLaterEntries: Bool
+  /// Twelve month-end closes, oldest first. The month in progress closes today.
   let history: [NetWorthPoint]
   /// This month's statistics and the six-month trend (money in and out).
   let month: InsightsReport
@@ -74,21 +75,18 @@ struct OverviewModel: Sendable {
     for _ in 1..<12 {
       periods.insert(try InsightsReport.period(before: periods[0], .month, rule: rule), at: 0)
     }
+    let tomorrow = try LedgerSchedule.addingDays(1, to: today)
     let closes = try LedgerNetWorthHistory.closing(
       accounts: snapshot.accounts, transactions: snapshot.transactions, unitCode: unit,
-      before: periods.map(\.end))
+      before: periods.map { min($0.end, tomorrow) })
     history = zip(periods, closes).map { NetWorthPoint(month: $0.start, value: $1) }
 
     let sheet = try LedgerAccountBalanceSheet(
-      accounts: snapshot.accounts, transactions: snapshot.transactions)
+      accounts: snapshot.accounts, transactions: snapshot.transactions, through: today)
     let zero = try ExactDecimal("0")
     let net = sheet.summaries.first { $0.unitCode == unit }?.net ?? zero
     netWorth = try CurrencyAmount(unitCode: unit, amount: net)
-    let monthEnd = month.period.end
-    includesLaterEntries = snapshot.transactions.contains {
-      $0.currentRevision.lifecycle == .active
-        && $0.currentRevision.draft.occurredAt.localDateTime.date >= monthEnd
-    }
+    hasLaterEntries = sheet.laterChanges[unit] != nil
     if closes.count >= 2 {
       monthChange = try CurrencyAmount(
         unitCode: unit, amount: try closes[closes.count - 1].subtracting(closes[closes.count - 2]))

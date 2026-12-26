@@ -65,9 +65,10 @@ private func entry(
   #expect(model.recent.first?.sign == .always)
   #expect(model.recent.first?.amount.amount.isNegative == true)
   #expect(model.recent.contains { $0.title == "Salary" && $0.isIncome })
-  #expect(!model.includesLaterEntries)
+  #expect(!model.hasLaterEntries)
 
-  // An entry dated next month counts in the headline (as on Accounts) and is called out.
+  // An entry dated next month isn't money moved yet: the headline leaves it out and says so
+  // (#264).
   let later = transactions + [
     try entry("5", bank, .decrease, "5000", kind: .expense, category: food, month: 12, day: 3)
   ]
@@ -76,8 +77,8 @@ private func entry(
       accounts: [bank], transactions: later, revisionHistory: later.map(\.currentRevision),
       undisplayedImportedEventCount: 0, categories: [food, rent]),
     today: SourceLocalDate(year: 2026, month: 11, day: 20), rule: LedgerPeriodRule())
-  #expect(ahead.includesLaterEntries)
-  #expect(ahead.netWorth.amount == (try ExactDecimal("155000")))
+  #expect(ahead.hasLaterEntries)
+  #expect(ahead.netWorth.amount == (try ExactDecimal("160000")))
   #expect(ahead.history.last?.value == (try ExactDecimal("160000")))
 }
 

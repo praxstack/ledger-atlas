@@ -18,11 +18,14 @@ struct LedgerSidebarAccount: Identifiable, Equatable, Sendable {
   let isAsset: Bool
 
   /// The open, visible accounts in the order the person arranged them: by group, then by the
-  /// account's own order. Balances come from one balance sheet, computed once per snapshot.
+  /// account's own order. Balances come from one balance sheet as of `today`, computed once per
+  /// snapshot and day.
   static func list(
-    accounts: [LedgerAccount], groups: [LedgerAccountGroup], transactions: [LedgerTransactionSnapshot]
+    accounts: [LedgerAccount], groups: [LedgerAccountGroup],
+    transactions: [LedgerTransactionSnapshot], today: SourceLocalDate? = nil
   ) -> [LedgerSidebarAccount] {
-    let sheet = try? LedgerAccountBalanceSheet(accounts: accounts, transactions: transactions)
+    let sheet = try? LedgerAccountBalanceSheet(
+      accounts: accounts, transactions: transactions, through: today)
     let groupsByID = Dictionary(groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     func groupOrder(_ account: LedgerAccount) -> Int {
       account.groupID.flatMap { groupsByID[$0]?.displayOrder } ?? Int.max

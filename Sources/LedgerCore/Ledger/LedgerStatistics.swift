@@ -50,7 +50,8 @@ public struct LedgerTrendPoint: Equatable, Sendable, Identifiable {
 /// snapshot, so every figure on the screen and in the PDF reconciles to the same data.
 ///
 /// The rules:
-/// - Only active transactions on accounts that count in totals, in this currency.
+/// - Only active transactions on accounts that aren't hidden or left out of totals, in this
+///   currency. A closed account's entries still count (#267).
 /// - Income and expense come from income and expense transactions only. Transfers move money
 ///   between accounts and adjustments correct balances; both are counted but never added in.
 /// - Each transaction counts once, in the category it names. A split purchase is stored as one
@@ -90,10 +91,10 @@ public struct LedgerPeriodStatistics: Equatable, Sendable {
     transactions: [LedgerTransactionSnapshot], unitCode: String, period: LedgerStatisticsPeriod
   ) throws {
     let zero = try ExactDecimal("0")
-    // Every account that counts in totals; an effect counts when it is in this currency, the
+    // Every account whose activity counts; an effect counts when it is in this currency, the
     // same rule as the currency list, so a currency in the picker never shows empty figures.
     let counted = Dictionary(
-      accounts.filter(\.countsInTotals).map { ($0.id, $0) },
+      accounts.filter(\.countsInActivity).map { ($0.id, $0) },
       uniquingKeysWith: { first, _ in first })
     let categoriesByID = Dictionary(
       categories.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -181,7 +182,9 @@ public struct LedgerPeriodStatistics: Equatable, Sendable {
         && $0.currentRevision.draft.occurredAt.localDateTime.date < period.end
     }
     let sheet = try LedgerAccountBalanceSheet(
-      accounts: Array(counted.values), transactions: balanceTransactions)
+      accounts: Array(counted.values), transactions: balanceTransactions,
+      counting: try LedgerNetWorthHistory.countedAccountIDs(
+        accounts: Array(counted.values), transactions: transactions))
     self.closingBalance = sheet.summaries.first { $0.unitCode == unitCode }
 
     for account in counted.values {
@@ -219,7 +222,7 @@ public struct LedgerPeriodStatistics: Equatable, Sendable {
     periods: [LedgerStatisticsPeriod]
   ) throws -> [LedgerTrendPoint] {
     let zero = try ExactDecimal("0")
-    let counted = Set(accounts.filter(\.countsInTotals).map(\.id))
+    let counted = Set(accounts.filter(\.countsInActivity).map(\.id))
     var income = Array(repeating: zero, count: periods.count)
     var expense = Array(repeating: zero, count: periods.count)
     for transaction in transactions where transaction.currentRevision.lifecycle == .active {
