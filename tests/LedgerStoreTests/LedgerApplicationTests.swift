@@ -2575,6 +2575,51 @@ func b08RecurrenceGenerationIsBoundedAndAtomic(candidateCount: Int) throws {
   #expect(try ExactDecimal(report.totalLiteral) == ExactDecimal("60"))
 }
 
+/// #193: the report's category rows and Insights must agree on the same ledger.
+@Test func activityReportCategoriesMatchInsights() throws {
+  let app = LedgerApplication(store: try makeApplicationStore())
+  let origin = try LedgerOrigin(id: String(repeating: "1", count: 64), label: "local")
+  let account = try LedgerAccount(
+    id: StableLedgerID.account(origin: origin, localKey: String(repeating: "a", count: 64)),
+    name: "Cash", currencyUnit: "USD", origin: origin)
+  try app.createAccount(account)
+  func category(_ local: String, _ name: String, _ kind: LedgerCategoryKind) throws
+    -> LedgerCategory
+  {
+    let category = try LedgerCategory(
+      id: StableLedgerID.category(origin: origin, localKey: String(repeating: local, count: 64)),
+      name: name, kind: kind, origin: origin)
+    try app.createCategory(category)
+    return category
+  }
+  let food = try category("b", "Food", .expense)
+  let corrections = try category("c", "Corrections", .neutral)
+  let when = try SourceTemporal(
+    resolving: SourceLocalDateTime(date: SourceLocalDate(year: 2026, month: 1, day: 5)),
+    in: SourceTimeZone(fixedOffsetSeconds: 0), precision: .day)
+  func post(
+    _ local: String, _ kind: LedgerTransactionKind, _ category: LedgerCategory,
+    _ direction: LedgerEffectDirection, _ amount: String
+  ) throws {
+    _ = try app.createTransaction(
+      idempotencyKey: String(repeating: local, count: 64),
+      draft: LedgerTransactionDraft(
+        effects: [
+          LedgerTransactionEffect(
+            accountID: account.id, direction: direction,
+            amount: CurrencyAmount(unitCode: "USD", amount: ExactDecimal(amount)))
+        ], categoryID: category.id, kind: kind, occurredAt: when, origin: origin),
+      createdAt: UTCInstant(epochMilliseconds: 1))
+  }
+  try post("2", .expense, food, .decrease, "30")
+  try post("4", .adjustment, corrections, .increase, "100")
+  try post("5", .adjustment, corrections, .decrease, "100")
+
+  let rows = try app.report(unitCode: "USD").categoryRows
+  #expect(rows.map(\.label) == ["Food"])
+  #expect(rows.first?.amountLiteral == "30")
+}
+
 @Test func activityReportSignsNegativeAdjustments() throws {
   // Review m3: a decrease adjustment shows as a negative adjustment row and lowers the total.
   // (An increase on an expense is rejected by the domain, so there is no refund-style case.)

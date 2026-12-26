@@ -951,6 +951,8 @@ public struct LedgerApplication: LedgerClient {
         from: snapshot, accounts: accounts, unitCode: unitCode))
   }
 
+  /// Income and spending by category, rolled up, as Insights counts them: money the other way
+  /// (a refund) takes away, and adjustments are neither (#193).
   private static func categoryRows(
     from snapshot: LedgerStore.LedgerReadSnapshot, accounts: [String: LedgerAccount],
     unitCode: String
@@ -960,7 +962,9 @@ public struct LedgerApplication: LedgerClient {
     let zero = try ExactDecimal("0")
     for transaction in snapshot.transactions where transaction.currentRevision.lifecycle == .active {
       let draft = transaction.currentRevision.draft
-      guard let categoryID = draft.categoryID else { continue }
+      guard let categoryID = draft.categoryID, draft.kind == .income || draft.kind == .expense
+      else { continue }
+      let counted: LedgerEffectDirection = draft.kind == .income ? .increase : .decrease
       let matching = draft.effects.filter {
         $0.amount.unitCode == unitCode
           && accounts[$0.accountID].map {
@@ -975,7 +979,12 @@ public struct LedgerApplication: LedgerClient {
           break
         }
         var entry = totals[id] ?? (zero, 0)
-        for effect in matching { entry.0 = try entry.0.adding(effect.amount.amount) }
+        for effect in matching {
+          entry.0 =
+            effect.direction == counted
+            ? try entry.0.adding(effect.amount.amount)
+            : try entry.0.subtracting(effect.amount.amount)
+        }
         entry.1 += 1
         totals[id] = entry
         cursor = category.parentID
