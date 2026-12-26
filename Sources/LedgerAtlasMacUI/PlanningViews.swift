@@ -1,74 +1,45 @@
 import Charts
-import CryptoKit
 import Foundation
 import LedgerCore
 import LedgerStore
 import SwiftUI
 
-private enum PlanningSupport {
-  static func date(_ text: String) -> SourceLocalDate? {
-    let parts = text.split(separator: "-")
-    guard parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]),
-      let day = Int(parts[2])
-    else { return nil }
-    return try? SourceLocalDate(year: year, month: month, day: day)
-  }
+/// The end of every form: what is wrong, then Cancel and Save.
+struct LedgerFormButtons: View {
+  let problem: String?
+  let title: String
+  let save: () -> Void
+  @Environment(\.dismiss) private var dismiss
 
-  static func today() -> SourceLocalDate {
-    let components = Calendar.current.dateComponents([.year, .month, .day], from: .now)
-    return (try? SourceLocalDate(
-      year: components.year ?? 2000, month: components.month ?? 1, day: components.day ?? 1))!
-  }
-
-  static func todayText() -> String {
-    let date = today()
-    return String(format: "%04d-%02d-%02d", date.year, date.month, date.day)
-  }
-
-  /// The first date on or after `day` the rule still produces, nil once it has ended.
-  static func nextDate(of rule: LedgerRecurrenceRule, onOrAfter day: SourceLocalDate) -> SourceLocalDate? {
-    let skipped = Set(rule.skippedDates)
-    for index in firstIndex(of: rule, near: day)..<LedgerSchedule.maximumOccurrences {
-      guard let date = try? LedgerSchedule.occurrence(
-        index, from: rule.start, frequency: rule.frequency, interval: rule.interval,
-        dayOfMonth: rule.dayOfMonth)
-      else { return nil }
-      if let until = rule.until, date > until { return nil }
-      if date >= day, !skipped.contains(date) { return date }
+  var body: some View {
+    if let problem { LedgerFormNote(problem, isProblem: true) }
+    HStack {
+      Button("Cancel", role: .cancel) { dismiss() }
+        .keyboardShortcut(.cancelAction)
+      Spacer()
+      Button(title, action: save)
+        .keyboardShortcut(.defaultAction)
     }
-    return nil
   }
+}
 
-  /// An occurrence index just before `day`, so `nextDate` skips the rule's history instead of
-  /// walking it from the start.
-  private static func firstIndex(of rule: LedgerRecurrenceRule, near day: SourceLocalDate) -> Int {
-    let start = rule.start
-    let steps: Int
-    switch rule.frequency {
-    case .monthly:
-      steps = ((day.year - start.year) * 12 + day.month - start.month) / rule.interval
-    case .yearly:
-      steps = (day.year - start.year) / rule.interval
-    case .daily, .weekly:
-      var calendar = Calendar(identifier: .gregorian)
-      calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? calendar.timeZone
-      guard
-        let from = calendar.date(from: DateComponents(year: start.year, month: start.month, day: start.day)),
-        let to = calendar.date(from: DateComponents(year: day.year, month: day.month, day: day.day)),
-        let days = calendar.dateComponents([.day], from: from, to: to).day
-      else { return 0 }
-      steps = (rule.frequency == .weekly ? days / 7 : days) / rule.interval
-    }
-    return min(max(0, steps - 1), LedgerSchedule.maximumOccurrences - 1)
-  }
+/// An amount as typed. With amounts hidden a field that is being changed starts empty.
+struct LedgerAmountField: View {
+  let title: String
+  @Binding var text: String
+  var keepsWhenEmpty = false
+  @Environment(\.ledgerFormatter) private var formatter
 
-  static func generatedID(_ prefix: String) -> String {
-    SHA256.hash(data: Data("ledger-atlas/\(prefix)/\(UUID().uuidString)".utf8))
-      .map { String(format: "%02x", $0) }.joined()
+  var body: some View {
+    TextField(
+      title, text: $text,
+      prompt: keepsWhenEmpty && formatter.hidesAmounts
+        ? Text("Leave empty to keep the amount") : nil)
   }
 }
 
 struct RecurrenceView: View {
+  @Environment(\.ledgerFormatter) private var formatter
   let state: LedgerSession.State
   let rules: [LedgerRecurrenceRule]
   let accounts: [LedgerAccount]
@@ -76,18 +47,41 @@ struct RecurrenceView: View {
   let isEditing: Bool
   let lastFailure: String?
   let beginEditing: () -> Void
-  let onCreate: (LedgerRecurrenceRule) -> Void
-  let onUpdate: (LedgerRecurrenceRule, LedgerEditScope) -> Void
-  let onGenerate: (LedgerRecurrenceRule, SourceLocalDate) -> Void
+  /// Saves a new rule, or says why it can't be saved.
+  let onCreate: (LedgerRecurrenceRule) -> String?
+  let onUpdate: (LedgerRecurrenceRule) -> String?
+  /// Adds what is due through the day given for one rule, or for every rule with nil.
+  let onGenerate: (String?, SourceLocalDate) -> LedgerJourney.DueEntriesResult
   let open: () -> Void
   /// The ledger's time zone from settings, for which day is "today".
   var timeZone: TimeZone = .current
   /// What is due soon (#171), shown beside the rules while a ledger is open.
   var upcoming: LedgerUpcoming? = nil
-  @State private var showingForm = false
+  /// Dates each rule was already entered on, by rule ID.
+  var entered: [String: Set<SourceLocalDate>] = [:]
+  @State private var form: FormRequest?
+  @State private var result: LedgerJourney.DueEntriesResult?
+  @State private var problem: String?
+
+  /// One opening of the form: a new rule, or the rule being changed.
+  private struct FormRequest: Identifiable {
+    let id = UUID()
+    var rule: LedgerRecurrenceRule?
+  }
+
+  /// How many entries "Add all due" would add.
+  static func dueCount(_ upcoming: LedgerUpcoming?) -> Int {
+    guard let upcoming else { return 0 }
+    return upcoming.olderOverdueCount
+      + upcoming.items.filter { item in
+        guard case .recurrence = item.source else { return false }
+        return item.date <= upcoming.today
+      }.count
+  }
 
   var body: some View {
-    let today = LedgerPeriodRule.today(in: timeZone)
+    let today = upcoming?.today ?? LedgerPeriodRule.today(in: timeZone)
+    let due = Self.dueCount(upcoming)
     VStack(alignment: .leading, spacing: 0) {
       HStack(alignment: .top, spacing: 0) {
         rulesList(today: today).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -99,36 +93,63 @@ struct RecurrenceView: View {
       }
       LedgerActionBar {
         if isEditing {
-          Button("New recurrence") { showingForm = true }.buttonStyle(LedgerPrimaryButtonStyle())
+          Button("New recurrence") { form = FormRequest() }.buttonStyle(LedgerPrimaryButtonStyle())
+          if due > 0 {
+            Button(due == 1 ? "Add 1 due entry" : "Add all \(due) due entries") {
+              problem = nil
+              result = onGenerate(nil, today)
+            }
+            .buttonStyle(LedgerSecondaryButtonStyle())
+          }
         } else if !rules.isEmpty || state.isLoaded {
           Button("Begin editing", action: beginEditing).buttonStyle(LedgerSecondaryButtonStyle())
         } else {
           Button("Open Ledger…", action: open).buttonStyle(LedgerPrimaryButtonStyle())
         }
-        if let lastFailure { LedgerStatusLine(failure: lastFailure) }
+        if let failure = problem ?? lastFailure {
+          LedgerStatusLine(failure: failure)
+        } else if let result {
+          if result.problems.isEmpty {
+            LedgerStatusLine(status: result.message)
+          } else {
+            LedgerStatusLine(failure: result.message)
+          }
+        }
       }
     }
     .ledgerCanvas()
     .navigationTitle("Recurring")
-    .sheet(isPresented: $showingForm) {
-      RecurrenceForm(accounts: accounts, categories: categories, onSave: onCreate)
+    .sheet(item: $form) { request in
+      RecurrenceForm(
+        accounts: accounts, categories: categories, rule: request.rule,
+        entered: request.rule.flatMap { entered[$0.id] } ?? [], today: today,
+        hidesAmounts: formatter.hidesAmounts,
+        onSave: { request.rule == nil ? onCreate($0) : onUpdate($0) })
     }
+  }
+
+  private func update(_ rule: LedgerRecurrenceRule?) {
+    result = nil
+    problem = rule.map(onUpdate) ?? FormText.notSaved
   }
 
   @ViewBuilder private func rulesList(today: SourceLocalDate) -> some View {
     if rules.isEmpty {
       PlanningEmptyView(
         title: "Nothing recurring yet", systemImage: "repeat",
-        message: "Rent, salary and subscriptions can be added on their dates automatically.",
+        message: "Set up rent, salary and subscriptions once. When one is due, add it here with one click.",
         state: state, isEditing: isEditing, failure: lastFailure, open: open)
     } else {
       List(rules, id: \.id) { rule in
         RecurrenceRow(
           rule: rule, accountName: accounts.first(where: { $0.id == rule.accountID })?.name,
           categoryName: categories.first(where: { $0.id == rule.categoryID })?.name,
-          today: today, isEditing: isEditing,
-          toggle: { onUpdate($0, .thisAndFuture) },
-          generate: { onGenerate(rule, today) })
+          today: today, entered: entered[rule.id] ?? [], isEditing: isEditing,
+          edit: { form = FormRequest(rule: rule) }, update: update,
+          generate: {
+            problem = nil
+            result = onGenerate(rule.id, today)
+          })
       }
       .scrollContentBackground(.hidden)
     }
@@ -141,20 +162,13 @@ private struct RecurrenceRow: View {
   let accountName: String?
   let categoryName: String?
   let today: SourceLocalDate
+  let entered: Set<SourceLocalDate>
   let isEditing: Bool
-  let toggle: (LedgerRecurrenceRule) -> Void
+  let edit: () -> Void
+  let update: (LedgerRecurrenceRule?) -> Void
   let generate: () -> Void
 
-  private var cadence: String {
-    let unit: String =
-      switch rule.frequency {
-      case .daily: rule.interval == 1 ? "day" : "days"
-      case .weekly: rule.interval == 1 ? "week" : "weeks"
-      case .monthly: rule.interval == 1 ? "month" : "months"
-      case .yearly: rule.interval == 1 ? "year" : "years"
-      }
-    return rule.interval == 1 ? "Every \(unit)" : "Every \(rule.interval) \(unit)"
-  }
+  private var cadence: String { RecurrenceFields.cadence(rule.frequency, rule.interval) }
 
   var body: some View {
     let schedule = self.schedule
@@ -181,26 +195,27 @@ private struct RecurrenceRow: View {
       if rule.lifecycle == .tombstoned { LedgerBadge("Closed", systemImage: "archivebox") }
       Menu {
         if rule.lifecycle == .active {
-          Button(rule.paused ? "Resume rule" : "Pause rule") {
-            guard let revised = try? LedgerRecurrenceRule(
-              id: rule.id, origin: rule.origin, accountID: rule.accountID, categoryID: rule.categoryID,
-              kind: rule.kind, amount: rule.amount, frequency: rule.frequency, interval: rule.interval,
-              dayOfMonth: rule.dayOfMonth, timeZone: rule.timeZone, start: rule.start, until: rule.until,
-              paused: !rule.paused, skippedDates: rule.skippedDates, lifecycle: rule.lifecycle)
-            else { return }
-            toggle(revised)
+          Button("Edit rule…", action: edit)
+          if !rule.paused {
+            Button("Add entries due through today", action: generate)
+            // One date at a time: the oldest not entered yet, which may be overdue.
+            if let next = rule.nextUnentered(entered) {
+              Button("Skip \(formatter.date(next))") {
+                update(rule.changing(skippedDates: rule.skippedDates + [next]))
+              }
+            }
           }
-          Button("Generate through today", action: generate)
+          if let last = rule.skippedDates.max() {
+            Button("Don't skip \(formatter.date(last))") {
+              update(rule.changing(skippedDates: rule.skippedDates.filter { $0 != last }))
+            }
+          }
+          Button(rule.paused ? "Resume rule" : "Pause rule") {
+            update(rule.changing(paused: !rule.paused))
+          }
         }
         Button(rule.lifecycle == .active ? "Close rule" : "Restore rule") {
-          guard let revised = try? LedgerRecurrenceRule(
-            id: rule.id, origin: rule.origin, accountID: rule.accountID, categoryID: rule.categoryID,
-            kind: rule.kind, amount: rule.amount, frequency: rule.frequency, interval: rule.interval,
-            dayOfMonth: rule.dayOfMonth, timeZone: rule.timeZone, start: rule.start, until: rule.until,
-            paused: rule.paused, skippedDates: rule.skippedDates,
-            lifecycle: rule.lifecycle == .active ? .tombstoned : .active)
-          else { return }
-          toggle(revised)
+          update(rule.changing(lifecycle: rule.lifecycle == .active ? .tombstoned : .active))
         }
       } label: {
         LedgerRowActionsLabel()
@@ -219,7 +234,7 @@ private struct RecurrenceRow: View {
   /// "next Nov 3, 2026" while the rule runs; when it ended or is closed, when it started.
   private var schedule: String {
     if rule.lifecycle == .active, !rule.paused,
-      let next = PlanningSupport.nextDate(of: rule, onOrAfter: today)
+      let next = rule.nextDate(onOrAfter: today, entered: entered)
     {
       return next == today ? "next today" : "next \(formatter.date(next))"
     }
@@ -228,87 +243,102 @@ private struct RecurrenceRow: View {
   }
 }
 
+/// Makes a recurring rule, or changes one (#272).
 private struct RecurrenceForm: View {
   let accounts: [LedgerAccount]
   let categories: [LedgerCategory]
-  let onSave: (LedgerRecurrenceRule) -> Void
+  let rule: LedgerRecurrenceRule?
+  let entered: Set<SourceLocalDate>
+  let hidesAmounts: Bool
+  /// Nil once saved, or why it wasn't.
+  let onSave: (LedgerRecurrenceRule) -> String?
+  private let original: RecurrenceFields
   @Environment(\.dismiss) private var dismiss
-  @State private var accountID = ""
-  @State private var categoryID: String?
-  @State private var kind: LedgerTransactionKind = .expense
-  @State private var amount = ""
-  @State private var frequency: LedgerRecurrenceFrequency = .monthly
-  @State private var interval = "1"
-  @State private var dayOfMonth = ""
-  @State private var start = PlanningSupport.todayText()
-  @State private var until = ""
+  @Environment(\.ledgerFormatter) private var formatter
+  @State private var fields: RecurrenceFields
+  @State private var problem: String?
+
+  init(
+    accounts: [LedgerAccount], categories: [LedgerCategory], rule: LedgerRecurrenceRule?,
+    entered: Set<SourceLocalDate>, today: SourceLocalDate, hidesAmounts: Bool,
+    onSave: @escaping (LedgerRecurrenceRule) -> String?
+  ) {
+    self.accounts = accounts
+    self.categories = categories
+    self.rule = rule
+    self.entered = entered
+    self.hidesAmounts = hidesAmounts
+    self.onSave = onSave
+    original =
+      rule.map {
+        RecurrenceFields($0, entered: entered, today: today, hidesAmounts: hidesAmounts)
+      }
+      ?? RecurrenceFields(accountID: EntryAccounts.choices(accounts).first?.id ?? "", today: today)
+    _fields = State(initialValue: original)
+  }
 
   var body: some View {
     Form {
-      Picker("Account", selection: $accountID) {
-        Text("Choose account…").tag("")
-        ForEach(accounts.filter { $0.lifecycle == .active }, id: \.id) { Text($0.name).tag($0.id) }
+      LedgerFormTitle(rule == nil ? "New recurring entry" : "Edit recurring entry")
+      Picker("Type", selection: $fields.kind) {
+        Text("Expense").tag(LedgerEntryType.expense)
+        Text("Income").tag(LedgerEntryType.income)
       }
-      Picker("Category", selection: $categoryID) {
-        Text("No category").tag(String?.none)
-        ForEach(categories.filter { $0.lifecycle == .active && !$0.hidden }, id: \.id) {
-          Text(CategoryPresentation.label($0, in: categories)).tag(Optional($0.id))
-        }
+      LedgerAmountField(title: "Amount", text: $fields.amount, keepsWhenEmpty: rule != nil)
+      EntryAccountPicker(
+        title: "Account",
+        accounts: EntryAccounts.choices(accounts, keeping: Set([rule?.accountID].compactMap { $0 })),
+        selection: $fields.accountID)
+      EntryCategoryPicker(
+        categories: categories, kind: fields.kind == .income ? .income : .expense,
+        kept: rule?.categoryID, selection: $fields.categoryID)
+      dates
+      if rule != nil {
+        LedgerFormNote("Changes what is added from now on. Entries already added stay as they are.")
       }
-      Picker("Kind", selection: $kind) {
-        Text("Income").tag(LedgerTransactionKind.income)
-        Text("Expense").tag(LedgerTransactionKind.expense)
-      }
-      TextField("Amount", text: $amount)
-      Picker("Frequency", selection: $frequency) {
-        ForEach(LedgerRecurrenceFrequency.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-      }
-      TextField("Interval", text: $interval)
-      TextField("Day of month (optional)", text: $dayOfMonth)
-      TextField("Start date (YYYY-MM-DD)", text: $start)
-      TextField("Until date (optional)", text: $until)
-      Text("Time zone: \(TimeZone.current.identifier)").font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
-      HStack {
-        Button("Cancel", role: .cancel) { dismiss() }
-        Spacer()
-        Button("Create") { create() }.disabled(!valid)
-      }
+      LedgerFormButtons(problem: problem, title: rule == nil ? "Create" : "Save", save: save)
     }
     .padding(20)
     .frame(width: 460)
-    .onAppear { if accountID.isEmpty { accountID = accounts.first(where: { $0.lifecycle == .active })?.id ?? "" } }
-  }
-
-  private var valid: Bool {
-    !accountID.isEmpty && !amount.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      && Int(interval).map { $0 > 0 } == true && PlanningSupport.date(start) != nil
-  }
-
-  private func create() {
-    guard let origin = try? LedgerOrigin.macNative(),
-      let id = try? StableLedgerID.recurrenceRule(origin: origin, localKey: PlanningSupport.generatedID("recurrence")),
-      let account = accounts.first(where: { $0.id == accountID }),
-      let money = try? CurrencyAmount(unitCode: account.currencyUnit, amount: ExactDecimal(amount)),
-      let startDate = PlanningSupport.date(start), let interval = Int(interval), interval > 0,
-      let timeZone = try? SourceTimeZone(ianaIdentifier: TimeZone.current.identifier)
-    else { return }
-    let dayText = dayOfMonth.trimmingCharacters(in: .whitespacesAndNewlines)
-    let day: Int?
-    if dayText.isEmpty {
-      day = nil
-    } else {
-      guard let parsed = Int(dayText), (1...31).contains(parsed) else { return }
-      day = parsed
+    .onChange(of: fields.kind) { _, kind in
+      let wanted: LedgerCategoryKind = kind == .income ? .income : .expense
+      if categories.first(where: { $0.id == fields.categoryID })?.kind != wanted {
+        fields.categoryID = nil
+      }
     }
-    let untilDate = until.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : PlanningSupport.date(until)
-    guard until.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || untilDate != nil,
-      let rule = try? LedgerRecurrenceRule(
-        id: id, origin: origin, accountID: accountID, categoryID: categoryID, kind: kind,
-        amount: money, frequency: frequency, interval: interval, dayOfMonth: day,
-        timeZone: timeZone, start: startDate, until: untilDate)
-    else { return }
-    onSave(rule)
-    dismiss()
+    .accessibilityElement(children: .contain)
+  }
+
+  @ViewBuilder private var dates: some View {
+    Picker("Repeats", selection: $fields.frequency) {
+      ForEach(LedgerRecurrenceFrequency.allCases, id: \.self) {
+        Text($0.rawValue.capitalized).tag($0)
+      }
+    }
+    Stepper(
+      RecurrenceFields.cadence(fields.frequency, fields.interval), value: $fields.interval,
+      in: 1...max(366, original.interval))
+    EntryDateField(rule == nil ? "First date" : "Next date", day: $fields.day)
+    if fields.frequency == .monthly {
+      Toggle("On the last day of each month", isOn: $fields.onLastDay)
+    }
+    Toggle("Ends", isOn: $fields.ends)
+    if fields.ends { EntryDateField("Last date", day: $fields.end) }
+  }
+
+  private func save() {
+    let reading =
+      rule.map {
+        fields.reading(
+          changing: $0, from: original, entered: entered, accounts: accounts,
+          hidesAmounts: hidesAmounts, date: { formatter.date($0) })
+      } ?? fields.reading(accounts: accounts, timeZone: TimeZone.current.identifier)
+    switch reading {
+    case .problem(let text): problem = text
+    case .value(let rule):
+      problem = onSave(rule)
+      if problem == nil { dismiss() }
+    }
   }
 }
 
@@ -323,7 +353,8 @@ struct InstallmentsView: View {
   let isEditing: Bool
   let lastFailure: String?
   let beginEditing: () -> Void
-  let onCreate: (LedgerInstallmentPlan, SourceTemporal) -> Void
+  /// Saves a new plan, or says why it can't be saved.
+  let onCreate: (LedgerInstallmentPlan, SourceTemporal) -> String?
   let onUpdate: (LedgerInstallmentPlan) -> Void
   /// Cancels a plan and closes its payments dated after the day given. A plan cancelled by an
   /// older version, which left its payments counting, is closed the same way.
@@ -516,52 +547,48 @@ struct InstallmentsView: View {
 private struct InstallmentForm: View {
   let accounts: [LedgerAccount]
   let categories: [LedgerCategory]
-  let onSave: (LedgerInstallmentPlan, SourceTemporal) -> Void
+  let onSave: (LedgerInstallmentPlan, SourceTemporal) -> String?
   @Environment(\.dismiss) private var dismiss
-  @State private var accountID = ""
-  @State private var categoryID: String?
-  @State private var principal = ""
-  @State private var occurrenceCount = "2"
-  @State private var firstDay = EntryDateField.today()
+  @State private var fields: InstallmentFields
+  @State private var problem: String?
+
+  init(
+    accounts: [LedgerAccount], categories: [LedgerCategory],
+    onSave: @escaping (LedgerInstallmentPlan, SourceTemporal) -> String?
+  ) {
+    self.accounts = accounts
+    self.categories = categories
+    self.onSave = onSave
+    _fields = State(
+      initialValue: InstallmentFields(
+        accountID: EntryAccounts.choices(accounts).first?.id ?? "",
+        firstDay: EntryDateField.today()))
+  }
 
   var body: some View {
     Form {
-      Picker("Account", selection: $accountID) {
-        Text("Choose account…").tag("")
-        ForEach(accounts.filter { $0.lifecycle == .active }, id: \.id) { Text($0.name).tag($0.id) }
-      }
-      Picker("Category", selection: $categoryID) {
-        Text("No category").tag(String?.none)
-        ForEach(categories.filter { $0.lifecycle == .active && !$0.hidden }, id: \.id) {
-          Text(CategoryPresentation.label($0, in: categories)).tag(Optional($0.id))
-        }
-      }
-      TextField("Principal amount", text: $principal)
-      TextField("Number of monthly entries", text: $occurrenceCount)
-      EntryDateField("First payment", day: $firstDay)
-      HStack {
-        Button("Cancel", role: .cancel) { dismiss() }
-        Spacer()
-        Button("Create") { create() }.disabled(accountID.isEmpty || principal.isEmpty || Int(occurrenceCount) == nil)
-      }
+      LedgerFormTitle("New installment plan")
+      LedgerAmountField(title: "Total amount", text: $fields.principal)
+      TextField("Number of monthly payments", text: $fields.count)
+      EntryAccountPicker(
+        title: "Account", accounts: EntryAccounts.choices(accounts), selection: $fields.accountID)
+      EntryCategoryPicker(
+        categories: categories, kind: .expense, selection: $fields.categoryID)
+      EntryDateField("First payment", day: $fields.firstDay)
+      LedgerFormNote("Adds every payment now, one a month, adding up to exactly the total.")
+      LedgerFormButtons(problem: problem, title: "Create", save: save)
     }
     .padding(20).frame(width: 420)
-    .onAppear { if accountID.isEmpty { accountID = accounts.first(where: { $0.lifecycle == .active })?.id ?? "" } }
+    .accessibilityElement(children: .contain)
   }
 
-  private func create() {
-    guard let origin = try? LedgerOrigin.macNative(),
-      let id = try? StableLedgerID.installmentPlan(origin: origin, localKey: PlanningSupport.generatedID("installment")),
-      let account = accounts.first(where: { $0.id == accountID }),
-      let amount = try? CurrencyAmount(unitCode: account.currencyUnit, amount: ExactDecimal(principal)),
-      let count = Int(occurrenceCount), count > 0,
-      let plan = try? LedgerInstallmentPlan(
-        id: id, origin: origin, accountID: accountID, categoryID: categoryID,
-        principal: amount, occurrenceCount: count),
-      let occurredAt = try? LedgerJourney.nativeTemporal(on: firstDay)
-    else { return }
-    onSave(plan, occurredAt)
-    dismiss()
+  private func save() {
+    switch fields.reading(accounts: accounts) {
+    case .problem(let text): problem = text
+    case .value(let (plan, firstPayment)):
+      problem = onSave(plan, firstPayment)
+      if problem == nil { dismiss() }
+    }
   }
 }
 
@@ -577,18 +604,22 @@ struct BudgetsView: View {
   let isEditing: Bool
   let lastFailure: String?
   let beginEditing: () -> Void
-  let onCreate: (LedgerBudget) -> Void
-  let onUpdate: (LedgerBudget) -> Void
+  /// Saves a new budget, or says why it can't be saved.
+  let onCreate: (LedgerBudget) -> String?
+  let onUpdate: (LedgerBudget) -> String?
   let open: () -> Void
   @State private var form: FormRequest?
+  @State private var problem: String?
   @State private var suggestionWhenEditing: PlanningInsights.BudgetSuggestion?
   /// Forgets `suggestionWhenEditing` when editing doesn't begin.
   @State private var expiry: Task<Void, Never>?
 
-  /// One opening of the New budget form, empty or filled in from a suggestion.
+  /// One opening of the budget form: empty, filled in from a suggestion, or for a change.
   private struct FormRequest: Identifiable {
     let id = UUID()
     var suggestion: PlanningInsights.BudgetSuggestion?
+    /// The budget being changed.
+    var budget: LedgerBudget?
   }
 
   /// One budget with how it stands today (nil before it starts or once it is closed).
@@ -637,7 +668,10 @@ struct BudgetsView: View {
         }
         List {
           ForEach(entries) { entry in
-            BudgetRow(entry: entry, today: today, isEditing: isEditing, onUpdate: onUpdate)
+            BudgetRow(
+              entry: entry, today: today, isEditing: isEditing,
+              edit: { form = FormRequest(budget: entry.budget) },
+              update: { problem = $0.map(onUpdate) ?? FormText.notSaved })
               .modifier(LedgerCardRow())
           }
           if let summary, let period = summary.period {
@@ -664,14 +698,17 @@ struct BudgetsView: View {
         } else {
           Button("Open Ledger…", action: open).buttonStyle(LedgerPrimaryButtonStyle())
         }
-        if let lastFailure { LedgerStatusLine(failure: lastFailure) }
+        if let failure = problem ?? lastFailure { LedgerStatusLine(failure: failure) }
       }
     }
     .ledgerCanvas()
     .navigationTitle("Budgets")
     .sheet(item: $form) { request in
       BudgetForm(
-        accounts: accounts, categories: categories, suggestion: request.suggestion, onSave: onCreate)
+        accounts: accounts, categories: categories, suggestion: request.suggestion,
+        budget: request.budget, today: today ?? EntryDateField.today(),
+        hidesAmounts: formatter.hidesAmounts,
+        onSave: { request.budget == nil ? onCreate($0) : onUpdate($0) })
     }
     .onChange(of: isEditing) { _, editing in
       guard editing, let suggestion = suggestionWhenEditing else { return }
@@ -961,53 +998,64 @@ private struct BudgetDaysCard: View {
       LedgerCardHeader("Day by day") {
         if let advice { Text(advice) }
       }
-      Chart {
-        ForEach(days) { day in
-          BarMark(
-            x: .value("Day", String(day.number)),
-            y: .value("Spent", OverviewModel.double(day.spent)), width: .ratio(0.7)
-          )
-          .foregroundStyle(
-            OverviewModel.double(day.spent) > evenShare ? LedgerTheme.warning : LedgerTheme.inkTertiary)
-          .cornerRadius(2.5)
-        }
-        RuleMark(y: .value("Even share", evenShare))
+      if days.contains(where: { $0.spent.isPositive }) {
+        chart
+      } else {
+        // An empty chart is only an axis with nothing on it.
+        Text("Nothing spent in this period yet.")
+          .font(LedgerTheme.Typeface.secondary)
+          .foregroundStyle(LedgerTheme.inkSecondary)
+      }
+    }
+  }
+
+  private var chart: some View {
+    Chart {
+      ForEach(days) { day in
+        BarMark(
+          x: .value("Day", String(day.number)),
+          y: .value("Spent", OverviewModel.double(day.spent)), width: .ratio(0.7)
+        )
+        .foregroundStyle(
+          OverviewModel.double(day.spent) > evenShare ? LedgerTheme.warning : LedgerTheme.inkTertiary)
+        .cornerRadius(2.5)
+      }
+      RuleMark(y: .value("Even share", evenShare))
+        .foregroundStyle(LedgerTheme.hairline)
+        .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+      if let selected = days.first(where: { String($0.number) == selection }) {
+        RuleMark(x: .value("Day", String(selected.number)))
           .foregroundStyle(LedgerTheme.hairline)
-          .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-        if let selected = days.first(where: { String($0.number) == selection }) {
-          RuleMark(x: .value("Day", String(selected.number)))
-            .foregroundStyle(LedgerTheme.hairline)
-            .annotation(
-              position: .top, spacing: 0,
-              overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
-            ) {
-              readout(selected)
-            }
-        }
+          .annotation(
+            position: .top, spacing: 0,
+            overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
+          ) {
+            readout(selected)
+          }
       }
-      .chartXSelection(value: $selection)
-      .chartXAxis {
-        AxisMarks(values: axisDays) { _ in
-          AxisValueLabel().font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkTertiary)
-        }
+    }
+    .chartXSelection(value: $selection)
+    .chartXAxis {
+      AxisMarks(values: axisDays) { _ in
+        AxisValueLabel().font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkTertiary)
       }
-      .chartYAxis {
-        AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
-          AxisGridLine().foregroundStyle(LedgerTheme.hairlineSoft)
-          AxisValueLabel {
-            if let number = value.as(Double.self) {
-              Text(formatter.compactAxis(number, unitCode: unit))
-                .font(LedgerTheme.Typeface.caption)
-                .foregroundStyle(LedgerTheme.inkTertiary)
-            }
+    }
+    .chartYAxis {
+      AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
+        AxisGridLine().foregroundStyle(LedgerTheme.hairlineSoft)
+        AxisValueLabel {
+          if let number = value.as(Double.self) {
+            Text(formatter.compactAxis(number, unitCode: unit))
+              .font(LedgerTheme.Typeface.caption)
+              .foregroundStyle(LedgerTheme.inkTertiary)
           }
         }
       }
-      .frame(height: 130)
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel("Spending day by day")
-      .accessibilityValue(spokenSummary)
     }
+    .frame(height: 130)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("Spending day by day")
+    .accessibilityValue(spokenSummary)
   }
 
   /// "Stay under ₹568.00 a day to finish on budget", while there is something left to spread.
@@ -1086,7 +1134,8 @@ private struct BudgetRow: View {
   let entry: BudgetsView.Entry
   let today: SourceLocalDate?
   let isEditing: Bool
-  let onUpdate: (LedgerBudget) -> Void
+  let edit: () -> Void
+  let update: (LedgerBudget?) -> Void
   @Environment(\.ledgerFormatter) private var formatter
 
   var body: some View {
@@ -1141,17 +1190,18 @@ private struct BudgetRow: View {
       } else {
         MoneyText(budget.amount, size: .row, sign: .never, tone: .secondary)
       }
-      if isEditing {
-        Button(budget.lifecycle == .active ? "Close" : "Restore") {
-          guard let revised = try? LedgerBudget(
-            id: budget.id, origin: budget.origin, name: budget.name, categoryID: budget.categoryID,
-            amount: budget.amount, period: budget.period, rollover: budget.rollover,
-            start: budget.start, lifecycle: budget.lifecycle == .active ? .tombstoned : .active)
-          else { return }
-          onUpdate(revised)
+      Menu {
+        if budget.lifecycle == .active { Button("Edit budget…", action: edit) }
+        Button(budget.lifecycle == .active ? "Close budget" : "Restore budget") {
+          update(
+            budget.changing(lifecycle: budget.lifecycle == .active ? .tombstoned : .active))
         }
-        .buttonStyle(.borderless)
+      } label: {
+        LedgerRowActionsLabel()
       }
+      .ledgerRowActionsMenu()
+      .shownWhileEditing(isEditing)
+      .accessibilityLabel("Actions for budget \(budget.name)")
     }
     .accessibilityElement(children: .combine)
     .accessibilityLabel(
@@ -1179,82 +1229,86 @@ private struct BudgetRow: View {
   }
 }
 
+/// Makes a budget, or changes one (#272).
 private struct BudgetForm: View {
-  let accounts: [LedgerAccount]
   let categories: [LedgerCategory]
-  var suggestion: PlanningInsights.BudgetSuggestion?
-  let onSave: (LedgerBudget) -> Void
+  let budget: LedgerBudget?
+  let hidesAmounts: Bool
+  /// Nil once saved, or why it wasn't.
+  let onSave: (LedgerBudget) -> String?
+  /// The currencies a budget can be in: those of the open accounts.
+  private let units: [String]
   @Environment(\.dismiss) private var dismiss
-  @Environment(\.ledgerFormatter) private var formatter
-  @State private var name = ""
-  @State private var accountID = ""
-  @State private var categoryID = ""
-  @State private var amount = ""
-  @State private var period: LedgerBudget.Period = .monthly
-  @State private var rollover = false
-  @State private var start = PlanningSupport.todayText()
+  @State private var fields: BudgetFields
+  @State private var problem: String?
+
+  init(
+    accounts: [LedgerAccount], categories: [LedgerCategory],
+    suggestion: PlanningInsights.BudgetSuggestion?, budget: LedgerBudget?, today: SourceLocalDate,
+    hidesAmounts: Bool, onSave: @escaping (LedgerBudget) -> String?
+  ) {
+    self.categories = categories
+    self.budget = budget
+    self.hidesAmounts = hidesAmounts
+    self.onSave = onSave
+    var fields =
+      budget.map { BudgetFields($0, hidesAmounts: hidesAmounts) }
+      ?? BudgetFields(unit: NewAccountDefaults.currency(accounts: accounts), today: today)
+    if let suggestion {
+      fields.name = suggestion.categoryName
+      fields.categoryID = suggestion.categoryID
+      fields.unit = suggestion.monthly.unitCode
+      // With amounts hidden (#173), opening a form must not show one, so the field starts empty.
+      if !hidesAmounts { fields.amount = suggestion.monthly.amount.description }
+    }
+    units = Set(
+      accounts.filter { $0.lifecycle == .active }.map(\.currencyUnit) + [fields.unit]
+    ).sorted()
+    _fields = State(initialValue: fields)
+  }
 
   var body: some View {
     Form {
-      TextField("Budget name", text: $name)
-      Picker("Account currency", selection: $accountID) {
-        Text("Choose account…").tag("")
-        ForEach(accounts.filter { $0.lifecycle == .active }, id: \.id) { Text("\($0.name) (\($0.currencyUnit))").tag($0.id) }
-      }
-      Picker("Category", selection: $categoryID) {
-        Text("Choose category…").tag("")
-        ForEach(categories.filter { $0.lifecycle == .active && !$0.hidden }, id: \.id) { category in
+      LedgerFormTitle(budget == nil ? "New budget" : "Edit budget")
+      Picker("Category", selection: $fields.categoryID) {
+        if fields.categoryID.isEmpty { Text("Choose category…").tag("") }
+        ForEach(
+          EntryCategoryPicker.choices(categories, kind: .expense, keeping: budget?.categoryID),
+          id: \.id
+        ) { category in
           Text(CategoryPresentation.label(category, in: categories)).tag(category.id)
         }
       }
-      TextField("Amount", text: $amount)
-      Picker("Period", selection: $period) {
+      TextField("Name (optional)", text: $fields.name)
+      LedgerAmountField(title: "Limit", text: $fields.amount, keepsWhenEmpty: budget != nil)
+      if units.count > 1, budget == nil {
+        Picker("Currency", selection: $fields.unit) {
+          ForEach(units, id: \.self) { Text($0).tag($0) }
+        }
+      }
+      Picker("Period", selection: $fields.period) {
         ForEach(LedgerBudget.Period.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
       }
-      Toggle("Roll unused amount forward", isOn: $rollover)
-      TextField("Start date (YYYY-MM-DD)", text: $start)
-      HStack {
-        Button("Cancel", role: .cancel) { dismiss() }
-        Spacer()
-        Button("Create") { create() }.disabled(!valid)
+      Toggle("Roll unused amount forward", isOn: $fields.rollover)
+      if budget == nil {
+        EntryDateField("Starts", day: $fields.start)
+      } else if fields.rollover {
+        LedgerFormNote(
+          "What rolls over is worked out again with the new limit, back to when the budget started.")
       }
+      LedgerFormButtons(problem: problem, title: budget == nil ? "Create" : "Save", save: save)
     }
     .padding(20).frame(width: 440)
-    .onAppear {
-      if let suggestion, name.isEmpty, amount.isEmpty {
-        name = suggestion.categoryName
-        categoryID = suggestion.categoryID
-        // With amounts hidden (#173), opening a form must not show one, so the field starts empty.
-        if !formatter.hidesAmounts { amount = suggestion.monthly.amount.description }
-        // With no open account in that currency, the person chooses: another account would turn
-        // the figure into a different currency.
-        accountID =
-          accounts.first {
-            $0.lifecycle == .active && $0.currencyUnit == suggestion.monthly.unitCode
-          }?.id ?? ""
-      } else if accountID.isEmpty { accountID = accounts.first(where: { $0.lifecycle == .active })?.id ?? "" }
-      if categoryID.isEmpty { categoryID = categories.first(where: { $0.lifecycle == .active && !$0.hidden })?.id ?? "" }
+    .accessibilityElement(children: .contain)
+  }
+
+  private func save() {
+    switch fields.reading(changing: budget, categories: categories, hidesAmounts: hidesAmounts) {
+    case .problem(let text): problem = text
+    case .value(let budget):
+      problem = onSave(budget)
+      if problem == nil { dismiss() }
     }
-  }
-
-  private var valid: Bool {
-    !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !accountID.isEmpty
-      && !categoryID.isEmpty && !amount.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      && PlanningSupport.date(start) != nil
-  }
-
-  private func create() {
-    guard let origin = try? LedgerOrigin.macNative(),
-      let id = try? StableLedgerID.budget(origin: origin, localKey: PlanningSupport.generatedID("budget")),
-      let account = accounts.first(where: { $0.id == accountID }),
-      let money = try? CurrencyAmount(unitCode: account.currencyUnit, amount: ExactDecimal(amount)),
-      let startDate = PlanningSupport.date(start),
-      let budget = try? LedgerBudget(
-        id: id, origin: origin, name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-        categoryID: categoryID, amount: money, period: period, rollover: rollover, start: startDate)
-    else { return }
-    onSave(budget)
-    dismiss()
   }
 }
 

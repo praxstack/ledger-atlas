@@ -936,7 +936,7 @@ import Testing
   }
 
   // An amount that isn't a number: the form is told, and nothing is written.
-  for amount in ["abc", "12,5,0", "1,250"] {
+  for amount in ["abc", "12,5,0", "4,00"] {
     #expect(save(amount) == .notSaved(LedgerJourney.entryAmountNotANumberMessage))
   }
   #expect(try journey.checksum() == checksum)
@@ -956,6 +956,12 @@ import Testing
     save("5.00", submission: submission, note: "Chai and samosa")
       == .savedEarlier(LedgerJourney.entrySavedEarlierMessage))
   #expect(journey.snapshot?.transactions.count == before + 1)
+
+  // Commas where people write them are read, not refused (#273).
+  #expect(save("1,250.50", note: "Rent share") == .saved)
+  let rent = try #require(
+    journey.snapshot?.transactions.first { $0.currentRevision.draft.note == "Rent share" })
+  #expect(rent.currentRevision.draft.effects[0].amount.amount.rawLiteral == "1250.50")
 
   // The ledger can no longer be written (closed, as after a lost lease): the form is told.
   journey.closeLedger()
@@ -1418,7 +1424,12 @@ private func nativeJourney(in directory: URL) throws
       == nil)
   #expect(
     LedgerJourney.conversionPreview(
-      sourceLiteral: "1,000", sourceUnit: "USD", destinationLiteral: "8325",
+      sourceLiteral: "1,000", sourceUnit: "USD", destinationLiteral: "83,250",
+      destinationUnit: "INR") == "1 USD = 83.25 INR")
+  // Could be 10.00 or 1,000: no rate is shown for a guess.
+  #expect(
+    LedgerJourney.conversionPreview(
+      sourceLiteral: "10,00", sourceUnit: "USD", destinationLiteral: "8325",
       destinationUnit: "INR") == nil)
 }
 

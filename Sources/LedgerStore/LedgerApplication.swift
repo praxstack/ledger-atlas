@@ -484,8 +484,9 @@ public struct LedgerApplication: LedgerClient {
 
   /// Edits a split purchase in one step: line amounts, categories, descriptions and order,
   /// plus the purchase's account, date and note. The total is the new sum of the lines. Every
-  /// changed line is corrected in a single database transaction, so a failure changes nothing.
-  /// The set of lines stays the same; repeating the same edit changes nothing.
+  /// line that changed is corrected, one that is gone is closed and a new one is added in a
+  /// single database transaction, so a failure changes nothing. Repeating the same edit changes
+  /// nothing.
   public func editSplit(_ draft: LedgerSplitDraft, createdAt: UTCInstant) throws
     -> LedgerSplitPurchase
   {
@@ -494,9 +495,8 @@ public struct LedgerApplication: LedgerClient {
       (try? group.read())?.id == draft.id
     }), let existing = try? group.read()
     else { throw Error.invalidCommand }
-    guard draft.origin == existing.origin,
-      Set(draft.lines.map(\.id)) == Set(existing.lines.map(\.id))
-    else { throw Error.invalidCommand }
+    // Fewer than two lines is no split; closing the purchase is its own action.
+    guard draft.origin == existing.origin, draft.lines.count >= 2 else { throw Error.invalidCommand }
     let expected = try LedgerSplitPurchase(
       id: draft.id, accountID: draft.accountID, parentAmount: draft.parentAmount,
       lines: draft.lines, occurredAt: draft.occurredAt, note: draft.note, origin: draft.origin)
@@ -512,8 +512,15 @@ public struct LedgerApplication: LedgerClient {
       membersByLine[lineID] = member
     }
     var requests: [LedgerStore.CorrectTransactionRequest] = []
+    var additions: [LedgerStore.CreateTransactionRequest] = []
     for line in draft.lines {
-      guard let member = membersByLine[line.id] else { throw Error.invalidCommand }
+      guard let member = membersByLine.removeValue(forKey: line.id) else {
+        additions.append(
+          .init(
+            idempotencyKey: line.id, draft: try Self.splitLineDraft(line, of: draft),
+            createdAt: createdAt))
+        continue
+      }
       let current = member.currentRevision
       let lineDraft = try Self.splitLineDraft(
         line, of: draft, keeping: current.draft.sourceLiterals)
@@ -523,7 +530,17 @@ public struct LedgerApplication: LedgerClient {
           transactionID: member.id, expectedCurrentRevisionID: current.id, draft: lineDraft,
           createdAt: max(createdAt, current.createdAt)))
     }
-    if !requests.isEmpty { _ = try store.correctLinkedTransactions(requests) }
+    // Lines no longer in the purchase. Their history stays, like any closed entry's.
+    let removals = membersByLine.values.map { member in
+      LedgerStore.TombstoneTransactionRequest(
+        transactionID: member.id, expectedCurrentRevisionID: member.currentRevision.id,
+        createdAt: max(createdAt, member.currentRevision.createdAt))
+    }.sorted { $0.transactionID < $1.transactionID }
+    if !requests.isEmpty || !additions.isEmpty || !removals.isEmpty {
+      try store.changeLinkedTransactions(
+        correcting: requests, closing: removals, adding: additions, linkedFrom: group.parentID,
+        linkKind: .split)
+    }
     guard
       let purchase = Self.splitPurchaseListing(from: try store.readSnapshot()).purchases.first(
         where: { $0.id == draft.id })
@@ -561,6 +578,7 @@ public struct LedgerApplication: LedgerClient {
         closedIDs.formUnion(group.memberIDs)
       } else if let purchase = try? group.read() {
         purchases.append(purchase)
+        closedIDs.formUnion(group.closedMemberIDs)
       } else {
         unreadableIDs.formUnion(group.memberIDs)
         unreadableGroups += 1
@@ -579,20 +597,27 @@ public struct LedgerApplication: LedgerClient {
 
   private static func splitPurchaseGroups(
     from snapshot: LedgerStore.LedgerReadSnapshot
-  ) -> [(memberIDs: [String], isClosed: Bool, read: () throws -> LedgerSplitPurchase)] {
+  ) -> [(
+    parentID: String, memberIDs: [String], closedMemberIDs: [String], isClosed: Bool,
+    read: () throws -> LedgerSplitPurchase
+  )] {
     let transactions = Dictionary(uniqueKeysWithValues: snapshot.transactions.map { ($0.id, $0) })
     let links = snapshot.transactions.flatMap(\.links).filter { $0.kind == .split }
     let parentIDs = Set(links.map(\.fromTransactionID)).sorted()
     return parentIDs.map { parentID in
       let linkedIDs = [parentID]
         + links.filter { $0.fromTransactionID == parentID }.map(\.toTransactionID)
-      let uniqueIDs = Array(Set(linkedIDs)).sorted()
-      // A purchase closed as a whole leaves the ledger; one with only some lines closed is
-      // unreadable as a purchase, so its lines are listed one by one.
-      let isClosed = uniqueIDs.allSatisfy {
+      let allIDs = Array(Set(linkedIDs)).sorted()
+      let closedIDs = allIDs.filter {
         transactions[$0]?.currentRevision.lifecycle == .tombstoned
       }
-      return (uniqueIDs, isClosed, {
+      let openIDs = allIDs.filter { !closedIDs.contains($0) }
+      // A closed line has left the purchase, which is what its open lines add up to (#275). A
+      // purchase closed as a whole leaves the ledger; one with a single line left is unreadable
+      // as a purchase, so its lines are listed one by one.
+      let isClosed = openIDs.isEmpty
+      let uniqueIDs = openIDs.count >= 2 ? openIDs : allIDs
+      return (parentID, uniqueIDs, openIDs.count >= 2 ? closedIDs : [], isClosed, {
       guard uniqueIDs.count >= 2,
         let members = uniqueIDs.compactMap({ transactions[$0] }) as [LedgerTransactionSnapshot]?,
         members.count == uniqueIDs.count

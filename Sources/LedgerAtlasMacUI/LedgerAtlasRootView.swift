@@ -1726,12 +1726,8 @@ public struct LedgerAtlasRootView: View {
             submissionID: submissionID, tags: tags, isRefund: kind == .refund)
         },
         createSplit: { draft in
-          do {
-            _ = try journey.createSplit(
-              draft, createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
-          } catch {
-            journey.recordFailure("Split purchase could not be saved.")
-          }
+          journey.saveNew(
+            draft, createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
         },
         tags: journey.snapshot?.tags ?? [],
         revisionTags: journey.snapshot?.revisionTags ?? [:],
@@ -1752,15 +1748,8 @@ public struct LedgerAtlasRootView: View {
           }
         },
         editSplit: { draft in
-          do {
-            _ = try journey.editSplit(
-              draft, createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
-          } catch {
-            journey.recordFailure(
-              LedgerJourney.editFailureMessage(
-                for: error,
-                otherwise: "Split purchase could not be saved. Lines must add up to the total."))
-          }
+          journey.saveChanged(
+            draft, createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
         },
         closeSplit: { purchaseID in
           do {
@@ -1860,19 +1849,9 @@ public struct LedgerAtlasRootView: View {
         lastFailure: lifecycleMessage ?? journey.lastFailure,
         beginEditing: { try? journey.performBeginEditing() },
         createTransfer: { transfer in
-          do {
-            _ = try journey.createNativeTransfer(
-              sourceAccountID: transfer.sourceAccountID,
-              destinationAccountID: transfer.destinationAccountID,
-              sourceAmountLiteral: transfer.sourceAmount,
-              destinationAmountLiteral: transfer.destinationAmount, rateLiteral: nil,
-              feeAmountLiteral: transfer.fee?.amount, feeAccountID: transfer.fee?.accountID,
-              feeCategoryID: transfer.fee?.categoryID, day: transfer.day,
-              createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
-              submissionID: transfer.submissionID)
-          } catch {
-            journey.recordFailure("Transfer could not be saved.")
-          }
+          journey.saveNew(
+            transfer,
+            createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
         }
       )
       .id(selection)
@@ -1979,21 +1958,14 @@ public struct LedgerAtlasRootView: View {
         accounts: journey.snapshot?.accounts ?? [], categories: journey.snapshot?.categories ?? [],
         isEditing: journey.isEditing, lastFailure: lifecycleMessage ?? journey.lastFailure,
         beginEditing: { try? journey.performBeginEditing() },
-        onCreate: { rule in
-          do { try journey.createRecurrence(rule) }
-          catch { journey.recordFailure("Recurrence rule could not be saved.") }
+        onCreate: { rule in journey.saveNew(rule) },
+        onUpdate: { rule in journey.saveChanged(rule) },
+        onGenerate: { ruleID, day in
+          journey.addDueEntries(
+            for: ruleID, through: day,
+            createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
         },
-        onUpdate: { rule, scope in
-          do { try journey.updateRecurrence(rule, scope: scope) }
-          catch { journey.recordFailure("Recurrence rule could not be updated.") }
-        },
-        onGenerate: { rule, end in
-          do {
-            try journey.generateOccurrences(
-              rule, through: end,
-              createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
-          } catch { journey.recordFailure("Recurrence occurrences could not be generated.") }
-        },
+        entered: LedgerUpcoming.enteredDates(in: journey.snapshot?.transactions ?? []),
         open: openLedger, timeZone: productSettings.timeZone, upcoming: upcoming())
       .id(selection)
     } else if selection == .installments {
@@ -2006,11 +1978,9 @@ public struct LedgerAtlasRootView: View {
         lastFailure: lifecycleMessage ?? journey.lastFailure,
         beginEditing: { try? journey.performBeginEditing() },
         onCreate: { plan, occurredAt in
-          do {
-            _ = try journey.createInstallmentPlan(
-              plan, occurredAt: occurredAt,
-              createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
-          } catch { journey.recordFailure("Installment plan could not be saved.") }
+          journey.saveNew(
+            plan, firstPayment: occurredAt,
+            createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
         },
         onUpdate: { plan in
           do { try journey.updateInstallmentPlan(plan) }
@@ -2035,14 +2005,8 @@ public struct LedgerAtlasRootView: View {
         today: planningToday,
         isEditing: journey.isEditing, lastFailure: lifecycleMessage ?? journey.lastFailure,
         beginEditing: { try? journey.performBeginEditing() },
-        onCreate: { budget in
-          do { try journey.createBudget(budget) }
-          catch { journey.recordFailure("Budget could not be saved.") }
-        },
-        onUpdate: { budget in
-          do { try journey.updateBudget(budget) }
-          catch { journey.recordFailure("Budget could not be updated.") }
-        },
+        onCreate: { budget in journey.saveNew(budget) },
+        onUpdate: { budget in journey.saveChanged(budget) },
         open: openLedger)
       .id(selection)
     } else if selection == .settings {

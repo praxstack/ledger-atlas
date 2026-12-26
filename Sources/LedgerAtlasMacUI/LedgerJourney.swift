@@ -452,6 +452,9 @@ public final class LedgerJourney {
   public func performCorrectAmount(
     transactionID: String, amountLiteral: String, createdAt: UTCInstant
   ) {
+    guard let amountLiteral = AmountInput.literal(amountLiteral) else {
+      return failClosed(message: EntryAmount.problem)
+    }
     do {
       lastFailure = nil
       try correctAmount(
@@ -819,7 +822,8 @@ public final class LedgerJourney {
   public func performCreateMacTransaction(amountLiteral: String, createdAt: UTCInstant) {
     do {
       lastFailure = nil
-      _ = try createMacNativeTransaction(amountLiteral: amountLiteral, createdAt: createdAt)
+      _ = try createMacNativeTransaction(
+        amountLiteral: AmountInput.literal(amountLiteral) ?? amountLiteral, createdAt: createdAt)
     } catch {
       failClosed(message: "Mac transaction could not be saved.")
     }
@@ -842,7 +846,7 @@ public final class LedgerJourney {
   }
 
   nonisolated package static let entryAmountNotANumberMessage =
-    "Not saved. Write the amount as a number, like 1250 or 1250.50, without commas."
+    "Not saved. Write the amount as a number, like 1,250 or 1250.50."
   // A failure can come after the write (reading the ledger back), so the words promise only
   // what is true either way: Save again is the same submission and never enters it twice.
   nonisolated package static let entryNotSavedMessage =
@@ -859,7 +863,8 @@ public final class LedgerJourney {
     note: String?, day: SourceLocalDate? = nil, createdAt: UTCInstant, submissionID: String,
     tags: LedgerTagLinks, isRefund: Bool = false
   ) -> NativeEntrySaveResult {
-    guard (try? ExactDecimal(amountLiteral)) != nil else {
+    // "1,250" is read as people write it; anything that could mean two amounts is refused.
+    guard let amountLiteral = AmountInput.literal(amountLiteral) else {
       return .notSaved(Self.entryAmountNotANumberMessage)
     }
     do {
@@ -1044,10 +1049,8 @@ public final class LedgerJourney {
     sourceLiteral: String, sourceUnit: String, destinationLiteral: String, destinationUnit: String
   ) -> String? {
     guard
-      let source = try? ExactDecimal(sourceLiteral.trimmingCharacters(in: .whitespacesAndNewlines)),
-      let destination = try? ExactDecimal(
-        destinationLiteral.trimmingCharacters(in: .whitespacesAndNewlines)),
-      source.isPositive, destination.isPositive,
+      let source = EntryAmount.value(sourceLiteral),
+      let destination = EntryAmount.value(destinationLiteral),
       let perUnit = try? destination.divided(by: source, scale: 6, rounding: .halfEven)
     else { return nil }
     return "1 \(sourceUnit) = \(perUnit.rawLiteral) \(destinationUnit)"
@@ -1602,7 +1605,7 @@ public final class LedgerJourney {
       })
     else { throw LedgerApplication.Error.invalidCommand }
     let revision = try createNativeTransaction(
-      amountLiteral: amountLiteral.trimmingCharacters(in: .whitespacesAndNewlines),
+      amountLiteral: AmountInput.literal(amountLiteral) ?? amountLiteral,
       kind: .expense, accountID: accountID, categoryID: categoryID, note: nil,
       createdAt: createdAt, submissionID: "receipt:\(submissionID)")
     do {

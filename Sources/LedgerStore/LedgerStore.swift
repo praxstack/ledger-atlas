@@ -781,24 +781,64 @@ public final class LedgerStore {
       }
       if let parent = revisions.first, revisions.count > 1 {
         for child in revisions.dropFirst() {
-          let link = try LedgerTransactionLink(
-            id: StableLedgerID.link(
-              fromTransactionID: parent.transactionID, toTransactionID: child.transactionID,
-              kind: linkKind),
-            fromTransactionID: parent.transactionID, toTransactionID: child.transactionID,
-            kind: linkKind)
-          try Self.run(
-            "INSERT INTO main.ledger_transaction_link(link_id, from_transaction_id, to_transaction_id, kind) VALUES (?, ?, ?, ?) ON CONFLICT(link_id) DO NOTHING",
-            values: [
-              .text(link.id), .text(link.fromTransactionID), .text(link.toTransactionID),
-              .text(link.kind.rawValue),
-            ], on: database)
+          try Self.insertLink(
+            from: parent.transactionID, to: child.transactionID, kind: linkKind, on: database)
         }
       }
       guard let first = results.first else { throw Error.incompatibleCanonicalStore }
       return first
     }
     return results
+  }
+
+  /// Changes a linked group in one database transaction: corrects some members, closes others
+  /// and adds new ones linked from `parentID`, so the group never reads as half changed (#275).
+  public func changeLinkedTransactions(
+    correcting corrections: [CorrectTransactionRequest],
+    closing: [TombstoneTransactionRequest], adding additions: [CreateTransactionRequest],
+    linkedFrom parentID: String, linkKind: LedgerTransactionLinkKind
+  ) throws {
+    let touched = corrections.map(\.transactionID) + closing.map(\.transactionID)
+    guard !touched.isEmpty || !additions.isEmpty, Set(touched).count == touched.count else {
+      throw Error.incompatibleCanonicalStore
+    }
+    let revisions = try additions.map { try preparedRevision(for: $0) }
+    _ = try mutate { snapshot in
+      guard snapshot.transactions.contains(where: { $0.id == parentID }) else {
+        throw Error.incompatibleCanonicalStore
+      }
+      let lookup = CorrectionLookup(
+        history: Dictionary(
+          snapshot.revisionHistory.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+        current: Dictionary(
+          snapshot.transactions.map { ($0.id, $0.currentRevision.id) },
+          uniquingKeysWith: { first, _ in first }),
+        tags: try Self.loadRevisionTags(on: database))
+      var results = try corrections.map { try applyCorrection($0, in: snapshot, lookup: lookup) }
+      results += try closing.map { try applyTombstone($0, in: snapshot) }
+      for (revision, request) in zip(revisions, additions) {
+        results.append(
+          try Self.insertNew(revision, tags: request.tags, in: snapshot, on: database))
+        try Self.insertLink(
+          from: parentID, to: revision.transactionID, kind: linkKind, on: database)
+      }
+      return results[0]
+    }
+  }
+
+  private static func insertLink(
+    from parentID: String, to childID: String, kind: LedgerTransactionLinkKind,
+    on database: OpaquePointer
+  ) throws {
+    let link = try LedgerTransactionLink(
+      id: StableLedgerID.link(fromTransactionID: parentID, toTransactionID: childID, kind: kind),
+      fromTransactionID: parentID, toTransactionID: childID, kind: kind)
+    try run(
+      "INSERT INTO main.ledger_transaction_link(link_id, from_transaction_id, to_transaction_id, kind) VALUES (?, ?, ?, ?) ON CONFLICT(link_id) DO NOTHING",
+      values: [
+        .text(link.id), .text(link.fromTransactionID), .text(link.toTransactionID),
+        .text(link.kind.rawValue),
+      ], on: database)
   }
 
   private func preparedRevision(for request: CreateTransactionRequest) throws

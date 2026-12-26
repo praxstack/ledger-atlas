@@ -39,14 +39,15 @@ struct LedgerView: View {
       String, String, LedgerEntryType, String, String?, String?, SourceLocalDate,
       LedgerTagLinks
     ) -> NativeEntrySaveResult
-  let createSplit: (LedgerSplitDraft) -> Void
+  /// Saves a split purchase, or says why it can't be saved. So does `editSplit`.
+  let createSplit: (LedgerSplitDraft) -> String?
   var tags: [LedgerTag] = []
   var revisionTags: [String: LedgerTagLinks] = [:]
   /// (transaction ID, new tags).
   var saveTags: ((String, LedgerTagLinks) -> Void)?
   /// (transaction ID, template name).
   var saveAsTemplate: ((String, String) -> Void)?
-  var editSplit: ((LedgerSplitDraft) -> Void)?
+  var editSplit: ((LedgerSplitDraft) -> String?)?
   var closeSplit: ((String) -> Void)?
   /// What is due soon (#171); the entry form shows it beside itself when the request asks.
   var upcoming: LedgerUpcoming? = nil
@@ -284,8 +285,8 @@ struct LedgerView: View {
     ) {
       if let purchase = editingSplit {
         SplitPurchaseForm(
-          accounts: accounts, categories: categories,
-          onSave: { draft in editSplit?(draft) }, existing: purchase)
+          accounts: accounts, categories: categories, existing: purchase,
+          hidesAmounts: formatter.hidesAmounts, onSave: { draft in editSplit?(draft) })
       }
     }
     .sheet(

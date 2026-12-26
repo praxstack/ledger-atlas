@@ -66,25 +66,14 @@ public struct LedgerUpcoming: Equatable, Sendable {
     let end = (try? LedgerSchedule.addingDays(ahead - 1, to: today)) ?? today
     let lookBackStart = (try? LedgerSchedule.addingDays(-max(0, lookBackDays), to: today)) ?? today
 
-    // Dates a rule has already been entered on, read from the entries it generated. An entry
-    // closed since still answers for its date: generating never brings it back, so listing the
-    // date again would leave it overdue for good (#270).
-    var entered: [String: Set<SourceLocalDate>] = [:]
+    let entered = Self.enteredDates(in: transactions)
     var installmentEntries: [String: [LedgerTransactionSnapshot]] = [:]
     for transaction in transactions {
       let draft = transaction.currentRevision.draft
       let isOpen = transaction.currentRevision.lifecycle == .active
       for literal in draft.sourceLiterals {
-        switch literal.field {
-        case "recurrence.ruleID":
-          // An occurrence whose date was changed still stands for the date the rule gave it.
-          let due =
-            draft.sourceLiterals.first { $0.field == Self.recurrenceDateField }
-            .flatMap { Self.date(fromLiteral: $0.literal) } ?? draft.occurredAt.localDay
-          entered[literal.literal, default: []].insert(due)
-        case "installment.planID" where isOpen:
+        if literal.field == "installment.planID", isOpen {
           installmentEntries[literal.literal, default: []].append(transaction)
-        default: break
         }
       }
     }
@@ -140,6 +129,26 @@ public struct LedgerUpcoming: Equatable, Sendable {
     self.days = grouped
     self.totals = Self.totals(items)
     self.olderOverdueCount = olderOverdue
+  }
+
+  /// Dates each rule has already been entered on, by rule ID, read from the entries it
+  /// generated. An entry closed since still answers for its date: generating never brings it
+  /// back, so listing the date again would leave it overdue for good (#270).
+  public static func enteredDates(
+    in transactions: [LedgerTransactionSnapshot]
+  ) -> [String: Set<SourceLocalDate>] {
+    var entered: [String: Set<SourceLocalDate>] = [:]
+    for transaction in transactions {
+      let draft = transaction.currentRevision.draft
+      for literal in draft.sourceLiterals where literal.field == "recurrence.ruleID" {
+        // An occurrence whose date was changed still stands for the date the rule gave it.
+        let due =
+          draft.sourceLiterals.first { $0.field == recurrenceDateField }
+          .flatMap { date(fromLiteral: $0.literal) } ?? draft.occurredAt.localDay
+        entered[literal.literal, default: []].insert(due)
+      }
+    }
+    return entered
   }
 
   /// The literal a generated occurrence keeps once its date is changed: the date its rule gave
