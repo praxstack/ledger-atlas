@@ -41,14 +41,23 @@ package enum LedgerLocations {
     return stem.isEmpty ? "Ledger" : stem
   }
 
-  /// The first free `<stem>.sqlite`, `<stem> 2.sqlite`, … in `directory`.
+  /// What the app and SQLite keep beside a ledger, by suffix. The recovery image of an upgrade
+  /// and its state file are the ledger before that upgrade and belong with it.
+  package static let companionSuffixes = [
+    "-journal", "-journal.ledger-atlas-binding", "-wal", "-shm",
+    ImportBalanceReceipt.sidecarSuffix, LedgerReviewQueue.sidecarSuffix, ".v10-recovery",
+    ".upgrade-state",
+  ]
+
+  /// The first free `<stem>.sqlite`, `<stem> 2.sqlite`, … in `directory`. A name with anything
+  /// left beside it from a ledger that is gone isn't free: a new ledger must not inherit it.
   package static func availableURL(named name: String, in directory: URL) -> URL {
     let stem = fileStem(for: name)
     var candidate = directory.appendingPathComponent("\(stem).sqlite", isDirectory: false)
     var number = 2
-    while FileManager.default.fileExists(atPath: candidate.path)
-      || FileManager.default.fileExists(atPath: candidate.path + "-journal")
-    {
+    while ([""] + companionSuffixes).contains(where: {
+      FileManager.default.fileExists(atPath: candidate.path + $0)
+    }) {
       candidate = directory.appendingPathComponent("\(stem) \(number).sqlite", isDirectory: false)
       number += 1
     }
@@ -123,26 +132,44 @@ package enum LedgerLocations {
     url.stopAccessingSecurityScopedResource()
   }
 
-  /// Copies a ledger the person picked into app storage and returns the copy. The original is
-  /// only read. The caller opens (and if needed upgrades) the copy through the normal lifecycle,
-  /// which validates it.
   /// Removes a ledger file in app storage and the files SQLite keeps beside it. Only those
   /// exact names, so a ledger whose name starts the same ("Home" and "Home 2") is never touched.
   package static func removeLedgerFiles(at url: URL) {
     for suffix in [
-      "", "-journal", "-wal", "-shm", ImportBalanceReceipt.sidecarSuffix,
-      LedgerReviewQueue.sidecarSuffix,
+      "", "-journal", "-journal.ledger-atlas-binding", "-wal", "-shm",
+      ImportBalanceReceipt.sidecarSuffix, LedgerReviewQueue.sidecarSuffix,
     ] {
       try? FileManager.default.removeItem(at: URL(fileURLWithPath: url.path + suffix))
     }
   }
 
+  /// A copy being made of a picked ledger has a hidden name until it is complete (#196).
+  package static let copyInProgressPrefix = ".copying-"
+
+  /// Copies a ledger the person picked into app storage and returns the copy. The original is
+  /// only read. The caller opens (and if needed upgrades) the copy through the normal lifecycle,
+  /// which validates it.
+  ///
+  /// The copy gets its own name only once it is complete. One cut short by a full disk or an
+  /// unplugged drive is removed; one cut short by a crash is removed by the next copy.
   package static func importCopy(of source: URL, into directory: URL) throws -> URL {
-    let destination = availableURL(
-      named: source.deletingPathExtension().lastPathComponent, in: directory)
-    try FileManager.default.copyItem(at: source, to: destination)
-    try FileManager.default.setAttributes(
-      [.posixPermissions: NSNumber(value: 0o600)], ofItemAtPath: destination.path)
-    return destination
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+    for name in names where name.hasPrefix(copyInProgressPrefix) {
+      try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+    }
+    let copy = directory.appendingPathComponent(
+      "\(copyInProgressPrefix)\(UUID().uuidString).sqlite", isDirectory: false)
+    do {
+      try FileManager.default.copyItem(at: source, to: copy)
+      try FileManager.default.setAttributes(
+        [.posixPermissions: NSNumber(value: 0o600)], ofItemAtPath: copy.path)
+      return try publishImport(
+        copy,
+        as: availableURL(
+          named: source.deletingPathExtension().lastPathComponent, in: directory))
+    } catch {
+      try? FileManager.default.removeItem(at: copy)
+      throw error
+    }
   }
 }

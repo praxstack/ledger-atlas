@@ -65,6 +65,7 @@ public enum LedgerStoreLifecycle {
   package enum TestPhase: Equatable, Sendable {
     case afterLeaseAcquired
     case beforeCreatePublication
+    case beforeCreateRename
     case afterCreateRenameBeforeDirectorySync
     case afterTemporaryCreated
     case afterTemporaryWriteBeforeRecord
@@ -91,7 +92,7 @@ public enum LedgerStoreLifecycle {
 
     package static let creationPhases: [Self] = [
       .afterTemporaryCreated, .afterTemporaryWriteBeforeRecord, .afterTemporaryValidated,
-      .afterPublication,
+      .beforeCreateRename, .afterPublication,
     ]
     package static let upgradePhases: [Self] = [
       .afterSourceAuthenticated, .afterRecoveryCreated, .afterRecoveryValidated,
@@ -185,8 +186,7 @@ public enum LedgerStoreLifecycle {
     // metadata after the full temp-content authentication above.
     try lease.requireBound(destination)
     try invoke(hook, .beforeCreatePublication)
-    let publishedIdentity = try publishTemporaryCopy(
-      temporary, parentDescriptor: destination.parentDescriptor, leaf: destination.leaf)
+    let publishedIdentity = try publishTemporaryCopy(temporary, to: destination, hook: hook)
     do {
       try temporary.unlinkAfterPublication()
     } catch {
@@ -220,25 +220,27 @@ public enum LedgerStoreLifecycle {
 
   /// Publish from the already-authenticated descriptor. A pathname can be replaced after the
   /// final check on macOS, so rename-by-path would publish an attacker-supplied inode. O_EXCL plus
-  /// descriptor-bound copying makes the destination bytes come only from the pinned temporary.
+  /// descriptor-bound copying makes the published bytes come only from the pinned temporary.
+  /// The copy is written under a hidden name and renamed, never replacing a file, once it is
+  /// complete, so a crash part way leaves nothing under the ledger's own name (#196). The
+  /// renamed file must be the one still open here; anything else is reported, not used.
   private static func publishTemporaryCopy(
-    _ temporary: TemporaryFile, parentDescriptor: Int32, leaf: String
+    _ temporary: TemporaryFile, to target: Destination, hook: TestHook?
   ) throws -> stat {
+    let parentDescriptor = target.parentDescriptor
     try requireTemporaryFileStillSafe(temporary)
+    let hiddenLeaf = target.temporaryPrefix("publish") + UUID().uuidString + ".tmp"
     let destination = Darwin.openat(
-      parentDescriptor, leaf,
+      parentDescriptor, hiddenLeaf,
       O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
       mode_t(S_IRUSR | S_IWUSR))
-    guard destination >= 0 else {
-      if errno == EEXIST { throw Error.destinationExists }
-      throw Error.publicationFailed
-    }
+    guard destination >= 0 else { throw Error.publicationFailed }
     var destinationIdentity = stat()
     guard fstat(destination, &destinationIdentity) == 0,
       safeFile(destinationIdentity)
     else {
       Darwin.close(destination)
-      _ = unlinkat(parentDescriptor, leaf, 0)
+      _ = unlinkat(parentDescriptor, hiddenLeaf, 0)
       _ = fsync(parentDescriptor)
       throw Error.publicationFailed
     }
@@ -265,18 +267,34 @@ public enum LedgerStoreLifecycle {
       try requireTemporaryFileStillSafe(temporary)
       destinationIdentity = try identity(of: destination)
       guard safeFile(destinationIdentity), destinationIdentity.st_size == sourceIdentity.st_size,
-        try digest(destination) == temporary.lastAuthoredState.digest,
-        fsync(parentDescriptor) == 0
+        try digest(destination) == temporary.lastAuthoredState.digest
       else { throw Error.pathChanged }
+      try invoke(hook, .beforeCreateRename)
+      try requireFileBinding(
+        destination, expectedIdentity: destinationIdentity, leaf: hiddenLeaf,
+        parentDescriptor: parentDescriptor)
+      guard
+        Darwin.renameatx_np(
+          parentDescriptor, hiddenLeaf, parentDescriptor, target.leaf, UInt32(RENAME_EXCL)) == 0
+      else { throw errno == EEXIST ? Error.destinationExists : Error.publicationFailed }
+      // Renaming moves the change time, so the published identity is read again, and it must
+      // be the file written above.
+      destinationIdentity = try identity(of: destination)
+      try requireFileBinding(
+        destination, expectedIdentity: destinationIdentity, leaf: target.leaf,
+        parentDescriptor: parentDescriptor)
+      guard fsync(parentDescriptor) == 0 else { throw Error.pathChanged }
       Darwin.close(destination)
       return destinationIdentity
     } catch {
-      var atPath = stat()
-      if fstatat(parentDescriptor, leaf, &atPath, AT_SYMLINK_NOFOLLOW) == 0,
-        sameInode(atPath, destinationIdentity)
-      {
-        _ = unlinkat(parentDescriptor, leaf, 0)
-        _ = fsync(parentDescriptor)
+      for leaf in [hiddenLeaf, target.leaf] {
+        var atPath = stat()
+        if fstatat(parentDescriptor, leaf, &atPath, AT_SYMLINK_NOFOLLOW) == 0,
+          sameInode(atPath, destinationIdentity)
+        {
+          _ = unlinkat(parentDescriptor, leaf, 0)
+          _ = fsync(parentDescriptor)
+        }
       }
       Darwin.close(destination)
       throw error

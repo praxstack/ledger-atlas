@@ -62,6 +62,12 @@ Ledgers live **inside the app's own storage**, not in a folder you pick:
 - **Opening a ledger from somewhere else copies it in.** The original file is left untouched.
 - **Importing a Money Manager backup** builds a new ledger here. The backup file itself is only read.
 - **Don't move, rename or edit files in that folder by hand.** Use the app's **Backup** screen.
+- **Backup › Ledgers on this Mac** lists every ledger kept here with its size. Restoring, merging,
+  resetting and importing each keep the ledger from before, so this is where to clear old ones:
+  **Move to Trash…** takes a ledger with everything kept beside it, and **Show in Finder** opens
+  its folder. The open ledger can't be moved; open another one first.
+- An upgrade keeps a **recovery copy** of the ledger from before it. Once the upgraded ledger
+  has opened again without trouble, **Delete recovery copy…** in the same list frees that space.
 - Time Machine backs this folder up along with the rest of your home folder.
 
 ## Passcode and receipt keys
