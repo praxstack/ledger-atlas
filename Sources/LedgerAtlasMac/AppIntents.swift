@@ -3,7 +3,7 @@ import Foundation
 import LedgerAtlasMacUI
 
 private enum LedgerIntentSupport {
-  static func queue(
+  @MainActor static func queue(
     _ kind: LedgerIntentRequest.Kind, amount: String? = nil, note: String? = nil
   ) throws -> some IntentResult & ProvidesDialog {
     do {
@@ -31,7 +31,7 @@ struct AddExpenseIntent: AppIntent {
     _note = Parameter(title: "Note")
   }
 
-  func perform() async throws -> some IntentResult & ProvidesDialog {
+  @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
     try LedgerIntentSupport.queue(.addExpense, amount: amount, note: note)
   }
 }
@@ -49,7 +49,7 @@ struct AddIncomeIntent: AppIntent {
     _note = Parameter(title: "Note")
   }
 
-  func perform() async throws -> some IntentResult & ProvidesDialog {
+  @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
     try LedgerIntentSupport.queue(.addIncome, amount: amount, note: note)
   }
 }
@@ -65,7 +65,7 @@ struct AddTransferIntent: AppIntent {
     _amount = Parameter(title: "Amount")
   }
 
-  func perform() async throws -> some IntentResult & ProvidesDialog {
+  @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
     try LedgerIntentSupport.queue(.addTransfer, amount: amount)
   }
 }
@@ -75,7 +75,7 @@ struct CreateBackupIntent: AppIntent {
   static let description = IntentDescription("Open Ledger Atlas to choose a backup destination.")
   static let openAppWhenRun = true
 
-  func perform() async throws -> some IntentResult & ProvidesDialog {
+  @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
     try LedgerIntentSupport.queue(.createBackup)
   }
 }
@@ -85,7 +85,7 @@ struct OpenBudgetsIntent: AppIntent {
   static let description = IntentDescription("Open Ledger Atlas budgets.")
   static let openAppWhenRun = true
 
-  func perform() async throws -> some IntentResult & ProvidesDialog {
+  @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
     try LedgerIntentSupport.queue(.openBudgets)
   }
 }
