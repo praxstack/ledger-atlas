@@ -93,3 +93,39 @@ private func entry(
   #expect(latest.map { $0.currentRevision.draft.occurredAt.localDateTime.date.day } == [30, 27, 25, 21])
   #expect(OverviewModel.latest(20, of: transactions).count == days.count)
 }
+
+/// A draft keeps its effects sorted by account ID. Whichever account sorts first, a transfer
+/// between currencies reads from the account the money left and shows what left it.
+@Test func aRecentTransferShowsWhatLeftWhicheverAccountSortsFirst() throws {
+  let rupees = try LedgerAccount(
+    id: StableLedgerID.account(origin: origin, localKey: key("a")), name: "Everyday Bank",
+    currencyUnit: "INR", origin: origin)
+  let dollars = try LedgerAccount(
+    id: StableLedgerID.account(origin: origin, localKey: key("b")), name: "Travel Wallet",
+    currencyUnit: "USD", origin: origin)
+  let names = [rupees.id: rupees.name, dollars.id: dollars.name]
+  let inr = try CurrencyAmount(unitCode: "INR", amount: ExactDecimal("41625"))
+  let usd = try CurrencyAmount(unitCode: "USD", amount: ExactDecimal("500"))
+  let moves = [
+    (from: (rupees, inr), to: (dollars, usd)), (from: (dollars, usd), to: (rupees, inr)),
+  ]
+  let template = try entry("7", rupees, .decrease, "1", kind: .expense, month: 11, day: 5)
+  for move in moves {
+    let draft = try LedgerTransactionDraft(
+      effects: [
+        LedgerTransactionEffect(
+          accountID: move.from.0.id, direction: .decrease, amount: move.from.1),
+        LedgerTransactionEffect(accountID: move.to.0.id, direction: .increase, amount: move.to.1),
+      ], categoryID: nil, kind: .transfer,
+      occurredAt: template.currentRevision.draft.occurredAt, origin: origin)
+    let transfer = try LedgerTransactionSnapshot(
+      id: template.id,
+      currentRevision: LedgerTransactionRevision(
+        id: template.currentRevision.id, transactionID: template.id, revision: 1,
+        predecessorID: nil, draft: draft, createdAt: template.currentRevision.createdAt))
+    let line = try #require(
+      OverviewModel.recentLine(transfer, categories: [:], accounts: names))
+    #expect(line.detail == "\(move.from.0.name) → \(move.to.0.name)")
+    #expect(line.amount == move.from.1)
+  }
+}

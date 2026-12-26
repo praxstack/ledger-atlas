@@ -111,6 +111,43 @@ struct LedgerBrowserTests {
     #expect(browser.entries.filter { $0.id != transactionID }.allSatisfy { $0.conversion == nil })
   }
 
+  /// A draft keeps its effects sorted by account ID, which says nothing about direction, so both
+  /// ID orders have to read the same way.
+  @Test("a transfer lists the account the money left first", arguments: [true, false])
+  func transferFollowsTheMoney(leavesLowerID: Bool) throws {
+    let from = leavesLowerID ? Self.cash : Self.bank
+    let to = leavesLowerID ? Self.bank : Self.cash
+    let sent = try CurrencyAmount(unitCode: "INR", amount: ExactDecimal("41625"))
+    let received = try CurrencyAmount(unitCode: "USD", amount: ExactDecimal("500.00"))
+    let transactionID = try StableLedgerID.transaction(
+      origin: Self.origin, localKey: String(format: "%064x", 98))
+    let draft = try LedgerTransactionDraft(
+      effects: [
+        try .init(accountID: from, direction: .decrease, amount: sent),
+        try .init(accountID: to, direction: .increase, amount: received),
+      ], categoryID: nil, kind: .transfer,
+      occurredAt: try SourceTemporal(
+        resolving: SourceLocalDateTime(date: SourceLocalDate(year: 2026, month: 3, day: 1), hour: 9),
+        in: SourceTimeZone(fixedOffsetSeconds: 0), precision: .minute),
+      origin: Self.origin)
+    let transfer = try LedgerTransactionSnapshot(
+      id: transactionID,
+      currentRevision: LedgerTransactionRevision(
+        id: StableLedgerID.revision(transactionID: transactionID, revision: 1),
+        transactionID: transactionID, revision: 1, predecessorID: nil, draft: draft,
+        createdAt: UTCInstant(epochMilliseconds: 0)))
+
+    let browser = LedgerBrowser(transactions: [transfer])
+
+    let entry = try #require(browser.entries.first)
+    #expect(entry.accountIDs == [from, to])
+    #expect(entry.amount == sent)
+    // Both amounts are on screen, so searching for either finds the transfer.
+    for text in ["41625", "500.00"] {
+      #expect(browser.matches(mode: .daily, filter: .init(text: text)) == [0])
+    }
+  }
+
   @Test("five modes group by day, month, everything, or notes only")
   func groupsByMode() throws {
     let browser = LedgerBrowser(transactions: try Self.sample())

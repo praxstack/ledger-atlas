@@ -88,7 +88,7 @@ package final class LedgerSession {
       }
       transactions = snapshot.transactions.map {
         let date = $0.currentRevision.draft.occurredAt.localDateTime.date
-        let effect = $0.currentRevision.draft.effects[0]
+        let effect = $0.currentRevision.draft.movement[0]
         let tombstone = $0.currentRevision.lifecycle == .tombstoned
         return Transaction(
           id: $0.id,

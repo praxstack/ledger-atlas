@@ -1904,7 +1904,7 @@ public final class LedgerJourney {
     case .ledger:
       return snapshot.transactions.map {
         let draft = $0.currentRevision.draft
-        let amount = draft.effects.first.map { money.plain($0.amount) } ?? money.figure("0")
+        let amount = draft.movement.first.map { money.plain($0.amount) } ?? money.figure("0")
         return SurfaceRow(
           id: $0.id, title: draft.kind.rawValue,
           detail: "\(amount) · \($0.currentRevision.lifecycle.rawValue)")
@@ -1912,7 +1912,7 @@ public final class LedgerJourney {
     case .toReview:
       return snapshot.transactions.filter { waitingReviewIDs.contains($0.id) }.map {
         let draft = $0.currentRevision.draft
-        let amount = draft.effects.first.map { money.plain($0.amount) } ?? money.figure("0")
+        let amount = draft.movement.first.map { money.plain($0.amount) } ?? money.figure("0")
         return SurfaceRow(id: $0.id, title: draft.kind.rawValue, detail: amount)
       }
     case .receipts:

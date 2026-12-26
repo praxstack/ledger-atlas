@@ -167,7 +167,7 @@ struct OverviewModel: Sendable {
     _ transaction: LedgerTransactionSnapshot, categories: [String: String], accounts: [String: String]
   ) -> RecentLine? {
     let draft = transaction.currentRevision.draft
-    guard let first = draft.effects.first else { return nil }
+    guard let first = draft.movement.first else { return nil }
     let category = draft.categoryID.flatMap { categories[$0] }
     let account = accounts[first.accountID] ?? "Account"
     let note = draft.note?.trimmingCharacters(in: .whitespacesAndNewlines)

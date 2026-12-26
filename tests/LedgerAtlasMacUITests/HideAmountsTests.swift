@@ -145,6 +145,9 @@ func aCurrencyTransferHidesWhatArrivedAndItsRate(hidesAmounts: Bool) async throw
   } else {
     let lines = spoken.filter { $0.contains("received 500.00 USD, rate 83.25") }
     #expect(lines.count >= 2, "the row and the details should both say it: \(spoken)")
+    // Both name the account the money left first.
+    let routes = spoken.filter { $0.contains("Everyday Bank → Travel Wallet") }
+    #expect(routes.count >= 2, "the row and the details should both say the direction: \(spoken)")
   }
 }
 

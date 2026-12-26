@@ -205,6 +205,8 @@ public struct LedgerTransactionEffect: Equatable, Sendable {
 }
 
 public struct LedgerTransactionDraft: Equatable, Sendable {
+  /// Sorted by account ID, so the order says nothing about direction. To show where the money
+  /// went, use `movement`.
   public let effects: [LedgerTransactionEffect]
   public let categoryID: String?
   public let kind: LedgerTransactionKind
@@ -239,6 +241,11 @@ public struct LedgerTransactionDraft: Equatable, Sendable {
       (lhs.field, lhs.provenanceID ?? "") < (rhs.field, rhs.provenanceID ?? "")
     }
     self.origin = origin
+  }
+
+  /// The effects in the order the money moved: the account it left, then the account it reached.
+  public var movement: [LedgerTransactionEffect] {
+    effects.filter { $0.direction == .decrease } + effects.filter { $0.direction == .increase }
   }
 
   private static func hasValidEffects(

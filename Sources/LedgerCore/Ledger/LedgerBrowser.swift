@@ -59,9 +59,11 @@ public struct LedgerBrowseEntry: Identifiable, Equatable, Sendable {
   public let occurredAt: SourceLocalDateTime
   public let kind: LedgerTransactionKind
   public let lifecycle: LedgerLifecycleState
+  /// For a transfer, what left the first account.
   public let amount: CurrencyAmount
   public let note: String?
   public let categoryID: String?
+  /// For a transfer, the account the money left, then the account it reached.
   public let accountIDs: [String]
   public let revision: Int
   public let indicators: [LedgerBrowseIndicator]
@@ -132,7 +134,9 @@ public struct LedgerBrowser: Sendable {
     for transaction in transactions where !hiddenIDs.contains(transaction.id) {
       let revision = transaction.currentRevision
       let draft = revision.draft
-      guard let first = draft.effects.first else { continue }
+      // A transfer shows what left the first account, then where it went.
+      let movement = draft.movement
+      guard let first = movement.first else { continue }
       var indicators: [LedgerBrowseIndicator] = []
       if draft.note != nil { indicators.append(.note) }
       if revision.revision > 1 { indicators.append(.edited) }
@@ -141,11 +145,9 @@ public struct LedgerBrowser: Sendable {
       if draft.sourceLiterals.contains(where: { $0.field == "conversion.rate" }) {
         indicators.append(.conversion)
       }
-      let accountIDs = draft.effects.map(\.accountID)
-      var words = [
-        draft.kind.rawValue, first.amount.amount.rawLiteral, first.amount.unitCode,
-        draft.note ?? "",
-      ]
+      let accountIDs = movement.map(\.accountID)
+      var words = [draft.kind.rawValue, draft.note ?? ""]
+      words += movement.flatMap { [$0.amount.amount.rawLiteral, $0.amount.unitCode] }
       words += accountIDs.compactMap { accountNames[$0] }
       if let categoryID = draft.categoryID, let name = categoryNames[categoryID] {
         words.append(name)
