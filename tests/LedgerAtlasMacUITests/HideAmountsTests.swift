@@ -147,3 +147,22 @@ func aCurrencyTransferHidesWhatArrivedAndItsRate(hidesAmounts: Bool) async throw
     #expect(lines.count >= 2, "the row and the details should both say it: \(spoken)")
   }
 }
+
+/// The amount correction field takes the selected entry's own amount and never keeps another
+/// entry's, because Save would write that amount onto the selected entry.
+@MainActor
+@Test func theCorrectionFieldNeverKeepsAnotherEntrysAmount() throws {
+  let directory = FileManager.default.temporaryDirectory
+    .appendingPathComponent("correction-field-\(UUID().uuidString)", isDirectory: true)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let url = directory.appendingPathComponent("Demo.sqlite")
+  try LedgerDemoTour.makeDemoLedger(at: url)
+  let transactions = try LedgerStoreLifecycle.open(at: url).store.readSnapshot().transactions
+  let entry = try #require(transactions.first)
+  let amount = try #require(entry.currentRevision.draft.effects.first).amount.amount.rawLiteral
+
+  #expect(LedgerView.amountToCorrect(entry.id, in: transactions, hidesAmounts: false) == amount)
+  #expect(LedgerView.amountToCorrect(entry.id, in: transactions, hidesAmounts: true).isEmpty)
+  #expect(LedgerView.amountToCorrect(nil, in: transactions, hidesAmounts: false).isEmpty)
+}
