@@ -131,6 +131,45 @@ import Testing
   }
 }
 
+/// #196: until the new ledger is complete nothing exists under its name, so a crash while it is
+/// written can't leave a partial file there that blocks the name and reads as damaged.
+@Test func lifecycleCreateWritesUnderAHiddenNameUntilTheLedgerIsComplete() throws {
+  try withLifecycleDirectory { directory in
+    let url = directory.appendingPathComponent("ledger.sqlite")
+    var hidden: [String] = []
+    #expect(throws: LedgerStoreLifecycle.Error.interrupted) {
+      try LedgerStoreLifecycle.create(at: url) { phase in
+        guard phase == .beforeCreateRename else { return }
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        hidden = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+          .filter { $0.hasPrefix(lifecycleTemporaryPrefix(url, "publish")) }
+        throw LifecycleTestError.injected
+      }
+    }
+    #expect(hidden.count == 1)
+    let remaining = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+    #expect(remaining.allSatisfy { !$0.hasSuffix(".tmp") && $0 != "ledger.sqlite" })
+
+    let retried = try LedgerStoreLifecycle.create(at: url)
+    #expect(retried.disposition == .created)
+  }
+}
+
+@Test func lifecycleCreateNeverReplacesAFileThatTookItsNameMeanwhile() throws {
+  try withLifecycleDirectory { directory in
+    let url = directory.appendingPathComponent("ledger.sqlite")
+    let sentinel = Data("someone else's file".utf8)
+    #expect(throws: LedgerStoreLifecycle.Error.destinationExists) {
+      try LedgerStoreLifecycle.create(at: url) { phase in
+        if phase == .beforeCreateRename { try sentinel.write(to: url) }
+      }
+    }
+    #expect(try Data(contentsOf: url) == sentinel)
+    let remaining = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+    #expect(remaining.allSatisfy { !$0.hasSuffix(".tmp") })
+  }
+}
+
 @Test func lifecycleFailedCreationRemovesItsEmptyOperationTemporary() throws {
   try withLifecycleDirectory { directory in
     let url = directory.appendingPathComponent("ledger.sqlite")
