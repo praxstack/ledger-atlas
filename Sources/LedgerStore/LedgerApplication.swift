@@ -692,7 +692,24 @@ public struct LedgerApplication: LedgerClient {
     return before < plan.principal.amount ? even : try share(.towardZero)
   }
 
+  /// A rule that would post nothing, or end before it starts. Checked when a live rule is saved
+  /// and not in the type itself, so a ledger that already holds one still opens and can end it.
+  private static func requirePostable(_ rule: LedgerRecurrenceRule) throws {
+    guard rule.lifecycle == .active, !rule.paused else { return }
+    guard rule.amount.amount.isPositive, rule.until.map({ $0 >= rule.start }) != false else {
+      throw LedgerCommandError.invalidRecurrence
+    }
+  }
+
+  /// The same for a budget: zero is a budget to spend nothing, less than zero means nothing.
+  private static func requireSpendable(_ budget: LedgerBudget) throws {
+    guard try budget.lifecycle != .active || budget.amount.amount >= ExactDecimal("0") else {
+      throw LedgerCommandError.invalidBudget
+    }
+  }
+
   public func createRecurrence(_ rule: LedgerRecurrenceRule) throws {
+    try Self.requirePostable(rule)
     try store.persistRecurrence(rule)
   }
 
@@ -714,6 +731,7 @@ public struct LedgerApplication: LedgerClient {
           lifecycle: existing.lifecycle))
       return
     }
+    try Self.requirePostable(rule)
     try store.persistRecurrence(rule)
   }
 
@@ -763,6 +781,7 @@ public struct LedgerApplication: LedgerClient {
   public static let maximumOccurrencesPerBatch = 366
 
   public func createBudget(_ budget: LedgerBudget) throws {
+    try Self.requireSpendable(budget)
     try store.persistBudget(budget)
   }
 
@@ -770,6 +789,7 @@ public struct LedgerApplication: LedgerClient {
     guard try snapshot().budgets.contains(where: { $0.id == budget.id }) else {
       throw Error.invalidCommand
     }
+    try Self.requireSpendable(budget)
     try store.persistBudget(budget)
   }
 
@@ -828,7 +848,16 @@ public struct LedgerApplication: LedgerClient {
     _ query: LedgerSearchQuery, in snapshot: LedgerStore.LedgerReadSnapshot
   ) -> [LedgerTransactionSnapshot] {
     let accounts = Dictionary(uniqueKeysWithValues: snapshot.accounts.map { ($0.id, $0) })
-    return snapshot.transactions.filter { matches($0, accounts: accounts, query: query) }
+    let categoryNames = Dictionary(
+      snapshot.categories.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+    let tagNames = Dictionary(
+      snapshot.tags.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+    return snapshot.transactions.filter { transaction in
+      matches(
+        transaction, accounts: accounts, query: query, categoryNames: categoryNames,
+        tagNames: snapshot.tags(forRevision: transaction.currentRevision.id).tagIDs
+          .compactMap { tagNames[$0] })
+    }
   }
 
   /// `search`, with each matching line of a readable split purchase folded into that purchase,
@@ -861,7 +890,7 @@ public struct LedgerApplication: LedgerClient {
 
   static func matches(
     _ snapshot: LedgerTransactionSnapshot, accounts: [String: LedgerAccount],
-    query: LedgerSearchQuery
+    query: LedgerSearchQuery, categoryNames: [String: String] = [:], tagNames: [String] = []
   ) -> Bool {
     let revision = snapshot.currentRevision
     let draft = revision.draft
@@ -887,19 +916,27 @@ public struct LedgerApplication: LedgerClient {
         return false
       }
     }
-    let tags = draft.sourceLiterals.filter {
-      $0.field == "tag" || $0.field.hasPrefix("tag.")
-    }.map(\.literal)
+    // Tags are records linked to the revision; ledgers from before v12 kept them as literals.
+    let tags =
+      tagNames
+      + draft.sourceLiterals.filter {
+        $0.field == "tag" || $0.field.hasPrefix("tag.")
+      }.map(\.literal)
     if let tagContains = query.tagContains {
       guard tags.contains(where: { $0.localizedCaseInsensitiveContains(tagContains) }) else {
         return false
       }
     }
     if let textContains = query.textContains {
+      // The words Transactions searches (`LedgerBrowser`), so both screens find the same entry.
+      let category = draft.categoryID.flatMap { categoryNames[$0] }
       let haystacks =
-        [draft.note, draft.kind.rawValue, revision.lifecycle.rawValue].compactMap {
+        [draft.note, draft.kind.rawValue, revision.lifecycle.rawValue, category].compactMap {
           $0
         } + tags
+        + draft.effects.flatMap {
+          [$0.amount.amount.rawLiteral, $0.amount.unitCode, accounts[$0.accountID]?.name ?? ""]
+        }
       guard haystacks.contains(where: { $0.localizedCaseInsensitiveContains(textContains) }) else {
         return false
       }
@@ -989,6 +1026,8 @@ public struct LedgerApplication: LedgerClient {
         from: snapshot, accounts: accounts, unitCode: unitCode))
   }
 
+  /// Income and spending by category, rolled up, as Insights counts them: money the other way
+  /// (a refund) takes away, and adjustments are neither (#193).
   private static func categoryRows(
     from snapshot: LedgerStore.LedgerReadSnapshot, accounts: [String: LedgerAccount],
     unitCode: String
@@ -998,7 +1037,9 @@ public struct LedgerApplication: LedgerClient {
     let zero = try ExactDecimal("0")
     for transaction in snapshot.transactions where transaction.currentRevision.lifecycle == .active {
       let draft = transaction.currentRevision.draft
-      guard let categoryID = draft.categoryID else { continue }
+      guard let categoryID = draft.categoryID, draft.kind == .income || draft.kind == .expense
+      else { continue }
+      let counted: LedgerEffectDirection = draft.kind == .income ? .increase : .decrease
       let matching = draft.effects.filter {
         $0.amount.unitCode == unitCode
           && accounts[$0.accountID]?.countsInActivity == true
@@ -1011,7 +1052,12 @@ public struct LedgerApplication: LedgerClient {
           break
         }
         var entry = totals[id] ?? (zero, 0)
-        for effect in matching { entry.0 = try entry.0.adding(effect.amount.amount) }
+        for effect in matching {
+          entry.0 =
+            effect.direction == counted
+            ? try entry.0.adding(effect.amount.amount)
+            : try entry.0.subtracting(effect.amount.amount)
+        }
         entry.1 += 1
         totals[id] = entry
         cursor = category.parentID
@@ -1107,7 +1153,7 @@ public struct LedgerApplication: LedgerClient {
     let manifest = LedgerExportManifest(
       formatVersion: LedgerPortablePackageFormat.version,
       formatFingerprint: LedgerPortablePackageFormat.fingerprint, payloadSHA256: digest,
-      createdAtMilliseconds: 0)
+      createdAtMilliseconds: UTCInstant.currentEpochMilliseconds())
     return (manifest, payload)
   }
 
@@ -1135,6 +1181,8 @@ public struct LedgerApplication: LedgerClient {
       throw Error.packageSchemaMismatch
     } catch LedgerStore.Error.importGraphMismatch {
       throw Error.packageTampered
+    } catch let error as LedgerStore.Error where error.isStorageFailure {
+      throw error
     } catch {
       throw Error.invalidCommand
     }
@@ -2147,8 +2195,19 @@ extension LedgerApplication {
         addedRevisions.append(revision)
       }
     }
+    // Tag ids are random, so the same tag made on two Macs has two ids. The open ledger's tag
+    // stands for both, or the merged ledger would hold two active tags with one name (#200).
+    let baseTagIDs = Set(base.tags.map(\.id))
+    let baseTagsByName = Dictionary(
+      base.tags.filter { $0.lifecycle == .active }.map { ($0.nameKey, $0.id) },
+      uniquingKeysWith: { first, _ in first })
+    var sameTag: [String: String] = [:]
+    for tag in other.tags where tag.lifecycle == .active && !baseTagIDs.contains(tag.id) {
+      sameTag[tag.id] = baseTagsByName[tag.nameKey]
+    }
     var revisionTags = base.revisionTags
-    for (revisionID, links) in other.revisionTags {
+    for (revisionID, theirs) in other.revisionTags {
+      let links = try theirs.renaming(sameTag)
       if let existing = revisionTags[revisionID] {
         if existing != links { conflicts += 1 }
       } else {
@@ -2169,8 +2228,10 @@ extension LedgerApplication {
     let rules = adding(base.recurrenceRules, other.recurrenceRules, id: \.id)
     let budgets = adding(base.budgets, other.budgets, id: \.id)
     let plans = adding(base.installmentPlans, other.installmentPlans, id: \.id)
-    let tags = adding(base.tags, other.tags, id: \.id)
-    let templates = adding(base.transactionTemplates, other.transactionTemplates, id: \.id)
+    let tags = adding(base.tags, other.tags.filter { sameTag[$0.id] == nil }, id: \.id)
+    let templates = adding(
+      base.transactionTemplates,
+      try other.transactionTemplates.map { try $0.retagged($0.tags.renaming(sameTag)) }, id: \.id)
     let memos = adding(base.memos, other.memos, id: \.id)
     let preserved = adding(base.preservedSource, other.preservedSource, id: { "\($0.table)|\($0.recordKey)|\($0.columnName)" })
 
@@ -2206,7 +2267,7 @@ extension LedgerApplication {
       LedgerExportManifest(
         formatVersion: LedgerPortablePackageFormat.version,
         formatFingerprint: LedgerPortablePackageFormat.fingerprint, payloadSHA256: digest,
-        createdAtMilliseconds: 0),
+        createdAtMilliseconds: UTCInstant.currentEpochMilliseconds()),
       payload
     )
   }
@@ -2243,6 +2304,24 @@ extension LedgerTag {
 extension LedgerTransactionTemplate {
   fileprivate func reorigined(_ origin: LedgerOrigin) throws -> LedgerTransactionTemplate {
     origin == self.origin
+      ? self
+      : try LedgerTransactionTemplate(
+        id: id, name: name, kind: kind, categoryID: categoryID, amount: amount, note: note,
+        accountID: accountID, counterAccountID: counterAccountID, tags: tags, origin: origin,
+        lifecycle: lifecycle)
+  }
+}
+
+extension LedgerTagLinks {
+  /// These links with each id in `ids` replaced by the id it maps to.
+  fileprivate func renaming(_ ids: [String: String]) throws -> LedgerTagLinks {
+    try LedgerTagLinks(Array(Set(tagIDs.map { ids[$0] ?? $0 })))
+  }
+}
+
+extension LedgerTransactionTemplate {
+  fileprivate func retagged(_ tags: LedgerTagLinks) throws -> LedgerTransactionTemplate {
+    tags == self.tags
       ? self
       : try LedgerTransactionTemplate(
         id: id, name: name, kind: kind, categoryID: categoryID, amount: amount, note: note,

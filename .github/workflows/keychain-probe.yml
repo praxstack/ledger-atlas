@@ -1,0 +1,38 @@
+name: Keychain probe
+
+# What the Keychain allows an ad-hoc signed, sandboxed, optimized build like the shipped DMG,
+# including after an update (see scripts/ci/keychain-probe.sh). The answer changes with macOS,
+# not with our code, so it runs once a week, by hand, and on a pull request that changes the
+# probe. Informational: the table is in the run's summary.
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/keychain-probe.yml"
+      - "scripts/ci/keychain-probe.*"
+
+concurrency:
+  group: keychain-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Keychain probe (macOS)
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Select Xcode
+        run: ./scripts/ci/select-xcode.sh
+        env:
+          XCODE_VERSION: ${{ vars.XCODE_VERSION }}
+      - name: Keychain probe
+        run: ./scripts/ci/keychain-probe.sh

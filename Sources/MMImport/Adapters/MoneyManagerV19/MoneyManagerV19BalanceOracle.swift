@@ -83,7 +83,6 @@ public struct MoneyManagerV19SourceBalances: Codable, Equatable, Sendable {
 enum MoneyManagerV19BalanceOracle {
   static let shownStateAliases = ["ZDATA", "ZZDATA", "IS_SHOW"]
   static let excludedFromTotalsAliases = ["ZDATA2", "ZZDATA2"]
-  static let displayOrderAliases = ["ORDERSEQ", "ORDER_SEQ", "ZORDERSEQ"]
   static let deletedAccountState = "1"
   static let hiddenAccountState = "3"
   static let excludedFromTotalsFlag = "1"
@@ -236,7 +235,7 @@ enum MoneyManagerV19BalanceOracle {
         figure = .unavailable(reason: "the account's currency is not in the backup")
       }
       let shownState = literal(asset, shownStateAliases) ?? ""
-      let order = literal(asset, displayOrderAliases).flatMap(Int.init) ?? index
+      let order = literal(asset, MoneyManagerV19Vocabulary.displayOrderAliases).flatMap(Int.init) ?? index
       accounts.append(
         .init(
           sourceAccountUID: uid, ledgerAccountID: ledgerAccountID, name: name,

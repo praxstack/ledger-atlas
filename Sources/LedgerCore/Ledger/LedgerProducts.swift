@@ -27,9 +27,7 @@ public struct LedgerConversion: Equatable, Sendable {
     guard sourceAmount.unitCode != convertedAmount.unitCode, rateScale >= 0, rateScale <= 16,
       rate.isPositive
     else { throw LedgerCommandError.invalidTransfer }
-    let expected = try sourceAmount.amount.divided(by: rate, scale: convertedAmount.amount.sourceScale, rounding: rounding)
-    // Keep the declared converted amount as source of truth; rate is provenance.
-    _ = expected
+    // The declared converted amount is the source of truth; rate is provenance.
     self.sourceAmount = sourceAmount
     self.convertedAmount = convertedAmount
     self.rate = rate

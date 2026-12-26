@@ -1286,6 +1286,21 @@ import Testing
   }
 }
 
+/// Another app holding SQLite's own lock is a busy ledger, not a damaged one (#190).
+@Test func lifecycleReportsALockedLedgerAsBusy() throws {
+  try withLifecycleDirectory { directory in
+    let url = directory.appendingPathComponent("ledger.sqlite")
+    _ = try LedgerStoreLifecycle.create(at: url)
+    var other: OpaquePointer?
+    #expect(sqlite3_open(url.path, &other) == SQLITE_OK)
+    defer { sqlite3_close(other) }
+    #expect(sqlite3_exec(other, "BEGIN EXCLUSIVE", nil, nil, nil) == SQLITE_OK)
+    #expect(throws: LedgerStoreLifecycle.Error.busy) { try LedgerStoreLifecycle.open(at: url) }
+    #expect(sqlite3_exec(other, "ROLLBACK", nil, nil, nil) == SQLITE_OK)
+    #expect(try LedgerStoreLifecycle.open(at: url).disposition == .opened)
+  }
+}
+
 @Test func lifecycleFailsClosedWhenItsLockedPathIsReplaced() throws {
   try withLifecycleDirectory { directory in
     let url = directory.appendingPathComponent("ledger.sqlite")
