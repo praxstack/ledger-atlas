@@ -826,7 +826,7 @@ struct LedgerBrowseList: View {
           bulkMenus(bulkEdit, ids)
         }
       } else {
-        Text("Begin editing to change them.")
+        Text("Press Edit to change them.")
           .font(LedgerTheme.Typeface.caption)
           .foregroundStyle(LedgerTheme.inkTertiary)
           .fixedSize()

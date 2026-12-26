@@ -110,10 +110,7 @@ struct CategoriesView: View {
       }
     }
     .ledgerEditToolbar("categories", isShown: !isEditing && hasContent, begin: beginEditing)
-    .onChange(of: isEditing) { _, editing in
-      if editing, opensFormWhenEditing { showingCategoryForm = true }
-      opensFormWhenEditing = false
-    }
+    .ledgerOpensForm($opensFormWhenEditing, isEditing: isEditing) { showingCategoryForm = true }
     .ledgerCanvas()
     .navigationTitle(focus?.name ?? "Categories")
     .task(id: figuresKey) {

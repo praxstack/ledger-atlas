@@ -114,4 +114,22 @@ extension View {
       }
     }
   }
+
+  /// Opens a form that was asked for while the ledger was read-only, once editing has begun. If
+  /// editing can't begin (ledger busy or locked) the request is dropped, so a later Edit never
+  /// pops the form up unasked.
+  func ledgerOpensForm(_ requested: Binding<Bool>, isEditing: Bool, open: @escaping () -> Void)
+    -> some View
+  {
+    onChange(of: isEditing) { _, editing in
+      guard editing, requested.wrappedValue else { return }
+      requested.wrappedValue = false
+      open()
+    }
+    .task(id: requested.wrappedValue) {
+      guard requested.wrappedValue else { return }
+      try? await Task.sleep(for: .seconds(3))
+      if !Task.isCancelled { requested.wrappedValue = false }
+    }
+  }
 }

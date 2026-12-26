@@ -114,10 +114,7 @@ struct AccountsView: View {
     }
     .ledgerEditToolbar(
       "accounts", isShown: !isEditing && hasContent, begin: beginEditing)
-    .onChange(of: isEditing) { _, editing in
-      if editing, opensFormWhenEditing { showingAccountForm = true }
-      opensFormWhenEditing = false
-    }
+    .ledgerOpensForm($opensFormWhenEditing, isEditing: isEditing) { showingAccountForm = true }
     .navigationTitle("Accounts")
     .sheet(isPresented: $showingAccountForm) {
       AccountForm(accounts: accounts, groups: groups, onSave: { account, opening in
