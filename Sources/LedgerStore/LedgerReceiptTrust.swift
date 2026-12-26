@@ -184,6 +184,16 @@ package enum LedgerReceiptTrust {
   package static func recoveryKey(from file: Data, for url: URL) throws -> (
     account: String, key: Data
   ) {
+    guard let identity = persistedReceiptIdentity(at: url) else {
+      throw LedgerReceiptTrustError.invalidKey
+    }
+    return try recoveryKey(from: file, identity: identity)
+  }
+
+  /// The same for the ledger whose first receipt is `identity`.
+  static func recoveryKey(from file: Data, identity: String) throws -> (
+    account: String, key: Data
+  ) {
     guard file.count <= 1_024, let text = String(data: file, encoding: .utf8) else {
       throw LedgerReceiptTrustError.invalidKey
     }
@@ -193,7 +203,6 @@ package enum LedgerReceiptTrust {
       .map(String.init)
     guard lines.count >= 3, lines[0] == recoveryKeyHeader,
       lines.dropFirst(3).allSatisfy(\.isEmpty),
-      let identity = persistedReceiptIdentity(at: url),
       lines[1] == account(for: identity, namespace: currentNamespace),
       let key = hexBytes(lines[2]), key.count == 32
     else { throw LedgerReceiptTrustError.invalidKey }

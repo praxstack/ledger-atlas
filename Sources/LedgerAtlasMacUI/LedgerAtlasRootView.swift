@@ -52,6 +52,8 @@ public struct LedgerAtlasRootView: View {
   @State private var lifecycleRetryOperation: LedgerLifecycleOperation?
   /// The open ledger opened as it was saved, so an earlier upgrade's recovery copy can go (#196).
   @State private var openedWithoutUpgrade = false
+  /// The ledger that couldn't be opened because its receipt key isn't on this Mac (#225).
+  @State private var ledgerAwaitingKey: URL?
   @State private var lifecycleGeneration = 0
   @State private var lifecycleTask: Task<Void, Never>?
   /// Starts as this Mac's zone, which is where a phone backup was usually made; the import
@@ -302,11 +304,17 @@ public struct LedgerAtlasRootView: View {
     .environment(\.ledgerReduceMotion, effectiveReduceMotion)
     .environment(\.ledgerAttachReceipt, attachReceipt)
     .environment(\.ledgerFiles, ledgerFiles)
+    .environment(\.ledgerAddRecoveryKey, addRecoveryKeyAction)
     .environment(\.ledgerAmountColors, productSettings.amountColors)
     .focusedSceneValue(\.ledgerHidesAmounts, $productSettings.hidesAmounts)
     .onChange(of: productSettings.hidesAmounts) { productSettings.save() }
     .onChange(of: productSettings, initial: true) { _, settings in portal.pageSettings = settings }
     .tint(LedgerTheme.accent)
+  }
+
+  private var addRecoveryKeyAction: LedgerAddRecoveryKeyAction? {
+    guard let ledgerAwaitingKey else { return nil }
+    return LedgerAddRecoveryKeyAction(ledger: ledgerAwaitingKey) { Task { await addRecoveryKey() } }
   }
 
   private var isWorkingOnFile: Bool {
@@ -537,19 +545,34 @@ public struct LedgerAtlasRootView: View {
       lifecycleMessage = outcome.message
       lifecycleRetryOperation = outcome.retryOperation
       openedWithoutUpgrade = outcome.kind == .opened
+      ledgerAwaitingKey = nil
       if [.created, .opened, .upgraded].contains(outcome.kind) {
         selection = productSettings.startScreen
-      } else if outcome.failure == .receiptKeyMissing, let url, let key = chooseRecoveryKey() {
-        // Checking the key replays the ledger's import graph, so it runs off the main actor.
-        let installed = await Task.detached(priority: .userInitiated) {
-          Result { try LedgerStore.installRecoveryKey(key, for: url) }
-        }.value
-        guard lifecycleGeneration == generation, recoveryKeyInstalled(installed) else { return }
-        performLedgerSelection(.open, url: url, removingCopyIfRefused: removingCopyIfRefused)
+      } else if outcome.failure == .receiptKeyMissing, let url {
+        ledgerAwaitingKey = url
+        await addRecoveryKey(removingCopyIfRefused: removingCopyIfRefused)
       } else if outcome.failure == .recoveryImageExists, let url, clearOldRecoveryCopy(of: url) {
         performLedgerSelection(.open, url: url)
       }
     }
+  }
+
+  /// Asks for the recovery key of the ledger that couldn't be opened without it, and opens that
+  /// ledger once the key is added. Cancelling keeps the ledger; the closed screen offers this
+  /// again, also when the saved ledger couldn't reopen at launch (#225).
+  private func addRecoveryKey(removingCopyIfRefused: Bool = false) async {
+    guard !appLock.isLocked, let url = ledgerAwaitingKey, let key = chooseRecoveryKey() else {
+      return
+    }
+    let generation = lifecycleGeneration
+    let scoped = scopeStarter(url)
+    // Checking the key replays the ledger's import graph, so it runs off the main actor.
+    let installed = await Task.detached(priority: .userInitiated) {
+      Result { try LedgerStore.installRecoveryKey(key, for: url) }
+    }.value
+    if scoped { scopeStopper(url) }
+    guard lifecycleGeneration == generation, recoveryKeyInstalled(installed) else { return }
+    performLedgerSelection(.open, url: url, removingCopyIfRefused: removingCopyIfRefused)
   }
 
   /// A recovery copy from an earlier upgrade stops the next one (#196). Offers to move it to the
@@ -680,6 +703,13 @@ public struct LedgerAtlasRootView: View {
       lifecycleMessage = outcome.message
       lifecycleRetryOperation = outcome.retryOperation
       openedWithoutUpgrade = outcome.kind == .opened
+      ledgerAwaitingKey = nil
+      if outcome.failure == .receiptKeyMissing {
+        switch bookmarkStore.reopen(.canonicalLedger) {
+        case .resolved(let url), .stale(let url): ledgerAwaitingKey = url
+        case .missing, .corrupt: break
+        }
+      }
       // Reopening at launch or after unlock lands on the start screen chosen in Settings.
       if [.opened, .upgraded].contains(outcome.kind) { selection = productSettings.startScreen }
       // A Shortcuts request that launched the app was queued before this view listened, so it
@@ -1127,9 +1157,19 @@ public struct LedgerAtlasRootView: View {
     let destination = LedgerLocations.availableURL(
       named: source.deletingPathExtension().lastPathComponent, in: directory)
     do {
-      guard try await journey.restorePackageInBackground(from: source, to: destination) else {
-        return
+      let restored: Bool
+      do {
+        restored = try await journey.restorePackageInBackground(from: source, to: destination)
+      } catch LedgerApplication.Error.packageReceiptKeyMissing {
+        // The history was signed on another Mac. With that Mac's recovery key it imports here.
+        guard let key = chooseRecoveryKey(),
+          let installed = try await journey.installRecoveryKeyInBackground(
+            key, forPackageAt: source),
+          recoveryKeyInstalled(installed)
+        else { return }
+        restored = try await journey.restorePackageInBackground(from: source, to: destination)
       }
+      guard restored else { return }
       performLedgerSelection(.open, url: destination)
       lifecycleMessage = "Portable package imported as a new ledger."
     } catch {

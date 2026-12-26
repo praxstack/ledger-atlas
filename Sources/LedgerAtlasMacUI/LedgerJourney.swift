@@ -1175,7 +1175,7 @@ public final class LedgerJourney {
   package static func packageExportSuccessMessage(includesImportHistory: Bool) -> String {
     guard includesImportHistory else { return "Portable package exported." }
     return
-      "Portable package exported with its imported Money Manager history. It restores only on a Mac that has this ledger's receipt key (kept in this app's private storage, or in the Keychain when that setting is on) and on this version of Ledger Atlas. Keep the original Money Manager backup (.mmbak) and an XLSX export as fallbacks."
+      "Portable package exported with its imported Money Manager history. Another Mac needs this version of Ledger Atlas and this ledger's receipt key to import it: choose Save recovery key… once and take that file along. Keep the original Money Manager backup (.mmbak) and an XLSX export as fallbacks."
   }
 
   // MARK: XLSX exchange (LA-040)
@@ -1344,7 +1344,7 @@ public final class LedgerJourney {
     switch error as? LedgerApplication.Error {
     case .packageReceiptKeyMissing:
       return
-        "This package holds imported Money Manager history signed with a key this Mac doesn't have. Restore the SQLite backup instead, or open the package on the Mac that made it. Nothing was changed."
+        "This package holds imported Money Manager history signed with a key this Mac doesn't have. Import it again and choose the recovery key saved on the Mac that made it (Backup > Save recovery key…). Nothing was changed."
     case .packageSchemaMismatch:
       return
         "This package's imported history was written by a different version of Ledger Atlas. Update Ledger Atlas on both Macs, or restore the SQLite backup instead. Nothing was changed."
@@ -2165,6 +2165,20 @@ extension LedgerJourney {
     guard let built else { return false }
     adopt(built, at: destination)
     return true
+  }
+
+  /// Checks a recovery key file against the package at `source` and stores it (#225). Nil when
+  /// the ledger was closed meanwhile.
+  package func installRecoveryKeyInBackground(_ key: Data, forPackageAt source: URL) async throws
+    -> Result<Void, any Error>?
+  {
+    try await workOnFile("Checking the recovery key…") {
+      Result {
+        let data = try Data(contentsOf: source, options: .mappedIfSafe)
+        try LedgerReceiptTrust.installRecoveryKey(
+          key, forPackage: LedgerPortablePackageFile.decode(data).payload)
+      }
+    }
   }
 
   /// Reads the backup at `source` and works out what merging it would add.
