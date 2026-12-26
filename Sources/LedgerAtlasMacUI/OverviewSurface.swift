@@ -24,13 +24,17 @@ struct OverviewSurface: View {
 
   private var today: SourceLocalDate { rootToday ?? LedgerPeriodRule.today(in: settings.timeZone) }
 
-  /// A new ledger with nothing in it: no zeros and flat charts, only where to begin.
+  /// Nothing to draw: no zeros and flat charts, only what this ledger needs next.
   private var isBlank: Bool {
     snapshot.map { $0.transactions.isEmpty } ?? false
   }
 
   var body: some View {
-    if isBlank {
+    if isBlank, let snapshot, snapshot.undisplayedImportedEventCount > 0 {
+      LedgerEmptyState.undisplayedImport
+        .ledgerCanvas()
+        .navigationTitle("Overview")
+    } else if isBlank {
       LedgerEmptyState(
         "Your ledger is ready", systemImage: "sparkles",
         message: snapshot?.accounts.isEmpty == false

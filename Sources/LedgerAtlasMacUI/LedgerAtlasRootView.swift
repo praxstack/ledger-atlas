@@ -308,8 +308,7 @@ public struct LedgerAtlasRootView: View {
       LedgerAppearance.apply(productSettings.appearance)
     }
     .environment(\.ledgerFormatter, LedgerDisplayFormatter(settings: productSettings))
-    .environment(
-      \.ledgerToday, todayOverride?() ?? LedgerPeriodRule.today(in: productSettings.timeZone))
+    .environment(\.ledgerToday, balanceDay)
     .environment(\.ledgerFirstWeekday, productSettings.periodRule.firstWeekday)
     .environment(\.ledgerReduceMotion, effectiveReduceMotion)
     .environment(\.ledgerAttachReceipt, attachReceipt)

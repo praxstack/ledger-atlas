@@ -942,8 +942,9 @@ struct LedgerBrowseList: View {
     let matches = browser.matches(mode: mode, filter: query)
     matchCount = matches.count
     // Several selected: keep only what this view still shows, so the bulk bar never counts
-    // entries a filter has hidden.
-    if selectedIDs.count > 1 {
+    // entries a filter has hidden. In Calendar that goes for one entry too, or the inspector
+    // would show March beside a list of April.
+    if selectedIDs.count > 1 || mode == .calendar {
       let shown = Set(matches.map { browser.entries[$0].id })
       selectedIDs.formIntersection(shown)
     }

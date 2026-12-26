@@ -54,6 +54,14 @@ struct LedgerEmptyState<Actions: View>: View {
 }
 
 extension LedgerEmptyState where Actions == EmptyView {
+  /// An import whose records this version can only keep, not show. Overview and Transactions both
+  /// say so.
+  static var undisplayedImport: Self {
+    Self(
+      "Your imported records are safe", systemImage: "archivebox",
+      message: "This ledger holds imported records that this version can't show as transactions. They stay in the ledger and in its backups.")
+  }
+
   init(_ title: String, systemImage: String, message: String) {
     self.init(title, systemImage: systemImage, message: message) { EmptyView() }
   }

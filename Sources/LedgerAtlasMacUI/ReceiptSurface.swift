@@ -219,12 +219,15 @@ struct ReceiptSurface: View {
         LedgerRowDivider()
         if receipt.mediaType == .pdf {
           LedgerStatusLine(status: "Text recognition reads images only. Fill in the expense yourself.")
+        } else if formatter.hidesAmounts {
+          // The text is the receipt again, prices included.
+          LedgerStatusLine(status: "Show amounts to read the text on this receipt.")
         } else {
           Button("Read text on this Mac") { recognize(receipt) }
             .buttonStyle(LedgerSecondaryButtonStyle())
             .disabled(isWorking)
         }
-        if let draft, draft.attachmentID == receipt.id { suggestions(draft) }
+        if let draft, draft.attachmentID == receipt.id, !formatter.hidesAmounts { suggestions(draft) }
         expenseForm(for: receipt)
 
         LedgerRowDivider()

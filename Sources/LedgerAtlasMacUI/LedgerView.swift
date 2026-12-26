@@ -184,9 +184,7 @@ struct LedgerView: View {
             failure: lifecycleMessage ?? lastFailure, open: open)
         case .loaded(let snapshot)
         where snapshot.transactions.isEmpty && snapshot.undisplayedImportedEventCount > 0:
-          LedgerEmptyState(
-            "Your imported records are safe", systemImage: "archivebox",
-            message: "This ledger holds imported records that this version can't show as transactions. They stay in the ledger and in its backups.")
+          LedgerEmptyState.undisplayedImport
         case .loaded(let snapshot) where snapshot.transactions.isEmpty:
           noTransactions
         case .loaded(let snapshot):

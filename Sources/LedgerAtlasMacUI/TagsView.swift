@@ -174,6 +174,8 @@ struct TagsView: View {
     .ledgerEditToolbar(
       "tags, templates and memos", isShown: !isEditing && !sectionIsEmpty, begin: beginEditing)
     .ledgerOpensForm($opensFormWhenEditing, isEditing: isEditing) { showForm() }
+    // The form asked for belonged to the list that was showing.
+    .onChange(of: section) { opensFormWhenEditing = false }
     .ledgerCanvas()
     .navigationTitle("Tags & Memos")
     .toolbar {

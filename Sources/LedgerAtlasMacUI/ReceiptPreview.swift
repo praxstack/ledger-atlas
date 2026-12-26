@@ -3,26 +3,39 @@ import ImageIO
 import PDFKit
 import SwiftUI
 
-/// The receipt itself: the photo, or the first page of the PDF. It is read and scaled down off
-/// the main thread, because a phone photo can be 25 MB.
+/// The receipt itself: the photo, or the first page of the PDF. It is scaled down off the main
+/// thread, because a phone photo can be 25 MB. While amounts are hidden the picture isn't read or
+/// drawn at all: its total and prices can't be masked.
 struct ReceiptPreview: View {
   let receiptID: String
   let isPDF: Bool
   let load: () -> Data?
+  @Environment(\.ledgerFormatter) private var formatter
   @State private var picture: Picture = .loading
+
+  /// What decides the picture: another receipt, or amounts being hidden or shown.
+  private struct Request: Hashable {
+    let receiptID: String
+    let isHidden: Bool
+  }
 
   private enum Picture {
     case loading
     case ready(NSImage, pages: Int)
     case unreadable
+    case hidden
   }
+
+  static let hiddenText = "The receipt is hidden while amounts are hidden."
 
   /// Large enough to read a till receipt at the card's width on a Retina screen.
   nonisolated static let maximumPixels = 1_600
 
   var body: some View {
     Group {
-      switch picture {
+      switch formatter.hidesAmounts ? Picture.hidden : picture {
+      case .hidden:
+        LedgerStatusLine(status: Self.hiddenText)
       case .loading:
         ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 120)
       case .ready(let image, let pages):
@@ -42,7 +55,11 @@ struct ReceiptPreview: View {
     }
     .padding(LedgerTheme.Space.s)
     .background(LedgerTheme.recessed, in: .rect(cornerRadius: LedgerTheme.Radius.group))
-    .task(id: receiptID) {
+    .task(id: Request(receiptID: receiptID, isHidden: formatter.hidesAmounts)) {
+      guard !formatter.hidesAmounts else {
+        picture = .hidden
+        return
+      }
       picture = .loading
       guard let data = load() else {
         picture = .unreadable

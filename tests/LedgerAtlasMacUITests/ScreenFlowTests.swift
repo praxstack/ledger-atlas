@@ -112,7 +112,8 @@ private func textField(in window: NSWindow) -> NSTextField? {
 @MainActor
 @Test(arguments: [
   (AppDestination.accounts, "accounts"), (.categories, "categories"),
-  (.tags, "tags, templates and memos"), (.receipts, "receipts"),
+  (.tags, "tags, templates and memos"), (.receipts, "receipts"), (.budgets, "budgets"),
+  (.recurrence, "recurring entries"), (.transfers, "transfers"),
 ])
 func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination, subject: String)
   async throws
@@ -124,6 +125,17 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination, sub
   #expect(
     !inProcessAccessibilityTree(of: root.window).contains { $0.spokenName == "Edit \(subject)" },
     "still read-only after Edit")
+}
+
+/// The demo ledger has no installment plan, so the screen is empty and read-only: its New button
+/// has to begin editing first and then open the form.
+@MainActor
+@Test func anEmptyScreensNewButtonOpensTheFormFromReadOnly() async throws {
+  let root = try await MountedRoot(showing: .installments, appWindow: true, readsInProcess: true)
+  defer { root.close() }
+  #expect(root.click(named: "New installment plan"), "no New button: \(root.spoken())")
+  let form = try #require(try await root.sheet(isOpen: true), "the form didn't open")
+  sendKey("\u{1b}", keyCode: 53, into: form)
 }
 
 /// Escape leaves a form without saving; Return saves it, and only once it can be saved.
@@ -237,6 +249,36 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination, sub
 }
 
 // MARK: - Receipts
+
+/// A receipt's total and prices are in the picture, where nothing can mask them, so with amounts
+/// hidden the file isn't even read.
+@MainActor
+@Test(arguments: [false, true])
+func hidingAmountsHidesTheReceiptItself(hidesAmounts: Bool) async throws {
+  _ = NSApplication.shared
+  final class Reads { var count = 0 }
+  let reads = Reads()
+  let formatter = LedgerDisplayFormatter(locale: Locale(identifier: "en_IN"), hidesAmounts: hidesAmounts)
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 480, height: 320), styleMask: [.titled],
+    backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
+  defer { window.close() }
+  window.contentView = NSHostingView(
+    rootView: ReceiptPreview(receiptID: "receipt", isPDF: false) {
+      reads.count += 1
+      return nil
+    }
+    .environment(\.ledgerFormatter, formatter))
+  window.makeKeyAndOrderFront(nil)
+  for _ in 0..<20 where !hidesAmounts && reads.count == 0 {
+    try await Task.sleep(for: .milliseconds(100))
+  }
+  try await Task.sleep(for: .milliseconds(300))
+  let spoken = inProcessAccessibilityTree(of: window).map { "\($0.spokenName) \($0.value)" }
+  #expect(reads.count == (hidesAmounts ? 0 : 1))
+  #expect(spoken.contains { $0.contains(ReceiptPreview.hiddenText) } == hidesAmounts, "\(spoken)")
+}
 
 @Test func aReceiptPreviewIsScaledDownAndABrokenFileIsNotDrawn() throws {
   let bitmap = try #require(
