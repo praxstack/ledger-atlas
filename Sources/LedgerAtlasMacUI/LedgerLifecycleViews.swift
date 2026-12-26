@@ -133,7 +133,13 @@ struct ImportProgressView: View {
     case .preparingImport: "Reading the backup…"
     case .importing: "Importing into a new ledger…"
     case .bulkEditing, .revertingBulkEdit: BulkEditWording.working(work) ?? ""
+    case .workingOnFile(let title): title
     }
+  }
+
+  private var note: String {
+    if case .workingOnFile = work { return "A large ledger can take a minute or more." }
+    return "A large backup can take several minutes."
   }
 
   var body: some View {
@@ -143,7 +149,7 @@ struct ImportProgressView: View {
         VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
           Text(title).font(LedgerTheme.Typeface.bodyEmphasis).foregroundStyle(LedgerTheme.ink)
           Text(
-            "\(LedgerElapsedTime.text(since: started, now: context.date)). A large backup can take several minutes."
+            "\(LedgerElapsedTime.text(since: started, now: context.date)). \(note)"
           )
           .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
         }

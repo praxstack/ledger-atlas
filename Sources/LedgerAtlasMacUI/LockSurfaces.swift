@@ -4,7 +4,7 @@ import SwiftUI
 
 struct LockedSurface: View {
   let lock: LedgerAppLock
-  let unlock: (String) -> Bool
+  let unlock: (String) async -> Bool
   let biometricUnlock: () async -> Bool
   @State private var passcode = ""
   @State private var invalidAttempt = false
@@ -57,9 +57,12 @@ struct LockedSurface: View {
       }
       HStack(spacing: LedgerTheme.Space.s) {
         Button("Unlock") {
-          invalidAttempt = !unlock(passcode)
-          if !invalidAttempt { passcode = "" }
+          Task {
+            invalidAttempt = !(await unlock(passcode))
+            if !invalidAttempt { passcode = "" }
+          }
         }
+        .disabled(lock.isCheckingPasscode)
         .buttonStyle(LedgerPrimaryButtonStyle(large: true))
         .keyboardShortcut(.defaultAction)
         if !biometricAttempted {
@@ -338,13 +341,13 @@ struct SettingsSurface: View {
         do {
           switch mode {
           case .set:
-            try lock.setPasscode(passcode)
+            try await lock.applyInBackground(.set(passcode))
             message = "Application lock enabled."
           case .change:
-            try lock.changePasscode(current: current, to: passcode)
+            try await lock.applyInBackground(.change(current: current, to: passcode))
             message = "Passcode changed."
           case .remove:
-            try lock.removePasscode(current: current)
+            try await lock.applyInBackground(.remove(current: current))
             message = "Application lock removed."
           }
           return nil
@@ -381,12 +384,13 @@ struct PasscodeForm: View {
 
   let mode: Mode
   /// Returns an error message, or nil when the change succeeded.
-  let save: (_ current: String, _ passcode: String) -> String?
+  let save: (_ current: String, _ passcode: String) async -> String?
   @Environment(\.dismiss) private var dismiss
   @State private var current = ""
   @State private var passcode = ""
   @State private var confirmation = ""
   @State private var error: String?
+  @State private var isSaving = false
 
   var body: some View {
     Form {
@@ -401,20 +405,25 @@ struct PasscodeForm: View {
       if let error { LedgerStatusLine(failure: error) }
       HStack {
         Button("Cancel", role: .cancel) { dismiss() }
+          .disabled(isSaving)
         Spacer()
         Button(mode == .remove ? "Remove" : "Save", role: mode == .remove ? .destructive : nil) {
           guard !mode.needsNew || passcode == confirmation else {
             error = "Passcodes do not match."
             return
           }
-          if let message = save(current, passcode) {
-            error = message
-          } else {
-            dismiss()
+          isSaving = true
+          Task {
+            if let message = await save(current, passcode) {
+              error = message
+            } else {
+              dismiss()
+            }
+            isSaving = false
           }
         }
         .keyboardShortcut(.defaultAction)
-        .disabled(!canSubmit)
+        .disabled(!canSubmit || isSaving)
       }
     }
     .padding(20)

@@ -31,10 +31,13 @@ public final class LedgerJourney {
     /// A bulk change, or its revert, being written (#246). Every other change waits for it.
     case bulkEditing(count: Int)
     case revertingBulkEdit(count: Int)
+    /// A backup, package or workbook being read or written (#189). The words say which.
+    case workingOnFile(String)
 
-    var isBulkEdit: Bool {
+    /// The work may be using the open ledger's connection, so nothing else does until it ends.
+    var holdsLedger: Bool {
       switch self {
-      case .bulkEditing, .revertingBulkEdit: true
+      case .bulkEditing, .revertingBulkEdit, .workingOnFile: true
       case .preparingImport, .importing: false
       }
     }
@@ -85,14 +88,15 @@ public final class LedgerJourney {
   private var prepared: ImportWorkspace.PreparedHandle?
   private let workspace = ImportWorkspace()
   private var editingApplication: LedgerApplication?
-  /// The ledger to write to. Nil while a bulk change is written off the main thread, so no
-  /// other change shares the connection with it and every edit is refused until it ends (#246).
+  /// The ledger to write to. Nil while a bulk change or a file is written off the main thread,
+  /// so no other change shares the connection with it and every edit is refused until it ends
+  /// (#246, #189).
   private var application: LedgerApplication? {
     isWritingInBackground ? nil : editingApplication
   }
-  /// A bulk change or its revert is being written on the ledger's connection off the main
-  /// thread. Nothing else reads or writes through that connection until it ends (#246).
-  private var isWritingInBackground: Bool { backgroundWork?.isBulkEdit == true }
+  /// A bulk change, its revert or work on a file is using the ledger's connection off the main
+  /// thread. Nothing else reads or writes through that connection until it ends (#246, #189).
+  private var isWritingInBackground: Bool { backgroundWork?.holdsLedger == true }
   /// The open ledger's store for reading. Nil while a bulk change is written, so no backup,
   /// export or receipt read shares the connection with it or sees its uncommitted rows.
   private var readableStore: LedgerStore? {
@@ -110,6 +114,12 @@ public final class LedgerJourney {
   private var openedStore: LedgerStore? {
     didSet { refreshImportedHistory() }
   }
+  /// `openedStore` came from the lifecycle, which opens ledgers for writing, so editing can go
+  /// on with it instead of opening and checking the whole file again (#189).
+  private var openedStoreIsWritable = false
+  /// The Backup screen's package row and the snapshot it was worked out for. Working it out
+  /// exports the whole ledger, so it isn't done again until the ledger changes.
+  @ObservationIgnored private var exportRow: (snapshotGeneration: Int, row: SurfaceRow)?
   /// The open ledger was made by importing a backup (it has an import receipt). False for an
   /// empty or hand-made ledger, so Get Started doesn't mark the import step done for those.
   /// Follows whichever store is active, so it holds when editing swaps the read-only store
@@ -173,10 +183,10 @@ public final class LedgerJourney {
   /// Whether `url` is a Money Manager backup the importer would accept, so Open Ledger can
   /// offer to import it instead of failing to open it as a ledger.
   ///
-  /// Open Ledger asks this on the main thread, and the classifier reads the whole file, which
-  /// takes seconds on a large ledger. So a Ledger Atlas file (its SQLite header carries the
-  /// ledger's application id) and anything far larger than a phone backup is answered without it.
-  package static func isMoneyManagerBackup(_ url: URL) -> Bool {
+  /// The classifier reads the whole file, which takes seconds on a large one. So a Ledger Atlas
+  /// file (its SQLite header carries the ledger's application id) and anything far larger than
+  /// a phone backup is answered without it.
+  nonisolated package static func isMoneyManagerBackup(_ url: URL) -> Bool {
     guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
     defer { try? handle.close() }
     guard let header = try? handle.read(upToCount: 100), header.count == 100 else { return false }
@@ -189,7 +199,7 @@ public final class LedgerJourney {
   }
 
   /// Phone backups are a few megabytes; this leaves plenty of room.
-  static let maximumBackupBytes: UInt64 = 256 * 1024 * 1024
+  nonisolated static let maximumBackupBytes: UInt64 = 256 * 1024 * 1024
 
   private func adopt(
     _ preparation: ImportWorkspace.Preparation, canonicalDatabaseURL: URL,
@@ -405,6 +415,7 @@ public final class LedgerJourney {
     self.snapshot = snapshot
     balanceReceipt = Self.savedReceipt(at: url, store: store, snapshot: snapshot)
     openedStore = store
+    openedStoreIsWritable = true
     ledgerURL = url
     canonicalURL = url
     phase = .imported
@@ -413,7 +424,14 @@ public final class LedgerJourney {
   public func beginEditing(_ url: URL) throws {
     // Swapping the connection mid-write would drop the bulk change's result on the floor.
     guard !isWritingInBackground else { throw LedgerApplication.Error.invalidCommand }
-    let store = try LedgerStore.openForMutation(at: url)
+    // The lifecycle's store is already checked and open for writing. Keeping it also keeps its
+    // trust in the file, so saves are remembered and the next open is quick (#189).
+    let store: LedgerStore
+    if openedStoreIsWritable, let openedStore, ledgerURL == url {
+      store = openedStore
+    } else {
+      store = try LedgerStore.openForMutation(at: url)
+    }
     mutableStore = store
     openedStore = nil
     editingApplication = LedgerApplication(store: store)
@@ -509,6 +527,8 @@ public final class LedgerJourney {
     editingApplication = nil
     mutableStore = nil
     openedStore = nil
+    openedStoreIsWritable = false
+    exportRow = nil
     snapshot = nil
     balanceReceipt = nil
     lastBulkEdit = nil
@@ -1086,8 +1106,14 @@ public final class LedgerJourney {
     guard destination.isFileURL, !FileManager.default.fileExists(atPath: destination.path) else {
       throw LedgerApplication.Error.invalidCommand
     }
-    try refuseWhenReceiptsArePresent()
-    let exported = try exportPackage()
+    guard let store = readableStore else { throw LedgerApplication.Error.invalidCommand }
+    return try Self.writePackage(of: store, to: destination)
+  }
+
+  nonisolated private static func writePackage(of store: LedgerStore, to destination: URL) throws
+    -> Bool
+  {
+    let exported = try mergeablePackage(of: store)
     let data = try LedgerPortablePackageFile.encode(
       manifest: exported.manifest, payload: exported.payload)
     do {
@@ -1103,21 +1129,33 @@ public final class LedgerJourney {
   /// receipts, or otherwise not representable) is a known limit with a 1:1 backup as the answer, so it
   /// is never shown as a failed integrity check.
   private func backupExportRow() -> SurfaceRow {
-    let detail: String
+    if isWritingInBackground {
+      return exportRow?.row
+        ?? SurfaceRow(id: "manifest-limit", title: "Portable package", detail: "Checking…")
+    }
+    func limit(_ detail: String) -> SurfaceRow {
+      SurfaceRow(id: "manifest-limit", title: "Portable package", detail: detail)
+    }
     do {
       try refuseWhenReceiptsArePresent()
-      let exported = try exportPackage()
-      return SurfaceRow(
-        id: "manifest", title: "Portable package",
-        detail: "Ready · schema \(exported.manifest.schemaVersion)")
     } catch ReceiptAttachmentError.receiptsCannotTravelInPackages {
-      detail = "Has receipts · use Save 1:1 backup"
-    } catch LedgerApplication.Error.packageTooLarge {
-      detail = "Too large · use Save 1:1 backup"
+      return limit("Has receipts · use Save 1:1 backup")
     } catch {
-      detail = "Not available · use Save 1:1 backup"
+      return limit("Not available · use Save 1:1 backup")
     }
-    return SurfaceRow(id: "manifest-limit", title: "Portable package", detail: detail)
+    if let exportRow, exportRow.snapshotGeneration == snapshotGeneration { return exportRow.row }
+    let row: SurfaceRow
+    do {
+      row = SurfaceRow(
+        id: "manifest", title: "Portable package",
+        detail: "Ready · schema \(try exportPackage().manifest.schemaVersion)")
+    } catch LedgerApplication.Error.packageTooLarge {
+      row = limit("Too large · use Save 1:1 backup")
+    } catch {
+      row = limit("Not available · use Save 1:1 backup")
+    }
+    exportRow = (snapshotGeneration, row)
+    return row
   }
 
   package static func packageExportFailureMessage(for error: any Swift.Error) -> String {
@@ -1143,7 +1181,7 @@ public final class LedgerJourney {
   // MARK: XLSX exchange (LA-040)
 
   /// Largest workbook the import reads, matching the archive reader's total limit.
-  static let maximumXLSXImportBytes = 256 << 20
+  nonisolated static let maximumXLSXImportBytes = 256 << 20
 
   /// Writes the open ledger as an XLSX workbook, deleted records included and marked.
   /// The save panel has already asked before replacing an existing file.
@@ -1236,18 +1274,24 @@ public final class LedgerJourney {
   }
 
   public func restoreCanonicalBackup(from source: URL, to destination: URL) throws {
-    guard source.standardizedFileURL != destination.standardizedFileURL else {
-      throw LedgerApplication.Error.invalidCommand
-    }
-    guard !FileManager.default.fileExists(atPath: destination.path) else {
-      throw LedgerApplication.Error.invalidCommand
-    }
-    let sourceStore = try LedgerStore.openReadOnly(at: source)
-    try sourceStore.backupCanonicalDatabase(to: destination)
+    try Self.copyBackup(from: source, to: destination)
     openLedger(destination)
   }
 
+  nonisolated private static func copyBackup(from source: URL, to destination: URL) throws {
+    guard source.standardizedFileURL != destination.standardizedFileURL,
+      !FileManager.default.fileExists(atPath: destination.path)
+    else { throw LedgerApplication.Error.invalidCommand }
+    try LedgerStore.openReadOnly(at: source).backupCanonicalDatabase(to: destination)
+  }
+
   public func restorePortablePackage(from source: URL, to destination: URL) throws {
+    adopt(try Self.buildLedger(fromPackageAt: source, at: destination), at: destination)
+  }
+
+  nonisolated private static func buildLedger(fromPackageAt source: URL, at destination: URL)
+    throws -> BuiltLedger
+  {
     guard source.isFileURL, destination.isFileURL,
       source.standardizedFileURL != destination.standardizedFileURL,
       !FileManager.default.fileExists(atPath: destination.path)
@@ -1262,14 +1306,19 @@ public final class LedgerJourney {
     let package: (manifest: LedgerExportManifest, payload: Data)
     do { package = try LedgerPortablePackageFile.decode(data) }
     catch { throw LedgerApplication.Error.invalidCommand }
-    try createLedger(from: package, at: destination)
+    return try buildLedger(from: package, at: destination)
   }
 
-  /// Builds a new ledger at `destination` from a package and switches to it. If any step fails,
-  /// the half-made file is removed and the open ledger stays as it was.
-  private func createLedger(
+  /// Switches to a ledger `buildLedger` made.
+  private func adopt(_ built: BuiltLedger, at url: URL) {
+    adoptValidatedLedger(built.store, snapshot: built.snapshot, at: url)
+  }
+
+  /// Builds a new ledger at `destination` from a package. If any step fails, the half-made file
+  /// is removed; the open ledger isn't touched.
+  nonisolated private static func buildLedger(
     from package: (manifest: LedgerExportManifest, payload: Data), at destination: URL
-  ) throws {
+  ) throws -> BuiltLedger {
     guard destination.isFileURL, !FileManager.default.fileExists(atPath: destination.path) else {
       throw LedgerApplication.Error.invalidCommand
     }
@@ -1277,8 +1326,7 @@ public final class LedgerJourney {
     do {
       let application = LedgerApplication(store: created.store)
       try application.importPackage(manifest: package.manifest, payload: package.payload)
-      let snapshot = try created.store.readSnapshot()
-      adoptValidatedLedger(created.store, snapshot: snapshot, at: destination)
+      return BuiltLedger(store: created.store, snapshot: try created.store.readSnapshot())
     } catch {
       _ = LedgerStoreLifecycle.discardCreated(created, at: destination)
       switch error as? LedgerApplication.Error {
@@ -1310,7 +1358,7 @@ public final class LedgerJourney {
 
   /// Reads a backup the person picked as a package: either an exact SQLite backup or a
   /// portable package file. Nothing is written.
-  public static func incomingPackage(from source: URL) throws
+  nonisolated public static func incomingPackage(from source: URL) throws
     -> (manifest: LedgerExportManifest, payload: Data)
   {
     if let store = try? LedgerStore.openReadOnly(at: source) {
@@ -1359,7 +1407,9 @@ public final class LedgerJourney {
     let merged = try LedgerApplication.mergedPackage(
       current: try exportPackage(), incoming: incoming)
     let before = transactionIDs
-    try createLedger(from: (merged.manifest, merged.payload), at: destination)
+    adopt(
+      try Self.buildLedger(from: (merged.manifest, merged.payload), at: destination),
+      at: destination)
     // Entries keep their IDs through a merge, so what is new came from the backup.
     sendAddedEntriesToReview(since: before)
     return merged.summary
@@ -1370,8 +1420,10 @@ public final class LedgerJourney {
   /// is left unchanged, so it can be reopened to undo the reset.
   public func resetLedger(_ scope: LedgerResetScope, at destination: URL) throws {
     guard let snapshot else { throw LedgerApplication.Error.invalidCommand }
-    try createLedger(
-      from: try LedgerApplication.resetPackage(from: snapshot, scope: scope), at: destination)
+    adopt(
+      try Self.buildLedger(
+        from: try LedgerApplication.resetPackage(from: snapshot, scope: scope), at: destination),
+      at: destination)
   }
 
   /// The words shown before a merge, from counts only.
@@ -1802,8 +1854,7 @@ public final class LedgerJourney {
 
   public func exportPackage() throws -> (manifest: LedgerExportManifest, payload: Data) {
     if let application { return try application.exportPackage() }
-    guard !isWritingInBackground, let ledgerURL else { throw LedgerApplication.Error.invalidCommand }
-    let store = try LedgerStore.openReadOnly(at: ledgerURL)
+    guard let store = readableStore else { throw LedgerApplication.Error.invalidCommand }
     return try LedgerApplication(store: store).exportPackage()
   }
 
@@ -2028,6 +2079,207 @@ public final class LedgerJourney {
       ]
     }
   }
+}
+
+// MARK: Work on files off the main thread (#189, #224)
+
+extension LedgerJourney {
+  /// Runs `body` off the main thread, with `title` showing, edits refused and Quit waiting. Nil
+  /// when the ledger was closed, replaced or locked meanwhile: the caller stops without a word,
+  /// and a file the work finished stays.
+  package func workOnFile<Value: Sendable>(
+    _ title: String, _ body: @escaping @Sendable () throws -> Value
+  ) async throws -> Value? {
+    guard backgroundWork == nil else { throw LedgerApplication.Error.invalidCommand }
+    backgroundWork = .workingOnFile(title)
+    defer { backgroundWork = nil }
+    let started = generation
+    let token = LedgerQuitGuard.shared.begin(title)
+    defer { token.end() }
+    let hold = beforeBackgroundWrite
+    let result = await Task.detached(priority: .userInitiated) {
+      hold()
+      return Result { try body() }
+    }.value
+    guard generation == started else { return nil }
+    return try result.get()
+  }
+
+  /// `backupCanonicalLedger` off the main thread.
+  package func backUpInBackground(to destination: URL) async throws -> String? {
+    guard let store = readableStore, let source = ledgerURL ?? canonicalURL,
+      source.standardizedFileURL != destination.standardizedFileURL
+    else { throw LedgerApplication.Error.invalidCommand }
+    let open = OpenStore(store: store)
+    return try await workOnFile("Saving the backup…") {
+      try open.store.backupCanonicalDatabase(to: destination)
+    }
+  }
+
+  /// What a picked backup holds, for the question before it is restored.
+  package struct BackupContents: Equatable, Sendable {
+    package let accounts: Int
+    package let transactions: Int
+    package let categories: Int
+  }
+
+  /// Opens and checks a backup without changing it.
+  package func checkBackupInBackground(_ source: URL) async throws -> BackupContents? {
+    try await workOnFile("Checking the backup…") {
+      let snapshot = try LedgerStore.openReadOnly(at: source).readSnapshot()
+      return BackupContents(
+        accounts: snapshot.accounts.count, transactions: snapshot.transactions.count,
+        categories: snapshot.categories.count)
+    }
+  }
+
+  /// Copies a backup to a new ledger at `destination`. The caller opens it. False when the
+  /// ledger was closed or locked meanwhile.
+  package func restoreBackupInBackground(from source: URL, to destination: URL) async throws
+    -> Bool
+  {
+    let finished: Void? = try await workOnFile("Restoring the backup…") {
+      try Self.copyBackup(from: source, to: destination)
+    }
+    return finished != nil
+  }
+
+  /// `exportPortablePackage` off the main thread.
+  package func exportPackageInBackground(to destination: URL) async throws -> Bool? {
+    guard let store = readableStore, destination.isFileURL,
+      !FileManager.default.fileExists(atPath: destination.path)
+    else { throw LedgerApplication.Error.invalidCommand }
+    let open = OpenStore(store: store)
+    return try await workOnFile("Exporting the package…") {
+      try Self.writePackage(of: open.store, to: destination)
+    }
+  }
+
+  /// `restorePortablePackage` off the main thread. False when the ledger was closed meanwhile.
+  package func restorePackageInBackground(from source: URL, to destination: URL) async throws
+    -> Bool
+  {
+    let built = try await workOnFile("Importing the package…") {
+      try Self.buildLedger(fromPackageAt: source, at: destination)
+    }
+    guard let built else { return false }
+    adopt(built, at: destination)
+    return true
+  }
+
+  /// Reads the backup at `source` and works out what merging it would add.
+  package func previewMergeInBackground(from source: URL) async throws -> MergePreview? {
+    guard let store = readableStore else { throw LedgerApplication.Error.invalidCommand }
+    let open = OpenStore(store: store)
+    return try await workOnFile("Comparing the ledgers…") {
+      let incoming = try Self.incomingPackage(from: source)
+      let merged = try LedgerApplication.mergedPackage(
+        current: try Self.mergeablePackage(of: open.store), incoming: incoming)
+      return MergePreview(
+        manifest: incoming.manifest, payload: incoming.payload, summary: merged.summary)
+    }
+  }
+
+  package struct MergePreview: Sendable {
+    let manifest: LedgerExportManifest
+    let payload: Data
+    package let summary: LedgerMergeSummary
+  }
+
+  /// `mergeIntoNewLedger` off the main thread. False when the ledger was closed meanwhile.
+  package func mergeInBackground(_ preview: MergePreview, at destination: URL) async throws
+    -> Bool
+  {
+    guard let store = readableStore else { throw LedgerApplication.Error.invalidCommand }
+    let open = OpenStore(store: store)
+    let before = transactionIDs
+    let built = try await workOnFile("Merging the backup…") {
+      let merged = try LedgerApplication.mergedPackage(
+        current: try Self.mergeablePackage(of: open.store),
+        incoming: (preview.manifest, preview.payload))
+      return try Self.buildLedger(from: (merged.manifest, merged.payload), at: destination)
+    }
+    guard let built else { return false }
+    adopt(built, at: destination)
+    sendAddedEntriesToReview(since: before)
+    return true
+  }
+
+  /// `resetLedger` off the main thread. False when the ledger was closed meanwhile.
+  package func resetInBackground(_ scope: LedgerResetScope, at destination: URL) async throws
+    -> Bool
+  {
+    guard let snapshot else { throw LedgerApplication.Error.invalidCommand }
+    let built = try await workOnFile("Making the new ledger…") {
+      try Self.buildLedger(
+        from: try LedgerApplication.resetPackage(from: snapshot, scope: scope), at: destination)
+    }
+    guard let built else { return false }
+    adopt(built, at: destination)
+    return true
+  }
+
+  /// `exportXLSX` off the main thread. False when the ledger was closed meanwhile.
+  package func exportXLSXInBackground(to destination: URL) async throws -> Bool {
+    guard destination.isFileURL, let store = readableStore else {
+      throw LedgerApplication.Error.invalidCommand
+    }
+    let open = OpenStore(store: store)
+    let finished: Void? = try await workOnFile("Exporting the workbook…") {
+      let content = LedgerXLSXExchange.Content(snapshot: try open.store.readSnapshot())
+      try SavedFile.write(LedgerXLSXExchange.xlsxData(content), to: destination, replacing: true)
+    }
+    return finished != nil
+  }
+
+  /// `planXLSXImport` off the main thread.
+  package func planXLSXImportInBackground(from source: URL) async throws
+    -> LedgerXLSXImportPlan?
+  {
+    guard source.isFileURL, let store = readableStore else {
+      throw LedgerApplication.Error.invalidCommand
+    }
+    let open = OpenStore(store: store)
+    return try await workOnFile("Reading the workbook…") {
+      let data = try Self.readRegularFile(source, maximumBytes: Self.maximumXLSXImportBytes)
+      return try LedgerApplication(store: open.store)
+        .planXLSXImport(LedgerXLSXExchange.content(fromXLSX: data))
+    }
+  }
+
+  /// `applyXLSXImport` off the main thread.
+  package func applyXLSXImportInBackground(_ plan: LedgerXLSXImportPlan, createdAt: UTCInstant)
+    async throws
+  {
+    let before = transactionIDs
+    try await writeInBackground(
+      .workingOnFile("Importing the workbook…"), "Importing a workbook",
+      write: { try $0.applyXLSXImport(plan, createdAt: createdAt) },
+      written: { self.sendAddedEntriesToReview(since: before) })
+  }
+
+  /// The ledger as a package, unless it holds receipts, which can't travel in one yet.
+  nonisolated private static func mergeablePackage(of store: LedgerStore) throws
+    -> (manifest: LedgerExportManifest, payload: Data)
+  {
+    guard try store.receiptAttachments().isEmpty else {
+      throw ReceiptAttachmentError.receiptsCannotTravelInPackages
+    }
+    return try LedgerApplication(store: store).exportPackage()
+  }
+}
+
+/// The open ledger's store, handed to work off the main thread (#189). Sound for the same reason
+/// as `BackgroundWriter`: `readableStore` and `application` are nil until that work ends.
+private struct OpenStore: @unchecked Sendable {
+  let store: LedgerStore
+}
+
+/// A ledger made off the main thread. Sound for the same reason as `OpenedImport`: the task that
+/// made it is done with it when it hands it over.
+private struct BuiltLedger: @unchecked Sendable {
+  let store: LedgerStore
+  let snapshot: LedgerStore.LedgerReadSnapshot
 }
 
 /// The ledger handed to a bulk write off the main thread (#246). Invariant that makes the
