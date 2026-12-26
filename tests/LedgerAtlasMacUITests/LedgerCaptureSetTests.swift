@@ -877,15 +877,23 @@ extension MountedRoot {
     }
     let centre = NSPoint(x: frame.midX, y: frame.midY)
     let location = window.convertPoint(fromScreen: centre)
-    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-      guard
-        let event = NSEvent.mouseEvent(
-          with: type, location: location, modifierFlags: [],
-          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-          context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)
-      else { return false }
-      window.sendEvent(event)
+    func event(_ type: NSEvent.EventType) -> NSEvent? {
+      NSEvent.mouseEvent(
+        with: type, location: location, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)
+    }
+    guard let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return false }
+    // AppKit's own controls (toolbar buttons, segments, table rows) track the mouse inside the
+    // press until the release arrives in the app's queue, so it has to be waiting there. A
+    // SwiftUI button returns at once and leaves it, and then it is sent like any other event.
+    NSApplication.shared.postEvent(up, atStart: false)
+    window.sendEvent(down)
+    if let waiting = NSApplication.shared.nextEvent(
+      matching: .leftMouseUp, until: Date(), inMode: .default, dequeue: true)
+    {
       pump(0.05)
+      window.sendEvent(waiting)
     }
     pump(0.5)
     return true
