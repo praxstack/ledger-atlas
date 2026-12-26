@@ -56,6 +56,9 @@ public struct MoneyText: View {
   private let tone: Tone
   /// For balances, a negative amount is a problem (red); for a transaction it is just spending.
   private let negativeIsAlert: Bool
+  /// False leaves the paise out where room is short and the exact figure is one step away. It
+  /// cuts, never rounds, and VoiceOver still reads the whole amount.
+  private let showsFraction: Bool
 
   @Environment(\.ledgerFormatter) private var formatter
   @Environment(\.ledgerAmountColors) private var amountColors
@@ -64,20 +67,21 @@ public struct MoneyText: View {
 
   public init(
     _ amount: CurrencyAmount, size: Size = .row, sign: LedgerDisplayFormatter.SignStyle = .negativeOnly,
-    tone: Tone = .automatic, negativeIsAlert: Bool = false
+    tone: Tone = .automatic, negativeIsAlert: Bool = false, showsFraction: Bool = true
   ) {
     self.amount = amount
     self.size = size
     self.sign = sign
     self.tone = tone
     self.negativeIsAlert = negativeIsAlert
+    self.showsFraction = showsFraction
   }
 
   public var body: some View {
     let parts = formatter.parts(amount, sign: sign)
     let colors = palette(for: parts)
     let heroFont = size == .hero ? LedgerTheme.Typeface.heroFigure(scaledSize: heroPointSize) : nil
-    MoneyText.compose(parts, size: size, color: colors.main, quiet: colors.quiet, font: heroFont)
+    MoneyText.compose(showsFraction ? parts : parts.withoutFraction, size: size, color: colors.main, quiet: colors.quiet, font: heroFont)
       .lineLimit(1)
       .fixedSize(horizontal: true, vertical: false)
       .accessibilityElement(children: .ignore)

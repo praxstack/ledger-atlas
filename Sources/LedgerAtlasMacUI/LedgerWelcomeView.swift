@@ -11,10 +11,13 @@ struct LedgerWelcomeView: View {
   let createLedger: () -> Void
   let openLedger: () -> Void
   let trySampleData: () -> Void
+  /// The screen picked in the sidebar while no ledger is open. The welcome stays, so it says why.
+  var waitingScreen: String? = nil
 
   var body: some View {
     ScrollView {
       VStack(spacing: LedgerTheme.Space.xxl) {
+        if let waitingScreen { waitingNotice(waitingScreen) }
         header
         importPanel
         steps
@@ -29,7 +32,22 @@ struct LedgerWelcomeView: View {
       .frame(maxWidth: .infinity)
     }
     .ledgerCanvas()
-    .navigationTitle("Welcome")
+    .navigationTitle(waitingScreen ?? "Welcome")
+  }
+
+  static func waitingText(_ screen: String) -> String {
+    "\(screen) has nothing to show until a ledger is open. Import a backup, start an empty ledger or open one here."
+  }
+
+  private func waitingNotice(_ screen: String) -> some View {
+    Label(Self.waitingText(screen), systemImage: "info.circle")
+      .font(LedgerTheme.Typeface.secondary)
+      .foregroundStyle(LedgerTheme.ink)
+      .fixedSize(horizontal: false, vertical: true)
+      .padding(LedgerTheme.Space.m)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(LedgerTheme.accentSoft, in: .rect(cornerRadius: LedgerTheme.Radius.group))
+      .accessibilityElement(children: .combine)
   }
 
   private var header: some View {

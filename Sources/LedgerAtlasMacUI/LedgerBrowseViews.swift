@@ -27,6 +27,7 @@ struct LedgerBrowseList: View {
   var bulkEdit: ((LedgerBulkChange, [String]) -> Void)?
 
   @Environment(\.ledgerFormatter) private var formatter
+  @Environment(\.ledgerToday) private var today
   /// The inspector as the person last left it, kept across visits and launches: -1 until they
   /// touch it, then 0 hidden or 1 shown. Until then the first settled layout picks a default by
   /// width, so a small display is not left with a cramped table (see `body`).
@@ -47,7 +48,7 @@ struct LedgerBrowseList: View {
   @State private var matchCount = 0
   /// What the selected entries add up to, when more than one is selected (#237).
   @State private var selectionTotals: [LedgerBrowseTotal] = []
-  @State private var calendarMonth: (year: Int, month: Int)?
+  @State private var calendarMonth: LedgerBrowseMonth?
   @State private var calendarDays: [LedgerBrowseDay] = []
   /// True until the first index of this ledger is built; large ledgers build off the main thread.
   @State private var isLoading = true
@@ -76,6 +77,14 @@ struct LedgerBrowseList: View {
 
   private var tagNames: [String: String] {
     Dictionary(tags.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+  }
+
+  /// What the view asks the browser for: the person's filter, and in Calendar the month on show,
+  /// so its list and totals are that month's.
+  private var query: LedgerBrowseFilter {
+    var query = filter
+    if mode == .calendar { query.month = calendarMonth }
+    return query
   }
 
   /// The one selected entry; nil when none or several are selected.
@@ -177,7 +186,7 @@ struct LedgerBrowseList: View {
   private var csvExport: LedgerViewCSV {
     let browser = browser
     let mode = mode
-    let filter = filter
+    let filter = query
     let transactions = transactions
     let revisionTags = revisionTags
     let names = LedgerCSVExport.Names(
@@ -430,80 +439,17 @@ struct LedgerBrowseList: View {
 
   // MARK: Calendar
 
-  private var calendarGrid: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      HStack {
-        Button {
-          shiftMonth(by: -1)
-        } label: {
-          Image(systemName: "chevron.left")
-        }
-        .accessibilityLabel("Previous month")
-        Text(monthTitle).font(LedgerTheme.Typeface.cardTitle).foregroundStyle(LedgerTheme.ink)
-        Button {
-          shiftMonth(by: 1)
-        } label: {
-          Image(systemName: "chevron.right")
-        }
-        .accessibilityLabel("Next month")
-        Spacer()
-        if let day = filter.day {
-          Button("Show whole month") { filter.day = nil }
-            .accessibilityLabel("Show every day, not only \(Self.dayTitle(day))")
-        }
-      }
-      LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4)
-      {
-        ForEach(calendarDays, id: \.date) { day in
-          Button {
-            filter.day = filter.day == day.date ? nil : day.date
-          } label: {
-            VStack(spacing: 2) {
-              Text("\(day.date.day)").font(LedgerTheme.Typeface.body.monospacedDigit())
-                .foregroundStyle(LedgerTheme.ink)
-              Text("\(day.count)").font(LedgerTheme.Typeface.caption).monospacedDigit()
-                .foregroundStyle(LedgerTheme.inkTertiary)
-            }
-            .frame(maxWidth: .infinity, minHeight: 36)
-            // A soft accent fill and a solid accent outline, so the chosen day stays clear with
-            // Increase Contrast on.
-            .background(
-              filter.day == day.date ? LedgerTheme.accentSoft : LedgerTheme.card,
-              in: .rect(cornerRadius: LedgerTheme.Radius.control)
-            )
-            .overlay(
-              RoundedRectangle(cornerRadius: LedgerTheme.Radius.control)
-                .strokeBorder(
-                  filter.day == day.date ? LedgerTheme.accent : LedgerTheme.hairline,
-                  lineWidth: filter.day == day.date ? 2 : 0.5))
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel(
-            "\(Self.dayTitle(day.date)), \(ledgerCount(day.count, "transaction", "transactions")). \(Self.describe(day.totals, hidingAmounts: formatter.hidesAmounts))")
-          .accessibilityAddTraits(filter.day == day.date ? .isSelected : [])
-        }
-      }
-      if calendarDays.isEmpty {
-        Text("No transactions this month.")
-          .font(LedgerTheme.Typeface.caption)
-          .foregroundStyle(LedgerTheme.inkSecondary)
-      }
+  @ViewBuilder private var calendarGrid: some View {
+    if let calendarMonth {
+      LedgerCalendarMonth(
+        month: calendarMonth, days: calendarDays, selectedDay: $filter.day, show: showMonth)
     }
   }
 
-  private var monthTitle: String {
-    guard let calendarMonth else { return "" }
-    guard let first = try? SourceLocalDate(year: calendarMonth.year, month: calendarMonth.month, day: 1)
-    else { return String(format: "%04d-%02d", calendarMonth.year, calendarMonth.month) }
-    return formatter.monthTitle(first)
-  }
-
-  private func shiftMonth(by delta: Int) {
-    guard let current = calendarMonth else { return }
-    let index = current.year * 12 + (current.month - 1) + delta
-    calendarMonth = (index / 12, index % 12 + 1)
-    filter.day = nil
-    refreshCalendar()
+  private func showMonth(_ month: LedgerBrowseMonth) {
+    calendarMonth = month
+    // Clearing the day refreshes by itself; without one, the new month has to.
+    if filter.day == nil { refresh(keepingSelection: true) } else { filter.day = nil }
   }
 
   // MARK: Entries
@@ -518,25 +464,27 @@ struct LedgerBrowseList: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityLabel("Loading ledger")
     case .emptyLedger:
-      ContentUnavailableView(
+      LedgerEmptyState(
         "No transactions yet", systemImage: "tray",
-        description: Text("Add income, an expense or a transfer and it appears here."))
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    case .noNotes, .noMatches:
-      VStack(spacing: 12) {
-        ContentUnavailableView(
-          state == .noNotes ? "No notes" : "No matching transactions",
-          systemImage: "line.3.horizontal.decrease.circle",
-          description: Text(
-            state == .noNotes
-              ? "Transactions with a note appear here."
-              : "Nothing matches these filters."))
-        if filter.isActive {
-          Button("Clear filters") { filter = LedgerBrowseFilter() }
-            .keyboardShortcut(.escape, modifiers: [])
-        }
+        message: "Add income, an expense or a transfer and it appears here.")
+    case .emptyMonth:
+      LedgerEmptyState(
+        "Nothing this month", systemImage: "calendar",
+        message: "No entries are dated in this month. Use the arrows to look at another one.")
+    case .noNotes:
+      LedgerEmptyState(
+        "No notes yet", systemImage: "note.text",
+        message: "Entries that carry a note are listed here.")
+    case .noMatches:
+      LedgerEmptyState(
+        "No matching transactions", systemImage: "line.3.horizontal.decrease.circle",
+        message: mode == .calendar
+          ? "Nothing in this month matches these filters." : "Nothing matches these filters."
+      ) {
+        Button("Clear filters") { filter = LedgerBrowseFilter() }
+          .buttonStyle(LedgerSecondaryButtonStyle())
+          .keyboardShortcut(.escape, modifiers: [])
       }
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
     case .entries:
       entryList
     }
@@ -623,7 +571,7 @@ struct LedgerBrowseList: View {
       Image(systemName: symbol)
         .font(LedgerTheme.Typeface.caption)
         .foregroundStyle(LedgerTheme.inkSecondary)
-        .frame(width: 26, height: 26)
+        .frame(width: 28, height: 28)
         .background(LedgerTheme.fieldFill, in: .rect(cornerRadius: LedgerTheme.Radius.control))
     }
     .buttonStyle(.plain)
@@ -787,14 +735,14 @@ struct LedgerBrowseList: View {
     } label: {
       HStack {
         Text("Split purchase").font(LedgerTheme.Typeface.body).foregroundStyle(LedgerTheme.ink)
-        Text("\(purchase.lines.count) categories").font(LedgerTheme.Typeface.caption)
+        Text(ledgerCount(purchase.lines.count, "part", "parts")).font(LedgerTheme.Typeface.caption)
           .foregroundStyle(LedgerTheme.inkSecondary)
         Spacer(minLength: LedgerTheme.Space.s)
         MoneyText(purchase.parentAmount, size: .row)
       }
     }
     .accessibilityLabel(
-      "Split purchase, \(formatter.parts(purchase.parentAmount).text), \(purchase.lines.count) categories"
+      "Split purchase, \(formatter.parts(purchase.parentAmount).text), \(ledgerCount(purchase.lines.count, "part", "parts"))"
     )
   }
 
@@ -802,6 +750,7 @@ struct LedgerBrowseList: View {
     if let page, page.pageCount > 1 {
       HStack(spacing: LedgerTheme.Space.s) {
         Button("Previous page") { pageIndex = max(0, page.pageIndex - 1) }
+          .buttonStyle(LedgerSecondaryButtonStyle())
           .disabled(page.pageIndex == 0)
           .keyboardShortcut("[", modifiers: .command)
         Text("Page \(page.pageIndex + 1) of \(page.pageCount)")
@@ -810,6 +759,7 @@ struct LedgerBrowseList: View {
           .foregroundStyle(LedgerTheme.inkSecondary)
           .accessibilityLabel("Page \(page.pageIndex + 1) of \(page.pageCount)")
         Button("Next page") { pageIndex = min(page.pageCount - 1, page.pageIndex + 1) }
+          .buttonStyle(LedgerSecondaryButtonStyle())
           .disabled(page.pageIndex + 1 >= page.pageCount)
           .keyboardShortcut("]", modifiers: .command)
         Spacer(minLength: 0)
@@ -941,7 +891,7 @@ struct LedgerBrowseList: View {
 
   /// Every entry this view matches, on every page (⌘A selects the rows on this page).
   private func selectAllMatching() {
-    selectedIDs = Set(browser.matches(mode: mode, filter: filter).map { browser.entries[$0].id })
+    selectedIDs = Set(browser.matches(mode: mode, filter: query).map { browser.entries[$0].id })
   }
 
   // MARK: State
@@ -979,14 +929,17 @@ struct LedgerBrowseList: View {
   private func apply(_ built: LedgerBrowser) {
     browser = built
     isLoading = false
-    if calendarMonth == nil, let newest = browser.entries.first?.occurredAt.date {
-      calendarMonth = (newest.year, newest.month)
+    if calendarMonth == nil {
+      calendarMonth = LedgerMonthGrid.openingMonth(
+        newestFirst: browser.entries.lazy.map(\.occurredAt.date),
+        today: today ?? EntryDateField.today())
     }
     refresh(keepingSelection: true)
   }
 
   private func refresh(keepingSelection: Bool) {
-    let matches = browser.matches(mode: mode, filter: filter)
+    let query = query
+    let matches = browser.matches(mode: mode, filter: query)
     matchCount = matches.count
     // Several selected: keep only what this view still shows, so the bulk bar never counts
     // entries a filter has hidden.
@@ -995,13 +948,13 @@ struct LedgerBrowseList: View {
       selectedIDs.formIntersection(shown)
     }
     if keepingSelection, let selectedID,
-      let index = browser.pageIndex(of: selectedID, mode: mode, filter: filter)
+      let index = browser.pageIndex(of: selectedID, mode: mode, filter: query)
     {
       pageIndex = index
     } else {
       pageIndex = 0
     }
-    totals = browser.totals(mode: mode, filter: filter)
+    totals = browser.totals(mode: mode, filter: query)
     refreshSelectionTotals()
     refreshPage()
     refreshCalendar()
@@ -1012,7 +965,7 @@ struct LedgerBrowseList: View {
   }
 
   private func refreshPage() {
-    page = browser.page(mode: mode, filter: filter, pageIndex: pageIndex)
+    page = browser.page(mode: mode, filter: query, pageIndex: pageIndex)
   }
 
   private func refreshCalendar() {
@@ -1069,21 +1022,6 @@ struct LedgerBrowseList: View {
     return parts.isEmpty ? nil : parts.joined(separator: "; ")
   }
 
-  static func describe(_ totals: [LedgerBrowseTotal], hidingAmounts: Bool) -> String {
-    let money = LedgerDisplayFormatter(
-      locale: Locale(identifier: "en_US_POSIX"), hidesAmounts: hidingAmounts)
-    return totals.map { total in
-      let income = total.income.map { money.plain($0) } ?? "unavailable"
-      let expense = total.expense.map { money.plain($0) } ?? "unavailable"
-      return "\(total.unitCode) in \(income), out \(expense)"
-    }
-    .joined(separator: "; ")
-  }
-
-  static func dayTitle(_ date: SourceLocalDate) -> String {
-    String(format: "%04d-%02d-%02d", date.year, date.month, date.day)
-  }
-
   static func indicatorSymbol(_ indicator: LedgerBrowseIndicator) -> String {
     switch indicator {
     case .note: "note.text"
@@ -1107,7 +1045,7 @@ struct LedgerBrowseList: View {
 
 /// What the ledger's entry area shows. Pure, so each operational state is testable.
 package enum LedgerBrowseContent: Equatable {
-  case loading, emptyLedger, noNotes, noMatches, entries
+  case loading, emptyLedger, emptyMonth, noNotes, noMatches, entries
 
   package static func state(
     isLoading: Bool, entryCount: Int, matchCount: Int?, filterActive: Bool,
@@ -1118,6 +1056,7 @@ package enum LedgerBrowseContent: Equatable {
     if let matchCount, matchCount == 0, filterActive || mode == .note {
       return mode == .note && !filterActive ? .noNotes : .noMatches
     }
+    if mode == .calendar, matchCount == 0 { return .emptyMonth }
     return .entries
   }
 }

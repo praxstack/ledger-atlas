@@ -1,0 +1,112 @@
+import LedgerCore
+import SwiftUI
+
+/// The frame every small form sheet shares: a title that says what it makes, the fields, and
+/// Cancel and the main button together at the bottom right. Escape cancels and Return saves.
+struct LedgerFormSheet<Fields: View>: View {
+  let title: String
+  let confirm: String
+  let canConfirm: Bool
+  let width: CGFloat
+  let save: () -> Void
+  let fields: Fields
+  @Environment(\.dismiss) private var dismiss
+
+  init(
+    _ title: String, confirm: String = "Save", canConfirm: Bool, width: CGFloat = 420,
+    save: @escaping () -> Void, @ViewBuilder fields: () -> Fields
+  ) {
+    self.title = title
+    self.confirm = confirm
+    self.canConfirm = canConfirm
+    self.width = width
+    self.save = save
+    self.fields = fields()
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: LedgerTheme.Space.l) {
+      Text(title)
+        .font(LedgerTheme.Typeface.screenTitle)
+        .foregroundStyle(LedgerTheme.ink)
+        .accessibilityAddTraits(.isHeader)
+      Form { fields }
+      HStack(spacing: LedgerTheme.Space.s) {
+        Spacer()
+        Button("Cancel", role: .cancel) { dismiss() }
+          .keyboardShortcut(.cancelAction)
+          .buttonStyle(LedgerSecondaryButtonStyle())
+        Button(confirm, action: save)
+          .keyboardShortcut(.defaultAction)
+          .buttonStyle(LedgerPrimaryButtonStyle())
+          .disabled(!canConfirm)
+      }
+    }
+    .padding(LedgerTheme.Space.xl)
+    .frame(width: width)
+  }
+}
+
+/// A quiet sentence under a field, saying what a choice does.
+struct LedgerFormNote: View {
+  let text: String
+
+  init(_ text: String) { self.text = text }
+
+  var body: some View {
+    Text(text)
+      .font(LedgerTheme.Typeface.caption)
+      .foregroundStyle(LedgerTheme.inkSecondary)
+  }
+}
+
+/// Tags to tick on or off. A long list scrolls inside the sheet, so the sheet's own buttons
+/// never end up below the screen.
+struct LedgerTagToggles: View {
+  let tags: [LedgerTag]
+  @Binding var selected: Set<String>
+
+  private static let scrollsAbove = 8
+
+  var body: some View {
+    if tags.count > Self.scrollsAbove {
+      ScrollView { toggles.padding(.trailing, LedgerTheme.Space.m) }
+        .frame(height: 200)
+    } else {
+      toggles
+    }
+  }
+
+  private var toggles: some View {
+    VStack(alignment: .leading, spacing: LedgerTheme.Space.s) {
+      ForEach(tags, id: \.id) { tag in
+        Toggle(
+          tag.lifecycle == .active ? tag.name : "\(tag.name) (retired)",
+          isOn: Binding(
+            get: { selected.contains(tag.id) },
+            set: { if $0 { selected.insert(tag.id) } else { selected.remove(tag.id) } }))
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+extension View {
+  /// The one way into editing, in the same place on every screen that can change something: an
+  /// Edit button in the toolbar while the ledger is read-only. `subject` ("accounts") names it
+  /// for VoiceOver.
+  func ledgerEditToolbar(_ subject: String, isShown: Bool, begin: @escaping () -> Void) -> some View {
+    toolbar {
+      if isShown {
+        ToolbarItem {
+          Button(action: begin) {
+            Label(LedgerView.beginEditingTitle, systemImage: "pencil")
+          }
+          .labelStyle(.titleAndIcon)
+          .accessibilityLabel("Edit \(subject)")
+          .help("Edit \(subject). The ledger is read-only until you do.")
+        }
+      }
+    }
+  }
+}

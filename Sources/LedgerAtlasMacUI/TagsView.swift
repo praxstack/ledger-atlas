@@ -137,6 +137,8 @@ struct TagsView: View {
   @State private var pendingUse: PendingTemplateUse?
   @State private var showingMemoForm = false
   @State private var editingMemo: LedgerMemo?
+  /// A New button was pressed on an empty list: its form opens once editing has begun.
+  @State private var opensFormWhenEditing = false
 
   private struct PendingTemplateUse: Identifiable {
     let template: LedgerTransactionTemplate
@@ -158,29 +160,22 @@ struct TagsView: View {
           state: state, title: "No tags", systemImage: "number",
           message: "Choose a ledger to view its tags and memos.", failure: lastFailure, open: open)
       }
-      if case .loaded = state {
+      if showsActionBar {
         LedgerActionBar {
-          if isEditing {
-            switch section {
-            case .tags:
-              Button("New tag") { showingTagForm = true }.buttonStyle(LedgerPrimaryButtonStyle())
-            case .templates:
-              Button("New template") { showingTemplateForm = true }
-                .buttonStyle(LedgerPrimaryButtonStyle())
-                .disabled(accounts.allSatisfy { $0.lifecycle != .active })
-            case .memos:
-              Button("New memo") { showingMemoForm = true }.buttonStyle(LedgerPrimaryButtonStyle())
-            }
-          } else {
-            Button("Begin editing", action: beginEditing)
-              .buttonStyle(LedgerSecondaryButtonStyle())
-              .accessibilityLabel("Begin editing tags, templates and memos")
+          if isEditing, !sectionIsEmpty {
+            Button(newTitle, action: showForm)
+              .buttonStyle(LedgerPrimaryButtonStyle())
+              .disabled(!canCreate)
           }
-          if let lastFailure { LedgerStatusLine(failure: lastFailure) }
+          LedgerStatusLine(failure: lastFailure)
         }
-      } else if let lastFailure {
-        LedgerActionBar { LedgerStatusLine(failure: lastFailure) }
       }
+    }
+    .ledgerEditToolbar(
+      "tags, templates and memos", isShown: !isEditing && !sectionIsEmpty, begin: beginEditing)
+    .onChange(of: isEditing) { _, editing in
+      if editing, opensFormWhenEditing { showForm() }
+      opensFormWhenEditing = false
     }
     .ledgerCanvas()
     .navigationTitle("Tags & Memos")
@@ -252,6 +247,58 @@ struct TagsView: View {
     }
   }
 
+  /// What the list on screen holds, and whether anything is in it.
+  private var sectionIsEmpty: Bool {
+    guard case .loaded = state else { return true }
+    return switch section {
+    case .tags: tags.isEmpty
+    case .templates: AnnotationPresentation.activeTemplates(templates).isEmpty
+    case .memos: AnnotationPresentation.activeMemos(memos).isEmpty
+    }
+  }
+
+  private var showsActionBar: Bool {
+    guard case .loaded = state else { return false }
+    return lastFailure != nil || (isEditing && !sectionIsEmpty)
+  }
+
+  private var newTitle: String {
+    switch section {
+    case .tags: "New tag"
+    case .templates: "New template"
+    case .memos: "New memo"
+    }
+  }
+
+  /// A template needs an account to record into.
+  private var canCreate: Bool {
+    section != .templates || accounts.contains { $0.lifecycle == .active }
+  }
+
+  private func showForm() {
+    switch section {
+    case .tags: showingTagForm = true
+    case .templates: showingTemplateForm = true
+    case .memos: showingMemoForm = true
+    }
+  }
+
+  /// An empty list offers its own first step; pressed while read-only, it begins editing first.
+  private func emptySection(_ title: String, systemImage: String, message: String) -> some View {
+    LedgerEmptyState(title, systemImage: systemImage, message: message) {
+      Button(newTitle) {
+        if isEditing {
+          showForm()
+        } else {
+          opensFormWhenEditing = true
+          beginEditing()
+        }
+      }
+      .buttonStyle(LedgerPrimaryButtonStyle())
+      .disabled(!canCreate)
+    }
+  }
+
   private func isPresent<Item>(_ item: Binding<Item?>) -> Binding<Bool> {
     Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
   }
@@ -259,9 +306,9 @@ struct TagsView: View {
   @ViewBuilder private var tagList: some View {
     let ordered = AnnotationPresentation.sortedTags(tags)
     if ordered.isEmpty {
-      LedgerEmptyState(
-        "No tags", systemImage: "number",
-        message: isEditing ? "Create a tag to label transactions across categories." : "Begin editing to create tags.")
+      emptySection(
+        "No tags yet", systemImage: "number",
+        message: "A tag groups transactions across categories, such as everything from one trip.")
     } else {
       let counts = AnnotationPresentation.usageCounts(transactions: transactions, revisionTags: revisionTags)
       let spending = PlanningInsights.tagSpending(transactions: transactions, revisionTags: revisionTags)
@@ -318,9 +365,11 @@ struct TagsView: View {
   @ViewBuilder private var templateList: some View {
     let active = AnnotationPresentation.activeTemplates(templates)
     if active.isEmpty {
-      LedgerEmptyState(
-        "No templates", systemImage: "doc.on.doc",
-        message: isEditing ? "Save a transaction you repeat, then record it in one step." : "Begin editing to create templates.")
+      emptySection(
+        "No templates yet", systemImage: "doc.on.doc",
+        message: canCreate
+          ? "Save a transaction you repeat, then record it again in one step."
+          : "A template records into an account, so add an account first.")
     } else {
       List(active, id: \.id) { template in
         let summary = AnnotationPresentation.templateSummary(
@@ -366,9 +415,9 @@ struct TagsView: View {
   @ViewBuilder private var memoList: some View {
     let active = AnnotationPresentation.activeMemos(memos)
     if active.isEmpty {
-      LedgerEmptyState(
-        "No memos", systemImage: "note.text",
-        message: isEditing ? "Write a note for a day, such as a trip or a bill you expect." : "Begin editing to write memos.")
+      emptySection(
+        "No memos yet", systemImage: "note.text",
+        message: "Write a note for a day, such as a trip or a bill you expect.")
     } else {
       List(active, id: \.id) { memo in
         let date = formatter.date(memo.date)
@@ -425,22 +474,15 @@ struct TagNameForm: View {
   private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
   var body: some View {
-    Form {
-      Text(title).font(LedgerTheme.Typeface.cardTitle).foregroundStyle(LedgerTheme.ink)
-      TextField(fieldLabel, text: $name)
-      HStack {
-        Button("Cancel", role: .cancel) { dismiss() }
-        Spacer()
-        Button("Save") {
-          onSave(trimmed)
-          dismiss()
-        }
-        .disabled(!isValid(trimmed))
-        .keyboardShortcut(.defaultAction)
+    LedgerFormSheet(
+      title, canConfirm: isValid(trimmed), width: 360,
+      save: {
+        onSave(trimmed)
+        dismiss()
       }
+    ) {
+      TextField(fieldLabel, text: $name)
     }
-    .padding(20)
-    .frame(width: 360)
   }
 }
 
@@ -461,33 +503,21 @@ struct TagPickerForm: View {
   }
 
   var body: some View {
-    Form {
-      Text("Tags").font(LedgerTheme.Typeface.cardTitle).foregroundStyle(LedgerTheme.ink)
-      let choices = AnnotationPresentation.selectableTags(tags, keeping: original)
+    let choices = AnnotationPresentation.selectableTags(tags, keeping: original)
+    LedgerFormSheet(
+      "Tags", canConfirm: selected != original, width: 360,
+      save: {
+        guard let links = try? LedgerTagLinks(Array(selected)) else { return }
+        onSave(links)
+        dismiss()
+      }
+    ) {
       if choices.isEmpty {
-        Text("No tags yet. Create tags under Tags & Memos.").font(LedgerTheme.Typeface.secondary).foregroundStyle(LedgerTheme.inkSecondary)
-      }
-      ForEach(choices, id: \.id) { tag in
-        Toggle(
-          tag.lifecycle == .active ? tag.name : "\(tag.name) (retired)",
-          isOn: Binding(
-            get: { selected.contains(tag.id) },
-            set: { if $0 { selected.insert(tag.id) } else { selected.remove(tag.id) } }))
-      }
-      HStack {
-        Button("Cancel", role: .cancel) { dismiss() }
-        Spacer()
-        Button("Save") {
-          guard let links = try? LedgerTagLinks(Array(selected)) else { return }
-          onSave(links)
-          dismiss()
-        }
-        .disabled(selected == original)
-        .keyboardShortcut(.defaultAction)
+        LedgerFormNote("No tags yet. Create tags under Tags & Memos.")
+      } else {
+        LedgerTagToggles(tags: choices, selected: $selected)
       }
     }
-    .padding(20)
-    .frame(width: 360)
   }
 }
 
@@ -539,8 +569,14 @@ struct TemplateForm: View {
   }
 
   var body: some View {
-    Form {
-      Text(template == nil ? "New template" : "Edit template").font(LedgerTheme.Typeface.cardTitle).foregroundStyle(LedgerTheme.ink)
+    LedgerFormSheet(
+      template == nil ? "New template" : "Edit template", canConfirm: build() != nil, width: 440,
+      save: {
+        guard let built = build() else { return }
+        onSave(built)
+        dismiss()
+      }
+    ) {
       TextField("Template name", text: $name)
       if template == nil {
         Picker("Kind", selection: $kind) {
@@ -566,34 +602,13 @@ struct TemplateForm: View {
           ForEach(eligibleCategories, id: \.id) { Text($0.name).tag(Optional($0.id)) }
         }
       }
-      TextField("Amount (\(currencyUnit ?? "—"))", text: $amount)
+      TextField(currencyUnit.map { "Amount (\($0))" } ?? "Amount", text: $amount)
       TextField("Note", text: $note)
       let choices = AnnotationPresentation.selectableTags(tags, keeping: selectedTags)
       if !choices.isEmpty {
-        Section("Tags") {
-          ForEach(choices, id: \.id) { tag in
-            Toggle(
-              tag.lifecycle == .active ? tag.name : "\(tag.name) (retired)",
-              isOn: Binding(
-                get: { selectedTags.contains(tag.id) },
-                set: { if $0 { selectedTags.insert(tag.id) } else { selectedTags.remove(tag.id) } }))
-          }
-        }
-      }
-      HStack {
-        Button("Cancel", role: .cancel) { dismiss() }
-        Spacer()
-        Button("Save") {
-          guard let built = build() else { return }
-          onSave(built)
-          dismiss()
-        }
-        .disabled(build() == nil)
-        .keyboardShortcut(.defaultAction)
+        LabeledContent("Tags") { LedgerTagToggles(tags: choices, selected: $selectedTags) }
       }
     }
-    .padding(20)
-    .frame(width: 440)
     .onChange(of: kind) {
       if kind == .transfer { categoryID = nil } else { counterAccountID = nil }
       if let categoryID, !eligibleCategories.contains(where: { $0.id == categoryID }) {
@@ -647,26 +662,19 @@ struct MemoForm: View {
   }
 
   var body: some View {
-    Form {
-      Text(memo == nil ? "New memo" : "Edit memo").font(LedgerTheme.Typeface.cardTitle).foregroundStyle(LedgerTheme.ink)
+    LedgerFormSheet(
+      memo == nil ? "New memo" : "Edit memo", canConfirm: build() != nil, width: 440,
+      save: {
+        guard let built = build() else { return }
+        onSave(built)
+        dismiss()
+      }
+    ) {
       DatePicker("Day", selection: $day, displayedComponents: .date)
       TextEditor(text: $text)
         .frame(minHeight: 120)
         .accessibilityLabel("Memo text")
-      HStack {
-        Button("Cancel", role: .cancel) { dismiss() }
-        Spacer()
-        Button("Save") {
-          guard let built = build() else { return }
-          onSave(built)
-          dismiss()
-        }
-        .disabled(build() == nil)
-        .keyboardShortcut(.defaultAction)
-      }
     }
-    .padding(20)
-    .frame(width: 440)
   }
 
   private func build() -> LedgerMemo? {

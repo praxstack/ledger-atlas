@@ -219,7 +219,9 @@ public struct LedgerAtlasRootView: View {
       LedgerSidebar(
         selection: $selection, focusedAccountID: $focusedAccountID,
         accounts: appLock.isLocked ? [] : sidebarAccounts,
-        showsImportCard: !appLock.isLocked && session.screen != .loaded,
+        // Every other screen without a ledger offers the import itself, as its main action.
+        showsImportCard: !appLock.isLocked && session.screen != .loaded
+          && (selection == .settings || selection == .about),
         importDisabled: journey.backgroundWork != nil,
         importBackup: chooseImportSource,
         reviewCount: appLock.isLocked ? 0 : journey.waitingReviewIDs.count)
@@ -287,6 +289,9 @@ public struct LedgerAtlasRootView: View {
       LedgerAppearance.apply(productSettings.appearance)
     }
     .environment(\.ledgerFormatter, LedgerDisplayFormatter(settings: productSettings))
+    .environment(
+      \.ledgerToday, todayOverride?() ?? LedgerPeriodRule.today(in: productSettings.timeZone))
+    .environment(\.ledgerFirstWeekday, productSettings.periodRule.firstWeekday)
     .environment(\.ledgerReduceMotion, effectiveReduceMotion)
     .environment(\.ledgerAttachReceipt, attachReceipt)
     .environment(\.ledgerAmountColors, productSettings.amountColors)
@@ -1597,11 +1602,19 @@ public struct LedgerAtlasRootView: View {
         sourceTimeZoneIdentifier: $sourceTimeZoneIdentifier, failure: nil,
         importDisabled: journey.backgroundWork != nil,
         importBackup: chooseImportSource, createLedger: createLedger, openLedger: openLedger,
-        trySampleData: openSampleLedger)
+        trySampleData: openSampleLedger,
+        waitingScreen: selection == .overview ? nil : selection.sidebarTitle)
+        // Back to the top for each screen picked, where the reason is.
+        .id(selection)
     } else if selection == .onboarding {
       LedgerGetStartedView(
         hasLedger: session.screen == .loaded,
         historyImported: session.screen == .loaded && journey.hasImportedHistory,
+        progress: .init(
+          hasAccounts: journey.snapshot?.accounts.isEmpty == false,
+          hasEntries: journey.snapshot?.transactions.isEmpty == false,
+          hasBudget: journey.snapshot?.budgets.isEmpty == false,
+          hasPasscode: appLock.hasPasscode),
         importDisabled: journey.backgroundWork != nil,
         importBackup: chooseImportSource,
         show: { selection = $0 })

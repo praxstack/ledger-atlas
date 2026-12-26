@@ -1106,10 +1106,8 @@ public final class LedgerJourney {
     let detail: String
     do {
       try refuseWhenReceiptsArePresent()
-      let exported = try exportPackage()
-      return SurfaceRow(
-        id: "manifest", title: "Portable package",
-        detail: "Ready · schema \(exported.manifest.schemaVersion)")
+      _ = try exportPackage()
+      return SurfaceRow(id: "manifest", title: "Portable package", detail: "Ready to export")
     } catch ReceiptAttachmentError.receiptsCannotTravelInPackages {
       detail = "Has receipts · use Save 1:1 backup"
     } catch LedgerApplication.Error.packageTooLarge {

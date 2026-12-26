@@ -159,26 +159,13 @@ struct LedgerView: View {
                 Label(Self.beginEditingTitle, systemImage: "pencil")
               }
               .labelStyle(.titleAndIcon)
-              .help("Begin editing. The ledger is read-only until you do.")
+              .help("Edit transactions. The ledger is read-only until you do.")
             }
           }
           if review == nil {
             ToolbarItem(placement: .primaryAction) {
               // The one primary action on the screen. Read-only, it begins editing first.
-              Button {
-                if isEditing {
-                  entryForm = EntryFormRequest()
-                } else {
-                  opensFormWhenEditing = true
-                  beginEditing()
-                  // If editing can't begin (ledger busy or locked), forget the request, so a
-                  // later Begin editing never pops the form up unasked.
-                  Task {
-                    try? await Task.sleep(for: .seconds(3))
-                    opensFormWhenEditing = false
-                  }
-                }
-              } label: {
+              Button(action: startEntry) {
                 Label(Self.newTransactionTitle, systemImage: "plus")
                   .labelStyle(.titleAndIcon)
               }
@@ -191,49 +178,17 @@ struct LedgerView: View {
         }
       } else {
         switch state {
-        case .noLedger:
-          openPrompt(
-            title: "Open a ledger", icon: "folder",
-            description: "Choose a Ledger Atlas ledger, or import a Money Manager backup.",
-            buttonTitle: "Open Ledger…", guidance: .noLedger,
-            failure: lifecycleMessage ?? lastFailure)
-        case .loading:
-          ProgressView("Opening ledger…")
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .unavailable:
-          openPrompt(
-            title: "Ledger unavailable", icon: "exclamationmark.triangle",
-            description: "This ledger could not be opened safely.",
-            buttonTitle: "Choose another ledger…", guidance: .unavailable,
-            failure: lifecycleMessage ?? lastFailure)
+        case .noLedger, .loading, .unavailable:
+          LedgerSessionEmptyState(
+            state: state, title: "", systemImage: "folder", message: "",
+            failure: lifecycleMessage ?? lastFailure, open: open)
         case .loaded(let snapshot)
         where snapshot.transactions.isEmpty && snapshot.undisplayedImportedEventCount > 0:
-          ContentUnavailableView(
-            "Imported data is preserved", systemImage: "archivebox",
-            description: Text(
-              "This ledger has imported records that are not yet displayable in the native ledger."))
+          LedgerEmptyState(
+            "Your imported records are safe", systemImage: "archivebox",
+            message: "This ledger holds imported records that this version can't show as transactions. They stay in the ledger and in its backups.")
         case .loaded(let snapshot) where snapshot.transactions.isEmpty:
-          VStack(spacing: 12) {
-            ContentUnavailableView(
-              "No transactions", systemImage: "list.bullet",
-              description: Text(
-                lifecycleMessage ?? "This native ledger has no transactions yet."))
-            if isEditing {
-              HStack {
-                Button("New transaction") { entryForm = EntryFormRequest() }
-                  .accessibilityLabel("New income or expense")
-                Button("New split purchase") { showingSplitForm = true }
-                  .accessibilityLabel("New split purchase")
-              }
-            } else {
-              Button("Begin editing", action: beginEditing)
-                .accessibilityLabel("Begin editing")
-            }
-            if let importBackup {
-              Button(LedgerAtlasRootView.importBackupActionTitle, action: importBackup)
-            }
-          }
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          noTransactions
         case .loaded(let snapshot):
           List {
             ForEach(snapshot.transactions) { transaction in
@@ -245,7 +200,7 @@ struct LedgerView: View {
               }
             }
           }
-          .navigationTitle("Ledger")
+          .navigationTitle("Transactions")
         }
       }
     }
@@ -333,7 +288,49 @@ struct LedgerView: View {
     .onChange(of: accounts.count) { _, _ in presentIntentIfNeeded() }
   }
 
-  /// To Review with nothing waiting: says what would.
+  /// A ledger with nothing in it yet: the first entry is one click away, and so is the import.
+  private var noTransactions: some View {
+    VStack(spacing: 0) {
+      LedgerEmptyState(
+        "No transactions yet", systemImage: "list.bullet",
+        message: accounts.isEmpty
+          ? "Every entry belongs to an account, so add your first account under Accounts. Or bring over your Money Manager history."
+          : "Add what you spend and earn as it happens, or bring over your Money Manager history."
+      ) {
+        if !accounts.isEmpty {
+          Button("New transaction", action: startEntry)
+            .buttonStyle(LedgerPrimaryButtonStyle())
+            .accessibilityLabel("New income or expense")
+        }
+        if let importBackup {
+          Button(LedgerAtlasRootView.importBackupActionTitle, action: importBackup)
+            .buttonStyle(LedgerSecondaryButtonStyle())
+        }
+      }
+      if lifecycleMessage != nil || lastFailure != nil {
+        LedgerActionBar { LedgerStatusLine(failure: lastFailure, status: lifecycleMessage) }
+      }
+    }
+    .ledgerCanvas()
+    .navigationTitle("Transactions")
+  }
+
+  /// Opens the entry form. Read-only, it begins editing first.
+  private func startEntry() {
+    if isEditing {
+      entryForm = EntryFormRequest()
+      return
+    }
+    opensFormWhenEditing = true
+    beginEditing()
+    // If editing can't begin (ledger busy or locked), forget the request, so a later Edit
+    // never pops the form up unasked.
+    Task {
+      try? await Task.sleep(for: .seconds(3))
+      opensFormWhenEditing = false
+    }
+  }
+
   /// Below the list: a bulk change being written, or the notice with Revert once it's done.
   @ViewBuilder private var bulkStatus: some View {
     if let bulkWork {
@@ -345,11 +342,11 @@ struct LedgerView: View {
     }
   }
 
+  /// To Review with nothing waiting: says what would.
   private var reviewEmpty: some View {
-    ContentUnavailableView(
+    LedgerEmptyState(
       LedgerReviewMode.emptyTitle, systemImage: "checkmark.circle",
-      description: Text(LedgerReviewMode.emptyText))
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      message: LedgerReviewMode.emptyText)
       .ledgerCanvas()
       .navigationTitle(LedgerReviewMode.title)
   }
@@ -507,28 +504,6 @@ struct LedgerView: View {
     guard let intentRequest, entryForm == nil, !accounts.isEmpty else { return }
     guard intentRequest.kind == .addExpense || intentRequest.kind == .addIncome else { return }
     entryForm = EntryFormRequest(upcoming: intentRequest.showsUpcoming ? upcoming : nil)
-  }
-
-  private func openPrompt(
-    title: String, icon: String, description: String, buttonTitle: String,
-    guidance: LedgerLifecycleGuidance? = nil, failure: String? = nil
-  )
-    -> some View
-  {
-    VStack(spacing: 12) {
-      Image(systemName: icon).font(.largeTitle).foregroundStyle(LedgerTheme.inkTertiary)
-      Text(title).font(.title2.bold())
-      Text(description).foregroundStyle(LedgerTheme.inkSecondary)
-      if let guidance { LedgerLifecycleGuidanceView(guidance: guidance, failure: failure) }
-      HStack {
-        Button(buttonTitle, action: open)
-        if let importBackup {
-          Button(LedgerAtlasRootView.importBackupActionTitle, action: importBackup)
-        }
-      }
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .padding(32)
   }
 }
 

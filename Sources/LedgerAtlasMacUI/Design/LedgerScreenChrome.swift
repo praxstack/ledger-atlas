@@ -104,6 +104,21 @@ struct LedgerActionBar<Content: View>: View {
   }
 }
 
+/// Buttons side by side, or one under the other when the card is too narrow for them, so a
+/// label never wraps inside its button.
+struct LedgerButtonRow<Content: View>: View {
+  let content: Content
+
+  init(@ViewBuilder content: () -> Content) { self.content = content() }
+
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: LedgerTheme.Space.s) { content }.fixedSize()
+      VStack(alignment: .leading, spacing: LedgerTheme.Space.s) { content }
+    }
+  }
+}
+
 /// A plain row inside a card: an optional leading tile, a title with a quiet detail under it,
 /// and trailing content (a figure, a badge, a chevron).
 struct LedgerRow<Leading: View, Trailing: View>: View {
@@ -155,11 +170,6 @@ extension LedgerRow where Leading == EmptyView, Trailing == EmptyView {
   init(_ title: String, detail: String? = nil) {
     self.init(title, detail: detail, leading: { EmptyView() }, trailing: { EmptyView() })
   }
-}
-
-/// "1 category", "4 categories": a count that agrees with its noun.
-func ledgerCount(_ count: Int, _ one: String, _ many: String) -> String {
-  "\(count) \(count == 1 ? one : many)"
 }
 
 /// A hairline between rows in a card, inset like the row text. One device pixel tall: on a 1x
@@ -268,6 +278,8 @@ struct LedgerCardColumn<Content: View>: View {
     List {
       Group { content }
         .frame(maxWidth: maxWidth, alignment: .leading)
+        // Centred once the window is wider than the column, so the spare room is even.
+        .frame(maxWidth: .infinity)
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
         .listRowInsets(
@@ -279,6 +291,48 @@ struct LedgerCardColumn<Content: View>: View {
     .scrollContentBackground(.hidden)
     .contentMargins(.vertical, LedgerTheme.Space.l, for: .scrollContent)
     .ledgerCanvas()
+  }
+}
+
+/// A card that stays folded until it is wanted: for detail few people need. The whole header
+/// line opens it, and its chevron always shows.
+struct LedgerDisclosureCard<Content: View>: View {
+  let title: String
+  let detail: String
+  let content: Content
+  @State private var isOpen = false
+
+  init(_ title: String, detail: String, @ViewBuilder content: () -> Content) {
+    self.title = title
+    self.detail = detail
+    self.content = content()
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: LedgerTheme.Space.l) {
+      Button {
+        isOpen.toggle()
+      } label: {
+        HStack(spacing: LedgerTheme.Space.m) {
+          VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
+            Text(title).font(LedgerTheme.Typeface.cardTitle).foregroundStyle(LedgerTheme.ink)
+            Text(detail).font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
+          }
+          Spacer(minLength: LedgerTheme.Space.s)
+          Image(systemName: isOpen ? "chevron.down" : "chevron.right")
+            .font(LedgerTheme.Typeface.captionEmphasis)
+            .foregroundStyle(LedgerTheme.inkTertiary)
+        }
+        .frame(maxWidth: .infinity, minHeight: LedgerTheme.Metrics.compactRow, alignment: .leading)
+        .contentShape(.rect)
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(title)
+      .accessibilityValue(isOpen ? "Open" : "Closed")
+      .accessibilityHint(detail)
+      if isOpen { content }
+    }
+    .ledgerCard()
   }
 }
 
@@ -348,7 +402,7 @@ struct LedgerRowActionsLabel: View {
     Image(systemName: "ellipsis.circle")
       .font(LedgerTheme.Typeface.body)
       .foregroundStyle(LedgerTheme.inkSecondary)
-      .frame(minWidth: 24, minHeight: 24)
+      .frame(minWidth: 28, minHeight: 28)
       .contentShape(Rectangle())
       .accessibilityHidden(true)
   }

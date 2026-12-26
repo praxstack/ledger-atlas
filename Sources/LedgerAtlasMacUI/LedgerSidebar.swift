@@ -162,9 +162,46 @@ struct LedgerSidebar: View {
     let expanded = Binding(
       get: { isOpen.wrappedValue || holdsSelection },
       set: { isOpen.wrappedValue = $0 })
-    return Section(section.rawValue, isExpanded: expanded) {
-      ForEach(section.destinations) { row($0) }
+    return Section {
+      if expanded.wrappedValue {
+        ForEach(section.destinations) { row($0) }
+      }
+    } header: {
+      LedgerSidebarFolderHeader(title: section.rawValue, isOpen: expanded, locked: holdsSelection)
     }
+  }
+}
+
+/// A folder's heading in the sidebar: the whole line opens and closes it, and its chevron always
+/// shows. The system's own collapsible section shows one only under the pointer, so a closed
+/// folder read as a heading with nothing in it.
+private struct LedgerSidebarFolderHeader: View {
+  let title: String
+  @Binding var isOpen: Bool
+  /// One of its screens is showing, so it stays open.
+  let locked: Bool
+
+  var body: some View {
+    Button {
+      isOpen.toggle()
+    } label: {
+      HStack(spacing: LedgerTheme.Space.xs) {
+        Text(title)
+        Spacer(minLength: LedgerTheme.Space.xs)
+        Image(systemName: isOpen ? "chevron.down" : "chevron.right")
+          .font(LedgerTheme.Typeface.badgeSymbol)
+          .foregroundStyle(LedgerTheme.inkTertiary)
+          .accessibilityHidden(true)
+      }
+      .frame(maxWidth: .infinity, minHeight: LedgerTheme.Metrics.compactRow, alignment: .leading)
+      .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .disabled(locked)
+    .help(isOpen ? "Hide the \(title) screens" : "Show the \(title) screens")
+    .accessibilityLabel(title)
+    .accessibilityValue(isOpen ? "Open" : "Closed")
+    .accessibilityHint(isOpen ? "Closes this group of screens." : "Opens this group of screens.")
   }
 }
 
@@ -246,9 +283,14 @@ struct LedgerSidebarAccountRow: View {
       Text(account.name).lineLimit(1).truncationMode(.tail)
       Spacer(minLength: LedgerTheme.Space.xs)
       if let balance = account.balance {
-        MoneyText(balance, size: .small, tone: .automatic, negativeIsAlert: account.isAsset)
+        // Whole units only: the paise took the room the name needs. The tooltip, VoiceOver and
+        // the Accounts screen have the exact balance.
+        MoneyText(
+          balance, size: .small, tone: .automatic, negativeIsAlert: account.isAsset,
+          showsFraction: false)
       }
     }
+    .help(spokenLabel)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(spokenLabel)
     .accessibilityHint("Shows this account on the Accounts screen.")

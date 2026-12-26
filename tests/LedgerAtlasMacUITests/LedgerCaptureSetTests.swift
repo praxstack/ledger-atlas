@@ -45,8 +45,8 @@ import Testing
     defer { root.close() }
     #expect(!root.showsNoLedgerPrompt, "\(screen.destination) never showed the demo ledger")
     if screen.editing {
-      captureLog("clicking Begin editing")
-      #expect(root.click(named: "Begin editing accounts"), "no Begin editing button")
+      captureLog("clicking Edit")
+      #expect(root.click(named: "Edit accounts"), "no Edit button")
       try await root.settle()
     }
     // What the screen says before scrolling, plus what it shows after: only the rows on
@@ -558,13 +558,13 @@ enum CaptureSheet: Sendable {
   func open(in root: MountedRoot) async throws -> NSWindow? {
     switch self {
     case .newAccount:
-      guard root.click(named: "Begin editing accounts") else { return nil }
+      guard root.click(named: "Edit accounts") else { return nil }
       try await root.settle()
       guard root.click(named: "New account") else { return nil }
     case .editAccount(let row, let name):
       // The Actions menus only work while editing. Each account row has one, labelled
       // with the account's name; `row` is the fallback, counting pop-ups from the top.
-      guard root.click(named: "Begin editing accounts") else { return nil }
+      guard root.click(named: "Edit accounts") else { return nil }
       try await root.settle()
       guard root.chooseMenuItem("Edit account", from: "Actions for \(name)", orRow: row)
       else { return nil }
@@ -595,13 +595,13 @@ let capturePlan: [String: CapturePlan] = [
   "transactions.daily/dark.populated.root": .init(
     shot: .screen(.ledger), expects: ["Entertainment, Expense"]),
   "statistics.overview/monthly.expense": .init(
-    shot: .screen(.insights), expects: ["Period", "Expense by category", "Income"],
+    shot: .screen(.insights), expects: ["Period", "Spending by category", "Money in"],
     note: "Insights opens on the newest month with entries; month and year share one picker instead of tabs."),
   "statistics.overview/annual.expense": .init(
     shot: .screen(.insights, .middle), expects: ["Period", "Trend"],
     note: "Shows the default month view; Year is one click away in the period picker, with the same sections."),
   "statistics.overview/annual.income.scrolled": .init(
-    shot: .screen(.insights, .bottom), expects: ["Export PDF statement"]),
+    shot: .screen(.insights, .bottom), expects: ["Export all-time PDF"]),
   "statistics.category_detail/annual.income.category": .init(
     shot: .screen(.categories), expects: ["Salary"]),
   "statistics.category_detail/annual.income.capture_anomaly": .init(

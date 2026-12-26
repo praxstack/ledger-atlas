@@ -18,13 +18,43 @@ struct OverviewSurface: View {
   /// (a List does), so Tab would land on a link below the fold; this scrolls to it.
   @FocusState private var focusedLink: OverviewLink?
   @Environment(\.ledgerFormatter) private var formatter
+  @Environment(\.ledgerToday) private var rootToday
+
+  private var today: SourceLocalDate { rootToday ?? LedgerPeriodRule.today(in: settings.timeZone) }
+
+  /// A new ledger with nothing in it: no zeros and flat charts, only where to begin.
+  private var isBlank: Bool {
+    snapshot.map { $0.transactions.isEmpty } ?? false
+  }
 
   var body: some View {
+    if isBlank {
+      LedgerEmptyState(
+        "Your ledger is ready", systemImage: "sparkles",
+        message: snapshot?.accounts.isEmpty == false
+          ? "Your accounts are set up. Add the first entry and your net worth, spending and cash flow appear here."
+          : "Add the accounts you use, then your first entry. Your net worth, spending and cash flow appear here."
+      ) {
+        if snapshot?.accounts.isEmpty == false {
+          Button("Open Transactions") { show(.ledger) }.buttonStyle(LedgerPrimaryButtonStyle())
+        } else {
+          Button("Set up accounts") { show(.accounts) }.buttonStyle(LedgerPrimaryButtonStyle())
+        }
+        Button("Get Started") { show(.onboarding) }.buttonStyle(LedgerSecondaryButtonStyle())
+      }
+      .ledgerCanvas()
+      .navigationTitle("Overview")
+    } else {
+      dashboard
+    }
+  }
+
+  private var dashboard: some View {
     ScrollViewReader { proxy in
     ScrollView {
       if let model {
         VStack(spacing: LedgerTheme.Space.xxl) {
-          NetWorthHero(model: model)
+          NetWorthHero(model: model, monthPhrase: phrase(model))
           // Three columns from about 890 pt of content width, two from about 630, else one.
           ViewThatFits(in: .horizontal) {
             HStack(alignment: .top, spacing: LedgerTheme.Space.l) {
@@ -32,12 +62,18 @@ struct OverviewSurface: View {
               recentCard(model).frame(minWidth: 300, idealWidth: 300, maxWidth: .infinity)
               sideColumn(model).frame(width: 260)
             }
-            VStack(spacing: LedgerTheme.Space.l) {
-              HStack(alignment: .top, spacing: LedgerTheme.Space.l) {
-                spendingCard(model).frame(minWidth: 300, idealWidth: 300, maxWidth: .infinity)
-                recentCard(model).frame(minWidth: 300, idealWidth: 300, maxWidth: .infinity)
+            // Each short card stacks under a tall one, so neither column ends in a gap.
+            HStack(alignment: .top, spacing: LedgerTheme.Space.l) {
+              VStack(spacing: LedgerTheme.Space.l) {
+                spendingCard(model)
+                if model.budgets.isEmpty { CashFlowCard(model: model) } else { budgetsCard(model) }
               }
-              sideColumn(model, sideBySide: true)
+              .frame(minWidth: 300, idealWidth: 300, maxWidth: .infinity)
+              VStack(spacing: LedgerTheme.Space.l) {
+                recentCard(model)
+                if !model.budgets.isEmpty { CashFlowCard(model: model) }
+              }
+              .frame(minWidth: 300, idealWidth: 300, maxWidth: .infinity)
             }
             VStack(spacing: LedgerTheme.Space.l) {
               spendingCard(model)
@@ -65,7 +101,7 @@ struct OverviewSurface: View {
         model = nil
         return
       }
-      let today = LedgerPeriodRule.today(in: settings.timeZone)
+      let today = today
       let rule = settings.periodRule
       let built = await Task.detached(priority: .userInitiated) {
         try? OverviewModel(snapshot: snapshot, today: today, rule: rule)
@@ -82,34 +118,33 @@ struct OverviewSurface: View {
     hasher.combine(generation)
     hasher.combine(snapshot == nil)
     hasher.combine(settings.periodRule)
-    hasher.combine(settings.timeZone.identifier)
+    hasher.combine(today)
     return hasher.finalize()
   }
 
   // MARK: Columns
 
+  private func phrase(_ model: OverviewModel) -> String {
+    OverviewWording.phrase(for: model.month.period, today: today, formatter: formatter)
+  }
+
   private func spendingCard(_ model: OverviewModel) -> some View {
-    SpendingCard(model: model, focus: $focusedLink) { show(.insights) }
+    SpendingCard(model: model, monthPhrase: phrase(model), focus: $focusedLink) { show(.insights) }
   }
 
   private func recentCard(_ model: OverviewModel) -> some View {
     RecentCard(lines: model.recent, focus: $focusedLink) { show(.ledger) }
   }
 
-  /// Budgets and cash flow: stacked as the third column, or side by side when they sit under
-  /// the other two cards.
-  @ViewBuilder
-  private func sideColumn(_ model: OverviewModel, sideBySide: Bool = false) -> some View {
-    let layout =
-      sideBySide
-      ? AnyLayout(HStackLayout(alignment: .top, spacing: LedgerTheme.Space.l))
-      : AnyLayout(VStackLayout(spacing: LedgerTheme.Space.l))
-    layout {
-      if !model.budgets.isEmpty {
-        BudgetsCard(lines: Array(model.budgets.prefix(4)), focus: $focusedLink) { show(.budgets) }
-          .frame(maxWidth: .infinity)
-      }
-      CashFlowCard(model: model).frame(maxWidth: .infinity)
+  private func budgetsCard(_ model: OverviewModel) -> some View {
+    BudgetsCard(lines: Array(model.budgets.prefix(4)), focus: $focusedLink) { show(.budgets) }
+  }
+
+  /// Budgets over cash flow: the third column, or the end of the single one.
+  private func sideColumn(_ model: OverviewModel) -> some View {
+    VStack(spacing: LedgerTheme.Space.l) {
+      if !model.budgets.isEmpty { budgetsCard(model) }
+      CashFlowCard(model: model)
     }
   }
 }
@@ -169,12 +204,18 @@ private enum NetWorthRange: Int, CaseIterable, Identifiable {
 /// no card around it (DESIGN.md, "One hero per screen").
 private struct NetWorthHero: View {
   let model: OverviewModel
-  @State private var range: NetWorthRange = .year
+  /// "this month", or "in October" when the latest entries are from another month.
+  let monthPhrase: String
+  @State private var chosenRange: NetWorthRange = .year
   @Environment(\.ledgerReduceMotion) private var reduceMotion
   @Environment(\.ledgerFormatter) private var formatter
 
   var body: some View {
-    VStack(alignment: .leading, spacing: LedgerTheme.Space.l) {
+    let history = OverviewWording.drawn(model.history)
+    let ranges = OverviewWording.ranges(NetWorthRange.allCases.map(\.rawValue), months: history.count)
+      .compactMap(NetWorthRange.init)
+    let range = ranges.contains(chosenRange) ? chosenRange : ranges.last ?? .year
+    return VStack(alignment: .leading, spacing: LedgerTheme.Space.l) {
       HStack(alignment: .bottom, spacing: LedgerTheme.Space.l) {
         VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
           Text("Net worth")
@@ -192,7 +233,7 @@ private struct NetWorthHero: View {
               Image(systemName: change.amount.isNegative ? "arrow.down.right" : "arrow.up.right")
                 .accessibilityHidden(true)
               MoneyText(change, size: .small, sign: .always, tone: .automatic, negativeIsAlert: true)
-              Text("this month").foregroundStyle(LedgerTheme.inkSecondary)
+              Text(monthPhrase).foregroundStyle(LedgerTheme.inkSecondary)
             }
             // Plain text, no chip behind it: a fill here would sit on the backdrop's colour
             // field, where only the text colours themselves are checked for contrast.
@@ -205,17 +246,20 @@ private struct NetWorthHero: View {
           }
         }
         Spacer(minLength: LedgerTheme.Space.s)
-        Picker("Chart range", selection: $range) {
-          ForEach(NetWorthRange.allCases) { option in
-            Text(option.title).accessibilityLabel(option.spokenName).tag(option)
+        // One range would be a switch with nothing to switch to.
+        if ranges.count > 1 {
+          Picker("Chart range", selection: Binding(get: { range }, set: { chosenRange = $0 })) {
+            ForEach(ranges) { option in
+              Text(option.title).accessibilityLabel(option.spokenName).tag(option)
+            }
           }
+          .pickerStyle(.segmented)
+          .labelsHidden()
+          .fixedSize()
+          .accessibilityLabel("Net worth chart range")
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
-        .accessibilityLabel("Net worth chart range")
       }
-      NetWorthChart(points: Array(model.history.suffix(range.rawValue)), unitCode: model.unitCode)
+      NetWorthChart(points: Array(history.suffix(range.rawValue)), unitCode: model.unitCode)
         .frame(height: 220)
         .animation(MotionPolicy.valueAnimation(reduceMotion: reduceMotion), value: range)
       Divider().overlay(LedgerTheme.hairlineSoft)
@@ -405,7 +449,7 @@ private struct CashFlowCard: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
-      LedgerCardHeader("Cash flow") { Text("6 months") }
+      LedgerCardHeader("Cash flow") { Text(ledgerCount(model.month.trend.count, "month", "months")) }
       HStack(spacing: LedgerTheme.Space.l) {
         key("Money in", LedgerTheme.positive)
         key("Spending", LedgerTheme.ink)
@@ -464,6 +508,7 @@ private struct CashFlowCard: View {
 
 private struct SpendingCard: View {
   let model: OverviewModel
+  let monthPhrase: String
   var focus: FocusState<OverviewLink?>.Binding
   let showAll: () -> Void
 
@@ -476,7 +521,7 @@ private struct SpendingCard: View {
           action: showAll)
       }
       if model.spending.isEmpty {
-        Text("No spending this month.")
+        Text("No spending \(monthPhrase).")
           .font(LedgerTheme.Typeface.secondary)
           .foregroundStyle(LedgerTheme.inkTertiary)
       }
