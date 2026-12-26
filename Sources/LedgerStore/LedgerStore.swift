@@ -921,7 +921,7 @@ public final class LedgerStore {
         transactionID: request.transactionID, revisionID: request.expectedCurrentRevisionID,
         in: snapshot)
     }
-    guard predecessor.lifecycle == .active, request.createdAt >= predecessor.createdAt else {
+    guard predecessor.lifecycle == .active else {
       throw Error.incompatibleCanonicalStore
     }
     guard request.draft.origin == predecessor.draft.origin else {
@@ -930,7 +930,8 @@ public final class LedgerStore {
     let revision = try makeRevision(
       transactionID: request.transactionID, number: predecessor.revision + 1,
       predecessorID: predecessor.id,
-      draft: request.draft, lifecycle: .active, createdAt: request.createdAt)
+      draft: request.draft, lifecycle: .active,
+      createdAt: Self.creationTime(request.createdAt, after: predecessor))
     let storedTags = try lookup?.tags ?? Self.loadRevisionTags(on: database)
     let previousTags = storedTags[predecessor.id] ?? .empty
     let tags = previousTags.carriedForward(replacing: request.tags)
@@ -988,14 +989,14 @@ public final class LedgerStore {
     let predecessor = try Self.predecessor(
       transactionID: request.transactionID, revisionID: request.expectedCurrentRevisionID,
       in: snapshot)
-    guard predecessor.lifecycle == .active, request.createdAt >= predecessor.createdAt else {
+    guard predecessor.lifecycle == .active else {
       throw Error.incompatibleCanonicalStore
     }
     let revision = try makeRevision(
       transactionID: request.transactionID, number: predecessor.revision + 1,
       predecessorID: predecessor.id,
       draft: Self.withoutImportMarkers(predecessor.draft), lifecycle: .tombstoned,
-      createdAt: request.createdAt)
+      createdAt: Self.creationTime(request.createdAt, after: predecessor))
     let previousTags = try Self.loadRevisionTags(on: database)[predecessor.id] ?? .empty
     if let existing = snapshot.revisionHistory.first(where: { $0.id == revision.id }) {
       guard Self.sameSubmission(existing, revision) else { throw Error.revisionConflict }
@@ -1017,6 +1018,15 @@ public final class LedgerStore {
       on: database)
     guard sqlite3_changes(database) == 1 else { throw Error.incompatibleCanonicalStore }
     return .init(status: .committed, revision: revision)
+  }
+
+  /// Versions of an entry never go back in time, which the health check enforces. An imported
+  /// entry's first version carries the entry's own date, so one dated next month, or a Mac clock
+  /// set back, would otherwise refuse every edit until that day.
+  private static func creationTime(
+    _ requested: UTCInstant, after predecessor: LedgerTransactionRevision
+  ) -> UTCInstant {
+    max(requested, predecessor.createdAt)
   }
 
   /// The import's own markers prove where an entry came from and stay on its first version

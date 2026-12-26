@@ -57,13 +57,15 @@ extension LedgerReimport {
   }
 
   /// Whether two drafts read the same to the person.
-  static func sameShown(_ one: LedgerTransactionDraft, _ other: LedgerTransactionDraft) -> Bool {
+  static func sameShown(
+    _ one: LedgerTransactionDraft, _ other: LedgerTransactionDraft, ignoringLiterals: Bool = false
+  ) -> Bool {
     func literals(_ draft: LedgerTransactionDraft) -> [LedgerSourceLiteral] {
       draft.sourceLiterals.filter { !$0.field.hasPrefix("import.") }
     }
     return Movement(one, effects: one.effects) == Movement(other, effects: other.effects)
       && one.categoryID == other.categoryID && one.occurredAt == other.occurredAt
-      && one.note == other.note && literals(one) == literals(other)
+      && one.note == other.note && (ignoringLiterals || literals(one) == literals(other))
   }
 
   /// What an entry does to the accounts.

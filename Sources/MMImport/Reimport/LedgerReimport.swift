@@ -284,7 +284,10 @@ extension LedgerReimport {
       for entry in oldEntries where entry.key == nil || entry.history.count > 1 || isLinked(entry) {
         for revision in entry.history { used.formUnion(revision.draft.effects.map(\.accountID)) }
       }
-      for rule in old.snapshot.recurrenceRules where baseRules[rule.id] == nil {
+      // The same rules `carryRules` keeps when the phone no longer has them.
+      let repeated = rulesOfMacEntries
+      for rule in old.snapshot.recurrenceRules
+      where baseRules[rule.id] != rule || repeated.contains(rule.id) {
         used.insert(rule.accountID)
       }
       used.formUnion(old.snapshot.installmentPlans.map(\.accountID))
@@ -293,6 +296,14 @@ extension LedgerReimport {
         if let counter = template.counterAccountID { used.insert(counter) }
       }
       return used
+    }
+
+    /// Rules that entries made on the Mac still name.
+    private var rulesOfMacEntries: Set<String> {
+      Set(
+        oldEntries.filter { $0.key == nil }.compactMap {
+          LedgerReimport.occurrence(of: $0)?.ruleID
+        })
     }
 
     private func isLinked(_ entry: Entry) -> Bool {
@@ -436,10 +447,7 @@ extension LedgerReimport {
         addedByPhone[occurrence.ruleID, default: []].insert(occurrence.day)
       }
       for item in joined { addedByPhone[item.ruleID, default: []].insert(item.day) }
-      let referenced = Set(
-        oldEntries.filter { $0.key == nil }.compactMap {
-          LedgerReimport.occurrence(of: $0)?.ruleID
-        })
+      let referenced = rulesOfMacEntries
       for rule in old.snapshot.recurrenceRules {
         let id = ids.rule(rule.id)
         let mine = try mapped(rule, id: id)
@@ -511,11 +519,13 @@ extension LedgerReimport {
           plan.summary.macEntriesKept += 1
           kept.append((entry, nil))
         } else {
-          plan.summary.removedOnPhone += 1
-          let edited = entry.history.count > 1 && entry.current.lifecycle == .active
-          guard edited || isLinked(entry) else { continue }
+          let active = entry.current.lifecycle == .active
+          guard (entry.history.count > 1 && active) || isLinked(entry) else {
+            if active { plan.summary.removedOnPhone += 1 }
+            continue
+          }
           plan.transactionIDs[entry.id] = entry.id
-          if entry.current.lifecycle == .active {
+          if active {
             plan.summary.conflicts += 1
             plan.reviewTransactionIDs.insert(entry.id)
           }
@@ -528,7 +538,8 @@ extension LedgerReimport {
           if !joined.contains(entry.id), entry.phoneChanged(to: phone, ids: ids) {
             plan.summary.changedOnPhone += 1
           }
-          try carry(entry, onto: phone, replacements: replacements)
+          try carry(
+            entry, onto: phone, joined: joined.contains(entry.id), replacements: replacements)
         } else {
           try carryWhole(entry, replacements: replacements)
         }
@@ -561,13 +572,20 @@ extension LedgerReimport {
     }
 
     /// Replays what the Mac did to a phone entry on top of the phone's newer version of it.
+    ///
+    /// A repeating entry both sides added has no earlier phone version to compare with. There the
+    /// phone's money and category are what the Mac's first version is measured against, so an
+    /// amount changed in the Mac's rule survives as the Mac's own.
     private mutating func carry(
-      _ entry: Entry, onto phone: Entry, replacements: [String: String]
+      _ entry: Entry, onto phone: Entry, joined: Bool, replacements: [String: String]
     ) throws {
       let base = entry.first.draft
       let theirs = phone.first.draft
-      let baseEffects = try base.effects.map(mapped)
-      let baseCategory = base.categoryID.map(ids.category)
+      let baseMovement = joined
+        ? Movement(theirs, effects: theirs.effects)
+        : try Movement(base, effects: base.effects.map(mapped))
+      let baseCategory = joined && base.categoryID != nil
+        ? theirs.categoryID : base.categoryID.map(ids.category)
       // An import that left notes out never showed the phone's note, so a note typed on the Mac
       // was not a replacement for it.
       let addsToPhoneNote = base.note == nil && entry.source?.note != nil
@@ -578,12 +596,10 @@ extension LedgerReimport {
         previousTags = tags
       }
       var kept = !previousTags.isEmpty
-      for revision in entry.history.dropFirst() {
+      for revision in joined ? entry.history[...] : entry.history.dropFirst() {
         let mine = revision.draft
         let effects = try mine.effects.map(mapped)
-        let movedHere =
-          mine.kind != base.kind || effects != baseEffects
-          || mine.roundingPolicy != base.roundingPolicy
+        let movedHere = Movement(mine, effects: effects) != baseMovement
         let kind = movedHere ? mine.kind : theirs.kind
         let category = mine.categoryID.map(ids.category)
         let note: String?
@@ -605,14 +621,15 @@ extension LedgerReimport {
             merged(base: baseCategory, mac: category, phone: theirs.categoryID), kind: kind,
             otherwise: theirs.categoryID),
           kind: kind,
-          occurredAt: mine.occurredAt.localDay == base.occurredAt.localDay
-            ? theirs.occurredAt : mine.occurredAt,
+          occurredAt: merged(
+            base: base.occurredAt, mac: mine.occurredAt, phone: theirs.occurredAt),
           note: note, roundingPolicy: movedHere ? mine.roundingPolicy : theirs.roundingPolicy,
           sourceLiterals: literals, origin: theirs.origin)
         let tags = old.snapshot.revisionTags[revision.id] ?? .empty
         // A version that now says the same as the one before it adds nothing.
-        if LedgerReimport.sameShown(draft, previous.draft), revision.lifecycle == previous.lifecycle,
-          tags == previousTags
+        if LedgerReimport.sameShown(
+          draft, previous.draft, ignoringLiterals: joined && revision.revision == 1),
+          revision.lifecycle == previous.lifecycle, tags == previousTags
         { continue }
         previous = try append(
           transactionID: phone.id, number: previous.revision + 1, draft: draft,
@@ -623,10 +640,28 @@ extension LedgerReimport {
       }
       guard kept else { return }
       plan.summary.editsKept += 1
-      if try conflicts(entry, phone) {
+      if try joined ? differsFromStart(entry, phone) : conflicts(entry, phone) {
         plan.summary.conflicts += 1
         if entry.current.lifecycle == .active { plan.reviewTransactionIDs.insert(phone.id) }
       }
+    }
+
+    /// Whether the Mac and the phone gave a repeating entry another amount or category from the
+    /// start, and the Mac's still stands.
+    private func differsFromStart(_ entry: Entry, _ phone: Entry) throws -> Bool {
+      guard entry.current.lifecycle == .active else { return false }
+      let theirs = phone.first.draft
+      let money = Movement(theirs, effects: theirs.effects)
+      func movement(_ draft: LedgerTransactionDraft) throws -> Movement {
+        try Movement(draft, effects: draft.effects.map(mapped))
+      }
+      func category(_ draft: LedgerTransactionDraft) -> String? { draft.categoryID.map(ids.category) }
+      if try movement(entry.first.draft) != money, try movement(entry.current.draft) != money {
+        return true
+      }
+      return category(entry.first.draft) != nil
+        && category(entry.first.draft) != theirs.categoryID
+        && category(entry.current.draft) != theirs.categoryID
     }
 
     /// Whether the Mac and the phone changed the same thing about an entry in different ways.
@@ -642,7 +677,7 @@ extension LedgerReimport {
         try Movement(base, effects: base.effects.map(mapped)),
         try Movement(mine, effects: mine.effects.map(mapped)),
         Movement(theirs, effects: theirs.effects))
-        || differ(base.occurredAt.localDay, mine.occurredAt.localDay, theirs.occurredAt.localDay)
+        || differ(base.occurredAt, mine.occurredAt, theirs.occurredAt)
         || (entry.categoryUID != phone.categoryUID
           && differ(
             base.categoryID.map(ids.category), mine.categoryID.map(ids.category),
@@ -810,9 +845,14 @@ extension LedgerReimport {
       used.formUnion(plan.carried.installmentPlans.compactMap(\.categoryID))
       used.formUnion(plan.carried.transactionTemplates.compactMap(\.categoryID))
       used.formUnion(plan.carried.revisions.flatMap { $0.draft.sourceLiterals.map(\.literal) })
-      let droppable = Set(
-        old.snapshot.categories.filter { base[$0.id] != nil }.map { ids.category($0.id) }
-      ).subtracting(present)
+      let untouched = old.snapshot.categories.filter { category in
+        guard let was = base[category.id] else { return false }
+        // The import put a category at the top when the backup didn't hold its parent.
+        let parent = was.parentID.flatMap { base[$0]?.id }
+        return category.name == was.name && category.parentID == parent && !category.hidden
+          && category.lifecycle == .active
+      }
+      let droppable = Set(untouched.map { ids.category($0.id) }).subtracting(present)
       var changed = true
       while changed {
         changed = false

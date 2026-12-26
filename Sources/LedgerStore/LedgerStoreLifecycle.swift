@@ -2443,7 +2443,7 @@ public enum LedgerStoreLifecycle {
     switch error {
     case .busy: .busy
     case .storageFull: .storageFull
-    case .ioFailure(let code), .sqliteFailure(let code): .ioFailure(code: code)
+    case .ioFailure(let code): .ioFailure(code: code)
     default: nil
     }
   }
