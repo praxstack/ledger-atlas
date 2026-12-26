@@ -97,7 +97,7 @@ describes, never here.
 - **Mac app (DMG)** (`.github/workflows/mac-app.yml`) builds, launches and tours the app from its
   DMG. It publishes a release only when CI passed on the same commit.
 - `docs/RELEASING.md` is the release checklist.
-- CI builds with Xcode 26, whose compiler was Swift 6.3.3 in December 2026; the package needs Swift
+- CI builds with the Xcode in `.xcode-version` (26.6, Swift 6.3.3); the package needs Swift
   6.2 tools. A newer local compiler can accept code that CI rejects.
 
 ## Release-one contract

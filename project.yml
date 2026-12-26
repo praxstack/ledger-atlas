@@ -3,8 +3,10 @@ options:
   minimumXcodeGenVersion: 2.46.0
   # Keep the local package reference while omitting XcodeGen's checkout-name folder.
   # That folder is navigation-only and makes otherwise identical projects path-dependent.
+  # XcodeGen writes "wrapper.icon" for the icon; keep the type Xcode itself gives an Icon Composer
+  # file.
   postGenCommand: >-
-    perl -0pi -e 'if (/(\t\t([0-9A-F]{24}) \/\* [^*]+ \*\/ = \{isa = PBXFileReference; lastKnownFileType = folder; name = "[^"]+"; path = \.; sourceTree = SOURCE_ROOT; \};\n)/) { my $entry=$1; my $id=$2; s/\Q$entry\E//; s/\n\t\t\t\t\Q$id\E \/\* [^*]+ \*\/,//; }' LedgerAtlas.xcodeproj/project.pbxproj
+    perl -0pi -e 'if (/(\t\t([0-9A-F]{24}) \/\* [^*]+ \*\/ = \{isa = PBXFileReference; lastKnownFileType = folder; name = [^;]+; path = \.; sourceTree = SOURCE_ROOT; \};\n)/) { my $entry=$1; my $id=$2; s/\Q$entry\E//; s/\n\t\t\t\t\Q$id\E \/\* [^*]+ \*\/,//; } s/= wrapper\.icon;/= folder.iconcomposer.icon;/;' LedgerAtlas.xcodeproj/project.pbxproj
   deploymentTarget:
     macOS: "15.0"
 settings:
@@ -12,6 +14,8 @@ settings:
     ARCHS: arm64
     SUPPORTED_PLATFORMS: macosx
     MACOSX_DEPLOYMENT_TARGET: "15.0"
+    # The same language mode Package.swift compiles the modules in.
+    SWIFT_VERSION: "6.0"
 packages:
   LedgerAtlas:
     path: .
@@ -22,8 +26,7 @@ targets:
     platform: macOS
     sources:
       - Sources/LedgerAtlasMac
-      - path: Assets/AppIcon.icon
-        group: LedgerAtlasMac
+      - Assets/AppIcon.icon
     dependencies:
       - package: LedgerAtlas
         product: LedgerAtlasMacUI

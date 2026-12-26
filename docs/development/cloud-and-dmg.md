@@ -27,6 +27,7 @@ Swift build, the tests, and the DMG.
 |---|---|---|---|
 | `CI` / Python checks | every PR, push to main | ubuntu | orchestration tooling and JSON files are green |
 | `CI` / Swift build + test | PRs touching Swift/Xcode/scripts, push to main | macos-26 | `swift build`, `swift test`, `mmctl` |
+| `Keychain probe` | weekly, manual | macos-26 | what the Keychain allows an ad-hoc signed build (informational) |
 | `Mac app (DMG)` | push to main, `v*` tags, manual, PRs labelled `build-dmg` | macos-26 | the Xcode app builds, signs, packages, and launches |
 
 The cloud container itself is Linux, so it cannot build the Swift targets (they link
@@ -91,12 +92,21 @@ The signed path has not run yet; expect the first signed run to need small fixes
 
 ## Choosing the Xcode version
 
-`scripts/ci/select-xcode.sh` picks the newest non-beta Xcode on the runner. To pin one,
-set the repository **variable** `XCODE_VERSION` (e.g. `26.1`).
+`.xcode-version` pins the Xcode that CI and the DMG build use, and `.swift-version` names the
+Swift compiler inside it. When GitHub drops that Xcode from its `macos-26` image, the "Select
+Xcode" step fails and lists the versions it has: change both files in one pull request. To try
+another version without a commit, set the repository **variable** `XCODE_VERSION` (e.g. `26.1`).
+
+`LedgerAtlas.xcodeproj` is generated from `project.yml`. After changing `project.yml`, or adding
+a file to the app or widget target, run `xcodegen generate` (2.46.0) and commit the result; CI
+runs `scripts/ci/check-xcode-project.sh` and fails when they differ.
 
 ## Cost note
 
 The repository is public, so GitHub-hosted runners (including macOS) are free and
 unlimited. Ad-hoc signing needs no Apple Developer account. The whole pipeline costs
-nothing. Newer pushes still cancel older runs, and PR DMG builds still need the
-`build-dmg` label, to keep feedback fast.
+nothing. **It is free only while the repository is public.** On a private repository macOS
+minutes count several times over against the plan's monthly allowance, and each push to `main`
+uses about 30 of them, so the allowance would be gone within hours of normal work. Newer pushes
+to a pull request still cancel its older runs, and PR DMG builds still need the `build-dmg`
+label, to keep feedback fast.

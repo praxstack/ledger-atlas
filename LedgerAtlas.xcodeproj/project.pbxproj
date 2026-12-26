@@ -13,7 +13,7 @@
 		49921E2A145BF6413F4ACE49 /* LedgerAtlasMacUI in Frameworks */ = {isa = PBXBuildFile; productRef = F54C1341B767FDABE89BB321 /* LedgerAtlasMacUI */; };
 		793118580FC787BF9CCCE2F6 /* AppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 070F3A60D31441FDBFE96E80 /* AppIntents.swift */; };
 		8275EE13370A16F2216FF01D /* RedactedWidgetProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 262C47510ED019B07D0F5DE4 /* RedactedWidgetProjection.swift */; };
-		5A1C0F3E8B2D4E6F7A8B9C0D /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 6B2D1A4F9C3E5F7A8B9C0D1E /* AppIcon.icon */; };
+		AB528F1737828684A1DA5867 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = CFFEFE09E795C989C8E5AB65 /* AppIcon.icon */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -48,7 +48,7 @@
 		978BCD5A985F3565FCA9ECEE /* LedgerAtlasWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LedgerAtlasWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		B5C8C05C1F5554EDCCE41449 /* LedgerAtlasMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerAtlasMacApp.swift; sourceTree = "<group>"; };
 		C9A18D20504B0D55CCEFDF6F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
-		6B2D1A4F9C3E5F7A8B9C0D1E /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; name = AppIcon.icon; path = Assets/AppIcon.icon; sourceTree = SOURCE_ROOT; };
+		CFFEFE09E795C989C8E5AB65 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -72,6 +72,14 @@
 			path = Sources/LedgerAtlasMacUI;
 			sourceTree = "<group>";
 		};
+		271F504AF43009476B36B820 /* Assets */ = {
+			isa = PBXGroup;
+			children = (
+				CFFEFE09E795C989C8E5AB65 /* AppIcon.icon */,
+			);
+			path = Assets;
+			sourceTree = "<group>";
+		};
 		33E736A5A067853E4816F0BD /* Products */ = {
 			isa = PBXGroup;
 			children = (
@@ -85,7 +93,6 @@
 			isa = PBXGroup;
 			children = (
 				070F3A60D31441FDBFE96E80 /* AppIntents.swift */,
-				6B2D1A4F9C3E5F7A8B9C0D1E /* AppIcon.icon */,
 				B5C8C05C1F5554EDCCE41449 /* LedgerAtlasMacApp.swift */,
 			);
 			name = LedgerAtlasMac;
@@ -95,6 +102,7 @@
 		A9DC40FAA3B22FE61DD558CC = {
 			isa = PBXGroup;
 			children = (
+				271F504AF43009476B36B820 /* Assets */,
 				7EE26042D6EC5647053770E6 /* LedgerAtlasMac */,
 				00673D2F5794FE7E7A36609C /* LedgerAtlasMacUI */,
 				C7CB8E0B0880BF0B2D247723 /* LedgerAtlasWidget */,
@@ -120,7 +128,7 @@
 			buildConfigurationList = 7D8A5D02261D97CE38E553E1 /* Build configuration list for PBXNativeTarget "LedgerAtlas" */;
 			buildPhases = (
 				DB461EA88E3E8F9230E2FF62 /* Sources */,
-				7C3E2B5A0D4F6A8B9C0D1E2F /* Resources */,
+				A360B7F20C63C7881A6816FE /* Resources */,
 				1AD3E0DD79584511CF93503D /* Frameworks */,
 				8E8DFF3F1FCA47915BF9EF8B /* Embed Foundation Extensions */,
 			);
@@ -197,11 +205,11 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		7C3E2B5A0D4F6A8B9C0D1E2F /* Resources */ = {
+		A360B7F20C63C7881A6816FE /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				5A1C0F3E8B2D4E6F7A8B9C0D /* AppIcon.icon in Resources */,
+				AB528F1737828684A1DA5867 /* AppIcon.icon in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -338,7 +346,7 @@
 				SUPPORTED_PLATFORMS = macosx;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
-				SWIFT_VERSION = 5.0;
+				SWIFT_VERSION = 6.0;
 			};
 			name = Release;
 		};
@@ -450,7 +458,7 @@
 				SUPPORTED_PLATFORMS = macosx;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
-				SWIFT_VERSION = 5.0;
+				SWIFT_VERSION = 6.0;
 			};
 			name = Debug;
 		};
