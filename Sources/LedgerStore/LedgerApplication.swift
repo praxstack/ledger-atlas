@@ -1099,6 +1099,8 @@ public struct LedgerApplication: LedgerClient {
       throw Error.packageSchemaMismatch
     } catch LedgerStore.Error.importGraphMismatch {
       throw Error.packageTampered
+    } catch let error as LedgerStore.Error where error.isStorageFailure {
+      throw error
     } catch {
       throw Error.invalidCommand
     }

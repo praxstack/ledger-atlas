@@ -364,7 +364,11 @@ public struct LedgerAtlasRootView: View {
     guard
       (try? FileManager.default.createDirectory(
         at: directory, withIntermediateDirectories: true)) != nil
-    else { return }
+    else {
+      journey.recordFailure(
+        "The import could not be prepared on this Mac. Free some space, then import again.")
+      return
+    }
     // The staging copy is scratch; the approved ledger goes to app storage so it survives.
     guard let ledgers = try? LedgerLocations.ledgersDirectory() else {
       journey.recordFailure("Ledger Atlas could not prepare its ledger storage.")
@@ -927,7 +931,10 @@ public struct LedgerAtlasRootView: View {
         recoveryKeyInstalled(Result { try LedgerStore.installRecoveryKey(key, for: source) })
       else { return }
       preview = try? LedgerStore.openReadOnly(at: source).readSnapshot()
-    } catch {}
+    } catch {
+      journey.recordFailure(Self.backupPreviewFailureMessage(for: error))
+      return
+    }
     guard let preview else {
       journey.recordFailure("The selected backup could not be validated.")
       return
@@ -1247,7 +1254,16 @@ public struct LedgerAtlasRootView: View {
       return
         "Backup was published, but durability or final validation did not finish. Verify the destination before retrying."
     }
-    return "Backup could not be saved."
+    return LedgerJourney.failureMessage(for: error, otherwise: "Backup could not be saved.")
+  }
+
+  package static func backupPreviewFailureMessage(for error: any Swift.Error) -> String {
+    if error as? LedgerStore.Error == .schemaMismatch {
+      return
+        "This backup was saved by a different version of Ledger Atlas. Choose Open Ledger and pick it instead: a copy is opened and the backup stays unchanged."
+    }
+    return LedgerJourney.failureMessage(
+      for: error, otherwise: "The selected backup could not be validated.")
   }
 
   private static let lifecycleLog = Logger(
@@ -1274,6 +1290,10 @@ public struct LedgerAtlasRootView: View {
       return receiptKeyMissingExplanation
     case .insufficientSpace:
       return "There isn't enough free space on this Mac to upgrade this ledger. For a short while the upgrade needs about three times the ledger's size. Free some space, then open it again. Nothing was changed."
+    case .storageFull:
+      return "The disk is full. Free some space on this Mac. \(retry)"
+    case .ioFailure:
+      return "The disk could not be read or written. Check that it is still connected. \(retry)"
     default:
       return operation == .create
         ? "Ledger could not be created. \(retry)" : "Ledger could not be opened. \(retry)"
@@ -1669,7 +1689,7 @@ public struct LedgerAtlasRootView: View {
             _ = try journey.copyTransaction(
               transactionID: transactionID,
               createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
-          } catch { journey.recordFailure("Transaction could not be copied.") }
+          } catch { journey.recordFailure("Transaction could not be copied.", for: error) }
         },
         addMacTransaction: { amountLiteral in
           journey.performCreateMacTransaction(
@@ -1688,7 +1708,7 @@ public struct LedgerAtlasRootView: View {
             _ = try journey.createSplit(
               draft, createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
           } catch {
-            journey.recordFailure("Split purchase could not be saved.")
+            journey.recordFailure("Split purchase could not be saved.", for: error)
           }
         },
         tags: journey.snapshot?.tags ?? [],
@@ -1829,7 +1849,7 @@ public struct LedgerAtlasRootView: View {
               createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
               submissionID: transfer.submissionID)
           } catch {
-            journey.recordFailure("Transfer could not be saved.")
+            journey.recordFailure("Transfer could not be saved.", for: error)
           }
         }
       )
@@ -1843,19 +1863,19 @@ public struct LedgerAtlasRootView: View {
         beginEditing: { try? journey.performBeginEditing() },
         saveAccount: { account in
           do { try journey.updateAccount(account) }
-          catch { journey.recordFailure("Account could not be saved.") }
+          catch { journey.recordFailure("Account could not be saved.", for: error) }
         },
         saveGroup: { group in
           do { try journey.updateAccountGroup(group) }
-          catch { journey.recordFailure("Account group could not be saved.") }
+          catch { journey.recordFailure("Account group could not be saved.", for: error) }
         },
         createAccount: { account in
           do { try journey.createAccount(account) }
-          catch { journey.recordFailure("Account could not be created.") }
+          catch { journey.recordFailure("Account could not be created.", for: error) }
         },
         createGroup: { group in
           do { try journey.createAccountGroup(group) }
-          catch { journey.recordFailure("Account group could not be created.") }
+          catch { journey.recordFailure("Account group could not be created.", for: error) }
         },
         open: openLedger)
       .id(selection)
@@ -1870,11 +1890,11 @@ public struct LedgerAtlasRootView: View {
         beginEditing: { try? journey.performBeginEditing() },
         saveCategory: { category in
           do { try journey.updateCategory(category) }
-          catch { journey.recordFailure("Category could not be saved.") }
+          catch { journey.recordFailure("Category could not be saved.", for: error) }
         },
         createCategory: { category in
           do { try journey.createCategory(category) }
-          catch { journey.recordFailure("Category could not be created.") }
+          catch { journey.recordFailure("Category could not be created.", for: error) }
         },
         open: openLedger)
       .id(selection)
@@ -1902,7 +1922,7 @@ public struct LedgerAtlasRootView: View {
         },
         saveTemplate: { template in
           do { try journey.saveTransactionTemplate(template) }
-          catch { journey.recordFailure("Template could not be saved.") }
+          catch { journey.recordFailure("Template could not be saved.", for: error) }
         },
         useTemplate: { templateID, submissionID in
           do {
@@ -1910,11 +1930,11 @@ public struct LedgerAtlasRootView: View {
               fromTemplate: templateID,
               createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
               submissionID: submissionID)
-          } catch { journey.recordFailure("Transaction could not be recorded from the template.") }
+          } catch { journey.recordFailure("Transaction could not be recorded from the template.", for: error) }
         },
         saveMemo: { memo in
           do { try journey.saveMemo(memo) }
-          catch { journey.recordFailure("Memo could not be saved.") }
+          catch { journey.recordFailure("Memo could not be saved.", for: error) }
         },
         open: openLedger)
       .id(selection)
@@ -1926,18 +1946,18 @@ public struct LedgerAtlasRootView: View {
         beginEditing: { try? journey.performBeginEditing() },
         onCreate: { rule in
           do { try journey.createRecurrence(rule) }
-          catch { journey.recordFailure("Recurrence rule could not be saved.") }
+          catch { journey.recordFailure("Recurrence rule could not be saved.", for: error) }
         },
         onUpdate: { rule, scope in
           do { try journey.updateRecurrence(rule, scope: scope) }
-          catch { journey.recordFailure("Recurrence rule could not be updated.") }
+          catch { journey.recordFailure("Recurrence rule could not be updated.", for: error) }
         },
         onGenerate: { rule, end in
           do {
             try journey.generateOccurrences(
               rule, through: end,
               createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
-          } catch { journey.recordFailure("Recurrence occurrences could not be generated.") }
+          } catch { journey.recordFailure("Recurrence occurrences could not be generated.", for: error) }
         },
         open: openLedger, timeZone: productSettings.timeZone, upcoming: upcoming())
       .id(selection)
@@ -1955,11 +1975,11 @@ public struct LedgerAtlasRootView: View {
             _ = try journey.createInstallmentPlan(
               plan, occurredAt: occurredAt,
               createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
-          } catch { journey.recordFailure("Installment plan could not be saved.") }
+          } catch { journey.recordFailure("Installment plan could not be saved.", for: error) }
         },
         onUpdate: { plan in
           do { try journey.updateInstallmentPlan(plan) }
-          catch { journey.recordFailure("Installment plan could not be updated.") }
+          catch { journey.recordFailure("Installment plan could not be updated.", for: error) }
         },
         open: openLedger)
       .id(selection)
@@ -1973,11 +1993,11 @@ public struct LedgerAtlasRootView: View {
         beginEditing: { try? journey.performBeginEditing() },
         onCreate: { budget in
           do { try journey.createBudget(budget) }
-          catch { journey.recordFailure("Budget could not be saved.") }
+          catch { journey.recordFailure("Budget could not be saved.", for: error) }
         },
         onUpdate: { budget in
           do { try journey.updateBudget(budget) }
-          catch { journey.recordFailure("Budget could not be updated.") }
+          catch { journey.recordFailure("Budget could not be updated.", for: error) }
         },
         open: openLedger)
       .id(selection)

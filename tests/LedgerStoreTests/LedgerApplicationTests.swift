@@ -2088,6 +2088,110 @@ private func writeEmptyCanonicalFile(to url: URL) throws {
   #expect(chmod(url.path, mode_t(S_IRUSR | S_IWUSR)) == 0)
 }
 
+/// #190: a full disk, a locked file and another schema version each say so. None of them is a
+/// damaged ledger.
+@Test func aFullDiskIsReportedAsFullAndTheSaveCanBeRetried() throws {
+  var opened: OpaquePointer?
+  #expect(sqlite3_open(":memory:", &opened) == SQLITE_OK)
+  let database = try #require(opened)
+  for statement in CanonicalLedgerSchema.creationStatements {
+    #expect(sqlite3_exec(database, statement, nil, nil, nil) == SQLITE_OK)
+  }
+  #expect(
+    sqlite3_exec(
+      database,
+      "PRAGMA application_id=\(CanonicalLedgerSchema.applicationID); INSERT INTO ledger_meta(key, value) VALUES('schema_version', '\(CanonicalLedgerSchema.version)'), ('ledger_identity', 'ledger-atlas-canonical'), ('schema_fingerprint', '\(CanonicalLedgerSchema.fingerprint)')",
+      nil, nil, nil) == SQLITE_OK)
+  let app = LedgerApplication(
+    store: try LedgerStore(takingOwnershipOfValidatedCanonicalDatabase: database))
+  let origin = try LedgerOrigin(id: String(repeating: "1", count: 64), label: "local")
+  let memo = try LedgerMemo(
+    id: StableLedgerID.memo(origin: origin, localKey: String(repeating: "a", count: 64)),
+    body: String(repeating: "Synthetic note. ", count: 1_000),
+    date: SourceLocalDate(year: 2026, month: 1, day: 2), origin: origin)
+  // SQLite never sets the limit below the pages in use, so this leaves no room to grow.
+  #expect(sqlite3_exec(database, "PRAGMA max_page_count=1", nil, nil, nil) == SQLITE_OK)
+
+  #expect(throws: LedgerStore.Error.storageFull) { try app.saveMemo(memo) }
+  #expect(try app.snapshot().memos.isEmpty)
+
+  #expect(sqlite3_exec(database, "PRAGMA max_page_count=100000", nil, nil, nil) == SQLITE_OK)
+  try app.saveMemo(memo)
+  #expect(try app.snapshot().memos == [memo])
+}
+
+@Test func aLockHeldByAnotherConnectionIsReportedAsBusy() throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let url = directory.appendingPathComponent("ledger.sqlite")
+  try writeEmptyCanonicalFile(to: url)
+  // A connection opened here has no busy timeout, so the test doesn't wait out the real one.
+  var opened: OpaquePointer?
+  #expect(sqlite3_open(url.path, &opened) == SQLITE_OK)
+  let app = LedgerApplication(
+    store: try LedgerStore(takingOwnershipOfValidatedCanonicalDatabase: opened))
+  let origin = try LedgerOrigin(id: String(repeating: "1", count: 64), label: "local")
+  let account = try LedgerAccount(
+    id: StableLedgerID.account(origin: origin, localKey: String(repeating: "a", count: 64)),
+    name: "Cash", currencyUnit: "USD", origin: origin)
+  var other: OpaquePointer?
+  #expect(sqlite3_open(url.path, &other) == SQLITE_OK)
+  defer { sqlite3_close(other) }
+
+  // A reader lets the save write its rows and stops only its COMMIT.
+  #expect(
+    sqlite3_exec(other, "BEGIN; SELECT count(*) FROM ledger_meta", nil, nil, nil) == SQLITE_OK)
+  #expect(throws: LedgerStore.Error.busy) { try app.createAccount(account) }
+  #expect(sqlite3_exec(other, "COMMIT", nil, nil, nil) == SQLITE_OK)
+  try app.createAccount(account)
+  #expect(try app.snapshot().accounts == [account])
+
+  // An exclusive lock stops the checks themselves: their queries return nothing.
+  #expect(sqlite3_exec(other, "BEGIN EXCLUSIVE", nil, nil, nil) == SQLITE_OK)
+  #expect(throws: LedgerStore.Error.busy) { try app.snapshot() }
+  #expect(sqlite3_exec(other, "ROLLBACK", nil, nil, nil) == SQLITE_OK)
+  #expect(try app.snapshot().accounts == [account])
+}
+
+@Test func anotherSchemaVersionIsReportedAsSuch() throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let url = directory.appendingPathComponent("ledger.sqlite")
+  try writeEmptyCanonicalFile(to: url)
+  var database: OpaquePointer?
+  #expect(sqlite3_open(url.path, &database) == SQLITE_OK)
+  func setVersion(_ value: String) {
+    #expect(
+      sqlite3_exec(
+        database, "UPDATE ledger_meta SET value='\(value)' WHERE key='schema_version'", nil, nil,
+        nil) == SQLITE_OK)
+  }
+  defer { sqlite3_close(database) }
+
+  setVersion("\(CanonicalLedgerSchema.version + 1)")
+  #expect(throws: LedgerStore.Error.schemaMismatch) { try LedgerStore.openReadOnly(at: url) }
+  #expect(throws: LedgerStore.Error.schemaMismatch) { try LedgerStore.openForMutation(at: url) }
+  setVersion("not a version")
+  #expect(throws: LedgerStore.Error.incompatibleCanonicalStore) {
+    try LedgerStore.openReadOnly(at: url)
+  }
+}
+
+@Test func storageFailuresAreToldApartFromRefusedFiles() {
+  #expect(LedgerStore.storageFailure(SQLITE_BUSY) == .busy)
+  #expect(LedgerStore.storageFailure(SQLITE_FULL) == .storageFull)
+  let write = SQLITE_IOERR | (3 << 8)
+  #expect(LedgerStore.storageFailure(write) == .ioFailure(code: write))
+  // The pinned writer answers "can't open" for a file it refuses, which is not a disk fault.
+  #expect(LedgerStore.storageFailure(SQLITE_CANTOPEN) == nil)
+  #expect(LedgerStore.storageFailure(SQLITE_CORRUPT) == nil)
+  #expect(LedgerStore.fileFailure(ENOSPC) == .storageFull)
+  #expect(LedgerStore.fileFailure(EIO) == .ioFailure(code: EIO))
+  #expect(LedgerStore.fileFailure(EEXIST) == .incompatibleCanonicalStore)
+}
+
 @Test func searchFiltersByAccountDateAmountCategoryMemoTagStatusAndCorrectionHistory() throws {
   let store = try makeApplicationStore()
   let app = LedgerApplication(store: store)

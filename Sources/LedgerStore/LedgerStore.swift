@@ -93,6 +93,17 @@ public final class LedgerStore {
     case unsupportedReceipt
     /// The receipt was removed. Removed receipts never change again.
     case receiptRemoved
+    /// Another connection or app held the ledger's lock past the busy timeout. Nothing was
+    /// written; the same request can be tried again.
+    case busy
+    /// The disk has no room left for the write. Nothing was written.
+    case storageFull
+    /// Reading or writing the disk failed. The code is SQLite's extended result code, or the
+    /// `errno` of a backup's own file copy.
+    case ioFailure(code: Int32)
+    /// A Ledger Atlas ledger saved with another schema version than this build's.
+    case schemaMismatch
+    /// Any other SQLite failure, by its extended result code.
     case sqliteFailure(code: Int32)
     /// A package with import history needs this Mac to hold the ledger's receipt key, which
     /// iCloud Keychain carries between Macs. Nothing was written.
@@ -108,14 +119,12 @@ public final class LedgerStore {
     /// first (#182).
     case receiptKeyMissing
 
-    fileprivate var preservesMutationError: Bool {
+    /// The Mac stopped the work (a lock, a full disk, a failed read or write). The ledger
+    /// itself was not found to be wrong, so it must never be called damaged.
+    package var isStorageFailure: Bool {
       switch self {
-      case .categoryCycleDetected, .categoryHasActiveChildren, .accountGroupHasActiveAccounts,
-        .revisionConflict, .duplicateTagName, .importPlanNotApplicable, .importGraphKeyMissing,
-        .importGraphSchemaMismatch, .importGraphMismatch, .unsupportedReceipt, .receiptRemoved:
-        true
-      default:
-        false
+      case .busy, .storageFull, .ioFailure: true
+      default: false
       }
     }
   }
@@ -409,9 +418,12 @@ public final class LedgerStore {
       try validateNoSQLiteCompanions(at: url)
       return LedgerStore(database: database, identity: identity, url: url)
     } catch {
-      let keyMissing = keyLookedUp && trustKey == nil && failedOnlyForMissingKey(database)
+      let failure = reported(error, on: database)
+      let keyMissing =
+        failure == .incompatibleCanonicalStore && keyLookedUp && trustKey == nil
+        && failedOnlyForMissingKey(database)
       sqlite3_close(database)
-      throw keyMissing ? Error.receiptKeyMissing : Error.incompatibleCanonicalStore
+      throw keyMissing ? Error.receiptKeyMissing : failure
     }
   }
 
@@ -549,8 +561,9 @@ public final class LedgerStore {
         }
         try execute("COMMIT", on: database)
       } catch {
+        let failure = reported(error, on: database)
         sqlite3_exec(database, "ROLLBACK", nil, nil, nil)
-        throw error
+        throw failure
       }
       let stateBeforeCheck: FileState?
       let checked: CheckedRead
@@ -586,9 +599,12 @@ public final class LedgerStore {
       store.rememberCoreSnapshot(checked.snapshot, readFrom: stateBeforeCheck)
       return store
     } catch {
-      let keyMissing = keyLookedUp && trustKey == nil && failedOnlyForMissingKey(database)
+      let failure = reported(error, on: database)
+      let keyMissing =
+        failure == .incompatibleCanonicalStore && keyLookedUp && trustKey == nil
+        && failedOnlyForMissingKey(database)
       _ = csqlite_close_pinned(database, registration)
-      throw keyMissing ? Error.receiptKeyMissing : Error.incompatibleCanonicalStore
+      throw keyMissing ? Error.receiptKeyMissing : failure
     }
   }
 
@@ -615,8 +631,9 @@ public final class LedgerStore {
       }
       return snapshot
     } catch {
+      let failure = Self.reported(error, on: database)
       _ = try? Self.execute("ROLLBACK", on: database)
-      throw Error.incompatibleCanonicalStore
+      throw failure
     }
   }
 
@@ -669,8 +686,9 @@ public final class LedgerStore {
         hasImportHistory: importReceiptCount > 0, importGraph: importGraph,
         unmaterializedEventCount: unmaterialized, importGraphTooLarge: importGraphTooLarge)
     } catch {
+      let failure = Self.reported(error, on: database)
       _ = try? Self.execute("ROLLBACK", on: database)
-      throw Error.incompatibleCanonicalStore
+      throw failure
     }
   }
 
@@ -1954,8 +1972,9 @@ public final class LedgerStore {
       try Self.execute("COMMIT", on: database)
       return count > 0
     } catch {
+      let failure = Self.reported(error, on: database)
       _ = try? Self.execute("ROLLBACK", on: database)
-      throw Error.incompatibleCanonicalStore
+      throw failure
     }
   }
 
@@ -1966,8 +1985,9 @@ public final class LedgerStore {
       try Self.execute("COMMIT", on: database)
       return result
     } catch {
+      let failure = Self.reported(error, on: database)
       _ = try? Self.execute("ROLLBACK", on: database)
-      throw Error.incompatibleCanonicalStore
+      throw failure
     }
   }
 
@@ -2010,8 +2030,9 @@ public final class LedgerStore {
       try Self.execute("COMMIT", on: database)
       return empty
     } catch {
+      let failure = Self.reported(error, on: database)
       _ = try? Self.execute("ROLLBACK", on: database)
-      throw Error.incompatibleCanonicalStore
+      throw failure
     }
   }
 
@@ -2107,8 +2128,9 @@ public final class LedgerStore {
       try Self.execute("COMMIT", on: database)
       return result
     } catch {
+      let failure = Self.reported(error, on: database)
       _ = try? Self.execute("ROLLBACK", on: database)
-      throw Error.incompatibleCanonicalStore
+      throw failure
     }
   }
 
@@ -2149,8 +2171,9 @@ public final class LedgerStore {
       serialized = bytes
       try Self.execute("COMMIT", on: database)
     } catch {
+      let failure = Self.reported(error, on: database)
       _ = try? Self.execute("ROLLBACK", on: database)
-      throw Error.incompatibleCanonicalStore
+      throw failure
     }
     defer { sqlite3_free(serialized) }
     let digest = SHA256.hash(
@@ -2175,8 +2198,9 @@ public final class LedgerStore {
       stagingDescriptor, temporaryLeaf,
       O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
       mode_t(S_IRUSR | S_IWUSR))
-    guard descriptor >= 0, fchmod(descriptor, mode_t(S_IRUSR | S_IWUSR)) == 0 else {
-      if descriptor >= 0 { Darwin.close(descriptor) }
+    guard descriptor >= 0 else { throw Self.fileFailure(errno) }
+    guard fchmod(descriptor, mode_t(S_IRUSR | S_IWUSR)) == 0 else {
+      Darwin.close(descriptor)
       throw Error.incompatibleCanonicalStore
     }
     var createdIdentity = stat()
@@ -2222,10 +2246,11 @@ public final class LedgerStore {
     let count = Int(byteCount)
     while offset < count {
       let written = Darwin.write(descriptor, serialized.advanced(by: offset), count - offset)
-      guard written > 0 else { throw Error.incompatibleCanonicalStore }
+      guard written > 0 else { throw Self.fileFailure(errno) }
       offset += written
     }
-    guard fsync(descriptor) == 0, fstat(descriptor, &createdIdentity) == 0,
+    guard fsync(descriptor) == 0 else { throw Self.fileFailure(errno) }
+    guard fstat(descriptor, &createdIdentity) == 0,
       createdIdentity.st_size == byteCount, Self.isSafeCanonicalFile(createdIdentity)
     else {
       throw Error.incompatibleCanonicalStore
@@ -2243,8 +2268,9 @@ public final class LedgerStore {
       }
       sqlite3_close(validationDatabase)
     } catch {
+      let failure = Self.reported(error, on: validationDatabase)
       sqlite3_close(validationDatabase)
-      throw Error.incompatibleCanonicalStore
+      throw failure
     }
     try backupTestHook?(.afterTemporaryFileValidated)
     var retainedValidatedIdentity = stat()
@@ -2323,7 +2349,7 @@ public final class LedgerStore {
       parentDescriptor, destinationLeaf,
       O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
       mode_t(S_IRUSR | S_IWUSR))
-    guard destination >= 0 else { throw Error.incompatibleCanonicalStore }
+    guard destination >= 0 else { throw fileFailure(errno) }
     var destinationIdentity = stat()
     guard fstat(destination, &destinationIdentity) == 0,
       isSafeCanonicalFile(destinationIdentity)
@@ -2349,12 +2375,13 @@ public final class LedgerStore {
           let count = buffer.withUnsafeBytes {
             Darwin.write(destination, $0.baseAddress!.advanced(by: written), amount - written)
           }
-          guard count > 0 else { throw Error.incompatibleCanonicalStore }
+          guard count > 0 else { throw fileFailure(errno) }
           written += count
         }
         offset += off_t(amount)
       }
-      guard fsync(destination) == 0,
+      guard fsync(destination) == 0 else { throw fileFailure(errno) }
+      guard
         backupTemporaryIsBound(
           source, createdIdentity: createdIdentity, parentDescriptor: stagingDescriptor,
           temporaryLeaf: temporaryLeaf)
@@ -2622,13 +2649,13 @@ public final class LedgerStore {
       rememberCoreSnapshot(checked.snapshot, readFrom: stateAfterWrite)
       return result
     } catch {
+      let failure = Self.reported(error, on: database)
       // A rolled-back save leaves nothing behind, so forget the tables it wrote; otherwise one
       // refused save would send the next save down the full check.
       if (try? Self.execute("ROLLBACK", on: database)) != nil {
         writeWatch?.restore(writtenBefore)
       }
-      if let error = error as? Error, error.preservesMutationError { throw error }
-      throw Error.incompatibleCanonicalStore
+      throw failure
     }
   }
 
@@ -2782,10 +2809,15 @@ public final class LedgerStore {
   ) throws {
     guard
       scalarInt("PRAGMA application_id", on: database) == Int(CanonicalLedgerSchema.applicationID),
-      scalarText("SELECT value FROM ledger_meta WHERE key='schema_version'", on: database)
-        == String(CanonicalLedgerSchema.version),
       scalarText("SELECT value FROM ledger_meta WHERE key='ledger_identity'", on: database)
         == "ledger-atlas-canonical",
+      let version = scalarText(
+        "SELECT value FROM ledger_meta WHERE key='schema_version'", on: database)
+    else { throw Error.incompatibleCanonicalStore }
+    guard version == String(CanonicalLedgerSchema.version) else {
+      throw Int(version) == nil ? Error.incompatibleCanonicalStore : Error.schemaMismatch
+    }
+    guard
       scalarText("SELECT value FROM ledger_meta WHERE key='schema_fingerprint'", on: database)
         == CanonicalLedgerSchema.fingerprint,
       schemaObjects(on: database) == CanonicalLedgerSchema.expectedObjects,
@@ -2879,8 +2911,39 @@ public final class LedgerStore {
                 .utf8))
         }
       #endif
-      throw Error.sqliteFailure(code: code)
+      switch code & 0xff {
+      case SQLITE_CORRUPT, SQLITE_NOTADB: throw Error.incompatibleCanonicalStore
+      default: throw storageFailure(code) ?? Error.sqliteFailure(code: code)
+      }
     }
+  }
+
+  /// The typed failure for a SQLite code that says the Mac, not the ledger, stopped the work.
+  /// `SQLITE_CANTOPEN` is left out: the pinned VFS returns it for files it refuses (ADR 0010).
+  static func storageFailure(_ code: Int32) -> Error? {
+    switch code & 0xff {
+    case SQLITE_BUSY, SQLITE_LOCKED: .busy
+    case SQLITE_FULL: .storageFull
+    case SQLITE_IOERR: .ioFailure(code: code)
+    default: nil
+    }
+  }
+
+  /// The same for the `errno` of a file call; any other `errno` is a refused file.
+  static func fileFailure(_ code: Int32) -> Error {
+    switch code {
+    case ENOSPC, EDQUOT: .storageFull
+    case EIO, ENXIO, ENODEV: .ioFailure(code: code)
+    default: .incompatibleCanonicalStore
+    }
+  }
+
+  /// The error to report for work that failed on `database`. The checks only see a query that
+  /// returned nothing, so SQLite's last code tells a locked ledger or a failing disk from a
+  /// ledger that is wrong. Call this before ROLLBACK, which replaces that code.
+  private static func reported(_ error: any Swift.Error, on database: OpaquePointer) -> Error {
+    if let error = error as? Error, error != .incompatibleCanonicalStore { return error }
+    return storageFailure(sqlite3_extended_errcode(database)) ?? .incompatibleCanonicalStore
   }
 
   private enum SQLValue {
@@ -4123,7 +4186,7 @@ extension LedgerStore {
           switch step & 0xff {
           case SQLITE_CONSTRAINT, SQLITE_MISMATCH, SQLITE_TOOBIG, SQLITE_RANGE:
             throw Error.importGraphMismatch
-          default: throw Error.sqliteFailure(code: step)
+          default: throw storageFailure(step) ?? Error.sqliteFailure(code: step)
           }
         }
       }
