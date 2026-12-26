@@ -288,6 +288,9 @@ public struct LedgerAtlasRootView: View {
     .onReceive(
       NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)
     ) { _ in dayChanges += 1 }
+    .modifier(
+      SavedLedgerUpdates(
+        openLedger: journey.ledgerURL, isLocked: appLock.isLocked, open: openSavedLedger))
     // The window's own background is the canvas too: on macOS 26 the toolbar's scroll edge
     // effect is painted in the window colour, which left a white band above most screens.
     .containerBackground(LedgerTheme.canvas, for: .window)
@@ -339,6 +342,9 @@ public struct LedgerAtlasRootView: View {
   public static let importBackupRequested = Notification.Name("LedgerAtlas.importBackupRequested")
   /// File > New Ledger… and File > Open Ledger… (the app's menu commands post these).
   public static let createLedgerRequested = Notification.Name("LedgerAtlas.createLedgerRequested")
+  /// Posted with the URL of a ledger in app storage.
+  public static let openSavedLedgerRequested = Notification.Name(
+    "LedgerAtlas.openSavedLedgerRequested")
   public static let openLedgerRequested = Notification.Name("LedgerAtlas.openLedgerRequested")
   /// Posted by the Go menu and Settings… (`LedgerGoCommands`) with the screen's raw name as the
   /// object; the window shows that screen.
@@ -433,6 +439,12 @@ public struct LedgerAtlasRootView: View {
       journey.recordFailure("The sample ledger could not be made.")
       return
     }
+    performLedgerSelection(.open, url: url)
+  }
+
+  /// Opens a ledger from the list of ones already in app storage, where it is.
+  private func openSavedLedger(_ url: URL) {
+    guard !appLock.isLocked, url != journey.ledgerURL else { return }
     performLedgerSelection(.open, url: url)
   }
 
@@ -1613,7 +1625,8 @@ public struct LedgerAtlasRootView: View {
         sourceTimeZoneIdentifier: $sourceTimeZoneIdentifier, failure: nil,
         importDisabled: journey.backgroundWork != nil,
         importBackup: chooseImportSource, createLedger: createLedger, openLedger: openLedger,
-        trySampleData: openSampleLedger)
+        trySampleData: openSampleLedger,
+        savedLedgers: SavedLedgers.shared.ledgers, openSavedLedger: openSavedLedger)
     } else if selection == .onboarding {
       LedgerGetStartedView(
         hasLedger: session.screen == .loaded,

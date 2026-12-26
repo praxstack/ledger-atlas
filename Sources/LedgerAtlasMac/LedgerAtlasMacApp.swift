@@ -27,6 +27,7 @@ struct LedgerAtlasMacApp: App {
             name: LedgerAtlasRootView.openLedgerRequested, object: nil)
         }
         .keyboardShortcut("o", modifiers: .command)
+        SavedLedgerMenu()
         Divider()
         Button("Import Money Manager Backup…") {
           NotificationCenter.default.post(
