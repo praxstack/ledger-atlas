@@ -925,7 +925,7 @@ public final class LedgerStore {
       return .init(status: .unchanged, revision: existing)
     }
     guard currentID == predecessor.id else { throw Error.revisionConflict }
-    try Self.validateReferences(revision, in: snapshot, on: database)
+    try Self.validateReferences(revision, correcting: predecessor, in: snapshot, on: database)
     try Self.insert(revision, on: database)
     try Self.writeRevisionTags(
       tags, revisionID: revision.id, previous: previousTags, on: database)
@@ -2672,8 +2672,12 @@ public final class LedgerStore {
       lifecycle: lifecycle, createdAt: createdAt)
   }
 
+  /// A new entry needs an open category. A correction may keep the category the entry already has
+  /// after that category was closed: otherwise nothing about its old entries could be fixed
+  /// (#271).
   private static func validateReferences(
-    _ revision: LedgerTransactionRevision, in snapshot: LedgerReadSnapshot,
+    _ revision: LedgerTransactionRevision, correcting predecessor: LedgerTransactionRevision? = nil,
+    in snapshot: LedgerReadSnapshot,
     on database: OpaquePointer
   ) throws {
     guard
@@ -2684,7 +2688,9 @@ public final class LedgerStore {
         }
       })
         && originMatches(revision.draft.origin, on: database)
-        && categoryIsActive(revision.draft.categoryID, for: revision.draft.kind, on: database)
+        && categoryIsUsable(
+          revision.draft.categoryID, for: revision.draft.kind,
+          evenIfClosed: predecessor?.draft.categoryID == revision.draft.categoryID, on: database)
     else { throw Error.incompatibleCanonicalStore }
   }
 
@@ -2708,6 +2714,12 @@ public final class LedgerStore {
   private static func categoryIsActive(
     _ categoryID: String?, for kind: LedgerTransactionKind, on database: OpaquePointer
   ) -> Bool {
+    categoryIsUsable(categoryID, for: kind, evenIfClosed: false, on: database)
+  }
+
+  private static func categoryIsUsable(
+    _ categoryID: String?, for kind: LedgerTransactionKind, evenIfClosed: Bool, on database: OpaquePointer
+  ) -> Bool {
     guard let categoryID else { return true }
     var statement: OpaquePointer?
     guard
@@ -2721,7 +2733,7 @@ public final class LedgerStore {
       return false
     }
     defer { sqlite3_finalize(statement) }
-    return text(statement, column: 0) == LedgerLifecycleState.active.rawValue
+    return (evenIfClosed || text(statement, column: 0) == LedgerLifecycleState.active.rawValue)
       && text(statement, column: 1).flatMap(LedgerCategoryKind.init(rawValue:))?.accepts(kind)
         == true
   }

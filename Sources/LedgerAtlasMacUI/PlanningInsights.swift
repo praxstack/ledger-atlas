@@ -90,7 +90,7 @@ enum PlanningInsights {
           guard !budgeted.contains(categoryID) else { continue }
           guard let left = try? (open[id] ?? zero).adding(amount.amount) else { return nil }
           open[id] = left
-          months[id, default: []].insert(month)
+          if amount.amount > zero { months[id, default: []].insert(month) }
         }
       }
     }
@@ -217,7 +217,7 @@ enum PlanningInsights {
     for (tagID, value) in spent {
       guard let amount = try? CurrencyAmount(unitCode: unit, amount: value) else { continue }
       result[tagID] = TagSpending(
-        spent: amount, share: (Double(value.description) ?? 0) / largest,
+        spent: amount, share: max(0, (Double(value.description) ?? 0) / largest),
         hasOtherCurrencies: (sums[tagID]?.count ?? 0) > 1)
     }
     return result
@@ -225,20 +225,24 @@ enum PlanningInsights {
 
   // MARK: Reading an expense
 
-  /// A live expense's day, category and outgoing amounts; nil for anything else. With
-  /// `accountIDs`, only amounts leaving those accounts.
+  /// A live expense's day, category and amounts; nil for anything else. A refund counts as an
+  /// expense with a negative amount. With `accountIDs`, only what those accounts paid.
   private static func expense(
     of transaction: LedgerTransactionSnapshot, on accountIDs: Set<String>? = nil
   )
     -> (day: SourceLocalDate, categoryID: String?, amounts: [CurrencyAmount])?
   {
     let revision = transaction.currentRevision
-    guard revision.lifecycle == .active, revision.draft.kind == .expense else { return nil }
+    guard revision.lifecycle == .active, revision.draft.reportKind == .expense else { return nil }
     return (
-      revision.draft.occurredAt.localDay, revision.draft.categoryID,
-      revision.draft.effects.filter {
-        $0.direction == .decrease && accountIDs?.contains($0.accountID) != false
-      }.map(\.amount)
+      revision.draft.occurredAt.localDay, revision.draft.reportCategoryID,
+      revision.draft.effects.filter { accountIDs?.contains($0.accountID) != false }
+        .compactMap {
+          guard $0.direction == .increase else { return $0.amount }
+          return (try? ExactDecimal("0").subtracting($0.amount.amount)).flatMap { [unit = $0.amount.unitCode] in
+            try? CurrencyAmount(unitCode: unit, amount: $0)
+          }
+        }
     )
   }
 }

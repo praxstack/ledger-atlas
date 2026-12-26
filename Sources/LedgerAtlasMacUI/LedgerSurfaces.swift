@@ -276,14 +276,14 @@ struct SearchResultRow: View {
   var body: some View {
     let category = entry.categoryID.flatMap { categoryNames[$0] }
     let account = entry.accountIDs.compactMap { accountNames[$0] }.joined(separator: " → ")
-    let title = category ?? entry.kind.rawValue.capitalized
+    let title = category ?? entry.kindName.capitalized
     let signed = LedgerBrowseList.signedAmount(entry)
     let tags = entry.tagIDs.compactMap { tagNames[$0] }.sorted {
       $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
     }.map { "#\($0)" }
     let detail = ([account.isEmpty ? nil : account, entry.note] + tags).compactMap { $0 }
       .joined(separator: " · ")
-    let kind = category == nil ? nil : entry.kind.rawValue.capitalized
+    let kind = category == nil ? nil : entry.kindName.capitalized
     // A cross-currency transfer also shows what arrived and at what rate, like Transactions,
     // unless amounts are hidden.
     let conversion = formatter.conversion(of: entry)

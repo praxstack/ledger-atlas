@@ -67,8 +67,8 @@ public enum LedgerCSVExport {
       return [
         date(draft.occurredAt),
         account(main.accountID),
-        draft.kind.rawValue,
-        categoryPath(draft.categoryID),
+        draft.kindName,
+        categoryPath(draft.reportCategoryID),
         amount(main.amount.amount, leaving: main.direction == .decrease),
         main.amount.unitCode,
         draft.note ?? "",

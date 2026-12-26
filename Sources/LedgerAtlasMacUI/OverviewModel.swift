@@ -105,7 +105,7 @@ struct OverviewModel: Sendable {
       .map {
         SpendingLine(
           id: $0.id, name: $0.name, amount: $0.totalAmount,
-          share: total > 0 ? Self.double($0.totalAmount) / total : 0)
+          share: Self.share($0.totalAmount, of: total))
       }
 
     budgets = Self.budgetLines(snapshot: snapshot, unitCode: unit, on: day)
@@ -167,7 +167,7 @@ struct OverviewModel: Sendable {
   ) -> RecentLine? {
     let draft = transaction.currentRevision.draft
     guard let first = draft.movement.first else { return nil }
-    let category = draft.categoryID.flatMap { categories[$0] }
+    let category = draft.reportCategoryID.flatMap { categories[$0] }
     let account = accounts[first.accountID] ?? "Account"
     let note = draft.note?.trimmingCharacters(in: .whitespacesAndNewlines)
     switch draft.kind {
@@ -190,12 +190,18 @@ struct OverviewModel: Sendable {
         }),
         let amount = try? CurrencyAmount(unitCode: first.amount.unitCode, amount: signed)
       else { return nil }
-      let title = note.flatMap { $0.isEmpty ? nil : $0 } ?? category ?? draft.kind.rawValue.capitalized
+      let title = note.flatMap { $0.isEmpty ? nil : $0 } ?? category ?? draft.kindName.capitalized
       let detail = [category == title ? nil : category, account].compactMap { $0 }.joined(separator: " · ")
       return RecentLine(
         id: transaction.id, title: title, detail: detail, day: draft.occurredAt.localDateTime.date,
         amount: amount, sign: .always, isIncome: signed.isPositive, category: category, kind: draft.kind)
     }
+  }
+
+  /// How much of `total` a category is, from 0 to 1. A category refunded more than it cost has
+  /// no share, and can leave another one larger than the total.
+  static func share(_ amount: ExactDecimal, of total: Double) -> Double {
+    total > 0 ? min(max(double(amount) / total, 0), 1) : 0
   }
 
   static func double(_ value: ExactDecimal) -> Double { Double(value.description) ?? 0 }

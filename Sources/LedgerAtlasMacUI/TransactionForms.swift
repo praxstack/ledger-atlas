@@ -15,12 +15,12 @@ struct NativeTransactionForm: View {
   let tags: [LedgerTag]
   /// The open ledger's entries, searched for an earlier entry with the memo typed (#169).
   let entries: [LedgerTransactionSnapshot]
-  /// (submission ID, amount literal, kind, account ID, category ID, note, day, tags), answering what
+  /// (submission ID, amount literal, type, account ID, category ID, note, day, tags), answering what
   /// the Save did. The submission ID is fixed for one entry, so a repeated Save is the same
   /// submission, not a new entry.
   let onSave:
     (
-      String, String, LedgerTransactionKind, String, String?, String?, SourceLocalDate,
+      String, String, LedgerEntryType, String, String?, String?, SourceLocalDate,
       LedgerTagLinks
     )
       -> NativeEntrySaveResult
@@ -30,7 +30,7 @@ struct NativeTransactionForm: View {
   @State private var isSaving = false
   /// What this entry holds; a save that succeeds starts a fresh one.
   @State private var entry: NativeEntryFields
-  @State private var kind: LedgerTransactionKind = .expense
+  @State private var kind: LedgerEntryType = .expense
   @State private var accountID = ""
   /// The day it happened. A day the person picks stays for the next entry, like the account, so
   /// a Saturday's receipts can be typed on Monday.
@@ -46,7 +46,7 @@ struct NativeTransactionForm: View {
     accounts: [LedgerAccount], categories: [LedgerCategory], intent: LedgerIntentRequest? = nil,
     tags: [LedgerTag] = [], entries: [LedgerTransactionSnapshot] = [],
     onSave: @escaping (
-      String, String, LedgerTransactionKind, String, String?, String?, SourceLocalDate,
+      String, String, LedgerEntryType, String, String?, String?, SourceLocalDate,
       LedgerTagLinks
     ) -> NativeEntrySaveResult
   ) {
@@ -64,12 +64,13 @@ struct NativeTransactionForm: View {
   }
 
   private var availableCategories: [LedgerCategory] {
-    categories.filter {
-      $0.lifecycle == .active && !$0.hidden && $0.kind.accepts(kind)
-    }.sorted { $0.name < $1.name }
+    kind.categoryKind.map {
+      EntryCategoryPicker.choices(categories, kind: $0, keeping: nil)
+    } ?? []
   }
 
-  private var activeAccounts: [LedgerAccount] { accounts.filter { $0.lifecycle == .active } }
+  /// Hidden accounts aren't offered, so a new entry never starts on one.
+  private var activeAccounts: [LedgerAccount] { EntryAccounts.choices(accounts) }
 
   /// "Account and category from 3 Oct", while the form still shows what was suggested.
   private var suggestionText: String? {
@@ -100,8 +101,12 @@ struct NativeTransactionForm: View {
         TextField("Amount", text: $entry.amount)
           .focused($amountFocused)
         Picker("Type", selection: $kind) {
-          Text("Expense").tag(LedgerTransactionKind.expense)
-          Text("Income").tag(LedgerTransactionKind.income)
+          ForEach([LedgerEntryType.expense, .income, .refund], id: \.self) {
+            Text($0.title).tag($0)
+          }
+        }
+        if kind == .refund {
+          LedgerFormNote("Money back from something you bought. It lowers what you spent in its category.")
         }
         Picker(
           "Account",
@@ -212,8 +217,8 @@ struct NativeTransactionForm: View {
   /// neither withdraws the suggestion nor starts another lookup.
   private struct SuggestionKey: Equatable {
     let memo: String
-    let kind: LedgerTransactionKind
-    init(note: String, kind: LedgerTransactionKind) {
+    let kind: LedgerEntryType
+    init(note: String, kind: LedgerEntryType) {
       memo = LedgerEntrySuggestion.normalizedMemo(note)
       self.kind = kind
     }
@@ -233,7 +238,8 @@ struct NativeTransactionForm: View {
     let (accounts, categories, entries) = (accounts, categories, entries)
     let found = await Task.detached(priority: .userInitiated) {
       LedgerEntrySuggestion.suggestion(
-        forMemo: memo, kind: kind, accounts: accounts, categories: categories,
+        // A refund goes back to where the money was spent, so an expense's words fit it.
+        forMemo: memo, kind: kind == .refund ? .expense : kind.kind, accounts: accounts, categories: categories,
         transactions: entries)
     }.value
     guard !Task.isCancelled,

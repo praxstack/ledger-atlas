@@ -519,6 +519,7 @@ public struct LedgerAtlasRootView: View {
         isCurrent: { !appLock.isLocked && lifecycleGeneration == generation })
       if removingCopyIfRefused, let url, Self.shouldRemoveRefusedCopy(outcome) {
         LedgerLocations.removeLedgerFiles(at: url)
+        SavedLedgers.shared.refresh(locked: appLock.isLocked)
       }
       guard lifecycleGeneration == generation else {
         recordSupersededPublication(outcome)
@@ -1693,6 +1694,18 @@ public struct LedgerAtlasRootView: View {
                 for: error, otherwise: "Transaction could not be closed."))
           }
         },
+        saveEdit: { transactionID, revisionID, edit in
+          journey.saveEdit(
+            edit, transactionID: transactionID, expectedRevisionID: revisionID,
+            createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
+            hidesAmounts: productSettings.hidesAmounts)
+        },
+        saveRefund: { request in
+          journey.saveRefund(
+            request,
+            createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
+            hidesAmounts: productSettings.hidesAmounts)
+        },
         copy: { transactionID in
           do {
             _ = try journey.copyTransaction(
@@ -1707,10 +1720,10 @@ public struct LedgerAtlasRootView: View {
         },
         createTransaction: { submissionID, amount, kind, accountID, categoryID, note, day, tags in
           journey.saveNativeEntry(
-            amountLiteral: amount, kind: kind, accountID: accountID, categoryID: categoryID,
-            note: note, day: day,
+            amountLiteral: amount, kind: kind == .refund ? .expense : kind.kind,
+            accountID: accountID, categoryID: categoryID, note: note, day: day,
             createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
-            submissionID: submissionID, tags: tags)
+            submissionID: submissionID, tags: tags, isRefund: kind == .refund)
         },
         createSplit: { draft in
           do {

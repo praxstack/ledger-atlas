@@ -18,6 +18,8 @@ struct LedgerBrowseList: View {
   var tags: [LedgerTag] = []
   /// Tag links by revision ID, from the snapshot.
   var revisionTags: [String: LedgerTagLinks] = [:]
+  var editEntry: ((String) -> Void)?
+  var refund: ((String) -> Void)?
   var changeDate: ((String) -> Void)?
   var editTags: ((String) -> Void)?
   var saveAsTemplate: ((String) -> Void)?
@@ -132,7 +134,7 @@ struct LedgerBrowseList: View {
     .inspector(isPresented: showsInspector) {
       LedgerTransactionInspector(
         entry: selectedEntry, accountNames: accountNames, categoryNames: categoryNames,
-        tagNames: tagNames)
+        tagNames: tagNames, edit: editEntry)
         .inspectorColumnWidth(min: 260, ideal: LedgerTheme.Metrics.inspectorWidth, max: 400)
     }
     .toolbar {
@@ -554,6 +556,12 @@ struct LedgerBrowseList: View {
                 .tag(entry.id)
                 .id(entry.id)
                 .contextMenu {
+                  if let editEntry, entry.lifecycle == .active {
+                    Button("Edit…") { editEntry(entry.id) }
+                  }
+                  if let refund, entry.lifecycle == .active, entry.kind == .expense {
+                    Button("Refund…") { refund(entry.id) }
+                  }
                   Button("Copy transaction") { copy(entry.id) }
                   if let changeDate, entry.lifecycle == .active {
                     Button("Change date…") { changeDate(entry.id) }
@@ -660,14 +668,14 @@ struct LedgerBrowseList: View {
   private func row(_ entry: LedgerBrowseEntry, hovered: Bool = false) -> some View {
     let category = entry.categoryID.flatMap { categoryNames[$0] }
     let account = entry.accountIDs.compactMap { accountNames[$0] }.joined(separator: " → ")
-    let title = category ?? entry.kind.rawValue.capitalized
+    let title = category ?? entry.kindName.capitalized
     let signed = Self.signedAmount(entry)
     let amountText = formatter.parts(signed.amount, sign: signed.sign).text
     let conversion = formatter.conversion(of: entry)
     let time = String(format: "%02d:%02d", entry.occurredAt.hour, entry.occurredAt.minute)
     // Say the kind in words when the title is a category, so income and expense never rely on
     // colour, sign or category names alone.
-    let kind = category == nil ? nil : entry.kind.rawValue.capitalized
+    let kind = category == nil ? nil : entry.kindName.capitalized
     let spokenDetail = [kind, account.isEmpty ? nil : account, time].compactMap { $0 }
       .joined(separator: " · ")
     let markers = entry.indicators.map(Self.indicatorLabel).joined(separator: ", ")
@@ -675,11 +683,13 @@ struct LedgerBrowseList: View {
       $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
     }
     let tagLine = tagNamesSorted.map { "#\($0)" }.joined(separator: " ")
-    let shownDetail = ([account.isEmpty ? nil : account, entry.note] + tagNamesSorted.map { "#\($0)" })
+    // A refund has its category's name, so it says what it is beside the account.
+    let refund = entry.isRefund && category != nil ? "Refund" : nil
+    let shownDetail = ([refund, account.isEmpty ? nil : account, entry.note] + tagNamesSorted.map { "#\($0)" })
       .compactMap { $0 }.joined(separator: " · ")
     return HStack(alignment: .center, spacing: LedgerTheme.Space.m) {
       LedgerIconTile(
-        .symbol(LedgerCategorySymbol.name(for: category, kind: entry.kind)),
+        .symbol(LedgerCategorySymbol.name(for: category, kind: entry.reportKind)),
         swatch: LedgerTheme.swatch(for: title))
       VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
         Text(title)
@@ -708,6 +718,9 @@ struct LedgerBrowseList: View {
       .accessibilityHidden(true)
       if hovered, entry.lifecycle == .active {
         HStack(spacing: LedgerTheme.Space.xs) {
+          if let editEntry {
+            rowAction("Edit transaction", symbol: "pencil") { editEntry(entry.id) }
+          }
           rowAction("Copy transaction", symbol: "doc.on.doc") { copy(entry.id) }
           if let editTags {
             rowAction("Edit tags", symbol: "tag") { editTags(entry.id) }
@@ -737,10 +750,12 @@ struct LedgerBrowseList: View {
         .joined(separator: ", "))
   }
 
-  /// Money in shows "+", spending "−"; transfers and adjustments move money without a sign.
+  /// Money in shows "+", spending "−"; transfers and adjustments move money without a sign. A
+  /// refund is money in.
   static func signedAmount(_ entry: LedgerBrowseEntry) -> (
     amount: CurrencyAmount, sign: LedgerDisplayFormatter.SignStyle
   ) {
+    if entry.isRefund { return (entry.amount, .always) }
     switch entry.kind {
     case .income:
       return (entry.amount, .always)

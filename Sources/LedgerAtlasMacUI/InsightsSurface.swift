@@ -577,7 +577,7 @@ struct InsightsDrillDown: View {
             Text(formatter.date(draft.occurredAt.localDateTime.date))
               .font(LedgerTheme.Typeface.bodyEmphasis)
               .foregroundStyle(LedgerTheme.ink)
-            Text(draft.note ?? draft.categoryID.flatMap { names[$0] } ?? draft.kind.rawValue)
+            Text(draft.note ?? draft.reportCategoryID.flatMap { names[$0] } ?? draft.kindName)
               .font(LedgerTheme.Typeface.caption)
               .foregroundStyle(LedgerTheme.inkTertiary)
               .lineLimit(1)

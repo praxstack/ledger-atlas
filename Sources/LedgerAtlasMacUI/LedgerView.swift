@@ -27,12 +27,16 @@ struct LedgerView: View {
   /// (transaction ID, new day).
   let saveDate: (String, SourceLocalDate) -> Void
   let tombstone: (String) -> Void
+  /// Saves an edited entry (transaction ID, the revision it was made on, the edit), or says why
+  /// not. Nil hides the action, as does `saveRefund`.
+  var saveEdit: ((String, String, LedgerEntryEdit) -> String?)? = nil
+  var saveRefund: ((EntryRefundRequest) -> String?)? = nil
   let copy: (String) -> Void
   let addMacTransaction: (String) -> Void
   /// Answers what the entry form's Save did.
   let createTransaction:
     (
-      String, String, LedgerTransactionKind, String, String?, String?, SourceLocalDate,
+      String, String, LedgerEntryType, String, String?, String?, SourceLocalDate,
       LedgerTagLinks
     ) -> NativeEntrySaveResult
   let createSplit: (LedgerSplitDraft) -> Void
@@ -65,6 +69,7 @@ struct LedgerView: View {
   @State private var bulkPrompt: BulkEditPrompt?
   @State private var taggingID: String?
   @State private var datingID: String?
+  @State private var entrySheet: EntrySheet?
   @State private var templatingID: String?
   @State private var amountLiteral = ""
   @State private var macAmountLiteral = ""
@@ -108,6 +113,10 @@ struct LedgerView: View {
             categories: categories, splitPurchases: review == nil ? splitPurchases : [],
             selectedIDs: $selectedIDs,
             copy: copy, tombstone: tombstone, tags: tags, revisionTags: revisionTags,
+            editEntry: isEditing && saveEdit != nil
+              ? { (id: String) in openEdit(id) } : nil,
+            refund: isEditing && saveRefund != nil
+              ? { (id: String) in entrySheet = .refund(id) } : nil,
             changeDate: isEditing ? { (id: String) in datingID = id } : nil,
             editTags: isEditing && saveTags != nil ? { (id: String) in taggingID = id } : nil,
             saveAsTemplate: isEditing && saveAsTemplate != nil
@@ -249,6 +258,11 @@ struct LedgerView: View {
         }
       }
     }
+    .modifier(
+      EntrySheets(
+        sheet: $entrySheet, transactions: transactions, accounts: accounts,
+        categories: categories, saveEdit: { saveEdit?($0, $1, $2) },
+        saveRefund: { saveRefund?($0) }))
     .sheet(item: $entryForm) { request in
       EntryFormWithUpcoming(
         form: NativeTransactionForm(
@@ -444,8 +458,26 @@ struct LedgerView: View {
     _ id: String?, in transactions: [LedgerTransactionSnapshot], hidesAmounts: Bool
   ) -> String {
     guard let id, !hidesAmounts else { return "" }
-    return transactions.first { $0.id == id }?.currentRevision.draft.effects.first?
+    return transactions.first { $0.id == id }?.currentRevision.draft.movement.first?
       .amount.amount.rawLiteral ?? ""
+  }
+
+  private var selectedRevision: LedgerTransactionRevision? {
+    transactions.first { $0.id == selectedID }?.currentRevision
+  }
+  /// One line of a split opens the whole split, so its lines still add up.
+  private func openEdit(_ id: String) {
+    let purchaseID = transactions.first { $0.id == id }?.currentRevision.draft.sourceLiterals
+      .first { $0.field == "split.purchaseID" }?.literal
+    if editSplit != nil, let purchase = splitPurchases.first(where: { $0.id == purchaseID }) {
+      editingSplit = purchase
+    } else {
+      entrySheet = .edit(id)
+    }
+  }
+  private var canEditSelected: Bool { selectedRevision?.lifecycle == .active }
+  private var canRefundSelected: Bool {
+    canEditSelected && selectedRevision?.draft.kind == .expense
   }
 
   @ViewBuilder private var selectionActions: some View {
@@ -462,6 +494,14 @@ struct LedgerView: View {
     .disabled(selectedID == nil)
     .accessibilityLabel("Save amount")
     Menu("Selected") {
+      if saveEdit != nil {
+        Button("Edit…") { if let selectedID { openEdit(selectedID) } }
+          .disabled(!canEditSelected)
+      }
+      if saveRefund != nil {
+        Button("Refund…") { entrySheet = selectedID.map(EntrySheet.refund) }
+          .disabled(!canRefundSelected)
+      }
       Button("Copy") {
         guard let selectedID else { return }
         copy(selectedID)

@@ -812,7 +812,7 @@ struct BudgetsView: View {
     let segments = counted.map { item in
       Summary.Segment(
         id: item.budget.id, name: item.budget.name,
-        share: limit > 0 ? (Double(item.status.spent.description) ?? 0) / limit : 0)
+        share: limit > 0 ? max(0, (Double(item.status.spent.description) ?? 0) / limit) : 0)
     }
     var day: Int?
     var length: Int?

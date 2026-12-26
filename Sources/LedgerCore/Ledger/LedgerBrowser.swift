@@ -58,6 +58,12 @@ public struct LedgerBrowseEntry: Identifiable, Equatable, Sendable {
   public let id: String
   public let occurredAt: SourceLocalDateTime
   public let kind: LedgerTransactionKind
+  /// Money back from something bought: it lowers the category's spending (see `LedgerRefund`).
+  public let isRefund: Bool
+  /// What totals and the kind filter count it as.
+  public var reportKind: LedgerTransactionKind { isRefund ? .expense : kind }
+  /// The kind in words.
+  public var kindName: String { isRefund ? "refund" : kind.rawValue }
   public let lifecycle: LedgerLifecycleState
   /// For a transfer, what left the first account.
   public let amount: CurrencyAmount
@@ -78,7 +84,7 @@ public struct LedgerBrowseEntry: Identifiable, Equatable, Sendable {
 }
 
 /// Income and expense for one currency. Transfers and adjustments move money between
-/// accounts, so they are not counted here. A nil total went past the exact-decimal limits and
+/// accounts, so they are not counted here; a refund is, as spending taken back. A nil total went past the exact-decimal limits and
 /// is shown as unavailable rather than as a wrong number.
 public struct LedgerBrowseTotal: Equatable, Sendable {
   public let unitCode: String
@@ -146,10 +152,11 @@ public struct LedgerBrowser: Sendable {
         indicators.append(.conversion)
       }
       let accountIDs = movement.map(\.accountID)
-      var words = [draft.kind.rawValue, draft.note ?? ""]
+      var words = [draft.kindName, draft.note ?? ""]
       words += movement.flatMap { [$0.amount.amount.rawLiteral, $0.amount.unitCode] }
       words += accountIDs.compactMap { accountNames[$0] }
-      if let categoryID = draft.categoryID, let name = categoryNames[categoryID] {
+      let categoryID = draft.reportCategoryID
+      if let categoryID, let name = categoryNames[categoryID] {
         words.append(name)
       }
       let tagIDs = revisionTags[revision.id]?.tagIDs ?? []
@@ -158,8 +165,8 @@ public struct LedgerBrowser: Sendable {
       built.append(
         LedgerBrowseEntry(
           id: transaction.id, occurredAt: draft.occurredAt.localDateTime, kind: draft.kind,
-          lifecycle: revision.lifecycle, amount: first.amount, note: draft.note,
-          categoryID: draft.categoryID, accountIDs: accountIDs, revision: revision.revision,
+          isRefund: draft.isRefund, lifecycle: revision.lifecycle, amount: first.amount, note: draft.note,
+          categoryID: categoryID, accountIDs: accountIDs, revision: revision.revision,
           indicators: indicators, tagIDs: tagIDs, conversion: conversion,
           searchText: words.joined(separator: " ").lowercased()))
     }
@@ -197,7 +204,7 @@ public struct LedgerBrowser: Sendable {
     for (index, entry) in entries.enumerated() {
       if mode == .note, entry.note == nil { continue }
       if !filter.includesClosed, entry.lifecycle == .tombstoned { continue }
-      if !filter.kinds.isEmpty, !filter.kinds.contains(entry.kind) { continue }
+      if !filter.kinds.isEmpty, !filter.kinds.contains(entry.reportKind) { continue }
       if let accountID = filter.accountID, !entry.accountIDs.contains(accountID) { continue }
       if let categoryID = filter.categoryID, entry.categoryID != categoryID { continue }
       if let day = filter.day, entry.occurredAt.date != day { continue }
@@ -355,6 +362,10 @@ private struct TotalsAccumulator {
   mutating func add(_ entry: LedgerBrowseEntry) {
     guard entry.lifecycle == .active else { return }
     let unit = entry.amount.unitCode
+    if entry.isRefund {
+      expense[unit] = Self.sum(expense[unit], Self.negated(entry.amount.amount))
+      return
+    }
     switch entry.kind {
     case .income:
       income[unit] = Self.sum(income[unit], entry.amount.amount)
@@ -373,8 +384,13 @@ private struct TotalsAccumulator {
     }
   }
 
+  private static func negated(_ value: ExactDecimal) -> ExactDecimal? {
+    try? ExactDecimal("0").subtracting(value)
+  }
+
   /// `running` is nil when this unit has no total yet, and `.some(nil)` once it overflowed.
-  private static func sum(_ running: ExactDecimal??, _ value: ExactDecimal) -> ExactDecimal? {
+  private static func sum(_ running: ExactDecimal??, _ value: ExactDecimal?) -> ExactDecimal? {
+    guard let value else { return nil }
     guard let running else { return value }
     guard let running else { return nil }
     return try? running.adding(value)

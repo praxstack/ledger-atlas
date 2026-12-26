@@ -178,7 +178,7 @@ public struct LedgerApplication: LedgerClient {
       LedgerStore.CorrectTransactionRequest(
         transactionID: entry.transactionID, expectedCurrentRevisionID: entry.afterRevisionID,
         draft: try LedgerBulkEditPlan.correctedDraft(
-          entry.before.draft, categoryID: entry.before.draft.categoryID),
+          entry.before.draft, categoryID: entry.before.draft.reportCategoryID),
         createdAt: createdAt, tags: entry.beforeTags)
     }
     _ = try store.correctLinkedTransactions(requests)
@@ -279,6 +279,44 @@ public struct LedgerApplication: LedgerClient {
       requests.count > 1 || !isCurrent
         || entry.currentRevision.draft.occurredAt.localDay != day
     else { return entry.currentRevision }
+    return try store.correctLinkedTransactions(requests)[0].revision
+  }
+
+  /// Corrects everything about an entry at once (#271): one new revision, and none when nothing
+  /// changes. A new date moves what moves with the entry (`movingAlong`), all in one database
+  /// transaction. Nil `tags` keep the entry's tags.
+  public func editEntry(
+    transactionID: String, expectedCurrentRevisionID: String, to edit: LedgerEntryEdit,
+    tags: LedgerTagLinks? = nil, createdAt: UTCInstant
+  ) throws -> LedgerTransactionRevision {
+    let snapshot = try snapshot()
+    guard let entry = snapshot.transactions.first(where: { $0.id == transactionID }),
+      !LedgerEntryEdit.isSplitLine(entry), entry.currentRevision.lifecycle == .active
+    else { throw Error.invalidCommand }
+    let current = entry.currentRevision
+    guard current.id == expectedCurrentRevisionID else { throw LedgerStore.Error.revisionConflict }
+    var draft = try edit.draft(correcting: current.draft, accounts: snapshot.accounts)
+    var requests: [LedgerStore.CorrectTransactionRequest] = []
+    if edit.day != current.draft.occurredAt.localDay {
+      draft = try Self.draft(draft, occurredAt: draft.occurredAt.moved(to: edit.day))
+      requests = try Self.movingAlong(with: entry, in: snapshot.transactions).map { other in
+        let revision = other.currentRevision
+        return .init(
+          transactionID: other.id, expectedCurrentRevisionID: revision.id,
+          draft: try Self.draft(
+            revision.draft, occurredAt: revision.draft.occurredAt.moved(to: edit.day)),
+          createdAt: max(createdAt, revision.createdAt))
+      }
+    }
+    // Only a real change is written: the dropped import markers alone are not one.
+    let currentTags = snapshot.tags(forRevision: current.id)
+    guard edit != LedgerEntryEdit(current.draft) || (tags ?? currentTags) != currentTags else {
+      return current
+    }
+    requests.insert(
+      .init(
+        transactionID: entry.id, expectedCurrentRevisionID: current.id, draft: draft,
+        createdAt: max(createdAt, current.createdAt), tags: tags), at: 0)
     return try store.correctLinkedTransactions(requests)[0].revision
   }
 
@@ -880,8 +918,8 @@ public struct LedgerApplication: LedgerClient {
         return true
       }) else { return false }
     }
-    if let categoryID = query.categoryID, draft.categoryID != categoryID { return false }
-    if let kind = query.kind, draft.kind != kind { return false }
+    if let categoryID = query.categoryID, draft.reportCategoryID != categoryID { return false }
+    if let kind = query.kind, draft.reportKind != kind { return false }
     if let noteContains = query.noteContains {
       guard let note = draft.note, note.localizedCaseInsensitiveContains(noteContains) else {
         return false
@@ -897,7 +935,7 @@ public struct LedgerApplication: LedgerClient {
     }
     if let textContains = query.textContains {
       let haystacks =
-        [draft.note, draft.kind.rawValue, revision.lifecycle.rawValue].compactMap {
+        [draft.note, draft.kindName, revision.lifecycle.rawValue].compactMap {
           $0
         } + tags
       guard haystacks.contains(where: { $0.localizedCaseInsensitiveContains(textContains) }) else {
@@ -948,7 +986,7 @@ public struct LedgerApplication: LedgerClient {
           && accounts[$0.accountID]?.countsInActivity == true
       }
       guard !matching.isEmpty else { continue }
-      var entry = totals[draft.kind] ?? (zero, zero, 0)
+      var entry = totals[draft.reportKind] ?? (zero, zero, 0)
       var transactionIn = zero
       var transactionOut = zero
       for effect in matching {
@@ -967,7 +1005,7 @@ public struct LedgerApplication: LedgerClient {
       // account still contributes its visible leg alongside fully visible transfers.
       entry.oneLeg = try entry.oneLeg.adding(max(transactionIn, transactionOut))
       entry.count += 1
-      totals[draft.kind] = entry
+      totals[draft.reportKind] = entry
     }
     let rows = try LedgerTransactionKind.allCases.compactMap { kind -> LedgerReportRow? in
       guard let entry = totals[kind] else { return nil }
@@ -998,7 +1036,7 @@ public struct LedgerApplication: LedgerClient {
     let zero = try ExactDecimal("0")
     for transaction in snapshot.transactions where transaction.currentRevision.lifecycle == .active {
       let draft = transaction.currentRevision.draft
-      guard let categoryID = draft.categoryID else { continue }
+      guard let categoryID = draft.reportCategoryID else { continue }
       let matching = draft.effects.filter {
         $0.amount.unitCode == unitCode
           && accounts[$0.accountID]?.countsInActivity == true
@@ -1011,7 +1049,12 @@ public struct LedgerApplication: LedgerClient {
           break
         }
         var entry = totals[id] ?? (zero, 0)
-        for effect in matching { entry.0 = try entry.0.adding(effect.amount.amount) }
+        for effect in matching {
+          entry.0 =
+            draft.isRefund
+            ? try entry.0.subtracting(effect.amount.amount)
+            : try entry.0.adding(effect.amount.amount)
+        }
         entry.1 += 1
         totals[id] = entry
         cursor = category.parentID

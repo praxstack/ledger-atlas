@@ -175,7 +175,7 @@ public struct LedgerPeriodRecap: Equatable, Sendable {
       let day = draft.occurredAt.localDay
       let inPeriod = range.contains(day)
       if inPeriod { perDay[day, default: 0] += 1 }
-      guard inPeriod || previous.contains(day), draft.kind == .income || draft.kind == .expense
+      guard inPeriod || previous.contains(day), [.income, .expense].contains(draft.reportKind)
       else { continue }
       for effect in draft.effects where counted.contains(effect.accountID) {
         units.insert(effect.amount.unitCode)
@@ -248,7 +248,8 @@ public struct LedgerPeriodRecap: Equatable, Sendable {
       guard now.expense > zero else { return 0 }
       let value = try amount.multiplied(by: ExactDecimal("100"))
         .divided(by: now.expense, scale: 0, rounding: .halfEven)
-      return Int(value.description) ?? 0
+      // A refund in another category can bring the whole below this one's part.
+      return min(Int(value.description) ?? 0, 100)
     }
     var shares = try ranked.prefix(topCategoryCount).map {
       CategoryShare(
