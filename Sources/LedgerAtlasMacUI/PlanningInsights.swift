@@ -62,9 +62,9 @@ enum PlanningInsights {
     budgets: [LedgerBudget], accounts: [LedgerAccount], categories: [LedgerCategory],
     transactions: [LedgerTransactionSnapshot], unit: String, today: SourceLocalDate
   ) -> BudgetSuggestion? {
-    let budgeted = budgets.filter { $0.lifecycle == .active }.reduce(into: Set<String>()) {
-      $0.formUnion($1.watchedCategoryIDs(in: categories))
-    }
+    // A budget only limits spending in its own currency.
+    let budgeted = budgets.filter { $0.lifecycle == .active && $0.amount.unitCode == unit }
+      .reduce(into: Set<String>()) { $0.formUnion($1.watchedCategoryIDs(in: categories)) }
     let counted = Set(accounts.filter(\.countsInTotals).map(\.id))
     let candidates = Dictionary(
       categories.filter { $0.lifecycle == .active && !$0.hidden && !budgeted.contains($0.id) }

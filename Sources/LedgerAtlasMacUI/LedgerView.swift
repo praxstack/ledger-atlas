@@ -457,6 +457,8 @@ struct LedgerView: View {
         copy(selectedID)
       }
       Button("Change Date…") { datingID = selectedID }
+        .disabled(
+          transactions.first(where: { $0.id == selectedID })?.currentRevision.lifecycle != .active)
       if saveTags != nil {
         Button("Edit Tags…") { taggingID = selectedID }
       }

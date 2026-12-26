@@ -226,6 +226,17 @@ private struct Fixture {
   #expect(read.id == purchase.id)
   #expect(read.lines.count == 3)
   #expect(read.occurredAt.localDay == target)
+  // Repeating that first change after another one moves nothing, so no line is left behind.
+  let lastNow = try fixture.current(last.transactionID)
+  _ = try fixture.app.correctDate(
+    transactionID: last.transactionID, expectedCurrentRevisionID: lastNow.id,
+    day: day(2026, 3, 1), createdAt: at(3))
+  let settled = try fixture.app.checksum()
+  _ = try fixture.app.correctDate(
+    transactionID: last.transactionID, expectedCurrentRevisionID: last.id, day: target,
+    createdAt: at(4))
+  #expect(try fixture.app.checksum() == settled)
+  #expect(try fixture.app.splitPurchases().first?.lines.count == 3)
 }
 
 @Test func anInstallmentPaymentMovesAlone() throws {

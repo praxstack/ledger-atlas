@@ -208,6 +208,14 @@ struct PlanningInsightsTests {
       start: Self.date(2026, 8, 1))
     let limited = suggestion(rent + snacking + food, budgets: [snacksBudget])
     #expect(limited?.categoryName == "Rent")
+
+    // A budget in another currency limits none of it.
+    let dollars = try LedgerBudget(
+      id: String(repeating: "c", count: 64), origin: Self.origin, name: "Food abroad",
+      categoryID: Self.food, amount: Self.money("40", "USD"), period: .monthly, rollover: false,
+      start: Self.date(2026, 8, 1))
+    let unlimited = suggestion(rent + snacking + food, budgets: [dollars])
+    #expect(unlimited?.categoryName == "Food")
   }
 
   @Test("the suggested amount is added up exactly, in any order (#192)")

@@ -259,7 +259,10 @@ public struct LedgerApplication: LedgerClient {
     guard let entry = transactions.first(where: { $0.id == transactionID }) else {
       throw Error.invalidCommand
     }
-    let group = [entry] + Self.movingAlong(with: entry, in: transactions)
+    // An old version can only repeat an answer already given or be refused. Nothing moves along
+    // with it, so a late repeat never leaves a split or a fee on another day than its entry.
+    let isCurrent = expectedCurrentRevisionID == entry.currentRevision.id
+    let group = [entry] + (isCurrent ? Self.movingAlong(with: entry, in: transactions) : [])
     let requests = try group.compactMap { member -> LedgerStore.CorrectTransactionRequest? in
       let current = member.currentRevision
       let occurredAt = try current.draft.occurredAt.moved(to: day)
@@ -273,7 +276,7 @@ public struct LedgerApplication: LedgerClient {
         createdAt: max(createdAt, current.createdAt))
     }
     guard
-      requests.count > 1 || expectedCurrentRevisionID != entry.currentRevision.id
+      requests.count > 1 || !isCurrent
         || entry.currentRevision.draft.occurredAt.localDay != day
     else { return entry.currentRevision }
     return try store.correctLinkedTransactions(requests)[0].revision
