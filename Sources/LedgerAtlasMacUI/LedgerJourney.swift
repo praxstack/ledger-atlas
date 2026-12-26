@@ -1427,6 +1427,9 @@ public final class LedgerJourney {
       return
         "One of these ledgers holds imported Money Manager history, which can be restored but not merged. Restore the backup as a separate ledger instead. Nothing was changed."
     }
+    if let storage = error as? LedgerStore.Error, storage.isStorageFailure {
+      return failureMessage(for: storage, otherwise: "Nothing was merged.")
+    }
     return
       "This backup can't be merged. Merging needs ledgers made in Ledger Atlas; imported ledgers can be restored as a separate ledger. Nothing was changed."
   }

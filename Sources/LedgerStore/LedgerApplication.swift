@@ -2113,8 +2113,19 @@ extension LedgerApplication {
         addedRevisions.append(revision)
       }
     }
+    // Tag ids are random, so the same tag made on two Macs has two ids. The open ledger's tag
+    // stands for both, or the merged ledger would hold two active tags with one name (#200).
+    let baseTagIDs = Set(base.tags.map(\.id))
+    let baseTagsByName = Dictionary(
+      base.tags.filter { $0.lifecycle == .active }.map { ($0.nameKey, $0.id) },
+      uniquingKeysWith: { first, _ in first })
+    var sameTag: [String: String] = [:]
+    for tag in other.tags where tag.lifecycle == .active && !baseTagIDs.contains(tag.id) {
+      sameTag[tag.id] = baseTagsByName[tag.nameKey]
+    }
     var revisionTags = base.revisionTags
-    for (revisionID, links) in other.revisionTags {
+    for (revisionID, theirs) in other.revisionTags {
+      let links = try theirs.renaming(sameTag)
       if let existing = revisionTags[revisionID] {
         if existing != links { conflicts += 1 }
       } else {
@@ -2135,8 +2146,10 @@ extension LedgerApplication {
     let rules = adding(base.recurrenceRules, other.recurrenceRules, id: \.id)
     let budgets = adding(base.budgets, other.budgets, id: \.id)
     let plans = adding(base.installmentPlans, other.installmentPlans, id: \.id)
-    let tags = adding(base.tags, other.tags, id: \.id)
-    let templates = adding(base.transactionTemplates, other.transactionTemplates, id: \.id)
+    let tags = adding(base.tags, other.tags.filter { sameTag[$0.id] == nil }, id: \.id)
+    let templates = adding(
+      base.transactionTemplates,
+      try other.transactionTemplates.map { try $0.retagged($0.tags.renaming(sameTag)) }, id: \.id)
     let memos = adding(base.memos, other.memos, id: \.id)
     let preserved = adding(base.preservedSource, other.preservedSource, id: { "\($0.table)|\($0.recordKey)|\($0.columnName)" })
 
@@ -2209,6 +2222,24 @@ extension LedgerTag {
 extension LedgerTransactionTemplate {
   fileprivate func reorigined(_ origin: LedgerOrigin) throws -> LedgerTransactionTemplate {
     origin == self.origin
+      ? self
+      : try LedgerTransactionTemplate(
+        id: id, name: name, kind: kind, categoryID: categoryID, amount: amount, note: note,
+        accountID: accountID, counterAccountID: counterAccountID, tags: tags, origin: origin,
+        lifecycle: lifecycle)
+  }
+}
+
+extension LedgerTagLinks {
+  /// These links with each id in `ids` replaced by the id it maps to.
+  fileprivate func renaming(_ ids: [String: String]) throws -> LedgerTagLinks {
+    try LedgerTagLinks(Array(Set(tagIDs.map { ids[$0] ?? $0 })))
+  }
+}
+
+extension LedgerTransactionTemplate {
+  fileprivate func retagged(_ tags: LedgerTagLinks) throws -> LedgerTransactionTemplate {
+    tags == self.tags
       ? self
       : try LedgerTransactionTemplate(
         id: id, name: name, kind: kind, categoryID: categoryID, amount: amount, note: note,
