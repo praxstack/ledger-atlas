@@ -28,6 +28,9 @@ public final class LedgerJourney {
   public enum BackgroundWork: Equatable, Sendable {
     case preparingImport
     case importing
+    /// A newer backup being compared with the open ledger (#174).
+    case preparingUpdate
+    case updating
     /// A bulk change, or its revert, being written (#246). Every other change waits for it.
     case bulkEditing(count: Int)
     case revertingBulkEdit(count: Int)
@@ -35,7 +38,7 @@ public final class LedgerJourney {
     var isBulkEdit: Bool {
       switch self {
       case .bulkEditing, .revertingBulkEdit: true
-      case .preparingImport, .importing: false
+      case .preparingImport, .importing, .preparingUpdate, .updating: false
       }
     }
   }
@@ -81,6 +84,12 @@ public final class LedgerJourney {
   /// hidden name (`canonicalURL`), so a quit or crash mid-import leaves no half-written ledger
   /// under a real name (#178).
   private var importDestination: URL?
+
+  /// The open ledger with a newer backup's changes, complete under a hidden name and waiting to
+  /// be approved (#174). Nil while an import makes a new ledger.
+  package private(set) var pendingUpdate: LedgerUpdate?
+  /// Why the last update stopped, for the window to explain. The ledger itself is unchanged.
+  package private(set) var updateFailure: (any Error)?
 
   private var prepared: ImportWorkspace.PreparedHandle?
   private let workspace = ImportWorkspace()
@@ -137,14 +146,17 @@ public final class LedgerJourney {
 
   /// `selectSource` with the slow preparation (reading and staging the whole backup) off the
   /// main thread, so the window stays responsive and can show progress.
+  ///
+  /// With `updating`, `canonicalDatabaseURL` is a ledger already in use, and the review is about
+  /// bringing the backup's changes into it.
   public func selectSourceInBackground(
     _ sourceURL: URL, stagingDatabaseURL: URL, canonicalDatabaseURL: URL,
-    sourceTimeZone: SourceTimeZone
+    sourceTimeZone: SourceTimeZone, updating: Bool = false
   ) async {
     guard backgroundWork == nil else { return }
     disconnectLedger()
     lastFailure = nil
-    backgroundWork = .preparingImport
+    backgroundWork = updating ? .preparingUpdate : .preparingImport
     defer { backgroundWork = nil }
     let started = generation
     let work = LedgerQuitGuard.shared.begin("Reading a Money Manager backup")
@@ -162,12 +174,81 @@ public final class LedgerJourney {
         try workspace.prepare(request)
       }.value
       guard generation == started else { return }
+      guard updating, let prepared = preparation.preparedHandle else {
+        try adopt(
+          preparation, canonicalDatabaseURL: inProgressURL, sourceTimeZone: sourceTimeZone)
+        importDestination = canonicalDatabaseURL
+        return
+      }
+      let update = try await Task.detached(priority: .userInitiated) {
+        try LedgerUpdate.prepare(
+          prepared, workspace: workspace, at: inProgressURL, for: canonicalDatabaseURL)
+      }.value
+      guard generation == started else { return update.discard() }
       try adopt(preparation, canonicalDatabaseURL: inProgressURL, sourceTimeZone: sourceTimeZone)
-      importDestination = canonicalDatabaseURL
+      // The import is already written; only the update can be approved now.
+      self.prepared = nil
+      pendingUpdate = update
+      phase = .reviewing
     } catch {
       guard generation == started else { return }
-      failClosed(message: "Import could not be prepared.")
+      guard updating else {
+        return failClosed(
+          message: Self.failureMessage(for: error, otherwise: "Import could not be prepared."))
+      }
+      stopUpdate(of: canonicalDatabaseURL, for: error)
     }
+  }
+
+  private func stopUpdate(of ledger: URL, for error: any Error) {
+    updateFailure = error
+    failClosed(
+      message: LedgerUpdateWording.failure(
+        error, ledger: ledger.deletingPathExtension().lastPathComponent))
+  }
+
+  /// Puts the reviewed update in place of the ledger it was made from and opens it in `session`.
+  private func approveUpdate(_ update: LedgerUpdate, into session: LedgerSession) async -> Bool {
+    lastFailure = nil
+    backgroundWork = .updating
+    defer { backgroundWork = nil }
+    let started = generation
+    let work = LedgerQuitGuard.shared.begin("Updating a ledger from a Money Manager backup")
+    defer { work.end() }
+    // The hidden file is the update's from here on: published, or removed below.
+    pendingUpdate = nil
+    do {
+      let today = try Self.localDate(
+        for: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()), in: .current)
+      let opened = try await Task.detached(priority: .userInitiated) {
+        _ = try update.publish(on: today)
+        let store = try LedgerStore.openReadOnly(at: update.ledger)
+        return OpenedImport(
+          store: store, snapshot: try store.readSnapshot(), balanceReceipt: update.receipt,
+          url: update.ledger)
+      }.value
+      guard generation == started else { return false }
+      adoptImported(opened, into: session)
+      return true
+    } catch {
+      update.discard()
+      guard generation == started else { return false }
+      stopUpdate(of: update.ledger, for: error)
+      return false
+    }
+  }
+
+  private func adoptImported(_ opened: OpenedImport, into session: LedgerSession) {
+    editingApplication = nil
+    mutableStore = nil
+    snapshot = opened.snapshot
+    balanceReceipt = opened.balanceReceipt
+    openedStore = opened.store
+    ledgerURL = opened.url
+    canonicalURL = opened.url
+    phase = .imported
+    // Present the snapshot just read instead of loading the ledger again (#143).
+    session.openValidated(opened.url, snapshot: opened.snapshot)
   }
 
   /// Whether `url` is a Money Manager backup the importer would accept, so Open Ledger can
@@ -315,6 +396,7 @@ public final class LedgerJourney {
   @discardableResult
   package func approveInBackground(into session: LedgerSession) async -> Bool {
     guard backgroundWork == nil else { return false }
+    if let pendingUpdate { return await approveUpdate(pendingUpdate, into: session) }
     guard let prepared, let canonicalURL else {
       failClosed(message: "Import could not be approved.")
       return false
@@ -346,20 +428,12 @@ public final class LedgerJourney {
       // The handle is spent; approving again must not import a second time.
       self.prepared = nil
       importDestination = nil
-      editingApplication = nil
-      mutableStore = nil
-      snapshot = opened.snapshot
-      balanceReceipt = opened.balanceReceipt
-      openedStore = opened.store
-      ledgerURL = opened.url
-      self.canonicalURL = opened.url
-      phase = .imported
-      // Present the snapshot just read instead of loading the ledger again (#143).
-      session.openValidated(opened.url, snapshot: opened.snapshot)
+      adoptImported(opened, into: session)
       return true
     } catch {
       guard generation == started else { return false }
-      failClosed(message: "Import could not be approved.")
+      failClosed(
+        message: Self.failureMessage(for: error, otherwise: "Import could not be approved."))
       return false
     }
   }
@@ -536,6 +610,9 @@ public final class LedgerJourney {
     ledgerURL = nil
     canonicalURL = nil
     importDestination = nil
+    pendingUpdate?.discard()
+    pendingUpdate = nil
+    updateFailure = nil
   }
 
   // MARK: To Review (#238)

@@ -99,11 +99,7 @@ package enum LedgerLocations {
         for suffix in ["-journal.ledger-atlas-binding", "-wal", "-shm"] {
           unlink(inProgress.path + suffix)
         }
-        let parent = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-        if parent >= 0 {
-          _ = fsync(parent)
-          Darwin.close(parent)
-        }
+        synchronize(directory)
         return candidate
       }
       guard errno == EEXIST else { throw CocoaError(.fileWriteUnknown) }
@@ -111,6 +107,45 @@ package enum LedgerLocations {
         named: destination.deletingPathExtension().lastPathComponent, in: directory)
     }
     throw CocoaError(.fileWriteFileExists)
+  }
+
+  /// Puts a complete update from its hidden name under `ledger`'s name, and keeps the ledger it
+  /// replaces under `name`, with everything kept beside it. Returns where that is.
+  ///
+  /// `ledger` always names a complete ledger: the old one gets its second name first, and the
+  /// new one then takes the first name in one step. On a failure everything is as it was.
+  package static func publishUpdate(
+    _ inProgress: URL, replacing ledger: URL, keepingItAs name: String
+  ) throws -> URL {
+    for url in [inProgress, ledger] {
+      guard !FileManager.default.fileExists(atPath: url.path + "-journal") else {
+        throw CocoaError(.fileWriteUnknown)
+      }
+    }
+    let directory = ledger.deletingLastPathComponent()
+    let kept = availableURL(named: name, in: directory)
+    guard link(ledger.path, kept.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+    var moved: [String] = []
+    for suffix in companionSuffixes
+    where renamex_np(ledger.path + suffix, kept.path + suffix, UInt32(RENAME_EXCL)) == 0 {
+      moved.append(suffix)
+    }
+    guard rename(inProgress.path, ledger.path) == 0 else {
+      for suffix in moved { _ = rename(kept.path + suffix, ledger.path + suffix) }
+      unlink(kept.path)
+      throw CocoaError(.fileWriteUnknown)
+    }
+    for suffix in companionSuffixes { unlink(inProgress.path + suffix) }
+    synchronize(directory)
+    return kept
+  }
+
+  /// Makes the names in `directory` as lasting as the files behind them.
+  private static func synchronize(_ directory: URL) {
+    let descriptor = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+    guard descriptor >= 0 else { return }
+    _ = fsync(descriptor)
+    Darwin.close(descriptor)
   }
 
   /// Starts access to a ledger URL. Files in app storage need no security scope.
