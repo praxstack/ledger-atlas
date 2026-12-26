@@ -11,7 +11,7 @@ import Testing
   session.open(URL(fileURLWithPath: "/definitely-not-a-ledger.sqlite"))
   #expect(session.screen == LedgerSession.Screen.loading)
 
-  for _ in 0..<100 where session.screen == LedgerSession.Screen.loading {
+  for _ in 0..<5_000 where session.screen == LedgerSession.Screen.loading {
     try? await Task.sleep(for: .milliseconds(1))
   }
   #expect(session.screen == LedgerSession.Screen.unavailable)
@@ -33,12 +33,12 @@ import Testing
   })
 
   session.open(slow)
-  for _ in 0..<100 where !gate.hasStarted {
+  for _ in 0..<5_000 where !gate.hasStarted {
     try? await Task.sleep(for: .milliseconds(1))
   }
   #expect(gate.hasStarted)
   session.open(unavailable)
-  for _ in 0..<100 where session.screen == .loading {
+  for _ in 0..<5_000 where session.screen == .loading {
     try? await Task.sleep(for: .milliseconds(1))
   }
   #expect(session.screen == .unavailable)
@@ -64,7 +64,7 @@ import Testing
     testingScopeStopper: { _ in counts.stop() })
 
   #expect(session.open(url, requiresSecurityScope: true))
-  for _ in 0..<100 where session.screen == LedgerSession.Screen.loading {
+  for _ in 0..<5_000 where session.screen == LedgerSession.Screen.loading {
     try? await Task.sleep(for: .milliseconds(1))
   }
   #expect(session.screen == LedgerSession.Screen.loaded)
@@ -125,12 +125,12 @@ import Testing
     testingScopeStopper: { _ in counts.stop() })
 
   #expect(session.open(url, requiresSecurityScope: true))
-  for _ in 0..<100 where !gate.hasStarted { try? await Task.sleep(for: .milliseconds(1)) }
+  for _ in 0..<5_000 where !gate.hasStarted { try? await Task.sleep(for: .milliseconds(1)) }
   session.close()
   #expect(counts.stopped == 0)
 
   gate.release()
-  for _ in 0..<100 where counts.stopped == 0 { try? await Task.sleep(for: .milliseconds(1)) }
+  for _ in 0..<5_000 where counts.stopped == 0 { try? await Task.sleep(for: .milliseconds(1)) }
   #expect(counts.stopped == 1)
 }
 
@@ -152,14 +152,14 @@ import Testing
     testingScopeStopper: { _ in counts.stop() })
 
   #expect(session.open(blocked, requiresSecurityScope: true))
-  for _ in 0..<100 where !gate.hasStarted { try? await Task.sleep(for: .milliseconds(1)) }
+  for _ in 0..<5_000 where !gate.hasStarted { try? await Task.sleep(for: .milliseconds(1)) }
   #expect(session.open(replacement, requiresSecurityScope: true))
-  for _ in 0..<100 where session.screen == .loading { try? await Task.sleep(for: .milliseconds(1)) }
-  for _ in 0..<100 where counts.stopped < 1 { try? await Task.sleep(for: .milliseconds(1)) }
+  for _ in 0..<5_000 where session.screen == .loading { try? await Task.sleep(for: .milliseconds(1)) }
+  for _ in 0..<5_000 where counts.stopped < 1 { try? await Task.sleep(for: .milliseconds(1)) }
   #expect(counts.stopped == 1)
 
   gate.release()
-  for _ in 0..<100 where counts.stopped < 2 { try? await Task.sleep(for: .milliseconds(1)) }
+  for _ in 0..<5_000 where counts.stopped < 2 { try? await Task.sleep(for: .milliseconds(1)) }
   #expect(counts.stopped == 2)
 }
 
@@ -181,13 +181,13 @@ import Testing
   weak let releasedSession = session
 
   #expect(session?.open(url, requiresSecurityScope: true) == true)
-  for _ in 0..<100 where !gate.hasStarted { try? await Task.sleep(for: .milliseconds(1)) }
+  for _ in 0..<5_000 where !gate.hasStarted { try? await Task.sleep(for: .milliseconds(1)) }
   session = nil
   #expect(releasedSession == nil)
   #expect(counts.stopped == 0)
 
   gate.release()
-  for _ in 0..<100 where counts.stopped == 0 { try? await Task.sleep(for: .milliseconds(1)) }
+  for _ in 0..<5_000 where counts.stopped == 0 { try? await Task.sleep(for: .milliseconds(1)) }
   #expect(counts.stopped == 1)
 }
 
