@@ -46,7 +46,7 @@ import Testing
     #expect(!root.showsNoLedgerPrompt, "\(screen.destination) never showed the demo ledger")
     if screen.editing {
       captureLog("clicking Edit")
-      #expect(root.click(named: "Edit accounts"), "no Edit button")
+      #expect(root.click(named: "Edit"), "no Edit button")
       try await root.settle()
     }
     // What the screen says before scrolling, plus what it shows after: only the rows on
@@ -558,13 +558,13 @@ enum CaptureSheet: Sendable {
   func open(in root: MountedRoot) async throws -> NSWindow? {
     switch self {
     case .newAccount:
-      guard root.click(named: "Edit accounts") else { return nil }
+      guard root.click(named: "Edit") else { return nil }
       try await root.settle()
       guard root.click(named: "New account") else { return nil }
     case .editAccount(let row, let name):
       // The Actions menus only work while editing. Each account row has one, labelled
       // with the account's name; `row` is the fallback, counting pop-ups from the top.
-      guard root.click(named: "Edit accounts") else { return nil }
+      guard root.click(named: "Edit") else { return nil }
       try await root.settle()
       guard root.chooseMenuItem("Edit account", from: "Actions for \(name)", orRow: row)
       else { return nil }
@@ -810,7 +810,8 @@ func pump(_ seconds: TimeInterval) {
 }
 
 /// The AppKit screen frame (bottom-left origin) of the first element in the window whose
-/// label or title is `name`, read in-process on the main thread.
+/// label or title is `name`, read in-process on the main thread. It looks where
+/// `inProcessAccessibilityTree` looks, so whatever that names can be clicked.
 @MainActor
 private func inProcessFrame(in window: NSWindow, named name: String) -> CGRect? {
   func find(_ element: NSObject, depth: Int) -> CGRect? {
@@ -819,11 +820,28 @@ private func inProcessFrame(in window: NSWindow, named name: String) -> CGRect? 
       let value = inProcessProperty(element, $0)
       return value as? String ?? (value as? NSAttributedString)?.string
     }
-    if names.contains(name), let element = element as? any NSAccessibilityElementProtocol {
-      return element.accessibilityFrame()
+    if names.contains(name), element.responds(to: Selector(("accessibilityFrame"))) {
+      // By key, because a segment of a segmented control answers but doesn't declare
+      // NSAccessibilityElementProtocol.
+      if let frame = (element.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue,
+        !frame.isEmpty
+      {
+        return frame
+      }
     }
     for child in inProcessProperty(element, "accessibilityChildren") as? [NSObject] ?? [] {
       if let found = find(child, depth: depth + 1) { return found }
+    }
+    // A list's rows aren't among its children here (see `inProcessAccessibilityTree`).
+    if let table = element as? NSTableView {
+      let rows = table.rows(in: table.visibleRect)
+      for row in rows.location..<(rows.location + rows.length) {
+        if let rowView = table.rowView(atRow: row, makeIfNecessary: false),
+          let found = find(rowView, depth: depth + 1)
+        {
+          return found
+        }
+      }
     }
     return nil
   }

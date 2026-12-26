@@ -675,7 +675,8 @@ struct BudgetsView: View {
             let days = PlanningInsights.spendingByDay(
               categoryIDs: summary.categoryIDs, unit: summary.available.unitCode, from: period.start,
               through: period.end, transactions: transactions, accounts: accounts)
-            if !days.isEmpty {
+            // Nothing spent yet this period: an empty chart would say less than no card.
+            if days.contains(where: { OverviewModel.double($0.spent) != 0 }) {
               BudgetDaysCard(days: days, summary: summary).modifier(LedgerCardRow())
             }
           }

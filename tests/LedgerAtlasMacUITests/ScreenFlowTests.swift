@@ -109,21 +109,19 @@ private func textField(in window: NSWindow) -> NSTextField? {
 
 // MARK: - Editing
 
+/// Receipts and Installments aren't here: the demo ledger has none, so they show New instead. A
+/// toolbar button is read by its title, not by the longer label its content has.
 @MainActor
 @Test(arguments: [
-  (AppDestination.accounts, "accounts"), (.categories, "categories"),
-  (.tags, "tags, templates and memos"), (.receipts, "receipts"), (.budgets, "budgets"),
-  (.recurrence, "recurring entries"), (.transfers, "transfers"),
+  AppDestination.accounts, .categories, .tags, .budgets, .recurrence, .transfers,
 ])
-func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination, subject: String)
-  async throws
-{
+func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) async throws {
   let root = try await MountedRoot(showing: destination, appWindow: true, readsInProcess: true)
   defer { root.close() }
-  #expect(root.click(named: "Edit \(subject)"), "no Edit button: \(root.spoken())")
+  #expect(root.click(named: "Edit"), "no Edit button: \(root.spoken())")
   try await root.settle()
   #expect(
-    !inProcessAccessibilityTree(of: root.window).contains { $0.spokenName == "Edit \(subject)" },
+    !inProcessAccessibilityTree(of: root.window).contains { $0.spokenName == "Edit" },
     "still read-only after Edit")
 }
 
@@ -143,7 +141,7 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination, sub
 @Test func aFormAnswersEscapeAndReturn() async throws {
   let root = try await MountedRoot(showing: .accounts, appWindow: true, readsInProcess: true)
   defer { root.close() }
-  #expect(root.click(named: "Edit accounts"))
+  #expect(root.click(named: "Edit"))
   try await root.settle()
 
   #expect(root.click(named: "New account group"))

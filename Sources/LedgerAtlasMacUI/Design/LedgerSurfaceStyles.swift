@@ -104,7 +104,8 @@ struct LedgerChartReadout: ViewModifier {
 }
 
 /// A card that is one row of a `List`: the list keeps its rows for the keyboard and VoiceOver,
-/// and draws no separators or fill of its own.
+/// and draws no separators or fill of its own. A plain list keeps 8 pt of its own on each side,
+/// so 12 pt here lines the card up with the 20 pt margin of the screen above it.
 struct LedgerCardRow: ViewModifier {
   func body(content: Content) -> some View {
     content
@@ -113,8 +114,8 @@ struct LedgerCardRow: ViewModifier {
       .listRowBackground(Color.clear)
       .listRowInsets(
         EdgeInsets(
-          top: LedgerTheme.Space.xs, leading: LedgerTheme.Space.xl, bottom: LedgerTheme.Space.xs,
-          trailing: LedgerTheme.Space.xl))
+          top: LedgerTheme.Space.xs, leading: LedgerTheme.Space.m, bottom: LedgerTheme.Space.xs,
+          trailing: LedgerTheme.Space.m))
   }
 }
 
