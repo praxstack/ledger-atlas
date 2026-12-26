@@ -1203,6 +1203,10 @@ private enum FlowTestError: Error { case sqlite, injected }
   #expect(
     LedgerAtlasRootView.recoveryKeyFailureMessage(for: LedgerReceiptTrustError.conflictingKeys)
       .contains("nothing was changed"))
+  // The person has to be able to find the key that is in the way (#226).
+  let conflict = LedgerAtlasRootView.recoveryKeyFailureMessage(
+    for: LedgerReceiptTrustError.conflictingKeys)
+  #expect(conflict.contains("Keys folder") && conflict.contains("Keychain"))
   #expect(
     LedgerAtlasRootView.recoveryKeyFailureMessage(for: LedgerStore.Error.incompatibleCanonicalStore)
       .hasPrefix("This recovery key doesn't open this ledger"))

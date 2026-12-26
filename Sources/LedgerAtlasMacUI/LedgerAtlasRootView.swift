@@ -1241,7 +1241,7 @@ public struct LedgerAtlasRootView: View {
     case .invalidKey:
       return "This file isn't the recovery key for this ledger. Nothing was changed. Choose the key saved for this ledger."
     case .conflictingKeys:
-      return "This Mac already has a different receipt key for this ledger, so nothing was changed."
+      return "This Mac already has a different receipt key for this ledger, so nothing was changed. That key is in the Keys folder in Ledger Atlas's app storage, or in the Keychain when that setting is on. If it is an old copy, move it somewhere safe, then choose the recovery key again."
     case .some:
       return "The recovery key could not be stored on this Mac. Nothing was changed."
     case nil:
