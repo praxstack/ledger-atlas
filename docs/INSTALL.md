@@ -104,9 +104,10 @@ lost, the ledger itself is fine, but Ledger Atlas can't check it without the key
   `.ledgerkey` file **separate from your backups**, ideally in a password manager: the key is
   what shows that imported history wasn't changed, so anyone holding both a backup and its key
   could alter that history without it showing.
-- On the other Mac, open or restore the ledger. When Ledger Atlas says the receipt key isn't
+- On the other Mac, open or restore the ledger, or import its portable package. When Ledger Atlas says the receipt key isn't
   on this Mac, choose **Choose Recovery Key…** and pick that file. The key is checked against
-  the ledger before it is added, and never replaces a different key.
+  the ledger before it is added, and never replaces a different key. If you cancel, the same
+  button is on the screen that says the ledger couldn't open.
 - A ledger you made in Ledger Atlas without importing needs no key.
 - No recovery key saved? If the keys were kept as files (the default) and the old Mac is in a
   Time Machine backup, restoring that Mac's `…/Application Support/Ledger Atlas/Keys` folder

@@ -806,6 +806,10 @@ struct ImportReviewSurface: View {
   var saveReceipt: () -> Void = {}
   var continueTitle: String?
   var continueAfterReceipt: () -> Void = {}
+  /// Set while the review is about updating the open ledger from a newer backup (#174).
+  var update: LedgerUpdate?
+  /// Leaves the review without writing anything; nil when there is nothing to leave.
+  var cancel: (() -> Void)?
 
   private var decisionTint: Color {
     if balanceReceipt != nil { return LedgerTheme.positive }
@@ -824,9 +828,13 @@ struct ImportReviewSurface: View {
           continueAction: continueAfterReceipt)
       }
       // After an import the receipt leads; the introduction is for a backup still to approve.
-      if balanceReceipt == nil { header }
-      decisionCard
-      metadataCard
+      if let update {
+        LedgerUpdateReviewView(update: update)
+      } else {
+        if balanceReceipt == nil { header }
+        decisionCard
+        metadataCard
+      }
       actionsCard
     }
     .navigationTitle("Import Review")
@@ -862,7 +870,7 @@ struct ImportReviewSurface: View {
         Text(
           balanceReceipt == nil
             ? summary.decision.message
-            : "This ledger was written from the backup. The receipt above compares every account with Money Manager. From today, log on the Mac. Re-importing newer phone backups arrives in January."
+            : "This ledger was written from the backup. The receipt above compares every account with Money Manager. From today, log on the Mac. When you have a newer phone backup, import it here and choose Update This Ledger; what you did on the Mac is kept."
         )
         .font(LedgerTheme.Typeface.secondary)
         .foregroundStyle(LedgerTheme.inkSecondary)
@@ -890,17 +898,21 @@ struct ImportReviewSurface: View {
     .ledgerCard()
   }
 
+  private static let chooseBackupText =
+    "Choose a Money Manager backup to classify it. The original file is never opened read-write."
+
+  private var approveTitle: String { update == nil ? "Approve import" : "Update ledger" }
+
   private var actionsCard: some View {
     VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
-      LedgerCardHeader("Choose a backup")
-      Text("Choose a Money Manager backup to classify it. The original file is never opened read-write.")
+      LedgerCardHeader(update == nil ? "Choose a backup" : "Update the ledger")
+      Text(update == nil ? Self.chooseBackupText : LedgerUpdateReviewView.approvalText)
         .font(LedgerTheme.Typeface.secondary)
         .foregroundStyle(LedgerTheme.inkSecondary)
         .fixedSize(horizontal: false, vertical: true)
-        .accessibilityLabel(
-          "Choose a Money Manager backup to classify it. The original file is never opened read-write.")
       LedgerStatusLine(failure: failure)
-      HStack(spacing: LedgerTheme.Space.m) {
+      // An update reads the backup's times the way the first import did.
+      if update == nil {
         Picker("Backup source time zone", selection: $sourceTimeZoneIdentifier) {
           Text("Choose source time zone…").tag("")
           ForEach(TimeZone.knownTimeZoneIdentifiers, id: \.self) { identifier in
@@ -915,19 +927,27 @@ struct ImportReviewSurface: View {
       }
       HStack(spacing: LedgerTheme.Space.s) {
         if canApprove {
-          Button("Approve import", action: approve)
+          Button(approveTitle, action: approve)
             .buttonStyle(LedgerPrimaryButtonStyle())
-            .accessibilityLabel("Approve import")
+            .accessibilityLabel(approveTitle)
             .disabled(backgroundWork != nil)
-          Button("Choose Money Manager backup…", action: chooseBackup)
-            .buttonStyle(LedgerSecondaryButtonStyle())
-            .accessibilityLabel("Choose Money Manager backup")
-            .disabled(sourceTimeZoneIdentifier.isEmpty || backgroundWork != nil)
+          if update == nil {
+            Button("Choose Money Manager backup…", action: chooseBackup)
+              .buttonStyle(LedgerSecondaryButtonStyle())
+              .accessibilityLabel("Choose Money Manager backup")
+              .disabled(sourceTimeZoneIdentifier.isEmpty || backgroundWork != nil)
+          }
         } else {
           Button("Choose Money Manager backup…", action: chooseBackup)
             .buttonStyle(LedgerPrimaryButtonStyle())
             .accessibilityLabel("Choose Money Manager backup")
             .disabled(sourceTimeZoneIdentifier.isEmpty || backgroundWork != nil)
+        }
+        if let cancel {
+          Button("Cancel", action: cancel)
+            .buttonStyle(LedgerSecondaryButtonStyle())
+            .help("Leaves the import and goes back to your ledger. Nothing is written.")
+            .disabled(backgroundWork != nil)
         }
       }
       if let backgroundWork {

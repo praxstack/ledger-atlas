@@ -31,3 +31,26 @@ extension LedgerReimport {
     return Outcome(summary: plan.summary, reviewQueue: queue)
   }
 }
+
+extension LedgerReimport {
+  /// The time zone the backup behind a ledger was read in. A newer backup must be read in the
+  /// same one, or every entry's time would look changed. Nil for a ledger without phone entries.
+  public static func sourceTimeZone(of snapshot: LedgerStore.LedgerReadSnapshot)
+    -> SourceTimeZone?
+  {
+    for revision in snapshot.revisionHistory {
+      guard
+        let literal = revision.draft.sourceLiterals.first(where: {
+          $0.field == Vocabulary.sourceTimeZoneField
+        })?.literal
+      else { continue }
+      if literal.hasPrefix("iana:") {
+        return try? SourceTimeZone(ianaIdentifier: String(literal.dropFirst("iana:".count)))
+      }
+      if literal.hasPrefix("fixed:"), let seconds = Int(literal.dropFirst("fixed:".count)) {
+        return try? SourceTimeZone(fixedOffsetSeconds: seconds)
+      }
+    }
+    return nil
+  }
+}

@@ -15,7 +15,7 @@ struct LedgerGetStartedView: View {
 
   /// Approved wording (Prax, 2026-11-07) for what happens after the first import.
   static let afterImportNote =
-    "From today, log on the Mac. Re-importing newer phone backups arrives in January."
+    "From today, log on the Mac. A newer phone backup can update this ledger later: import it and choose Update This Ledger."
 
   struct Step: Identifiable {
     let id: String

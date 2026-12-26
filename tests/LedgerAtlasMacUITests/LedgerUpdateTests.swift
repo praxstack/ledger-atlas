@@ -1,0 +1,223 @@
+import Foundation
+import LedgerCore
+import LedgerStore
+import MMImport
+import Testing
+
+@testable import LedgerAtlasMacUI
+
+/// Updating the open ledger from a newer phone backup (#174): review first, replace second, and
+/// always keep the ledger as it was.
+@MainActor
+struct LedgerUpdateTests {
+  private static let newerBackup =
+    "INSERT INTO INOUTCOME VALUES ('second', 'asset', 'currency', '1', 'category', '4.00', '2025-02-04', '1738633600000', 'lunch');"
+
+  @Test func anUpdateIsReviewedThenReplacesTheLedgerAndKeepsTheOldOne() async throws {
+    let home = try await Home()
+    defer { home.remove() }
+    try home.addMacEntry("typed on the Mac")
+    let before = try home.revisions()
+
+    await home.importBackup(changes: Self.newerBackup)
+    #expect(home.journey.phase == .reviewing)
+    #expect(home.journey.lastFailure == nil)
+    let update = try #require(home.journey.pendingUpdate)
+    #expect(update.ledgerName == "Home")
+    #expect(update.summary.newEntries == 1)
+    #expect(update.summary.macEntriesKept == 1)
+    #expect(update.changedBalances.count == 1)
+    #expect(update.unchangedAccountCount == 0)
+    // Nothing is replaced before the person says so.
+    #expect(try home.revisions() == before)
+
+    let session = LedgerSession()
+    #expect(await home.journey.approveInBackground(into: session))
+    #expect(home.journey.phase == .imported)
+    #expect(home.journey.ledgerURL == home.ledger)
+    #expect(home.journey.pendingUpdate == nil)
+    let after = try #require(home.journey.snapshot)
+    #expect(after.transactions.count == 3)
+    #expect(after.transactions.contains { $0.currentRevision.draft.note == "typed on the Mac" })
+    // The receipt compares Money Manager with the import alone, so the Mac's entry is no
+    // difference.
+    #expect(home.journey.balanceReceipt?.allMatch == true)
+
+    let names = try home.names()
+    let kept = try #require(names.first { $0.hasPrefix("Home before ") && $0.hasSuffix(".sqlite") })
+    #expect(!names.contains { $0.hasPrefix(".") })
+    #expect(try home.revisions(in: kept) == before)
+
+    // The same backup once more brings nothing and loses nothing.
+    await home.importBackup(changes: Self.newerBackup)
+    let again = try #require(home.journey.pendingUpdate)
+    #expect(LedgerUpdateWording.bringsNothing(again.summary))
+    #expect(again.changedBalances.isEmpty)
+    #expect(await home.journey.approveInBackground(into: session))
+    #expect(home.journey.snapshot?.transactions.count == 3)
+  }
+
+  @Test func leavingTheReviewWritesNothing() async throws {
+    let home = try await Home()
+    defer { home.remove() }
+    let names = try home.names()
+    let bytes = try Data(contentsOf: home.ledger)
+    await home.importBackup(changes: Self.newerBackup)
+    #expect(home.journey.pendingUpdate != nil)
+    home.journey.closeLedger()
+    #expect(home.journey.phase == .idle)
+    #expect(home.journey.pendingUpdate == nil)
+    #expect(try home.names() == names)
+    #expect(try Data(contentsOf: home.ledger) == bytes)
+  }
+
+  @Test func aLedgerChangedDuringTheReviewIsNotReplaced() async throws {
+    let home = try await Home()
+    defer { home.remove() }
+    await home.importBackup(changes: Self.newerBackup)
+    try home.addMacEntry("added meanwhile")
+    let before = try home.revisions()
+
+    #expect(!(await home.journey.approveInBackground(into: LedgerSession())))
+    #expect(home.journey.updateFailure as? LedgerUpdate.Failure == .ledgerChanged)
+    #expect(home.journey.lastFailure?.contains("was changed while") == true)
+    #expect(try home.revisions() == before)
+    #expect(try !home.names().contains { $0.hasPrefix(".") || $0.contains(" before ") })
+  }
+
+  @Test func aBackupFromAnotherPhoneIsRefusedAndOffersANewLedger() async throws {
+    let home = try await Home()
+    defer { home.remove() }
+    let bytes = try Data(contentsOf: home.ledger)
+    await home.importBackup(changes: "UPDATE INOUTCOME SET uid='somebody else';")
+    #expect(home.journey.phase == .failed)
+    #expect(home.journey.pendingUpdate == nil)
+    let failure = try #require(home.journey.updateFailure)
+    #expect(failure as? LedgerReimport.Refusal == .notTheSamePhone)
+    #expect(LedgerUpdateWording.suggestsNewLedger(failure))
+    #expect(home.journey.lastFailure?.contains("another phone") == true)
+    #expect(try Data(contentsOf: home.ledger) == bytes)
+    #expect(try !home.names().contains { $0.hasPrefix(".") })
+  }
+
+  @Test func theUpdateReadsTimesTheWayTheFirstImportDid() async throws {
+    let home = try await Home()
+    defer { home.remove() }
+    let snapshot = try #require(home.journey.snapshot)
+    #expect(LedgerReimport.sourceTimeZone(of: snapshot) == home.timeZone)
+    // The person's own ledgers are in app storage; this one isn't, so it is never replaced.
+    #expect(home.journey.updatableLedger == nil)
+  }
+
+  @Test func publishingAnUpdateMovesWhatBelongsToTheOldLedger() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    func write(_ text: String, _ name: String) throws -> URL {
+      let url = directory.appendingPathComponent(name)
+      try Data(text.utf8).write(to: url)
+      return url
+    }
+    func read(_ name: String) throws -> String {
+      try String(contentsOf: directory.appendingPathComponent(name), encoding: .utf8)
+    }
+    let ledger = try write("old", "Home.sqlite")
+    _ = try write("receipt", "Home.sqlite" + ImportBalanceReceipt.sidecarSuffix)
+    let hidden = try write("new", ".importing-1.sqlite")
+    _ = try write("binding", ".importing-1.sqlite-journal.ledger-atlas-binding")
+
+    let kept = try LedgerLocations.publishUpdate(
+      hidden, replacing: ledger, keepingItAs: "Home before 26 Dec 2026")
+    #expect(kept.lastPathComponent == "Home before 26 Dec 2026.sqlite")
+    #expect(try read("Home.sqlite") == "new")
+    #expect(try read(kept.lastPathComponent) == "old")
+    #expect(try read(kept.lastPathComponent + ImportBalanceReceipt.sidecarSuffix) == "receipt")
+    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 3)
+
+    // A ledger with a write in progress is left alone, and so is everything beside it.
+    let next = try write("newer", ".importing-2.sqlite")
+    _ = try write("journal", "Home.sqlite-journal")
+    #expect(throws: CocoaError.self) {
+      try LedgerLocations.publishUpdate(next, replacing: ledger, keepingItAs: "Home again")
+    }
+    #expect(try read("Home.sqlite") == "new")
+  }
+
+  @Test func theReviewNamesOnlyWhatChanges() throws {
+    let day = try SourceLocalDate(year: 2026, month: 12, day: 26)
+    #expect(LedgerUpdate.keptName("Home", on: day) == "Home before 26 Dec 2026")
+    #expect(LedgerUpdateWording.rows(.init()).isEmpty)
+    #expect(LedgerUpdateWording.bringsNothing(.init()))
+    #expect(
+      LedgerUpdateWording.failure(LedgerStore.Error.storageFull, ledger: "Home")
+        .contains("The disk is full"))
+    #expect(!LedgerUpdateWording.suggestsNewLedger(LedgerReimport.Refusal.olderBackup))
+  }
+
+  /// A ledger called Home, imported from the first synthetic backup and open in a journey.
+  @MainActor
+  private struct Home {
+    let directory: URL
+    let scratch: URL
+    let ledger: URL
+    let journey = LedgerJourney()
+    let timeZone: SourceTimeZone
+
+    init() async throws {
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      directory = root.appendingPathComponent("Ledgers")
+      scratch = root.appendingPathComponent("Scratch")
+      for folder in [directory, scratch] {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      }
+      ledger = directory.appendingPathComponent("Home.sqlite")
+      timeZone = try SourceTimeZone(fixedOffsetSeconds: 0)
+      let source = scratch.appendingPathComponent("first.sqlite")
+      try writeSyntheticV19(to: source)
+      await journey.selectSourceInBackground(
+        source, stagingDatabaseURL: scratch.appendingPathComponent("first-stage.sqlite"),
+        canonicalDatabaseURL: ledger, sourceTimeZone: timeZone)
+      try #require(await journey.approveInBackground(into: LedgerSession()))
+    }
+
+    func remove() { try? FileManager.default.removeItem(at: directory.deletingLastPathComponent()) }
+
+    func names() throws -> [String] {
+      try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
+    }
+
+    func revisions(in name: String = "Home.sqlite") throws -> [LedgerTransactionRevision] {
+      try LedgerStore.openReadOnly(at: directory.appendingPathComponent(name)).readSnapshot()
+        .revisionHistory
+    }
+
+    func importBackup(changes: String) async {
+      let source = scratch.appendingPathComponent(UUID().uuidString + ".sqlite")
+      do {
+        try writeSyntheticV19(to: source, changes: changes)
+      } catch {
+        Issue.record(error)
+      }
+      await journey.selectSourceInBackground(
+        source, stagingDatabaseURL: scratch.appendingPathComponent(UUID().uuidString),
+        canonicalDatabaseURL: ledger, sourceTimeZone: timeZone, updating: true)
+    }
+
+    func addMacEntry(_ note: String) throws {
+      let store = try LedgerStore.openForMutation(at: ledger)
+      let account = try #require(try store.readSnapshot().accounts.first)
+      _ = try LedgerApplication(store: store).createTransaction(
+        idempotencyKey: String(repeating: "a", count: 64),
+        draft: LedgerTransactionDraft(
+          effects: [
+            LedgerTransactionEffect(
+              accountID: account.id, direction: .decrease,
+              amount: CurrencyAmount(unitCode: account.currencyUnit, amount: ExactDecimal("7.25")))
+          ], categoryID: nil, kind: .expense,
+          occurredAt: SourceTemporal(
+            startOf: SourceLocalDate(year: 2025, month: 2, day: 5), in: timeZone),
+          note: note, origin: .macNative()),
+        createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
+    }
+  }
+}

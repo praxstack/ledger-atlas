@@ -1053,7 +1053,8 @@ import Testing
       == kept.currentRevision)
 }
 
-private func writeSyntheticV19(to url: URL) throws {
+/// `changes` is SQL run last, such as what happened on the phone before a newer backup.
+func writeSyntheticV19(to url: URL, changes: String = "") throws {
   var database: OpaquePointer?
   guard sqlite3_open(url.path, &database) == SQLITE_OK, let database else {
     throw LedgerStore.Error.incompatibleCanonicalStore
@@ -1067,6 +1068,7 @@ private func writeSyntheticV19(to url: URL) throws {
     INSERT INTO ASSETS VALUES ('asset'); INSERT INTO ZCATEGORY VALUES ('category');
     INSERT INTO CURRENCY VALUES ('currency', 'USD');
     INSERT INTO INOUTCOME VALUES ('transaction', 'asset', 'currency', '1', 'category', '12.30', '2025-02-03', '1738547200000', 'synthetic');
+    \(changes)
     """
   guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else {
     throw LedgerStore.Error.incompatibleCanonicalStore

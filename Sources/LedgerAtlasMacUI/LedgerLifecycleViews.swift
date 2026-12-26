@@ -40,7 +40,22 @@ struct LedgerLifecycleGuidanceView: View {
   }
 }
 
+extension EnvironmentValues {
+  /// Asks for the recovery key of the ledger that couldn't be opened without it, and opens it
+  /// (#225). Nil when no ledger is waiting for its key.
+  @Entry var ledgerAddRecoveryKey: LedgerAddRecoveryKeyAction?
+}
+
+/// Equal for the same ledger, so views that read it update only when it really changes.
+struct LedgerAddRecoveryKeyAction: Equatable {
+  let ledger: URL
+  let perform: @MainActor () -> Void
+
+  static func == (one: Self, other: Self) -> Bool { one.ledger == other.ledger }
+}
+
 struct LedgerLifecycleClosedSessionView: View {
+  @Environment(\.ledgerAddRecoveryKey) private var addRecoveryKey
   let title: String
   let guidance: LedgerLifecycleGuidance
   let failure: String?
@@ -65,6 +80,12 @@ struct LedgerLifecycleClosedSessionView: View {
       LedgerLifecycleGuidanceView(
         guidance: guidance, failure: failure, retryOperation: retryOperation)
         .multilineTextAlignment(.center)
+      if let addRecoveryKey {
+        Button("Choose Recovery Key…", action: addRecoveryKey.perform)
+          .buttonStyle(LedgerPrimaryButtonStyle())
+          .accessibilityHint("Opens “\(addRecoveryKey.ledger.deletingPathExtension().lastPathComponent)” with the key saved on the Mac that imported it.")
+          .padding(.top, LedgerTheme.Space.xs)
+      }
       HStack(spacing: LedgerTheme.Space.s) {
         Button(retryOperation.retryButtonTitle) { retry(retryOperation) }
           .buttonStyle(LedgerPrimaryButtonStyle())
@@ -132,8 +153,16 @@ struct ImportProgressView: View {
     switch work {
     case .preparingImport: "Reading the backup…"
     case .importing: "Importing into a new ledger…"
+    case .preparingUpdate: "Reading the backup and comparing it with your ledger…"
+    case .updating: "Updating your ledger…"
     case .bulkEditing, .revertingBulkEdit: BulkEditWording.working(work) ?? ""
+    case .workingOnFile(let title): title
     }
+  }
+
+  private var note: String {
+    if case .workingOnFile = work { return "A large ledger can take a minute or more." }
+    return "A large backup can take several minutes."
   }
 
   var body: some View {
@@ -143,7 +172,7 @@ struct ImportProgressView: View {
         VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
           Text(title).font(LedgerTheme.Typeface.bodyEmphasis).foregroundStyle(LedgerTheme.ink)
           Text(
-            "\(LedgerElapsedTime.text(since: started, now: context.date)). A large backup can take several minutes."
+            "\(LedgerElapsedTime.text(since: started, now: context.date)). \(note)"
           )
           .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
         }

@@ -24,7 +24,7 @@ enum BulkEditWording {
       return count == 1 ? "Changing 1 entry…" : "Changing \(count) entries…"
     case .revertingBulkEdit(let count):
       return count == 1 ? "Reverting 1 entry…" : "Reverting \(count) entries…"
-    case .preparingImport, .importing:
+    case .preparingImport, .importing, .preparingUpdate, .updating, .workingOnFile:
       return nil
     }
   }

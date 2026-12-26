@@ -321,6 +321,50 @@ private let testIterations: UInt32 = 1_000
   #expect(!lock.hasPasscode && storage["passcode-digest"] == nil)
 }
 
+/// The key derivation runs off the main thread (#189) with the same answers and the same
+/// lockout, and tries made at once can't get ahead of the count.
+@MainActor
+@Test func passcodeWorkOffTheMainThreadKeepsTheLockoutRules() async throws {
+  var storage: [String: Data] = [:]
+  let lock = LedgerAppLock(
+    reader: { storage[$0] }, writer: { storage[$0] = $1 }, kdfIterations: testIterations)
+  try await lock.applyInBackground(.set("correct"))
+  #expect(lock.hasPasscode)
+  await #expect(throws: LedgerAppLock.Error.invalidPasscode) {
+    try await lock.applyInBackground(.change(current: "correct", to: "abc"))
+  }
+  await #expect(throws: LedgerAppLock.Error.incorrectPasscode) {
+    try await lock.applyInBackground(.change(current: "wrong", to: "replacement"))
+  }
+  try await lock.applyInBackground(.change(current: "correct", to: "replacement"))
+  lock.lock()
+
+  let first = Task { await lock.unlockInBackground(with: "wrong") }
+  let second = Task { await lock.unlockInBackground(with: "wrong") }
+  let answers = [await first.value, await second.value]
+  #expect(answers == [false, false])
+  #expect(lock.failedAttempts <= 2)
+  while lock.failedAttempts < 5 { _ = await lock.unlockInBackground(with: "wrong") }
+  let duringLockout = await lock.unlockInBackground(with: "replacement")
+  #expect(!duringLockout)
+  #expect(lock.isLocked)
+  #expect(!lock.isCheckingPasscode)
+}
+
+@MainActor
+@Test func theRightPasscodeUnlocksOffTheMainThread() async throws {
+  var storage: [String: Data] = [:]
+  let lock = LedgerAppLock(
+    reader: { storage[$0] }, writer: { storage[$0] = $1 }, kdfIterations: testIterations)
+  try lock.setPasscode("correct")
+  lock.lock()
+  let unlocked = await lock.unlockInBackground(with: "correct")
+  #expect(unlocked)
+  #expect(!lock.isLocked)
+  try await lock.applyInBackground(.remove(current: "correct"))
+  #expect(!lock.hasPasscode)
+}
+
 private func hex(_ data: Data) -> String {
   data.map { String(format: "%02x", $0) }.joined()
 }

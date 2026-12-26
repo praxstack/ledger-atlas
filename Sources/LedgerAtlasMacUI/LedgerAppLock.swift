@@ -59,6 +59,9 @@ public final class LedgerAppLock {
   private var wait: Wait?
   public private(set) var isLocked = false
   public private(set) var storageUnavailable = false
+  /// A passcode is being checked or derived off the main thread. One at a time, so quick tries
+  /// can't get ahead of the lockout count.
+  public private(set) var isCheckingPasscode = false
 
   public init(
     reader: Reader? = nil,
@@ -94,22 +97,93 @@ public final class LedgerAppLock {
   public var hasPasscode: Bool { digest != nil }
 
   /// Sets the first passcode. Replacing or removing one needs the current passcode.
-  public func setPasscode(_ passcode: String) throws {
+  public func setPasscode(_ passcode: String) throws { try setPasscode(passcode, derived: nil) }
+
+  private func setPasscode(_ passcode: String, derived: Derived?) throws {
     guard !isLocked else { throw Error.authenticationRequired }
     guard digest == nil else { throw Error.authenticationRequired }
-    try storeCredential(for: passcode)
+    try storeCredential(for: passcode, derived: derived)
   }
 
   public func changePasscode(current: String, to replacement: String) throws {
+    try changePasscode(current: current, to: replacement, derived: nil)
+  }
+
+  private func changePasscode(current: String, to replacement: String, derived: Derived?) throws {
     guard !isLocked else { throw Error.authenticationRequired }
     guard Self.validPasscode(replacement) else { throw Error.invalidPasscode }
-    try confirmCurrentPasscode(current)
-    try storeCredential(for: replacement)
+    try confirmCurrentPasscode(current, derived: derived)
+    try storeCredential(for: replacement, derived: derived)
   }
 
   public func removePasscode(current: String) throws {
+    try removePasscode(current: current, derived: nil)
+  }
+
+  // MARK: Off the main thread (#189)
+
+  /// The slow part of a check or a change: deriving a key takes a good fraction of a second by
+  /// design. Worked out off the main thread and then used by the same steps as the calls above.
+  private struct Derived: Sendable {
+    /// Whether the current passcode was right. False when there is none to check against.
+    let currentMatches: Bool
+    let replacement: PasscodeCredential?
+  }
+
+  package enum PasscodeChange: Sendable {
+    case set(String)
+    case change(current: String, to: String)
+    case remove(current: String)
+  }
+
+  /// Sets, changes or removes the passcode without holding up the window.
+  package func applyInBackground(_ change: PasscodeChange) async throws {
+    let current: String?
+    let replacement: String?
+    switch change {
+    case .set(let passcode): (current, replacement) = (nil, passcode)
+    case .change(let old, let new): (current, replacement) = (old, new)
+    case .remove(let old): (current, replacement) = (old, nil)
+    }
+    guard let derived = await derive(current: current, replacement: replacement) else {
+      throw Error.authenticationRequired
+    }
+    switch change {
+    case .set(let passcode): try setPasscode(passcode, derived: derived)
+    case .change(let old, let new): try changePasscode(current: old, to: new, derived: derived)
+    case .remove(let old): try removePasscode(current: old, derived: derived)
+    }
+  }
+
+  /// `unlock(with:)` without holding up the window.
+  package func unlockInBackground(with passcode: String) async -> Bool {
+    guard digest != nil, !storageUnavailable, !isLockoutActive,
+      let derived = await derive(current: passcode, replacement: nil)
+    else { return false }
+    return unlock(with: passcode, derived: derived)
+  }
+
+  /// Nil while another passcode is being checked, or when the stored one changed meanwhile.
+  private func derive(current: String?, replacement: String?) async -> Derived? {
+    guard !isCheckingPasscode else { return nil }
+    isCheckingPasscode = true
+    defer { isCheckingPasscode = false }
+    let stored = digest
+    let iterations = kdfIterations
+    let derived = await Task.detached(priority: .userInitiated) {
+      let credential = stored.flatMap { PasscodeCredential(storage: $0) }
+      return Derived(
+        currentMatches: current.map { credential?.matches($0) == true } ?? false,
+        replacement: replacement.map {
+          PasscodeCredential.make(passcode: $0, iterations: iterations)
+        })
+    }.value
+    return digest == stored ? derived : nil
+  }
+
+  private func removePasscode(current: String, derived: Derived?) throws {
     guard !isLocked else { throw Error.authenticationRequired }
-    try confirmCurrentPasscode(current)
+    try confirmCurrentPasscode(current, derived: derived)
     do {
       // If deletion stops halfway, the retained credential still locks on restart.
       try write(Self.stateAccount, nil)
@@ -123,9 +197,10 @@ public final class LedgerAppLock {
     }
   }
 
-  private func storeCredential(for passcode: String) throws {
+  private func storeCredential(for passcode: String, derived: Derived?) throws {
     guard Self.validPasscode(passcode) else { throw Error.invalidPasscode }
-    let credential = PasscodeCredential.make(passcode: passcode, iterations: kdfIterations)
+    let credential =
+      derived?.replacement ?? PasscodeCredential.make(passcode: passcode, iterations: kdfIterations)
     do {
       // Publish the credential last: an interrupted change retains the old passcode.
       try write(Self.stateAccount, JSONEncoder().encode(PersistedState()))
@@ -140,10 +215,12 @@ public final class LedgerAppLock {
   }
 
   /// Wrong answers count toward the same persistent lockout as the lock screen.
-  private func confirmCurrentPasscode(_ passcode: String) throws {
+  private func confirmCurrentPasscode(_ passcode: String, derived: Derived?) throws {
     guard let digest, !storageUnavailable else { throw Error.authenticationRequired }
     guard !isLockoutActive else { throw Error.authenticationRequired }
-    guard PasscodeCredential(storage: digest)?.matches(passcode) == true else {
+    let matches =
+      derived?.currentMatches ?? (PasscodeCredential(storage: digest)?.matches(passcode) == true)
+    guard matches else {
       recordFailure(lockApp: false)
       throw Error.incorrectPasscode
     }
@@ -157,11 +234,13 @@ public final class LedgerAppLock {
       failedAttempts: failedAttempts, lockedUntil: lockedUntil, locked: true, wait: wait))
   }
 
-  public func unlock(with passcode: String) -> Bool {
+  public func unlock(with passcode: String) -> Bool { unlock(with: passcode, derived: nil) }
+
+  private func unlock(with passcode: String, derived: Derived?) -> Bool {
     guard let digest, !storageUnavailable, !isLockoutActive,
       let credential = PasscodeCredential(storage: digest)
     else { return false }
-    guard credential.matches(passcode) else {
+    guard derived?.currentMatches ?? credential.matches(passcode) else {
       recordFailure(lockApp: true)
       return false
     }

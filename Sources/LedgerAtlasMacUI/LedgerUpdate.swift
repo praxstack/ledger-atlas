@@ -12,6 +12,8 @@ package struct LedgerUpdate: Sendable {
   package enum Failure: Error, Equatable, Sendable {
     /// The ledger was changed after the review was made, so the review no longer covers it.
     case ledgerChanged
+    /// The update is in place and only opening it again failed.
+    case updatedButNotOpened
   }
 
   /// An account whose balance the update changes. `before` is nil for a new account, `after` for
@@ -133,6 +135,14 @@ package enum LedgerUpdateWording {
   package static let offerMessage =
     "Update it to bring in what is new on the phone. Everything you did on the Mac is kept, and the ledger as it is now stays on this Mac as a copy. You review the changes before anything is replaced."
 
+  package static let mayBeOlder =
+    "The newest entries of this ledger are missing from the backup, and the backup has nothing newer. If you deleted those entries on the phone, go ahead. If not, make a new backup on the phone first."
+
+  package static func failureTitle(_ error: any Error) -> String {
+    error as? LedgerUpdate.Failure == .updatedButNotOpened
+      ? "The ledger was updated but not opened" : "The ledger was not updated"
+  }
+
   package static func failure(_ error: any Error, ledger: String) -> String {
     switch error {
     case LedgerReimport.Refusal.notTheSamePhone:
@@ -143,6 +153,8 @@ package enum LedgerUpdateWording {
       "“\(account)” has another currency on the phone now, so the entries you made for it on the Mac no longer fit. You can import the backup as a new ledger instead."
     case LedgerUpdate.Failure.ledgerChanged:
       "“\(ledger)” was changed while the update was being reviewed. Import the backup again to review it once more."
+    case LedgerUpdate.Failure.updatedButNotOpened:
+      "“\(ledger)” has the backup's changes now, and the ledger as it was is kept as a copy. Choose Open Ledger if it doesn't open by itself."
     default:
       LedgerJourney.failureMessage(
         for: error, otherwise: "“\(ledger)” could not be updated from this backup.")
