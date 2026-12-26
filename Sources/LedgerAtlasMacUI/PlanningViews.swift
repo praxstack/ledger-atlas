@@ -2,6 +2,7 @@ import Charts
 import CryptoKit
 import Foundation
 import LedgerCore
+import LedgerStore
 import SwiftUI
 
 private enum PlanningSupport {
