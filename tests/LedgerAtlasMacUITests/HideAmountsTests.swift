@@ -1,5 +1,8 @@
+import AppKit
 import Foundation
 import LedgerCore
+import LedgerStore
+import SwiftUI
 import Testing
 
 @testable import LedgerAtlasMacUI
@@ -87,4 +90,60 @@ func hideAmountsLeavesNoFigureOnAnyScreen(_ destination: AppDestination) async t
 @Test func theFigurePatternFindsAmountsWhenTheyAreShown() async throws {
   let figures = try await spokenFigures(on: .overview, hidesAmounts: false)
   #expect(!figures.isEmpty, "the pattern found no amount on the overview with amounts shown")
+}
+
+/// A transfer between currencies also says what arrived and at what rate, in its row and in the
+/// details beside the list. The demo ledger's one such transfer sits far down the list, where
+/// the check above doesn't reach, so show it alone. With amounts shown both places say it, which
+/// proves the hidden run looks in the right place.
+@MainActor
+@Test(arguments: [false, true])
+func aCurrencyTransferHidesWhatArrivedAndItsRate(hidesAmounts: Bool) async throws {
+  // Mounting the app first also switches on SwiftUI's in-process Accessibility tree.
+  let mounted = try await MountedRoot(showing: .ledger, readsInProcess: true)
+  defer { mounted.close() }
+  let ledger = try LedgerStore.openReadOnly(
+    at: mounted.directory.appendingPathComponent("Demo Household.sqlite")
+  ).readSnapshot()
+  let entry = try #require(
+    LedgerBrowser(transactions: ledger.transactions).entries.first { $0.conversion != nil })
+  #expect(entry.conversion == "received 500.00 USD, rate 83.25 INR per USD")
+
+  let formatter = LedgerDisplayFormatter(
+    locale: Locale(identifier: "en_IN"), hidesAmounts: hidesAmounts)
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 1240, height: 600), styleMask: [.titled],
+    backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
+  window.contentViewController = NSHostingController(
+    rootView: NavigationStack {
+      LedgerBrowseList(
+        transactions: ledger.transactions.filter { $0.id == entry.id }, hiddenIDs: [],
+        accounts: ledger.accounts, categories: ledger.categories, splitPurchases: [],
+        selectedIDs: .constant([entry.id]), copy: { _ in }, tombstone: { _ in })
+    }
+    .environment(\.ledgerFormatter, formatter))
+  window.setContentSize(NSSize(width: 1240, height: 600))
+  window.makeKeyAndOrderFront(nil)
+  defer { window.close() }
+
+  // The details open a moment after the list; "Accounts" is a line only they have.
+  var spoken: [String] = []
+  for _ in 0..<40 {
+    try await Task.sleep(for: .milliseconds(200))
+    spoken = inProcessAccessibilityTree(of: window).map { "\($0.spokenName) \($0.value)" }
+    if spoken.contains(where: { $0.contains("Accounts") }),
+      spoken.contains(where: { $0.contains("Transfer") })
+    {
+      break
+    }
+  }
+  #expect(spoken.contains { $0.contains("Accounts") }, "the details never opened: \(spoken)")
+  if hidesAmounts {
+    let leaks = spoken.filter { $0.contains("500.00") || $0.contains("83.25") }
+    #expect(leaks.isEmpty, "a hidden transfer still says \(leaks)")
+  } else {
+    let lines = spoken.filter { $0.contains("received 500.00 USD, rate 83.25") }
+    #expect(lines.count >= 2, "the row and the details should both say it: \(spoken)")
+  }
 }

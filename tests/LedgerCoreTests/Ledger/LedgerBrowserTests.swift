@@ -75,7 +75,7 @@ struct LedgerBrowserTests {
     #expect(shuffled.entries.map(\.id) == browser.entries.map(\.id))
   }
 
-  @Test("a cross-currency transfer shows what arrived, the rate and the rounding")
+  @Test("a cross-currency transfer shows what arrived and the rate")
   func showsConversionDetail() throws {
     let usd = try CurrencyAmount(unitCode: "USD", amount: ExactDecimal("100"))
     let inr = try CurrencyAmount(unitCode: "INR", amount: ExactDecimal("8325.50"))
@@ -106,7 +106,7 @@ struct LedgerBrowserTests {
     #expect(entry.indicators == [.transfer, .conversion])
     #expect(
       entry.conversion
-        == "received 8325.50 INR, rate 0.0120112906 USD per INR, rounding halfEven")
+        == "received 8325.50 INR, rate 0.0120112906 USD per INR")
     // Same-currency transfers and everything else carry no conversion line.
     #expect(browser.entries.filter { $0.id != transactionID }.allSatisfy { $0.conversion == nil })
   }

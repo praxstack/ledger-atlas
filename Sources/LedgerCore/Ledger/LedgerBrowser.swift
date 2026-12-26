@@ -67,9 +67,9 @@ public struct LedgerBrowseEntry: Identifiable, Equatable, Sendable {
   public let indicators: [LedgerBrowseIndicator]
   /// Tags on the current revision, sorted by ID.
   public let tagIDs: [String]
-  /// For a cross-currency transfer: what arrived, the recorded rate and its rounding, read
-  /// from the stored literals (for example "received 8325.50 INR, rate 0.0120112906 USD per
-  /// INR, rounding halfEven"). Nil for everything else.
+  /// For a cross-currency transfer: what arrived and the recorded rate, read from the stored
+  /// literals (for example "received 8325.50 INR, rate 0.0120112906 USD per INR"). Nil for
+  /// everything else. It holds real amounts whatever the Hide amounts setting says.
   public let conversion: String?
   /// Lowercased text the search box matches against.
   let searchText: String
@@ -180,9 +180,7 @@ public struct LedgerBrowser: Sendable {
       let convertedUnit = literal("conversion.convertedUnit"),
       let converted = literal("conversion.convertedAmount")
     else { return nil }
-    var parts = ["received \(converted) \(convertedUnit)", "rate \(rate) \(sourceUnit) per \(convertedUnit)"]
-    if let rounding = literal("conversion.rounding") { parts.append("rounding \(rounding)") }
-    return parts.joined(separator: ", ")
+    return "received \(converted) \(convertedUnit), rate \(rate) \(sourceUnit) per \(convertedUnit)"
   }
 
   public func entry(id: String) -> LedgerBrowseEntry? {

@@ -286,7 +286,7 @@ struct SearchResultRow: View {
     let kind = category == nil ? nil : entry.kind.rawValue.capitalized
     // A cross-currency transfer also shows what arrived and at what rate, like Transactions,
     // unless amounts are hidden.
-    let conversion = formatter.hidesAmounts ? nil : entry.conversion
+    let conversion = formatter.conversion(of: entry)
     let spoken = [
       title, kind, detail.isEmpty ? nil : detail,
       formatter.hidesAmounts

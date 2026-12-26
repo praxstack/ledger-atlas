@@ -659,6 +659,7 @@ struct LedgerBrowseList: View {
     let title = category ?? entry.kind.rawValue.capitalized
     let signed = Self.signedAmount(entry)
     let amountText = formatter.parts(signed.amount, sign: signed.sign).text
+    let conversion = formatter.conversion(of: entry)
     let time = String(format: "%02d:%02d", entry.occurredAt.hour, entry.occurredAt.minute)
     // Say the kind in words when the title is a category, so income and expense never rely on
     // colour, sign or category names alone.
@@ -711,7 +712,7 @@ struct LedgerBrowseList: View {
       }
       VStack(alignment: .trailing, spacing: LedgerTheme.Space.xxs) {
         MoneyText(signed.amount, size: .row, sign: signed.sign)
-        if let conversion = entry.conversion {
+        if let conversion {
           Text(conversion)
             .font(LedgerTheme.Typeface.caption)
             .monospacedDigit()
@@ -726,7 +727,7 @@ struct LedgerBrowseList: View {
     .accessibilityElement(children: .combine)
     .accessibilityLabel(
       [
-        title, spokenDetail.isEmpty ? nil : spokenDetail, amountText, entry.conversion, entry.note,
+        title, spokenDetail.isEmpty ? nil : spokenDetail, amountText, conversion, entry.note,
         tagLine.isEmpty ? nil : "tags \(tagLine)", markers.isEmpty ? nil : markers,
       ].compactMap { $0 }
         .joined(separator: ", "))
