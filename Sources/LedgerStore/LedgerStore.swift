@@ -524,7 +524,12 @@ public final class LedgerStore {
     do {
       try mutationTestHook?(.afterPinnedOpen)
       try execute("PRAGMA foreign_keys=ON", on: database)
-      guard scalarInt("PRAGMA foreign_keys", on: database) == 1 else {
+      // Each commit reaches the disk itself, not just its cache, as the journal's folder
+      // already does (`csqlite_sync_directory`).
+      try execute("PRAGMA fullfsync=ON", on: database)
+      guard scalarInt("PRAGMA foreign_keys", on: database) == 1,
+        scalarInt("PRAGMA fullfsync", on: database) == 1
+      else {
         throw Error.incompatibleCanonicalStore
       }
       try validateCanonicalJournalMode(on: database)
