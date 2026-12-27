@@ -228,9 +228,9 @@ package enum LedgerDemoTour {
   /// tour and its captures show the Import Review receipt (#172). The sample ledger a person
   /// opens from the welcome screen goes without one: it was never imported from Money Manager.
   ///
-  /// The three months end with the one holding `today`, and nothing is dated after it, so the
-  /// sample a person opens has this month's spending in its budget. Without `today` the months
-  /// are August to October 2026, which the tests' fixed pictures and figures rely on.
+  /// The three months end with the one holding `today`, and nothing is dated after it, so
+  /// the sample a person opens is up to date. Without `today` the months are August to October
+  /// 2026, which the tests' fixed pictures and figures rely on.
   package static func makeDemoLedger(
     at url: URL, withBalanceReceipt: Bool = true, today: SourceLocalDate? = nil
   ) throws {
@@ -362,7 +362,7 @@ package enum LedgerDemoTour {
       try app.saveMemo(
         LedgerMemo(
           id: key("memo-\(index)"), body: body,
-          date: try date(9 + index, 5), origin: origin))
+          date: try date(9 + index, min(5, lastDay.day)), origin: origin))
     }
     // This month's rent is already entered once its day has come, so the rule starts with the next.
     let nextRent = try date(lastDay.day < 3 ? 10 : 11, 3)
