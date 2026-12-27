@@ -27,6 +27,8 @@ struct LedgerView: View {
   /// (transaction ID, new day).
   let saveDate: (String, SourceLocalDate) -> Void
   let tombstone: (String) -> Void
+  /// Brings deleted entries back (#236).
+  var reopen: (([String]) -> Void)?
   let copy: (String) -> Void
   let addMacTransaction: (String) -> Void
   /// Answers what the entry form's Save did.
@@ -107,7 +109,8 @@ struct LedgerView: View {
             transactions: transactions, hiddenIDs: hiddenIDs, accounts: accounts,
             categories: categories, splitPurchases: review == nil ? splitPurchases : [],
             selectedIDs: $selectedIDs,
-            copy: copy, tombstone: tombstone, tags: tags, revisionTags: revisionTags,
+            copy: copy, tombstone: isEditing ? tombstone : nil,
+            reopen: isEditing ? reopen : nil, tags: tags, revisionTags: revisionTags,
             changeDate: isEditing ? { (id: String) in datingID = id } : nil,
             editTags: isEditing && saveTags != nil ? { (id: String) in taggingID = id } : nil,
             saveAsTemplate: isEditing && saveAsTemplate != nil
@@ -272,7 +275,9 @@ struct LedgerView: View {
     .focusedSceneValue(
       \.revertBulkEdit,
       lastBulkEdit != nil && revertBulkEdit != nil && bulkWork == nil
-        ? RevertBulkEditAction(perform: { revertBulkEdit?() }) : nil)
+        ? RevertBulkEditAction(
+          title: BulkEditWording.undoTitle(lastBulkEdit?.change), perform: { revertBulkEdit?() })
+        : nil)
     .onChange(of: selectedID) { startAmountEdit() }
     .onChange(of: formatter.hidesAmounts) { startAmountEdit() }
     .onChange(of: isEditing) { _, editing in
@@ -336,7 +341,7 @@ struct LedgerView: View {
     } else if let lastBulkEdit, let revertBulkEdit {
       BulkEditNotice(
         text: BulkEditWording.done(lastBulkEdit, categories: categories, tags: tags),
-        revert: revertBulkEdit, dismiss: { forgetBulkEdit?() })
+        isDelete: lastBulkEdit.change == .delete, revert: revertBulkEdit, dismiss: { forgetBulkEdit?() })
     }
   }
 
@@ -443,6 +448,11 @@ struct LedgerView: View {
       .amount.amount.rawLiteral ?? ""
   }
 
+  private var selectionIsDeleted: Bool {
+    guard let selectedID else { return false }
+    return transactions.first { $0.id == selectedID }?.currentRevision.lifecycle == .tombstoned
+  }
+
   @ViewBuilder private var selectionActions: some View {
     TextField("Amount", text: $amountLiteral)
       .textFieldStyle(.roundedBorder)
@@ -462,8 +472,7 @@ struct LedgerView: View {
         copy(selectedID)
       }
       Button("Change Date…") { datingID = selectedID }
-        .disabled(
-          transactions.first(where: { $0.id == selectedID })?.currentRevision.lifecycle != .active)
+        .disabled(selectionIsDeleted)
       if saveTags != nil {
         Button("Edit Tags…") { taggingID = selectedID }
       }
@@ -471,9 +480,16 @@ struct LedgerView: View {
         Button("Save as Template…") { templatingID = selectedID }
       }
       Divider()
-      Button("Close Transaction", role: .destructive) {
-        guard let selectedID else { return }
-        tombstone(selectedID)
+      if selectionIsDeleted, let reopen {
+        Button("Restore Transaction") {
+          guard let selectedID else { return }
+          reopen([selectedID])
+        }
+      } else {
+        Button("Delete Transaction", role: .destructive) {
+          guard let selectedID else { return }
+          tombstone(selectedID)
+        }
       }
     }
     .fixedSize()

@@ -34,13 +34,15 @@ public final class LedgerJourney {
     /// A bulk change, or its revert, being written (#246). Every other change waits for it.
     case bulkEditing(count: Int)
     case revertingBulkEdit(count: Int)
+    case deleting(count: Int)
+    case restoring(count: Int)
     /// A backup, package or workbook being read or written (#189). The words say which.
     case workingOnFile(String)
 
     /// The work may be using the open ledger's connection, so nothing else does until it ends.
     var holdsLedger: Bool {
       switch self {
-      case .bulkEditing, .revertingBulkEdit, .workingOnFile: true
+      case .bulkEditing, .revertingBulkEdit, .deleting, .restoring, .workingOnFile: true
       case .preparingImport, .importing, .preparingUpdate, .updating: false
       }
     }
@@ -728,8 +730,10 @@ public final class LedgerJourney {
   /// the read after it run off the main thread, so a large selection doesn't freeze the
   /// window (#246); the bulk bar shows progress and Quit waits for the write.
   public func applyBulkEdit(_ plan: LedgerBulkEditPlan, createdAt: UTCInstant) async throws {
+    let deletes = plan.change == .delete
     try await writeInBackground(
-      .bulkEditing(count: plan.changeCount), "Changing entries",
+      deletes ? .deleting(count: plan.changeCount) : .bulkEditing(count: plan.changeCount),
+      deletes ? "Deleting entries" : "Changing entries",
       write: { try $0.applyBulkEdit(plan, createdAt: createdAt) },
       written: { self.lastBulkEdit = $0 })
   }
@@ -739,10 +743,50 @@ public final class LedgerJourney {
   /// off the main thread like the change itself.
   public func revertLastBulkEdit(createdAt: UTCInstant) async throws {
     guard let receipt = lastBulkEdit else { throw LedgerApplication.Error.invalidCommand }
+    let count = receipt.entries.count
+    let deleted = receipt.change == .delete
     try await writeInBackground(
-      .revertingBulkEdit(count: receipt.entries.count), "Reverting a bulk change",
+      deleted ? .restoring(count: count) : .revertingBulkEdit(count: count),
+      deleted ? "Restoring entries" : "Reverting a bulk change",
       write: { try $0.revertBulkEdit(receipt, createdAt: createdAt) },
       written: { _ in self.lastBulkEdit = nil })
+  }
+
+  /// Deletes one entry the way a bulk delete does, so Undo Delete can take it back: a transfer
+  /// goes with its fee, a split line with its purchase.
+  public func deleteTransaction(_ transactionID: String, createdAt: UTCInstant) async throws {
+    try await applyBulkEdit(
+      planBulkEdit(.delete, transactionIDs: [transactionID]), createdAt: createdAt)
+  }
+
+  /// Deletes a split purchase with every line, so Undo Delete can take it back.
+  public func deleteSplit(purchaseID: String, createdAt: UTCInstant) async throws {
+    guard
+      let line = snapshot?.transactions.first(where: { entry in
+        entry.id == purchaseID
+          || entry.currentRevision.draft.sourceLiterals.contains {
+            $0.field == "split.purchaseID" && $0.literal == purchaseID
+          }
+      })
+    else { throw LedgerApplication.Error.invalidCommand }
+    try await deleteTransaction(line.id, createdAt: createdAt)
+  }
+
+  /// Brings deleted entries back with everything they had (#236). When that covers the last
+  /// bulk delete, its Undo Delete has nothing left to do and goes away.
+  public func reopenTransactions(_ transactionIDs: [String], createdAt: UTCInstant) async throws {
+    guard !transactionIDs.isEmpty else { return }
+    try await writeInBackground(
+      .restoring(count: transactionIDs.count), "Restoring entries",
+      write: { try $0.reopenTransactions(transactionIDs, createdAt: createdAt) },
+      written: { reopened in
+        let ids = Set(reopened.map(\.transactionID))
+        if let last = self.lastBulkEdit, last.change == .delete,
+          last.entries.contains(where: { ids.contains($0.transactionID) })
+        {
+          self.lastBulkEdit = nil
+        }
+      })
   }
 
   /// Runs one write and the read after it off the main thread, with `work` showing and Quit
@@ -801,8 +845,8 @@ public final class LedgerJourney {
         : "\(count) entries are on a closed account; reopen it to change them. Nothing was changed."
     case LedgerBulkEditRefusal.closedEntries(let count):
       return count == 1
-        ? "1 of these entries is closed and can't be changed. Nothing was changed."
-        : "\(count) of these entries are closed and can't be changed. Nothing was changed."
+        ? "1 of these entries is deleted. Restore it first to change it. Nothing was changed."
+        : "\(count) of these entries are deleted. Restore them first to change them. Nothing was changed."
     case LedgerBulkEditRefusal.nothingToChange:
       return "Every selected entry is already like that. Nothing was changed."
     case LedgerBulkEditRefusal.changedSince(let count):

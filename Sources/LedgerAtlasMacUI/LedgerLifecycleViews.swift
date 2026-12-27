@@ -117,7 +117,7 @@ struct ImportProgressView: View {
     case .importing: "Importing into a new ledger…"
     case .preparingUpdate: "Reading the backup and comparing it with your ledger…"
     case .updating: "Updating your ledger…"
-    case .bulkEditing, .revertingBulkEdit: BulkEditWording.working(work) ?? ""
+    case .bulkEditing, .revertingBulkEdit, .deleting, .restoring: BulkEditWording.working(work) ?? ""
     case .workingOnFile(let title): title
     }
   }

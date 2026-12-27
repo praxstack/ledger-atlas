@@ -1991,14 +1991,25 @@ public struct LedgerAtlasRootView: View {
             createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
         },
         tombstone: { transactionID in
-          do {
-            try journey.tombstoneTransaction(
-              transactionID: transactionID,
-              createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
-          } catch {
-            journey.recordFailure(
-              LedgerJourney.editFailureMessage(
-                for: error, otherwise: "Transaction could not be closed."))
+          Task {
+            do {
+              try await journey.deleteTransaction(
+                transactionID,
+                createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
+            } catch { journey.recordFailure(LedgerJourney.bulkEditMessage(for: error)) }
+          }
+        },
+        reopen: { transactionIDs in
+          Task {
+            do {
+              try await journey.reopenTransactions(
+                transactionIDs,
+                createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
+            } catch {
+              journey.recordFailure(
+                LedgerJourney.editFailureMessage(
+                  for: error, otherwise: "The entries could not be restored. Nothing was changed."))
+            }
           }
         },
         copy: { transactionID in
@@ -2058,14 +2069,12 @@ public struct LedgerAtlasRootView: View {
           }
         },
         closeSplit: { purchaseID in
-          do {
-            try journey.closeSplit(
-              purchaseID: purchaseID,
-              createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
-          } catch {
-            journey.recordFailure(
-              LedgerJourney.editFailureMessage(
-                for: error, otherwise: "Split purchase could not be closed."))
+          Task {
+            do {
+              try await journey.deleteSplit(
+                purchaseID: purchaseID,
+                createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
+            } catch { journey.recordFailure(LedgerJourney.bulkEditMessage(for: error)) }
           }
         },
         upcoming: pendingIntent?.showsUpcoming == true ? upcoming() : nil,

@@ -334,6 +334,7 @@ private func captureKeyStates(
       $0.currentRevision.draft.kind == .expense && $0.links.isEmpty
         && $0.currentRevision.lifecycle == .active && $0.currentRevision.draft.categoryID != rent.id
     }.prefix(3).map(\.id))
+  let deletePlan = try LedgerBulkEditPlan.make(.delete, transactionIDs: picked, in: ledger)
   let bulkPlan = try LedgerBulkEditPlan.make(.category(rent.id), transactionIDs: picked, in: ledger)
   let bulkStates: [(name: String, view: AnyView, size: NSSize, expects: [String], note: String)] = [
     (
@@ -348,11 +349,12 @@ private func captureKeyStates(
         }),
       // Wide enough for the full bar beside the inspector; a narrower window folds the three
       // changes into one Change menu.
-      NSSize(width: 1240, height: 600), [
+      NSSize(width: 1340, height: 600), [
         "3 selected", "Selection total: Spending", "Set Category", "Add Tag", "Remove Tag",
+        "Delete selected entries",
       ],
       "Several entries selected: the bulk bar says how many, what they add up to (#237), and"
-        + " offers category and tag changes."
+        + " offers category and tag changes, and Delete (#236)."
     ),
     (
       "bulk-confirm",
@@ -361,6 +363,14 @@ private func captureKeyStates(
           plan: bulkPlan, categories: ledger.categories, tags: ledger.tags, confirm: {})),
       NSSize(width: 480, height: 280), ["Set the category to Rent on 3 entries?", "Revert Bulk Change"],
       "The confirm sheet states the count, what stays the same and the one-step revert."
+    ),
+    (
+      "bulk-delete-confirm",
+      AnyView(
+        BulkEditConfirmSheet(
+          plan: deletePlan, categories: ledger.categories, tags: ledger.tags, confirm: {})),
+      NSSize(width: 480, height: 280), ["Delete 3 entries?", "Undo Delete"],
+      "Deleting several entries asks first, and says how to bring them back (#236)."
     ),
     (
       "bulk-done",

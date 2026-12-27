@@ -67,7 +67,7 @@ struct LedgerTransactionInspector: View {
           MoneyText(signed.amount, size: .large, sign: signed.sign)
         }
         if entry.lifecycle == .tombstoned {
-          Label("Closed. Kept in history, left out of totals.", systemImage: "xmark.circle")
+          Label("Deleted. Kept in history, left out of totals. Restore brings it back.", systemImage: "xmark.circle")
             .font(LedgerTheme.Typeface.caption)
             .foregroundStyle(LedgerTheme.negative)
         }

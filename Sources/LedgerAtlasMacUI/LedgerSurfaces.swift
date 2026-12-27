@@ -292,7 +292,7 @@ struct SearchResultRow: View {
       formatter.hidesAmounts
         ? LedgerDisplayFormatter.hiddenAmountLabel : formatter.parts(signed.amount, sign: signed.sign).text,
       conversion,
-      entry.lifecycle == .tombstoned ? "closed" : nil,
+      entry.lifecycle == .tombstoned ? "deleted" : nil,
     ].compactMap { $0 }.joined(separator: ", ")
 
     HStack(alignment: .center, spacing: LedgerTheme.Space.m) {
