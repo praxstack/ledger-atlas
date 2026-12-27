@@ -943,8 +943,6 @@ public struct LedgerAtlasRootView: View {
         try await Task.sleep(for: .milliseconds(2_500))
         let saved = LedgerDemoTour.capture(to: output.appendingPathComponent(name))
         for line in LedgerDemoTour.layoutReport(destination.title) { log(line) }
-        // CI's screen is 1024 pt wide, so this is the toolbar in a narrow window.
-        if destination == .ledger { log(LedgerDemoTour.toolbarReport()) }
         lines.append("\(name)\t\(destination.title)\t\(saved ? "ok" : "failed")")
         log("\(destination.title): \(saved ? "saved" : "capture failed")")
       }
