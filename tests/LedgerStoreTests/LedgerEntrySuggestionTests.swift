@@ -57,6 +57,32 @@ struct LedgerEntrySuggestionTests {
     #expect(suggestion.categoryID == fixture.home.id)
   }
 
+  @Test("a new entry starts on the last account used, or else the newest entry's")
+  func startingAccount() throws {
+    let entries = [
+      try fixture.entry("cash", note: "Tea", account: fixture.cash, category: fixture.food, day: 4),
+      try fixture.entry("bank", note: "Rent", account: fixture.bank, category: fixture.home, day: 9),
+      try fixture.entry("shut", note: "Old", account: fixture.closed, category: fixture.food, day: 10),
+      try fixture.entry("ahead", note: "Plan", account: fixture.cash, category: fixture.home, day: 25),
+    ]
+    let choices = [fixture.cash, fixture.bank]
+    let today = try SourceLocalDate(year: 2026, month: 10, day: 12)
+    func start(_ last: String?, _ entries: [LedgerTransactionSnapshot]) -> String? {
+      LedgerEntrySuggestion.startingAccountID(
+        lastUsed: last, choices: choices, transactions: entries, today: today)
+    }
+    #expect(start(fixture.cash.id, entries) == fixture.cash.id)
+    // Nothing saved yet: the newest entry's account, not the first in the list. A closed
+    // account and an entry dated ahead don't count.
+    #expect(start(nil, entries) == fixture.bank.id)
+    #expect(start("", entries) == fixture.bank.id)
+    #expect(start(fixture.closed.id, entries) == fixture.bank.id)
+    #expect(start(nil, []) == fixture.cash.id)
+    #expect(
+      LedgerEntrySuggestion.startingAccountID(
+        lastUsed: nil, choices: [], transactions: entries, today: today) == nil)
+  }
+
   @Test("an income memo suggests from income entries only")
   func incomeMatch() throws {
     let entries = [

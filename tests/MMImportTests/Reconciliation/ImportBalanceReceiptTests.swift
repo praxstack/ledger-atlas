@@ -37,6 +37,17 @@ struct ImportBalanceReceiptTests {
       #expect(wallet.sourceBalance == "-55.5")
       #expect(wallet.outcome == .differs(difference: "5"))
       #expect(wallet.notImportedEntryCount == 3)
+      #expect(
+        wallet.leftOutNotes == [
+          "1 transfer from this account to itself was left out. It moves no money.",
+          "Money Manager also counts 1 entry that the import kept as preserved source instead of moving money here.",
+        ])
+
+      // The weekend repeat and the one with a part of a cent can't be set up; the person is told.
+      #expect(receipt.leftOutRepeats == ["synthetic", "synthetic"])
+      let note = try #require(receipt.leftOutRepeatsNote)
+      #expect(note.hasPrefix("2 repeats from Money Manager aren't set up here: “synthetic”, “synthetic”."))
+      #expect(receipt.statementLines().contains(note))
 
       #expect(receipt.equalCount == 1)
       #expect(receipt.differingCount == 1)
@@ -363,7 +374,7 @@ struct ImportBalanceReceiptTests {
       #expect(lines.contains("  Money Manager: -55.5 USD"))
       #expect(lines.contains("  Result: differs by 5 USD (Ledger Atlas minus Money Manager)"))
       #expect(
-        lines.contains("  Money Manager also counts 3 entries kept as preserved source, not imported"))
+        lines.contains("  1 transfer from this account to itself was left out. It moves no money."))
       #expect(lines.contains("  Result: matches"))
       #expect(lines.last == ImportBalanceReceipt.v19SourceRule)
     }
@@ -472,7 +483,8 @@ private func withImportedFixture(
   let built = Result {
     try ImportBalanceReceipt.build(
       source: balances, accounts: snapshot.accounts, transactions: snapshot.transactions,
-      importedAt: UTCInstant(epochMilliseconds: 1_762_000_000_000), importID: importID)
+      importedAt: UTCInstant(epochMilliseconds: 1_762_000_000_000), importID: importID,
+      recurrenceRules: snapshot.recurrenceRules)
   }
   let receipt =
     allowUnbuiltReceipt

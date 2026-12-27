@@ -2,6 +2,7 @@ import CSQLite
 import CryptoKit
 import Darwin
 import Foundation
+import LedgerAdapterSemantics
 
 public struct SourceClassifier: Sendable {
   private static let sqliteMagic = Data("SQLite format 3\0".utf8)
@@ -240,7 +241,10 @@ public struct SourceClassifier: Sendable {
     if exact == nil, family != nil {
       // An unreadable or oversized column inventory cannot prove the contract: unsupported.
       let columns = columnNames(database, tableNames: inventory.tableNames)
-      if columns.map({ !MoneyManagerV19Contract.isSatisfied(columnsByTable: $0) }) ?? true {
+      let shape = family?.familyShape
+      if columns.map({ !MoneyManagerV19Contract.isSatisfied(columnsByTable: $0, shape: shape) })
+        ?? true
+      {
         family = nil
         contractMissing = true
       }
@@ -280,7 +284,9 @@ public struct SourceClassifier: Sendable {
       diagnostic = .schemaDrift
       status = .unsupported
     } else if profiles.contains(where: {
+      // Any database may leave its version numbers at 0, as an iPhone backup does.
       $0.applicationID == applicationID && $0.userVersion == userVersion
+        && $0.familyShape != .moneyManagerIPhone
     }) {
       diagnostic = .schemaDrift
       status = .unsupported
@@ -310,8 +316,11 @@ public struct SourceClassifier: Sendable {
   }
 
   private static func familyProfile(userVersion: Int32, tableNames: [String]) -> SourceProfile? {
-    guard userVersion == 19 else { return nil }
     let names = Set(tableNames)
+    if userVersion == 0, MoneyManagerIPhoneLayout.requiredTables.isSubset(of: names) {
+      return .moneyManagerIPhoneFamily
+    }
+    guard userVersion == 19 else { return nil }
     let hasOutcome = names.contains("INOUTCOME") || names.contains("ZINOUTCOME")
     let hasAssets = names.contains("ASSETS") || names.contains("ZASSETS")
     let hasCategory = names.contains("ZCATEGORY") || names.contains("CATEGORY")

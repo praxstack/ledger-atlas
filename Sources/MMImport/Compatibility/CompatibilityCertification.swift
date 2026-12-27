@@ -68,6 +68,7 @@ public enum CompatibilityCorpus {
     "realbyte-android-sqlite-v19-family",
     "realbyte-ios-sqlite-v19-family",
     "realbyte-macos-sqlite-v19-family",
+    "realbyte-ios-coredata-family",
     "synthetic-profile",
     "synthetic-profile-v1",
     "first",

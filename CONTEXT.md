@@ -1,6 +1,6 @@
 # Ledger Atlas durable context
 
-Updated: 2026-12-26, for v1.0.2
+Updated: 2026-12-27, for v1.1.0
 Status: the Mac app ships as GitHub releases, signed ad hoc and not notarized. v1.0.0, the first
 full release, came out on 2026-12-25; test builds and candidates are pre-releases.
 
@@ -46,7 +46,8 @@ The app is native Swift 6.2 for macOS 15 or later (ADR 0012).
   tags, templates, memos and paired imported transfers, and v13 receipt images. v10 and later
   ledgers upgrade on disk, with a recovery image. The exception is a v10 ledger with imported
   Money Manager history: it is refused, and the backup must be imported again. Released
-  fingerprints are frozen.
+  fingerprints are frozen. v1.0.2 and earlier refuse a v13 ledger in which a deleted entry was restored
+  (ADR 0015).
 - **Portable packages are format v4** and at most 64 MiB. A large imported ledger does not fit,
   and receipts are not included (#120), so the app offers a 1:1 backup for those. Both kinds of
   backup are plaintext, and the app warns about it.
@@ -76,8 +77,11 @@ The app is native Swift 6.2 for macOS 15 or later (ADR 0012).
   `certify` writes only scratch ledgers in an empty directory the caller names.
 - **One profile is certified.** `realbyte-android-sqlite-v19-observed` reached L3 on one real
   backup, with 11 of 11 checks passing (#54). L4, L5 and other backups are not claimed.
-- **Three family profiles are inferred.** Android, iOS and Mac v19 backups that match a family
-  shape can be imported, but no family has a certificate.
+- **iPhone backups are read through the Android names** (ADR 0017). The iPhone app writes a Core Data
+  store with SQLite version 0. One translation turns its columns, binary amounts and dates into
+  Android's, and the kept source holds the iPhone's own. A ledger can be updated from either phone.
+- **Four family profiles are inferred.** Android, iOS and Mac v19 backups and the iPhone's Core Data
+  backups that match a family shape can be imported, but no family has a certificate.
 - **Balance edits are resolved.** `DO_TYPE` 7 and 8 with category `-4` map to adjustments
   (ADR 0007). With any other category they stay preserved and flagged.
 - **Budgets are not imported.** Money Manager budget rows are preserved with their source, but no
@@ -85,7 +89,8 @@ The app is native Swift 6.2 for macOS 15 or later (ADR 0012).
 - **Still uncertain:** attachment packaging and round trips through the original app are
   unproven. The owner session that would settle more is #53.
 
-`docs/compatibility/money-manager-v19-schema-contract.md` holds the input contract, and
+`docs/compatibility/money-manager-v19-schema-contract.md` holds the input contract,
+`docs/compatibility/money-manager-ios-schema-contract.md` the iPhone's, and
 `docs/compatibility/money-manager-v19-import-certificate.md` says what a certificate proves.
 Real backups, exports and screenshots stay in the private research repository that `EVIDENCE.md`
 describes, never here.

@@ -16,10 +16,10 @@ public enum MoneyManagerV19Semantics {
   public static let admittedProfileIDs: Set<String> = [
     "realbyte-android-v19-synthetic-text-subset-v1", "realbyte-android-sqlite-v19-observed",
     "realbyte-android-sqlite-v19-family", "realbyte-ios-sqlite-v19-family",
-    "realbyte-macos-sqlite-v19-family",
+    "realbyte-macos-sqlite-v19-family", MoneyManagerIPhoneLayout.profileID,
   ]
 
-  public static let accountTables: Set<String> = ["ASSETS", "ZASSETS"]
+  public static let accountTables: Set<String> = ["ASSETS", "ZASSETS", "ZASSET"]
   public static let categoryTables: Set<String> = ["ZCATEGORY", "CATEGORY"]
   public static let currencyTables: Set<String> = ["CURRENCY", "ZCURRENCY"]
   public static let transactionTables: Set<String> = ["INOUTCOME", "ZINOUTCOME"]
@@ -141,15 +141,19 @@ public enum MoneyManagerV19Semantics {
     let fieldsByRecord: [String: [String: String]]
     public let debitCards: DebitCards
 
-    public init(fields: [RetainedSidecar]) {
+    public init(fields: [RetainedSidecar], profileID: String) {
       var records: [String: [String: String]] = [:]
       var groups: [String: [String: String]] = [:]
       for field in fields {
         let table = field.locator.table
-        guard let column = field.locator.columnName,
+        guard let sourceColumn = field.locator.columnName,
           accountTables.contains(table) || assetGroupTables.contains(table),
-          let literal = mappingLiteral(storageClass: field.storageClass, payload: field.payload)
+          let literal = mappingLiteral(
+            profileID: profileID, table: table, column: sourceColumn,
+            storageClass: field.storageClass, payload: field.payload)
         else { continue }
+        let column = MoneyManagerV19Semantics.column(
+          sourceColumn, table: table, profileID: profileID)
         let key = Self.key(table, field.locator.recordKey)
         if accountTables.contains(table) {
           records[key, default: [:]][column] = literal
@@ -299,35 +303,37 @@ public enum MoneyManagerV19Semantics {
   ) -> ReplayResult {
     guard admittedProfileIDs.contains(profileID) else { return .notAdmitted }
     guard adapterVersion == self.adapterVersion else { return .invalid }
+    func column(_ locator: SourceLocator) -> String {
+      self.column(locator.columnName ?? "", table: locator.table, profileID: profileID)
+    }
+    func literal(_ field: RetainedField) -> String? {
+      mappingLiteral(
+        profileID: profileID, table: field.locator.table, column: field.locator.columnName ?? "",
+        storageClass: field.storageClass, payload: field.payload)
+    }
     guard fields.count == CanonicalEventSourceSemantic.allCases.count,
       Set(fields.map(\.semantic)).count == fields.count,
       let amount = field(.amount, fields), let currency = field(.currency, fields),
       let occurredAt = field(.occurredAt, fields), let account = field(.account, fields),
       let kind = field(.kind, fields),
       let wdate = sidecars.first(where: {
-        transactionTables.contains($0.locator.table)
-          && wdateAliases.contains($0.locator.columnName ?? "")
+        transactionTables.contains($0.locator.table) && wdateAliases.contains(column($0.locator))
       }),
       transactionTables.contains(amount.locator.table),
-      amountAliases.contains(amount.locator.columnName ?? ""),
+      amountAliases.contains(column(amount.locator)),
       transactionTables.contains(occurredAt.locator.table),
-      zdateAliases.contains(occurredAt.locator.columnName ?? ""),
-      accountProofHolds(account, sidecars: sidecars, accounts: accounts),
+      zdateAliases.contains(column(occurredAt.locator)),
+      accountProofHolds(
+        account, sidecars: sidecars, accounts: accounts, profileID: profileID),
       transactionTables.contains(kind.locator.table),
-      doTypeAliases.contains(kind.locator.columnName ?? ""),
+      doTypeAliases.contains(column(kind.locator)),
       currencyTables.contains(currency.locator.table),
-      isoAliases.contains(currency.locator.columnName ?? "")
+      isoAliases.contains(column(currency.locator))
     else { return .invalid }
     guard temporalCommitment == self.temporalCommitment(event.occurredAt),
-      let amountLiteral = mappingLiteral(
-        storageClass: amount.storageClass, payload: amount.payload),
-      let currencyLiteral = mappingLiteral(
-        storageClass: currency.storageClass, payload: currency.payload),
-      let accountLiteral = mappingLiteral(
-        storageClass: account.storageClass, payload: account.payload),
-      let kindLiteral = mappingLiteral(storageClass: kind.storageClass, payload: kind.payload),
-      let occurredLiteral = mappingLiteral(
-        storageClass: occurredAt.storageClass, payload: occurredAt.payload),
+      let amountLiteral = literal(amount), let currencyLiteral = literal(currency),
+      let accountLiteral = literal(account), let kindLiteral = literal(kind),
+      let occurredLiteral = literal(occurredAt),
       let wdateLiteral = mappingLiteral(storageClass: wdate.storageClass, payload: wdate.payload),
       amountLiteral == event.amount.amount.rawLiteral,
       currencyLiteral == event.amount.unitCode,
@@ -339,7 +345,9 @@ public enum MoneyManagerV19Semantics {
         || (kindLiteral == balanceDecreaseType && event.kind == .adjustmentDebit)
         || (kindLiteral == transferDebitType && event.kind == .transferDebit)
         || (kindLiteral == transferCreditType && event.kind == .transferCredit),
-      occurredMatches(occurredLiteral, event.occurredAt),
+      occurredMatches(
+        occurredLiteral, event.occurredAt,
+        admitsLocalReading: profileID != MoneyManagerIPhoneLayout.profileID),
       observedDay(wdateLiteral) == event.occurredAt.localDateTime.date
     else { return .invalid }
     return .valid
@@ -350,9 +358,11 @@ public enum MoneyManagerV19Semantics {
   /// `ASSETS.cardAssetUid`: the row's `assetUid` must name that card, and the card must sit in
   /// the Debit Card group and name another existing account.
   static func accountProofHolds(
-    _ account: RetainedField, sidecars: [RetainedSidecar], accounts: RetainedAccounts?
+    _ account: RetainedField, sidecars: [RetainedSidecar], accounts: RetainedAccounts?,
+    profileID: String
   ) -> Bool {
-    let column = account.locator.columnName ?? ""
+    let column = self.column(
+      account.locator.columnName ?? "", table: account.locator.table, profileID: profileID)
     if transactionTables.contains(account.locator.table) {
       return assetAliases.contains(column)
     }
@@ -364,7 +374,8 @@ public enum MoneyManagerV19Semantics {
     else { return false }
     let rowAccounts = sidecars.filter {
       transactionTables.contains($0.locator.table)
-        && assetAliases.contains($0.locator.columnName ?? "")
+        && assetAliases.contains(
+          self.column($0.locator.columnName ?? "", table: $0.locator.table, profileID: profileID))
     }
     guard rowAccounts.count == 1,
       let rowAccount = mappingLiteral(
@@ -403,8 +414,11 @@ public enum MoneyManagerV19Semantics {
 
   /// True when a persisted event's time is what ZDATE says. Current imports read ZDATE as the
   /// UTC instant. Ledgers written by earlier adapter builds read it as a local wall-clock
-  /// epoch; they stay valid so an upgrade never invalidates an existing ledger.
-  public static func occurredMatches(_ zdateLiteral: String, _ occurredAt: SourceTemporal) -> Bool {
+  /// epoch; they stay valid so an upgrade never invalidates an existing ledger. No build read an
+  /// iPhone backup that way, so there `admitsLocalReading` is false.
+  public static func occurredMatches(
+    _ zdateLiteral: String, _ occurredAt: SourceTemporal, admitsLocalReading: Bool = true
+  ) -> Bool {
     if let milliseconds = Int64(zdateLiteral),
       occurredAt.instant.epochMilliseconds == milliseconds,
       temporal(zdateEpochMilliseconds: milliseconds, in: occurredAt.timeZone)?.localDateTime
@@ -412,7 +426,7 @@ public enum MoneyManagerV19Semantics {
     {
       return true
     }
-    guard let legacyLocal = observedLocalDateTime(zdateLiteral),
+    guard admitsLocalReading, let legacyLocal = observedLocalDateTime(zdateLiteral),
       legacyLocal == occurredAt.localDateTime
     else { return false }
     // The instant must be the legacy wall time resolved in the event's zone, as the earlier

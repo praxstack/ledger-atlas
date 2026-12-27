@@ -37,7 +37,8 @@ You only do this once per version. (Right-click › Open no longer skips this on
 
 ## Bring in your Money Manager data
 
-Click **Import** in the toolbar of any screen but Transactions (or **File › Import Money Manager Backup…**, ⇧⌘I). Pick the backup's time zone and choose the `.mmbak` file. The review shows what the new ledger
+Click **Import** in the toolbar of any screen but Transactions (or **File › Import Money Manager Backup…**, ⇧⌘I). Pick the backup's time zone and choose the `.mmbak` file. It may come from an Android phone or an
+iPhone, and a later backup from either one updates the same ledger. The review shows what the new ledger
 will hold and every account's balance next to Money Manager's own. Approve it and the ledger opens;
 leave it and nothing is kept.
 

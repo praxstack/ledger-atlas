@@ -72,7 +72,14 @@ public enum LedgerBankFile: Equatable, Sendable {
     public var rows: [Row]
     /// Lines that hold no entry, such as totals, or could not be read.
     public var skipped: Int
+    /// Entries divided over several categories or accounts. They are left out whole, because the
+    /// total alone would be filed as one expense and would lose a part moved to another account.
+    public var splitEntries = 0
     public var currency: String?
+    /// Money came in and went out. When only a sign says which, one known line is worth a look.
+    public var goesBothWays: Bool {
+      rows.contains { $0.amount.isNegative } && rows.contains { $0.amount.isPositive }
+    }
 
     package init(rows: [Row], skipped: Int, currency: String? = nil) {
       self.rows = rows
@@ -446,10 +453,12 @@ extension LedgerBankFile {
     static func suggestion(
       titles: [String], rows: [[String]], width: Int, preferring preferred: DateOrder
     ) -> (Mapping, Bool) {
-      let sample = rows.prefix(500)
-      func texts(_ column: Int?) -> [String] {
+      // Which column is which shows in the first rows. What decides amounts and dates is read
+      // from all of them: the only minus or the only day after the 12th may come late.
+      func texts(_ column: Int?, sampled: Bool = false) -> [String] {
         guard let column else { return [] }
-        return sample.compactMap { column < $0.count ? $0[column] : nil }.filter { !$0.isEmpty }
+        return (sampled ? rows.prefix(500) : rows[...])
+          .compactMap { column < $0.count ? $0[column] : nil }.filter { !$0.isEmpty }
       }
       let roles = titles.map(Role.init(title:))
       func first(_ role: Role) -> Int? { roles.firstIndex(of: role) }
@@ -462,7 +471,7 @@ extension LedgerBankFile {
         // No titles: the column of days, the column of amounts, and the longest text.
         let columns = Array(0..<width)
         func share(_ column: Int, _ reads: (String) -> Bool) -> Double {
-          let values = texts(column)
+          let values = texts(column, sampled: true)
           return values.isEmpty ? 0 : Double(values.count(where: reads)) / Double(values.count)
         }
         mapping.date = columns.first {
@@ -474,7 +483,7 @@ extension LedgerBankFile {
         }
         mapping.payee = columns.filter { $0 != mapping.date && $0 != mapping.amount }
           .max { a, b in
-            func letters(_ c: Int) -> Int { texts(c).reduce(0) { $0 + $1.count(where: \.isLetter) } }
+            func letters(_ c: Int) -> Int { texts(c, sampled: true).reduce(0) { $0 + $1.count(where: \.isLetter) } }
             return letters(a) < letters(b)
           }
       }
@@ -489,16 +498,22 @@ extension LedgerBankFile {
         // amounts carry their own minus and agree with it.
         let says = texts(mapping.direction).count { Self.isMoneyIn($0) != nil }
         if says == 0 || says < texts(mapping.direction).count / 2
-          || Self.signsAgree(rows: sample, mapping: mapping)
+          || Self.signsAgree(rows: rows[...], mapping: mapping)
         {
           mapping.direction = nil
         }
       }
       if mapping.amount != nil, mapping.direction == nil {
-        // A file with no minus anywhere lists what a card was charged.
-        mapping.spendingIsPositive = !texts(mapping.amount).contains {
-          LedgerBankFile.amount($0, decimalComma: mapping.decimalComma)?.isNegative == true
+        // A card lists what it was charged without a minus, and a payment to it with one. A bank
+        // account's file is mostly spending with a minus. So the commoner sign is the spending.
+        var (plain, minus) = (0, 0)
+        for text in texts(mapping.amount) {
+          guard let value = LedgerBankFile.amount(text, decimalComma: mapping.decimalComma) else {
+            continue
+          }
+          if value.isPositive { plain += 1 } else if value.isNegative { minus += 1 }
         }
+        mapping.spendingIsPositive = plain > minus || minus == 0
       }
       let (order, ambiguous) = LedgerBankFile.dateOrder(texts(mapping.date), preferring: preferred)
       mapping.dateOrder = order
@@ -614,6 +629,8 @@ extension LedgerBankFile {
     let payee: String
     let memo: String
     let category: String
+    /// The parts the entry is divided into; an entry of one part is an ordinary one.
+    let parts: Int
   }
 
   /// The bank, cash and card lists of a QIF file. Categories, prices and investments are left out.
@@ -621,6 +638,7 @@ extension LedgerBankFile {
   static func qifRecords(_ text: String) throws -> [QIFRecord] {
     var records: [QIFRecord] = []
     var fields: [Character: String] = [:]
+    var parts = 0
     var isEntryList = false
     var isAccount = false
     var account = ""
@@ -634,7 +652,7 @@ extension LedgerBankFile {
         let title = value.lowercased().trimmingCharacters(in: .whitespaces)
         isEntryList = ["type:bank", "type:cash", "type:ccard", "type:oth a", "type:oth l"].contains(title)
         isAccount = title == "account"
-        fields = [:]
+        (fields, parts) = ([:], 0)
       case "^":
         if isAccount { account = fields["N"] ?? "" }
         if isEntryList, let date = fields["D"], let amount = fields["T"] ?? fields["U"] {
@@ -645,11 +663,12 @@ extension LedgerBankFile {
             QIFRecord(
               position: records.count + 1, date: date, amount: amount,
               payee: clean(fields["P"] ?? ""), memo: clean(fields["M"] ?? ""),
-              category: clean(fields["L"] ?? "")))
+              category: clean(fields["L"] ?? ""), parts: parts))
         }
-        fields = [:]
+        (fields, parts) = ([:], 0)
       default:
         // The first line of each kind is the entry's own; later ones belong to its split.
+        if mark == "S" { parts += 1 }
         if fields[mark] == nil { fields[mark] = value }
       }
     }
@@ -664,6 +683,10 @@ extension LedgerBankFile {
         let amount = amount(record.amount, decimalComma: decimalComma), amount != .zero
       else {
         result.skipped += 1
+        continue
+      }
+      guard record.parts < 2 else {
+        result.splitEntries += 1
         continue
       }
       // "Food:Groceries/Class" is a category, "[Savings]" the other account of a transfer.

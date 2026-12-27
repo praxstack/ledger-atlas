@@ -1968,8 +1968,9 @@ public struct LedgerAtlasRootView: View {
   /// Commits the reviewed import in the background, then keeps the new ledger's access and
   /// shows it.
   private func approveImport() async {
-    if let update = journey.pendingUpdate, update.summary.mayBeOlder,
-      !Self.confirmOlderBackup(ledger: update.ledgerName)
+    if let update = journey.pendingUpdate,
+      let warning = LedgerUpdateWording.warning(update.summary, ledger: update.ledgerName),
+      !Self.confirmUpdate(warning.title, warning.text)
     {
       return
     }
@@ -1995,11 +1996,11 @@ public struct LedgerAtlasRootView: View {
     }
   }
 
-  private static func confirmOlderBackup(ledger: String) -> Bool {
+  private static func confirmUpdate(_ title: String, _ text: String) -> Bool {
     let alert = NSAlert()
     alert.alertStyle = .warning
-    alert.messageText = "This backup may be older than “\(ledger)”"
-    alert.informativeText = LedgerUpdateWording.mayBeOlder
+    alert.messageText = title
+    alert.informativeText = text
     alert.addButton(withTitle: "Cancel")
     alert.addButton(withTitle: "Update Anyway")
     return alert.runModal() == .alertSecondButtonReturn

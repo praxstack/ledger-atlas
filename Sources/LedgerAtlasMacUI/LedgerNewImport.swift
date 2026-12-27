@@ -73,7 +73,7 @@ package struct LedgerNewImport: Sendable {
     try? ImportBalanceReceipt.build(
       source: sourceBalances, accounts: snapshot.accounts, transactions: snapshot.transactions,
       importedAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
-      importID: importID)
+      importID: importID, recurrenceRules: snapshot.recurrenceRules)
   }
 
   /// Saves the receipt beside the ledger, so Import Review can show it again. Whatever was there

@@ -184,30 +184,44 @@ struct LedgerSidebar: View {
 private struct LedgerSidebarFolderHeader: View {
   let title: String
   @Binding var isOpen: Bool
-  /// One of its screens is showing, so it stays open.
+  /// One of its screens is showing, so it stays open. The heading is then plain text without a
+  /// chevron: a disabled button dims its words too far to read, just where the person is.
   let locked: Bool
 
   var body: some View {
-    Button {
-      isOpen.toggle()
-    } label: {
-      HStack(spacing: LedgerTheme.Space.xs) {
-        Text(title).foregroundStyle(LedgerTheme.inkSecondary)
-        Spacer(minLength: LedgerTheme.Space.xs)
+    if locked {
+      heading
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue("Open")
+        .accessibilityHint("Stays open while one of its screens is showing.")
+        .accessibilityAddTraits(.isHeader)
+    } else {
+      Button {
+        isOpen.toggle()
+      } label: {
+        heading.contentShape(.rect)
+      }
+      .buttonStyle(.plain)
+      .help(isOpen ? "Hide the \(title) screens" : "Show the \(title) screens")
+      .accessibilityLabel(title)
+      .accessibilityValue(isOpen ? "Open" : "Closed")
+      .accessibilityHint(isOpen ? "Closes this group of screens." : "Opens this group of screens.")
+    }
+  }
+
+  private var heading: some View {
+    HStack(spacing: LedgerTheme.Space.xs) {
+      Text(title).foregroundStyle(LedgerTheme.inkSecondary)
+      Spacer(minLength: LedgerTheme.Space.xs)
+      if !locked {
         Image(systemName: isOpen ? "chevron.down" : "chevron.right")
           .font(LedgerTheme.Typeface.badgeSymbol)
           .foregroundStyle(LedgerTheme.inkTertiary)
           .accessibilityHidden(true)
       }
-      .frame(maxWidth: .infinity, minHeight: LedgerTheme.Metrics.compactRow, alignment: .leading)
-      .contentShape(.rect)
     }
-    .buttonStyle(.plain)
-    .disabled(locked)
-    .help(isOpen ? "Hide the \(title) screens" : "Show the \(title) screens")
-    .accessibilityLabel(title)
-    .accessibilityValue(isOpen ? "Open" : "Closed")
-    .accessibilityHint(isOpen ? "Closes this group of screens." : "Opens this group of screens.")
+    .frame(maxWidth: .infinity, minHeight: LedgerTheme.Metrics.compactRow, alignment: .leading)
   }
 }
 
