@@ -184,6 +184,7 @@ struct BankImportSheet: View {
           Text("Money out, as on a card statement").tag(true)
           Text("Money in").tag(false)
         }
+        if statement?.goesBothWays == true { LedgerFormNote(BankImport.checkSigns) }
       }
     } else if bankImport.dateOrderIsAmbiguous {
       orderPicker(mapped: false)

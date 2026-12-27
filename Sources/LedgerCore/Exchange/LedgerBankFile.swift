@@ -76,6 +76,10 @@ public enum LedgerBankFile: Equatable, Sendable {
     /// total alone would be filed as one expense and would lose a part moved to another account.
     public var splitEntries = 0
     public var currency: String?
+    /// Money came in and went out. When only a sign says which, one known line is worth a look.
+    public var goesBothWays: Bool {
+      rows.contains { $0.amount.isNegative } && rows.contains { $0.amount.isPositive }
+    }
 
     package init(rows: [Row], skipped: Int, currency: String? = nil) {
       self.rows = rows
@@ -500,10 +504,16 @@ extension LedgerBankFile {
         }
       }
       if mapping.amount != nil, mapping.direction == nil {
-        // A file with no minus anywhere lists what a card was charged.
-        mapping.spendingIsPositive = !texts(mapping.amount).contains {
-          LedgerBankFile.amount($0, decimalComma: mapping.decimalComma)?.isNegative == true
+        // A card lists what it was charged without a minus, and a payment to it with one. A bank
+        // account's file is mostly spending with a minus. So the commoner sign is the spending.
+        var (plain, minus) = (0, 0)
+        for text in texts(mapping.amount) {
+          guard let value = LedgerBankFile.amount(text, decimalComma: mapping.decimalComma) else {
+            continue
+          }
+          if value.isPositive { plain += 1 } else if value.isNegative { minus += 1 }
         }
+        mapping.spendingIsPositive = plain > minus || minus == 0
       }
       let (order, ambiguous) = LedgerBankFile.dateOrder(texts(mapping.date), preferring: preferred)
       mapping.dateOrder = order
