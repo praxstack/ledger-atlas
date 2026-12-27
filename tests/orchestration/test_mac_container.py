@@ -25,3 +25,15 @@ def test_local_swift_package_is_relative_and_has_a_stable_group() -> None:
     assert "path: ." in project
     assert "postGenCommand:" in project
     assert "LedgerAtlasPackage" not in project
+
+
+def test_app_menu_shows_the_apps_own_name() -> None:
+    info = plistlib.loads((ROOT / "Config/LedgerAtlas-Info.plist").read_bytes())
+    assert info["CFBundleName"] == info["CFBundleDisplayName"] == "Ledger Atlas"
+    assert info["CFBundleExecutable"] == "$(EXECUTABLE_NAME)"
+    assert info["CFBundleIdentifier"] == "$(PRODUCT_BUNDLE_IDENTIFIER)"
+    assert info["CFBundleShortVersionString"] == "$(MARKETING_VERSION)"
+    assert info["CFBundleVersion"] == "$(CURRENT_PROJECT_VERSION)"
+    # Generated keys win over the file's, and their CFBundleName is the target's name.
+    for path in ("project.yml", "LedgerAtlas.xcodeproj/project.pbxproj"):
+        assert "GENERATE_INFOPLIST_FILE" not in (ROOT / path).read_text(encoding="utf-8")

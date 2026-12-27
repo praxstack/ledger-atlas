@@ -32,6 +32,33 @@ import Testing
   #expect(Set(snapshot.accounts.map(\.currencyUnit)) == ["INR", "USD"])
 }
 
+/// "Try sample data" on any day shows a ledger that is in use now: this month has entries, and
+/// nothing is dated later than today.
+@Test(arguments: ["2026-12-27", "2027-01-01", "2027-02-02", "2028-03-31"])
+func theSampleLedgerRunsUpToToday(_ text: String) throws {
+  let parts = text.split(separator: "-").compactMap { Int($0) }
+  let today = try SourceLocalDate(year: parts[0], month: parts[1], day: parts[2])
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let url = directory.appendingPathComponent("Sample Household.sqlite")
+  try LedgerDemoTour.makeDemoLedger(at: url, withBalanceReceipt: false, today: today)
+
+  let snapshot = try LedgerStoreLifecycle.open(at: url).store.readSnapshot()
+  let dates = snapshot.transactions.map { $0.currentRevision.draft.occurredAt.localDateTime.date }
+  let latest = try #require(dates.max())
+  #expect(latest <= today)
+  #expect(snapshot.memos.allSatisfy { $0.date <= today }, "a sample memo is dated later")
+  #expect(latest.year == today.year && latest.month == today.month)
+  // Two whole months before this one, whatever the day.
+  #expect(Set(dates.map { $0.year * 12 + $0.month }).count == 3)
+  let rent = try #require(snapshot.recurrenceRules.first)
+  #expect(rent.start > today, "the sample's rent must not start out overdue")
+  let model = try OverviewModel(snapshot: snapshot, today: today, rule: LedgerPeriodRule())
+  #expect(model.otherUnits == ["USD"])
+  #expect(!model.hasLaterEntries)
+}
+
 @Test func demoTourRefusesWhereLedgersExistAndCleansUp() throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

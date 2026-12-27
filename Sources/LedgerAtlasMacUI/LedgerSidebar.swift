@@ -118,7 +118,7 @@ struct LedgerSidebar: View {
         Section {
           ForEach(AppDestination.SidebarSection.money.destinations) { row($0) }
         }
-        Section("Accounts") {
+        Section {
           row(.accounts, title: accounts.isEmpty ? "Accounts" : "All Accounts")
           let swatches = LedgerTheme.accountSwatches(for: accounts.map(\.name))
           ForEach(accounts) { account in
@@ -127,6 +127,9 @@ struct LedgerSidebar: View {
               key: swatches[account.name]?.color ?? LedgerTheme.paletteColor(for: account.name))
               .tag(SidebarItem.account(account.id))
           }
+        } header: {
+          // The system's own heading grey is too faint to read against the sidebar.
+          Text("Accounts").foregroundStyle(LedgerTheme.inkSecondary)
         }
         folder(.organise, isOpen: $organiseOpen)
         folder(.ledger, isOpen: $ledgerOpen)
@@ -189,7 +192,7 @@ private struct LedgerSidebarFolderHeader: View {
       isOpen.toggle()
     } label: {
       HStack(spacing: LedgerTheme.Space.xs) {
-        Text(title)
+        Text(title).foregroundStyle(LedgerTheme.inkSecondary)
         Spacer(minLength: LedgerTheme.Space.xs)
         Image(systemName: isOpen ? "chevron.down" : "chevron.right")
           .font(LedgerTheme.Typeface.badgeSymbol)

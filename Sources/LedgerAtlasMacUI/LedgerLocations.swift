@@ -167,12 +167,13 @@ package enum LedgerLocations {
     url.stopAccessingSecurityScopedResource()
   }
 
-  /// Removes a ledger file in app storage and the files SQLite keeps beside it. Only those
-  /// exact names, so a ledger whose name starts the same ("Home" and "Home 2") is never touched.
+  /// Removes a ledger file in app storage and the files SQLite and the store keep beside it. Only
+  /// those exact names, so a ledger whose name starts the same ("Home" and "Home 2") is never touched.
   package static func removeLedgerFiles(at url: URL) {
     for suffix in [
       "", "-journal", "-journal.ledger-atlas-binding", "-wal", "-shm",
-      ImportBalanceReceipt.sidecarSuffix, LedgerReviewQueue.sidecarSuffix,
+      ImportBalanceReceipt.sidecarSuffix,
+      LedgerReviewQueue.sidecarSuffix,
     ] {
       try? FileManager.default.removeItem(at: URL(fileURLWithPath: url.path + suffix))
     }

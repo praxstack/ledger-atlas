@@ -2184,6 +2184,9 @@ private func writeEmptyCanonicalFile(to url: URL) throws {
   #expect(LedgerStore.storageFailure(SQLITE_FULL) == .storageFull)
   let write = SQLITE_IOERR | (3 << 8)
   #expect(LedgerStore.storageFailure(write) == .ioFailure(code: write))
+  // SQLITE_IOERR_VNODE: the ledger file was swapped while open. That is a refused file, not a
+  // failing disk, whichever check sees it first.
+  #expect(LedgerStore.storageFailure(6922) == .incompatibleCanonicalStore)
   // The pinned writer answers "can't open" for a file it refuses, which is not a disk fault.
   #expect(LedgerStore.storageFailure(SQLITE_CANTOPEN) == nil)
   #expect(LedgerStore.storageFailure(SQLITE_CORRUPT) == nil)

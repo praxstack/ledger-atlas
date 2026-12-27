@@ -81,11 +81,14 @@ extension LedgerJourney {
   struct OpeningBalanceNotSaved: Error {}
 
   /// Brings an account to `balance` at the end of `day` by recording the difference. Entries
-  /// already there stay as they are. Answers nil when the balance is right already.
+  /// already there stay as they are. Answers nil when the balance is right already. The difference
+  /// is taken from the ledger file, not from what is on screen: after a save whose reload failed,
+  /// the screen is behind, and trying again would record the same difference twice.
   @discardableResult
   package func setBalance(
     accountID: String, to balance: ExactDecimal, on day: SourceLocalDate, createdAt: UTCInstant
   ) throws -> LedgerTransactionRevision? {
+    try reloadSnapshot()
     guard let snapshot, let account = snapshot.accounts.first(where: { $0.id == accountID }),
       account.lifecycle == .active
     else { throw LedgerApplication.Error.invalidCommand }

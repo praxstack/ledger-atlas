@@ -137,6 +137,7 @@ kill "$PID" 2>/dev/null || true
 PID=
 rm -f "$CONTAINER_TMP/MM(full-size).mmbak"
 cat "$FULL_LOG"
+if grep -q "refused: this Mac already has ledgers" "$FULL_LOG"; then echo "full-size import: the first launch left ledger files behind"; exit 1; fi
 grep -q "import check: backup recognised true" "$FULL_LOG" || { echo "full-size import: backup not recognised"; exit 1; }
 grep -q "import check: approve imported, $EXPECTED transactions" "$FULL_LOG" || { echo "full-size import: the import did not finish with $EXPECTED transactions"; exit 1; }
 grep -q "import check: reopen opened failure=none" "$FULL_LOG" || { echo "full-size import: the imported ledger did not reopen"; exit 1; }

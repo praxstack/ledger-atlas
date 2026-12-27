@@ -545,7 +545,7 @@ public struct LedgerAtlasRootView: View {
     }
     let url = LedgerLocations.availableURL(named: "Sample Household", in: directory)
     do {
-      try LedgerDemoTour.makeDemoLedger(at: url, withBalanceReceipt: false)
+      try LedgerDemoTour.makeDemoLedger(at: url, withBalanceReceipt: false, today: balanceDay)
     } catch {
       journey.recordFailure("The sample ledger could not be made.")
       return
@@ -912,7 +912,7 @@ public struct LedgerAtlasRootView: View {
       log("showing 00-welcome.png")
       try await Task.sleep(for: .milliseconds(2_500))
       for line in LedgerDemoTour.layoutReport("Welcome") { log(line) }
-      try LedgerDemoTour.makeDemoLedger(at: url)
+      try LedgerDemoTour.makeDemoLedger(at: url, today: balanceDay)
       log("demo ledger created")
       performLedgerSelection(.open, url: url)
       for _ in 0..<100 where journey.snapshot == nil {
@@ -935,6 +935,14 @@ public struct LedgerAtlasRootView: View {
       var number = LedgerDemoTour.destinations.count
       for appearance in [LedgerProductSettings.Appearance.light, .dark] {
         LedgerAppearance.apply(appearance)
+        if appearance == .dark {
+          // Overview from its top in dark too: the net worth and its chart.
+          number += 1
+          selection = .overview
+          try await Task.sleep(for: .milliseconds(1_000))
+          log("showing \(number)-overview-dark.png")
+          try await Task.sleep(for: .milliseconds(2_500))
+        }
         for destination in LedgerDemoTour.scrolled {
           number += 1
           selection = destination

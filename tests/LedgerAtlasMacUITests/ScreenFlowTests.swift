@@ -11,7 +11,7 @@ import Testing
 
 extension MountedRoot {
   /// Everything on screen as VoiceOver names it: label, then value.
-  fileprivate func spoken(in window: NSWindow? = nil) -> [String] {
+  func spoken(in window: NSWindow? = nil) -> [String] {
     inProcessAccessibilityTree(of: window ?? self.window).map { "\($0.spokenName) \($0.value)" }
   }
 
@@ -99,7 +99,10 @@ private func textField(in window: NSWindow) -> NSTextField? {
   defer { root.close() }
   let screen = AppDestination.receipts.accessibilityLabel
   func hasRow() -> Bool {
-    inProcessAccessibilityTree(of: root.window).contains { $0.spokenName == screen }
+    // A sidebar row's words are read as its value, not its name.
+    inProcessAccessibilityTree(of: root.window).contains {
+      $0.spokenName == screen || $0.value == screen
+    }
   }
   #expect(!hasRow(), "the folder starts open")
   #expect(root.click(named: AppDestination.SidebarSection.organise.rawValue))

@@ -20,3 +20,5 @@ point is checked. `DESIGN.md` holds the visual rules; this file holds the behavi
 | 13 | the app is packaged | be named "Ledger Atlas" in the menu bar | `scripts/package-dmg.sh` fails otherwise |
 | 14 | New is pressed on an empty, read-only screen | begin editing and open the form | `anEmptyScreensNewButtonOpensTheFormFromReadOnly` |
 | 15 | amounts are hidden | not read or draw the receipt, nor the text found on it | `hidingAmountsHidesTheReceiptItself` |
+| 16 | sample data is opened on any day | show three months up to today, nothing later and no overdue rent | `theSampleLedgerRunsUpToToday` |
+| 17 | some accounts are in another currency than Overview's figures | say how many aren't counted | `overviewSaysWhichAccountsItDoesNotAddUp` |
