@@ -1443,6 +1443,12 @@ public final class LedgerJourney {
     return revision
   }
 
+  /// Reads the open ledger again, for work that must not start from a stale screen.
+  func reloadSnapshot() throws {
+    guard let application else { throw LedgerApplication.Error.invalidCommand }
+    snapshot = try application.snapshot()
+  }
+
   public func createAccount(_ account: LedgerAccount) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.createAccount(account)
