@@ -57,17 +57,19 @@ extension LedgerBudget {
     for transaction in transactions {
       let revision = transaction.currentRevision
       let draft = revision.draft
-      guard revision.lifecycle == .active, draft.kind == .expense,
-        let spentIn = draft.categoryID, watched.contains(spentIn)
+      guard revision.lifecycle == .active, draft.reportKind == .expense,
+        let spentIn = draft.reportCategoryID, watched.contains(spentIn)
       else { continue }
       let date = draft.occurredAt.localDay
       guard date >= start, date <= currentEnd else { continue }
       let index = Self.periodIndex(of: date, in: starts)
       for effect in draft.effects
-      where effect.direction == .decrease && effect.amount.unitCode == amount.unitCode
-        && counted.contains(effect.accountID)
-      {
-        spentByPeriod[index] = try spentByPeriod[index].adding(effect.amount.amount)
+      where effect.amount.unitCode == amount.unitCode && counted.contains(effect.accountID) {
+        // A refund raises the account, and gives the money back to the budget.
+        spentByPeriod[index] =
+          effect.direction == .decrease
+          ? try spentByPeriod[index].adding(effect.amount.amount)
+          : try spentByPeriod[index].subtracting(effect.amount.amount)
       }
     }
 

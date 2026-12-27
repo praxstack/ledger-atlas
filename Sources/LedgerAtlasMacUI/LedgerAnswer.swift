@@ -78,14 +78,16 @@ struct LedgerAnswer: Equatable, Sendable {
       if Task.isCancelled { return nil }
       let revision = transaction.currentRevision
       let draft = revision.draft
-      guard revision.lifecycle == .active, draft.kind == .income || draft.kind == .expense else { continue }
+      // A refund is asked about as spending, and takes its amount back.
+      let kind = draft.reportKind
+      guard revision.lifecycle == .active, kind == .income || kind == .expense else { continue }
       let day = draft.occurredAt.localDateTime.date
       ledgerStart = ledgerStart.map { min($0, day) } ?? day
-      if question.measure != .net, !question.countsBoth, (draft.kind == .income) != question.isIncome { continue }
+      if question.measure != .net, !question.countsBoth, (kind == .income) != question.isIncome { continue }
       let isNow = question.period.range?.contains(day) ?? true
       guard isNow || question.period.previous?.range.contains(day) == true else { continue }
       if let category = question.category {
-        guard let id = draft.categoryID, category.ids.contains(id) else { continue }
+        guard let id = draft.reportCategoryID, category.ids.contains(id) else { continue }
       }
       let tagIDs = revisionTags[revision.id]?.tagIDs ?? []
       if let tag = question.tag, tag.ids.isDisjoint(with: tagIDs) { continue }
@@ -107,8 +109,8 @@ struct LedgerAnswer: Equatable, Sendable {
       guard let signed = try? CurrencyAmount(unitCode: unit, amount: sum) else { return nil }
       let match = Match(
         id: transaction.id,
-        purchaseID: transaction.links.first { $0.kind == .split }?.fromTransactionID ?? transaction.id, day: day, categoryID: draft.categoryID.flatMap { categoryNames[$0] == nil ? nil : $0 },
-        signed: signed, isIncome: draft.kind == .income)
+        purchaseID: transaction.links.first { $0.kind == .split }?.fromTransactionID ?? transaction.id, day: day, categoryID: draft.reportCategoryID.flatMap { categoryNames[$0] == nil ? nil : $0 },
+        signed: signed, isIncome: kind == .income)
       if isNow { found.append(match) } else { before.append(match) }
     }
 
@@ -230,7 +232,7 @@ struct LedgerAnswer: Equatable, Sendable {
     categories: [String: String], tags: [String: String]
   ) -> [String] {
     let names =
-      [draft.note, draft.categoryID.flatMap { categories[$0] }].compactMap { $0 }
+      [draft.note, draft.reportCategoryID.flatMap { categories[$0] }].compactMap { $0 }
       + tagIDs.compactMap { tags[$0] } + draft.effects.compactMap { accounts[$0.accountID] }
     return LedgerQuestionReader.words(in: names.joined(separator: " "))
   }

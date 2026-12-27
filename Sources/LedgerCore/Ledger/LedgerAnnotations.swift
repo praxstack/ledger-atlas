@@ -298,4 +298,9 @@ extension LedgerTag {
     guard lifecycle == .active else { throw LedgerAnnotationError.tombstoned }
     return try LedgerTag(id: id, name: name, origin: origin, lifecycle: .tombstoned)
   }
+
+  /// A retired tag, usable again. Entries that carry it kept it all along.
+  public func restored() throws -> LedgerTag {
+    try LedgerTag(id: id, name: name, origin: origin)
+  }
 }

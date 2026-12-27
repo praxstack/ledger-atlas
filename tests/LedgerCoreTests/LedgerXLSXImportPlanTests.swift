@@ -210,3 +210,50 @@ private func edited(_ transaction: LedgerXLSXExchange.Transaction, note: String)
   #expect(plan.conflicts.allSatisfy { $0.message.contains("deleted in this ledger") })
   #expect(plan.conflicts.count == 2)  // the expense and the transfer both use the wallet
 }
+
+/// #269: an imported expense gets a new id, so a refund made from it has to point at the new one:
+/// otherwise the copy could be refunded in full a second time.
+@Test func anImportedRefundStillPointsAtItsExpense() throws {
+  let fixture = try Fixture()
+  let chips = fixture.content.transactions[0]
+  func refund(of id: String, seed: String) throws -> LedgerXLSXExchange.Transaction {
+    LedgerXLSXExchange.Transaction(
+      id: try StableLedgerID.transaction(origin: origin, localKey: key(seed)),
+      draft: try .refund(
+        CurrencyAmount(unitCode: "INR", amount: ExactDecimal("15")), into: fixture.wallet.id,
+        categoryID: fixture.snacks.id, of: id, occurredAt: chips.draft.occurredAt, origin: origin))
+  }
+  var content = fixture.content
+  content.transactions += [
+    try refund(of: chips.id, seed: "back"),
+    // "gone" is deleted in the workbook, so it is not imported.
+    try refund(of: content.transactions[2].id, seed: "stray"),
+  ]
+  let plan = LedgerXLSXImportPlan(content: content, existing: .init())
+  let stored = try plan.transactions.map { new in
+    LedgerXLSXExchange.Transaction(
+      id: try StableLedgerID.transaction(origin: new.draft.origin, localKey: new.idempotencyKey),
+      draft: new.draft, tags: new.tags)
+  }
+  let expense = try #require(stored.first { $0.draft.kind == .expense })
+  let refunds = stored.filter(\.draft.isRefund)
+  #expect(refunds.count == 2)
+  #expect(refunds.compactMap(\.draft.refundedTransactionID) == [expense.id])
+  #expect(refunds.allSatisfy { $0.draft.reportCategoryID == fixture.snacks.id })
+
+  // The same workbook again changes nothing, and in the ledger it came from ids stay.
+  let again = LedgerXLSXImportPlan(
+    content: content,
+    existing: .init(
+      accounts: plan.accounts, categories: plan.categories, tags: plan.tags, transactions: stored))
+  #expect(again.isEmpty)
+  #expect(again.canApply)
+  var newRefundOnly = fixture.content
+  newRefundOnly.transactions = [try refund(of: chips.id, seed: "late")]
+  let late = LedgerXLSXImportPlan(
+    content: newRefundOnly,
+    existing: .init(
+      accounts: fixture.content.accounts, categories: fixture.content.categories,
+      tags: fixture.content.tags, transactions: fixture.content.transactions))
+  #expect(late.transactions.first?.draft.refundedTransactionID == chips.id)
+}

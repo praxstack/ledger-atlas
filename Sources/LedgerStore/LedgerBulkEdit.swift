@@ -46,7 +46,8 @@ public struct LedgerBulkEditPlan: Sendable {
   /// Entries the person selected.
   public let selectedCount: Int
   /// Entries added because they are linked to a selected one (the other payments of an
-  /// installment plan, the lines of a split, a transfer's fee).
+  /// installment plan, the lines of a split, a transfer's fee, and refunds of an expense whose
+  /// category changes).
   public let linkedCount: Int
   /// Entries already as asked; they get no new revision.
   public let unchangedCount: Int
@@ -65,7 +66,8 @@ public struct LedgerBulkEditPlan: Sendable {
     guard !selected.isEmpty else { throw LedgerBulkEditRefusal.nothingSelected }
     let byID = Dictionary(
       snapshot.transactions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    let group = linkedGroup(of: selected, in: byID)
+    var group = linkedGroup(of: selected, in: byID)
+    if case .category = change { group += refunds(ofAnyIn: group, in: snapshot) }
     var entries = group.compactMap { byID[$0] }
     let closed = entries.filter { $0.currentRevision.lifecycle != .active }.count
     guard closed == 0 else { throw LedgerBulkEditRefusal.closedEntries(count: closed) }
@@ -85,7 +87,7 @@ public struct LedgerBulkEditPlan: Sendable {
         guard transfers == 0 else {
           throw LedgerBulkEditRefusal.transfersHaveNoCategory(count: transfers)
         }
-        let misfits = entries.filter { !category.kind.accepts($0.currentRevision.draft.kind) }
+        let misfits = entries.filter { !category.kind.accepts($0.currentRevision.draft) }
           .count
         guard misfits == 0 else { throw LedgerBulkEditRefusal.categoryDoesNotFit(count: misfits) }
       } else {
@@ -119,7 +121,7 @@ public struct LedgerBulkEditPlan: Sendable {
     for entry in entries {
       let current = entry.currentRevision
       let currentTags = snapshot.tags(forRevision: current.id)
-      var categoryID = current.draft.categoryID
+      var categoryID = current.draft.reportCategoryID
       var tagIDs = currentTags.tagIDs
       switch change {
       case .category(let newCategory): categoryID = newCategory
@@ -127,7 +129,7 @@ public struct LedgerBulkEditPlan: Sendable {
       case .removeTag(let tagID): tagIDs.removeAll { $0 == tagID }
       }
       let tags = try LedgerTagLinks(tagIDs)
-      guard categoryID != current.draft.categoryID || tags != currentTags else {
+      guard categoryID != current.draft.reportCategoryID || tags != currentTags else {
         unchanged += 1
         continue
       }
@@ -168,15 +170,40 @@ public struct LedgerBulkEditPlan: Sendable {
     return ordered.sorted()
   }
 
+  /// Open refunds filed under the category of the expense in `group` they pay back: they are
+  /// refiled with it. Those on a closed account are refiled too, by the store, but can't be part
+  /// of a plan.
+  private static func refunds(
+    ofAnyIn group: [String], in snapshot: LedgerStore.LedgerReadSnapshot
+  ) -> [String] {
+    let members = Set(group)
+    let categories = Dictionary(
+      snapshot.transactions.filter { members.contains($0.id) }
+        .map { ($0.id, $0.currentRevision.draft.reportCategoryID) },
+      uniquingKeysWith: { first, _ in first })
+    let open = Set(snapshot.accounts.filter { $0.lifecycle == .active }.map(\.id))
+    return snapshot.transactions.filter { entry in
+      let revision = entry.currentRevision
+      guard revision.lifecycle == .active, !members.contains(entry.id),
+        let expenseID = revision.draft.refundedTransactionID,
+        let category = categories[expenseID]
+      else { return false }
+      return category == revision.draft.reportCategoryID
+        && revision.draft.effects.allSatisfy { open.contains($0.accountID) }
+    }.map(\.id).sorted()
+  }
+
   /// The draft with another category. Import receipt markers stay on the imported revision, as
   /// for any correction.
   static func correctedDraft(
     _ draft: LedgerTransactionDraft, categoryID: String?
   ) throws -> LedgerTransactionDraft {
-    try LedgerTransactionDraft(
-      effects: draft.effects, categoryID: categoryID, kind: draft.kind,
+    let literals = draft.sourceLiterals.filter { !$0.field.hasPrefix("import.") }
+    return try LedgerTransactionDraft(
+      effects: draft.effects, categoryID: draft.isRefund ? nil : categoryID, kind: draft.kind,
       occurredAt: draft.occurredAt, note: draft.note, roundingPolicy: draft.roundingPolicy,
-      sourceLiterals: draft.sourceLiterals.filter { !$0.field.hasPrefix("import.") },
+      sourceLiterals: draft.isRefund
+        ? try LedgerTransactionDraft.refundLiterals(literals, categoryID: categoryID) : literals,
       origin: draft.origin)
   }
 }

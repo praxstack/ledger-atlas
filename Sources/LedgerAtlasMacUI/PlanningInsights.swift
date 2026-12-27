@@ -55,9 +55,10 @@ enum PlanningInsights {
   }
 
   /// The category without a budget that costs the most in an average month, over the three
-  /// calendar months before `today`'s, its subcategories included. It must show up in at least two
-  /// of them, so a one-off purchase is never suggested. Spending that a budget already watches
-  /// has a limit, so it doesn't count towards the choice.
+  /// calendar months before `today`'s, its subcategories included. A younger ledger is averaged
+  /// over the months it has, from the one with its first income or expense. The category must show
+  /// up in at least two of them, so a one-off purchase is never suggested. Spending that a budget
+  /// already watches has a limit, so it doesn't count towards the choice.
   static func budgetSuggestion(
     budgets: [LedgerBudget], accounts: [LedgerAccount], categories: [LedgerCategory],
     transactions: [LedgerTransactionSnapshot], unit: String, today: SourceLocalDate
@@ -69,15 +70,22 @@ enum PlanningInsights {
     let candidates = Dictionary(
       categories.filter { $0.lifecycle == .active && !$0.hidden && !budgeted.contains($0.id) }
         .map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-    guard let zero = try? ExactDecimal("0"), let three = try? ExactDecimal("3") else { return nil }
+    guard let zero = try? ExactDecimal("0") else { return nil }
     let tree = CategoryTree(categories)
     let thisMonth = today.year * 12 + today.month
+    var firstMonth = thisMonth
     // A budget counts its subcategories, so each amount counts for its category and every one
     // above it. `whole` is what a budget there would count, `open` the part with no limit yet.
     var whole: [String: ExactDecimal] = [:]
     var open: [String: ExactDecimal] = [:]
     var months: [String: Set<Int>] = [:]
     for transaction in transactions {
+      let revision = transaction.currentRevision
+      let kind = revision.draft.reportKind
+      if revision.lifecycle == .active, kind == .income || kind == .expense {
+        let day = revision.draft.occurredAt.localDay
+        firstMonth = min(firstMonth, day.year * 12 + day.month)
+      }
       guard let expense = expense(of: transaction, on: counted), let categoryID = expense.categoryID
       else { continue }
       let month = expense.day.year * 12 + expense.day.month
@@ -90,7 +98,7 @@ enum PlanningInsights {
           guard !budgeted.contains(categoryID) else { continue }
           guard let left = try? (open[id] ?? zero).adding(amount.amount) else { return nil }
           open[id] = left
-          months[id, default: []].insert(month)
+          if amount.amount > zero { months[id, default: []].insert(month) }
         }
       }
     }
@@ -105,7 +113,8 @@ enum PlanningInsights {
       return lhs.depth != rhs.depth ? lhs.depth < rhs.depth : lhs.id > rhs.id
     }
     guard let top, let name = candidates[top.id], let total = whole[top.id], total > zero,
-      let monthly = try? total.divided(by: three, scale: 0, rounding: .ceiling),
+      let averaged = try? ExactDecimal(String(min(thisMonth - firstMonth, 3))),
+      let monthly = try? total.divided(by: averaged, scale: 0, rounding: .ceiling),
       let amount = try? CurrencyAmount(unitCode: unit, amount: monthly)
     else { return nil }
     return BudgetSuggestion(categoryID: top.id, categoryName: name, monthly: amount)
@@ -217,7 +226,7 @@ enum PlanningInsights {
     for (tagID, value) in spent {
       guard let amount = try? CurrencyAmount(unitCode: unit, amount: value) else { continue }
       result[tagID] = TagSpending(
-        spent: amount, share: (Double(value.description) ?? 0) / largest,
+        spent: amount, share: max(0, (Double(value.description) ?? 0) / largest),
         hasOtherCurrencies: (sums[tagID]?.count ?? 0) > 1)
     }
     return result
@@ -225,20 +234,24 @@ enum PlanningInsights {
 
   // MARK: Reading an expense
 
-  /// A live expense's day, category and outgoing amounts; nil for anything else. With
-  /// `accountIDs`, only amounts leaving those accounts.
+  /// A live expense's day, category and amounts; nil for anything else. A refund counts as an
+  /// expense with a negative amount. With `accountIDs`, only what those accounts paid.
   private static func expense(
     of transaction: LedgerTransactionSnapshot, on accountIDs: Set<String>? = nil
   )
     -> (day: SourceLocalDate, categoryID: String?, amounts: [CurrencyAmount])?
   {
     let revision = transaction.currentRevision
-    guard revision.lifecycle == .active, revision.draft.kind == .expense else { return nil }
+    guard revision.lifecycle == .active, revision.draft.reportKind == .expense else { return nil }
     return (
-      revision.draft.occurredAt.localDay, revision.draft.categoryID,
-      revision.draft.effects.filter {
-        $0.direction == .decrease && accountIDs?.contains($0.accountID) != false
-      }.map(\.amount)
+      revision.draft.occurredAt.localDay, revision.draft.reportCategoryID,
+      revision.draft.effects.filter { accountIDs?.contains($0.accountID) != false }
+        .compactMap {
+          guard $0.direction == .increase else { return $0.amount }
+          return (try? ExactDecimal("0").subtracting($0.amount.amount)).flatMap { [unit = $0.amount.unitCode] in
+            try? CurrencyAmount(unitCode: unit, amount: $0)
+          }
+        }
     )
   }
 }

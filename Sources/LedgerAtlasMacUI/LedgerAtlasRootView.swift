@@ -28,12 +28,6 @@ public struct LedgerAtlasRootView: View {
   @State private var journey = LedgerJourney()
   @State private var portal = LedgerPortalController()
   @State private var productSettings: LedgerProductSettings
-  /// Today for the planning screens, in the Mac's time zone; captures set their own.
-  private var planningToday: SourceLocalDate? {
-    todayOverride?()
-      ?? (try? LedgerJourney.localDate(
-        for: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()), in: .current))
-  }
   /// The day balances are as of (#264), in the time zone Settings names. It moves at midnight
   /// with `dayChanges`, so an entry dated tomorrow counts tomorrow without a restart.
   private var balanceDay: SourceLocalDate {
@@ -55,7 +49,8 @@ public struct LedgerAtlasRootView: View {
     productSettings.reduceMotion(systemReduceMotion: reduceMotion)
   }
   @State private var pendingIntent: LedgerIntentRequest?
-  @State private var upcomingCache = UpcomingCache()
+  @State private var upcomingCache = LastValue<UpcomingKey, LedgerUpcoming>()
+  @State private var searchCache = LastValue<SearchKey, [SearchResult]>()
   @State private var isChoosingImportSource = false
   /// True from an approved import until the person moves on from its balance receipt.
   @State private var justImported = false
@@ -80,6 +75,9 @@ public struct LedgerAtlasRootView: View {
   private let scopeStopper: (URL) -> Void
   /// The calendar day Upcoming is made for. Tests fix it so captures read the same every day.
   private let todayOverride: (() -> SourceLocalDate)?
+  /// When each ledger was last backed up (#289). Tests don't write it to this Mac's settings.
+  @State private var backups: LedgerBackupLog
+  private let keepsBackupLog: Bool
 
   public init(
     initialSelection: AppDestination = .defaultSelection,
@@ -90,7 +88,7 @@ public struct LedgerAtlasRootView: View {
       appLock: LedgerAppLock(), productSettings: .load(),
       bookmarkStore: SecurityScopedBookmarkStore(),
       widgetProjectionPublisher: LedgerWidgetAvailability.publisherForThisBuild(),
-      intentConsumer: { LedgerIntentBridge.consume() })
+      intentConsumer: { LedgerIntentBridge.consume() }, backups: .load())
   }
 
   package init(
@@ -104,8 +102,11 @@ public struct LedgerAtlasRootView: View {
     scopeStarter: @escaping (URL) -> Bool = { LedgerLocations.startAccess($0) },
     scopeStopper: @escaping (URL) -> Void = { LedgerLocations.stopAccess($0) },
     initialColumnVisibility: NavigationSplitViewVisibility = .automatic,
-    today: (() -> SourceLocalDate)? = nil
+    today: (() -> SourceLocalDate)? = nil,
+    backups: LedgerBackupLog? = nil
   ) {
+    _backups = State(initialValue: backups ?? LedgerBackupLog())
+    keepsBackupLog = backups != nil
     _selection = State(initialValue: initialSelection)
     _columnVisibility = State(initialValue: initialColumnVisibility)
     _session = State(
@@ -130,6 +131,7 @@ public struct LedgerAtlasRootView: View {
         // snapshot cancels this task and its result is dropped.
         let snapshot = journey.snapshot
         let day = balanceDay
+        if snapshot != nil { noteBackup { $0.watch($1, on: day) } }
         let listed = await Task.detached(priority: .userInitiated) {
           snapshot.map {
             LedgerSidebarAccount.list(
@@ -527,6 +529,7 @@ public struct LedgerAtlasRootView: View {
         isCurrent: { !appLock.isLocked && lifecycleGeneration == generation })
       if removingCopyIfRefused, let url, Self.shouldRemoveRefusedCopy(outcome) {
         LedgerLocations.removeLedgerFiles(at: url)
+        SavedLedgers.shared.refresh(locked: appLock.isLocked)
       }
       guard lifecycleGeneration == generation else {
         recordSupersededPublication(outcome)
@@ -1713,7 +1716,8 @@ public struct LedgerAtlasRootView: View {
     } else if selection == .overview {
       OverviewSurface(
         snapshot: journey.snapshot, generation: journey.snapshotGeneration,
-        settings: productSettings, today: balanceDay, show: { selection = $0 })
+        settings: productSettings, today: balanceDay, show: { selection = $0 },
+        backupDue: backupDue, backupLater: { noteBackup { $0.later($1, on: balanceDay) } })
     } else if selection == .ledger || selection == .toReview {
       let listing = splitListing
       LedgerView(
@@ -1751,6 +1755,18 @@ public struct LedgerAtlasRootView: View {
                 for: error, otherwise: "Transaction could not be closed."))
           }
         },
+        saveEdit: { transactionID, revisionID, edit in
+          journey.saveEdit(
+            edit, transactionID: transactionID, expectedRevisionID: revisionID,
+            createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
+            hidesAmounts: productSettings.hidesAmounts)
+        },
+        saveRefund: { request in
+          journey.saveRefund(
+            request,
+            createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
+            hidesAmounts: productSettings.hidesAmounts)
+        },
         copy: { transactionID in
           do {
             _ = try journey.copyTransaction(
@@ -1765,18 +1781,14 @@ public struct LedgerAtlasRootView: View {
         },
         createTransaction: { submissionID, amount, kind, accountID, categoryID, note, day, tags in
           journey.saveNativeEntry(
-            amountLiteral: amount, kind: kind, accountID: accountID, categoryID: categoryID,
-            note: note, day: day,
+            amountLiteral: amount, kind: kind == .refund ? .expense : kind.kind,
+            accountID: accountID, categoryID: categoryID, note: note, day: day,
             createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
-            submissionID: submissionID, tags: tags)
+            submissionID: submissionID, tags: tags, isRefund: kind == .refund)
         },
         createSplit: { draft in
-          do {
-            _ = try journey.createSplit(
-              draft, createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
-          } catch {
-            journey.recordFailure("Split purchase could not be saved.", for: error)
-          }
+          journey.saveNew(
+            draft, createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
         },
         tags: journey.snapshot?.tags ?? [],
         revisionTags: journey.snapshot?.revisionTags ?? [:],
@@ -1797,15 +1809,8 @@ public struct LedgerAtlasRootView: View {
           }
         },
         editSplit: { draft in
-          do {
-            _ = try journey.editSplit(
-              draft, createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
-          } catch {
-            journey.recordFailure(
-              LedgerJourney.editFailureMessage(
-                for: error,
-                otherwise: "Split purchase could not be saved. Lines must add up to the total."))
-          }
+          journey.saveChanged(
+            draft, createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
         },
         closeSplit: { purchaseID in
           do {
@@ -1874,6 +1879,9 @@ public struct LedgerAtlasRootView: View {
           guard panel.runModal() == .OK, let url = panel.url else { return }
           do {
             let digest = try journey.backupCanonicalLedger(to: url)
+            noteBackup {
+              $0.saved($1, on: balanceDay, writtenAt: LedgerBackupLog.writtenAt($1))
+            }
             // A backup with imported history opens on another Mac only with its recovery key.
             let needsKey = journey.ledgerURL.map {
               (try? LedgerReceiptTrust.recoveryKeyFile(for: $0)) != nil
@@ -1890,7 +1898,8 @@ public struct LedgerAtlasRootView: View {
         reset: journey.snapshot.map { _ in resetLedger },
         saveRecoveryKey: journey.snapshot.map { _ in saveRecoveryKey },
         exportXLSX: journey.snapshot.map { _ in exportXLSXWorkbook },
-        importXLSX: journey.snapshot.map { _ in importXLSXWorkbook }
+        importXLSX: journey.snapshot.map { _ in importXLSXWorkbook },
+        lastBackup: journey.snapshot == nil ? nil : lastBackup
       )
       .id(selection)
     } else if selection == .transfers {
@@ -1905,19 +1914,9 @@ public struct LedgerAtlasRootView: View {
         lastFailure: lifecycleMessage ?? journey.lastFailure,
         beginEditing: { try? journey.performBeginEditing() },
         createTransfer: { transfer in
-          do {
-            _ = try journey.createNativeTransfer(
-              sourceAccountID: transfer.sourceAccountID,
-              destinationAccountID: transfer.destinationAccountID,
-              sourceAmountLiteral: transfer.sourceAmount,
-              destinationAmountLiteral: transfer.destinationAmount, rateLiteral: nil,
-              feeAmountLiteral: transfer.fee?.amount, feeAccountID: transfer.fee?.accountID,
-              feeCategoryID: transfer.fee?.categoryID, day: transfer.day,
-              createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
-              submissionID: transfer.submissionID)
-          } catch {
-            journey.recordFailure("Transfer could not be saved.", for: error)
-          }
+          journey.saveNew(
+            transfer,
+            createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
         }
       )
       .id(selection)
@@ -2024,38 +2023,29 @@ public struct LedgerAtlasRootView: View {
         accounts: journey.snapshot?.accounts ?? [], categories: journey.snapshot?.categories ?? [],
         isEditing: journey.isEditing, lastFailure: lifecycleMessage ?? journey.lastFailure,
         beginEditing: { try? journey.performBeginEditing() },
-        onCreate: { rule in
-          do { try journey.createRecurrence(rule) }
-          catch { journey.recordFailure("Recurrence rule could not be saved.", for: error) }
+        onCreate: { rule in journey.saveNew(rule) },
+        onUpdate: { rule in journey.saveChanged(rule) },
+        onGenerate: { ruleID, day in
+          journey.addDueEntries(
+            for: ruleID, through: day,
+            createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
         },
-        onUpdate: { rule, scope in
-          do { try journey.updateRecurrence(rule, scope: scope) }
-          catch { journey.recordFailure("Recurrence rule could not be updated.", for: error) }
-        },
-        onGenerate: { rule, end in
-          do {
-            try journey.generateOccurrences(
-              rule, through: end,
-              createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
-          } catch { journey.recordFailure("Recurrence occurrences could not be generated.", for: error) }
-        },
-        open: openLedger, timeZone: productSettings.timeZone, upcoming: upcoming())
+        open: openLedger, timeZone: productSettings.timeZone, upcoming: upcoming(),
+        entered: LedgerUpcoming.enteredDates(in: journey.snapshot?.transactions ?? []))
       .id(selection)
     } else if selection == .installments {
       InstallmentsView(
         state: session.state,
         plans: journey.snapshot?.installmentPlans ?? [], accounts: journey.snapshot?.accounts ?? [],
         categories: journey.snapshot?.categories ?? [],
-        transactions: journey.snapshot?.transactions ?? [], today: planningToday,
+        transactions: journey.snapshot?.transactions ?? [], today: balanceDay,
         isEditing: journey.isEditing,
         lastFailure: lifecycleMessage ?? journey.lastFailure,
         beginEditing: { try? journey.performBeginEditing() },
         onCreate: { plan, occurredAt in
-          do {
-            _ = try journey.createInstallmentPlan(
-              plan, occurredAt: occurredAt,
-              createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
-          } catch { journey.recordFailure("Installment plan could not be saved.", for: error) }
+          journey.saveNew(
+            plan, firstPayment: occurredAt,
+            createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
         },
         onUpdate: { plan in
           do { try journey.updateInstallmentPlan(plan) }
@@ -2077,17 +2067,11 @@ public struct LedgerAtlasRootView: View {
         state: session.state, budgets: journey.snapshot?.budgets ?? [],
         categories: journey.snapshot?.categories ?? [], accounts: journey.snapshot?.accounts ?? [],
         transactions: journey.snapshot?.transactions ?? [],
-        today: planningToday,
+        today: balanceDay, periodRule: productSettings.periodRule,
         isEditing: journey.isEditing, lastFailure: lifecycleMessage ?? journey.lastFailure,
         beginEditing: { try? journey.performBeginEditing() },
-        onCreate: { budget in
-          do { try journey.createBudget(budget) }
-          catch { journey.recordFailure("Budget could not be saved.", for: error) }
-        },
-        onUpdate: { budget in
-          do { try journey.updateBudget(budget) }
-          catch { journey.recordFailure("Budget could not be updated.", for: error) }
-        },
+        onCreate: { budget in journey.saveNew(budget) },
+        onUpdate: { budget in journey.saveChanged(budget) },
         open: openLedger)
       .id(selection)
     } else if selection == .settings {
@@ -2139,33 +2123,48 @@ public struct LedgerAtlasRootView: View {
     }
   }
 
+  /// Changes the backup log for the open ledger, and keeps it for the next launch.
+  private func noteBackup(_ change: (inout LedgerBackupLog, URL) -> Void) {
+    guard let ledger = journey.ledgerURL else { return }
+    var changed = backups
+    change(&changed, ledger)
+    guard changed != backups else { return }
+    backups = changed
+    if keepsBackupLog { changed.save() }
+  }
+
+  /// What Overview says when a month has passed without a backup; nil while there is no need.
+  private var backupDue: String? {
+    guard let snapshot = journey.snapshot, let ledger = journey.ledgerURL,
+      backups.isDue(
+        ledger, on: balanceDay, hasEntries: !snapshot.transactions.isEmpty,
+        writtenAt: LedgerBackupLog.writtenAt(ledger))
+    else { return nil }
+    return lastBackup
+  }
+
+  private var lastBackup: String {
+    LedgerBackupLog.sentence(
+      journey.ledgerURL.flatMap { backups.lastBackup(of: $0) },
+      LedgerDisplayFormatter(settings: productSettings))
+  }
+
   /// Answers questions typed into Search, from the ledger that is open.
   private var asker: LedgerAsker? {
-    guard let snapshot = journey.snapshot, let today = planningToday else { return nil }
+    guard let snapshot = journey.snapshot else { return nil }
+    let today = balanceDay
     return LedgerAsker(
       accounts: snapshot.accounts, categories: snapshot.categories, tags: snapshot.tags,
       transactions: snapshot.transactions, revisionTags: snapshot.revisionTags, today: today,
       rule: productSettings.periodRule)
   }
 
-  /// Search matches as Transactions entries, newest first, so a result reads like its row there.
-  /// Matching transactions newest first, with matching split-purchase lines shown as their
-  /// whole purchase, as on Transactions.
+  /// What Search shows, worked out once per snapshot and query, not on every render.
   private var searchResults: [SearchResult] {
+    let query = journey.searchQuery
     guard let snapshot = journey.snapshot else { return [] }
-    let found = LedgerApplication.searchGroupingSplitPurchases(journey.searchQuery, in: snapshot)
-    let entries = LedgerBrowser(
-      transactions: found.transactions,
-      accountNames: Dictionary(snapshot.accounts.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a }),
-      categoryNames: Dictionary(
-        snapshot.categories.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a }),
-      revisionTags: snapshot.revisionTags,
-      tagNames: Dictionary(snapshot.tags.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
-    ).entries.map(SearchResult.entry)
-    guard !found.splitPurchases.isEmpty else { return entries }
-    return (entries + found.splitPurchases.map(SearchResult.split)).sorted {
-      $0.occurredAt != $1.occurredAt ? $0.occurredAt > $1.occurredAt : $0.id < $1.id
-    }
+    let key = SearchKey(generation: journey.snapshotGeneration, query: query)
+    return searchCache.value(for: key) { SearchResult.matching(query, in: snapshot) }
   }
 
   private var splitListing: LedgerSplitPurchaseListing? {
@@ -2227,7 +2226,7 @@ public struct LedgerAtlasRootView: View {
   private func upcoming() -> LedgerUpcoming? {
     guard let snapshot = journey.snapshot else { return nil }
     let today = todayOverride?() ?? LedgerPeriodRule.today(in: productSettings.timeZone)
-    return upcomingCache.value(generation: journey.snapshotGeneration, today: today) {
+    return upcomingCache.value(for: UpcomingKey(generation: journey.snapshotGeneration, today: today)) {
       LedgerUpcoming(
         rules: snapshot.recurrenceRules, installmentPlans: snapshot.installmentPlans,
         transactions: snapshot.transactions, today: today)
@@ -2268,18 +2267,28 @@ public struct LedgerAtlasRootView: View {
   }
 }
 
-/// The last Upcoming list, kept while the snapshot and the day stay the same. A class, so
-/// filling it while the view renders doesn't trigger another render.
-@MainActor final class UpcomingCache {
-  private var key: (generation: Int, today: SourceLocalDate)?
-  private var cached: LedgerUpcoming?
+/// What Upcoming was worked out for.
+struct UpcomingKey: Equatable {
+  let generation: Int
+  let today: SourceLocalDate
+}
 
-  func value(
-    generation: Int, today: SourceLocalDate, make: () -> LedgerUpcoming
-  ) -> LedgerUpcoming {
-    if let key, key.generation == generation, key.today == today, let cached { return cached }
+/// What Search was worked out for.
+struct SearchKey: Equatable {
+  let generation: Int
+  let query: LedgerSearchQuery
+}
+
+/// The last value worked out, kept while its key stays the same. A class, so filling it while
+/// the view renders doesn't trigger another render.
+@MainActor final class LastValue<Key: Equatable, Value> {
+  private var key: Key?
+  private var cached: Value?
+
+  func value(for key: Key, make: () -> Value) -> Value {
+    if key == self.key, let cached { return cached }
     let value = make()
-    key = (generation, today)
+    self.key = key
     cached = value
     return value
   }

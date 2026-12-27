@@ -2,24 +2,30 @@ import LedgerCore
 import SwiftUI
 
 /// The frame every small form sheet shares: a title that says what it makes, the fields, and
-/// Cancel and the main button together at the bottom right. Escape cancels and Return saves.
+/// Cancel and the main button together at the bottom right. Escape cancels and Return saves. When
+/// a save is refused, `problem` says why above the buttons and the form stays open.
 struct LedgerFormSheet<Fields: View>: View {
   let title: String
   let confirm: String
+  let cancel: String
   let canConfirm: Bool
   let width: CGFloat
+  let problem: String?
   let save: () -> Void
   let fields: Fields
   @Environment(\.dismiss) private var dismiss
 
   init(
-    _ title: String, confirm: String = "Save", canConfirm: Bool, width: CGFloat = 420,
+    _ title: String, confirm: String = "Save", cancel: String = "Cancel",
+    canConfirm: Bool = true, width: CGFloat = 420, problem: String? = nil,
     save: @escaping () -> Void, @ViewBuilder fields: () -> Fields
   ) {
     self.title = title
     self.confirm = confirm
+    self.cancel = cancel
     self.canConfirm = canConfirm
     self.width = width
+    self.problem = problem
     self.save = save
     self.fields = fields()
   }
@@ -31,9 +37,10 @@ struct LedgerFormSheet<Fields: View>: View {
         .foregroundStyle(LedgerTheme.ink)
         .accessibilityAddTraits(.isHeader)
       Form { fields }
+      if let problem { LedgerFormNote(problem, isProblem: true) }
       HStack(spacing: LedgerTheme.Space.s) {
         Spacer()
-        Button("Cancel", role: .cancel) { dismiss() }
+        Button(cancel, role: .cancel) { dismiss() }
           .keyboardShortcut(.cancelAction)
           .buttonStyle(LedgerSecondaryButtonStyle())
         Button(confirm, action: save)

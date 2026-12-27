@@ -110,6 +110,79 @@ private func textField(in window: NSWindow) -> NSTextField? {
   #expect(hasRow(), "the folder didn't open: \(root.spoken())")
 }
 
+// MARK: - Correcting an entry
+
+/// Opens a form in its own window, the size it has as a sheet.
+@MainActor
+private func formWindow(_ form: some View) async throws -> NSWindow {
+  _ = NSApplication.shared
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 480, height: 460), styleMask: [.titled],
+    backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
+  window.contentViewController = NSHostingController(rootView: form)
+  window.makeKeyAndOrderFront(nil)
+  try await Task.sleep(for: .milliseconds(600))
+  pump(0.3)
+  return window
+}
+
+/// The amount is retyped and Return saves: only the amount changes (#271).
+@MainActor
+@Test func correctingAnAmountChangesNothingElse() async throws {
+  let (ledger, entry) = try demoExpense()
+  final class Saved { var edits: [LedgerEntryEdit] = [] }
+  let saved = Saved()
+  let window = try await formWindow(
+    EditEntryForm(
+      entry: entry, accounts: ledger.accounts, categories: ledger.categories,
+      transactions: ledger.transactions, hidesAmounts: false,
+      onSave: { _, edit in
+        saved.edits.append(edit)
+        return nil
+      }))
+  defer { window.close() }
+  let original = LedgerEntryEdit(entry.currentRevision.draft)
+  let shown = EntryEditFields(original, hidesAmounts: false).amount
+  func amountField(_ view: NSView) -> NSTextField? {
+    if let field = view as? NSTextField, field.isEditable, field.stringValue == shown { return field }
+    return view.subviews.lazy.compactMap(amountField).first
+  }
+  let field = try #require(window.contentView.flatMap(amountField), "no field shows \(shown)")
+  #expect(window.makeFirstResponder(field))
+  field.currentEditor()?.selectAll(nil)
+  field.currentEditor()?.insertText("1234.50")
+  pump(0.3)
+  sendKey("\r", keyCode: 36, into: window)
+  var expected = original
+  expected.amount = try ExactDecimal("1234.50")
+  #expect(saved.edits == [expected])
+}
+
+/// The refund form opens on all that is left, into the account that paid (#269).
+@MainActor
+@Test func aRefundStartsWithAllThatIsLeft() async throws {
+  let (ledger, entry) = try demoExpense()
+  final class Saved { var refunds: [EntryRefundRequest] = [] }
+  let saved = Saved()
+  let offered = RefundForm(
+    entry: entry, accounts: ledger.accounts, categories: ledger.categories,
+    transactions: ledger.transactions, hidesAmounts: false,
+    onSave: { request in
+      saved.refunds.append(request)
+      return nil
+    })
+  let form = try #require(offered)
+  let window = try await formWindow(form)
+  defer { window.close() }
+  sendKey("\r", keyCode: 36, into: window)
+  let refund = try #require(saved.refunds.first, "Return didn't save the refund")
+  let paid = try #require(entry.currentRevision.draft.movement.first)
+  #expect(refund.transactionID == entry.id)
+  #expect(refund.accountID == paid.accountID)
+  #expect(refund.amount == paid.amount.amount)
+}
+
 // MARK: - Editing
 
 /// Receipts and Installments aren't here: the demo ledger has none, so they show New instead. A

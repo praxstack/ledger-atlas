@@ -452,6 +452,9 @@ public final class LedgerJourney {
   public func performCorrectAmount(
     transactionID: String, amountLiteral: String, createdAt: UTCInstant
   ) {
+    guard let amountLiteral = AmountInput.literal(amountLiteral) else {
+      return failClosed(message: EntryAmount.problem)
+    }
     do {
       lastFailure = nil
       try correctAmount(
@@ -491,6 +494,12 @@ public final class LedgerJourney {
       "\(message) The disk is full. Free some space, then try again."
     case .ioFailure:
       "\(message) The disk could not be read or written. Check that it is still connected, then try again."
+    case .refundOverLimit:
+      "\(message) That is more than is left to refund."
+    case .refundedMoreThanCost:
+      "\(message) More than that has already been refunded. Change or close the refund first."
+    case .expenseHasRefund:
+      "\(message) This expense has a refund. Close the refund first."
     default:
       message
     }
@@ -766,6 +775,24 @@ public final class LedgerJourney {
     }
   }
 
+  /// Corrects a whole entry as one new revision (#271). `saveEdit` says in words why it can't.
+  package func editEntry(
+    transactionID: String, expectedRevisionID: String, to edit: LedgerEntryEdit,
+    createdAt: UTCInstant
+  ) throws {
+    guard let application else { throw LedgerApplication.Error.invalidCommand }
+    do {
+      _ = try application.editEntry(
+        transactionID: transactionID, expectedCurrentRevisionID: expectedRevisionID, to: edit,
+        createdAt: createdAt)
+      snapshot = try application.snapshot()
+      lastFailure = nil
+    } catch {
+      snapshot = try? application.snapshot()
+      throw error
+    }
+  }
+
   /// Closes an entry. Closing a transfer closes its fee with it.
   public func tombstoneTransaction(transactionID: String, createdAt: UTCInstant) throws {
     guard let application,
@@ -796,6 +823,11 @@ public final class LedgerJourney {
       effects: current.draft.effects, categoryID: current.draft.categoryID,
       kind: current.draft.kind, occurredAt: current.draft.occurredAt,
       note: current.draft.note, roundingPolicy: current.draft.roundingPolicy,
+      // What the copy itself is: a refund, or a transfer at a rate. Not which rule, plan or
+      // expense the first one belongs to.
+      sourceLiterals: current.draft.sourceLiterals.filter {
+        $0.field == LedgerTransactionDraft.refundCategoryField || $0.field.hasPrefix("conversion.")
+      },
       origin: try LedgerOrigin.macNative())
     let key = SHA256.hash(
       data: Data("mac-native-copy:\(transactionID):\(createdAt.epochMilliseconds)".utf8)
@@ -818,7 +850,8 @@ public final class LedgerJourney {
   public func performCreateMacTransaction(amountLiteral: String, createdAt: UTCInstant) {
     do {
       lastFailure = nil
-      _ = try createMacNativeTransaction(amountLiteral: amountLiteral, createdAt: createdAt)
+      _ = try createMacNativeTransaction(
+        amountLiteral: AmountInput.literal(amountLiteral) ?? amountLiteral, createdAt: createdAt)
     } catch {
       failClosed(message: "Mac transaction could not be saved.")
     }
@@ -827,7 +860,12 @@ public final class LedgerJourney {
   public func createMacNativeTransaction(
     amountLiteral: String, createdAt: UTCInstant
   ) throws -> LedgerTransactionRevision {
-    guard application != nil, let snapshot, let account = snapshot.accounts.first else {
+    // The account the entry form last used, or the first one it would offer: never a closed or
+    // hidden one.
+    let last = UserDefaults.standard.string(forKey: NativeTransactionForm.lastAccountKey)
+    guard application != nil, let snapshot else { throw LedgerApplication.Error.invalidCommand }
+    let open = EntryAccounts.choices(snapshot.accounts)
+    guard let account = open.first(where: { $0.id == last }) ?? open.first else {
       throw LedgerApplication.Error.invalidCommand
     }
     return try createNativeTransaction(
@@ -836,7 +874,7 @@ public final class LedgerJourney {
   }
 
   nonisolated package static let entryAmountNotANumberMessage =
-    "Not saved. Write the amount as a number, like 1250 or 1250.50, without commas."
+    "Not saved. Write the amount as a number, like 1,250 or 1250.50."
   // A failure can come after the write (reading the ledger back), so the words promise only
   // what is true either way: Save again is the same submission and never enters it twice.
   nonisolated package static let entryNotSavedMessage =
@@ -851,15 +889,17 @@ public final class LedgerJourney {
   package func saveNativeEntry(
     amountLiteral: String, kind: LedgerTransactionKind, accountID: String, categoryID: String?,
     note: String?, day: SourceLocalDate? = nil, createdAt: UTCInstant, submissionID: String,
-    tags: LedgerTagLinks
+    tags: LedgerTagLinks, isRefund: Bool = false
   ) -> NativeEntrySaveResult {
-    guard (try? ExactDecimal(amountLiteral)) != nil else {
+    // "1,250" is read as people write it; anything that could mean two amounts is refused.
+    guard let amountLiteral = AmountInput.literal(amountLiteral) else {
       return .notSaved(Self.entryAmountNotANumberMessage)
     }
     do {
       _ = try createNativeTransaction(
         amountLiteral: amountLiteral, kind: kind, accountID: accountID, categoryID: categoryID,
-        note: note, day: day, createdAt: createdAt, submissionID: submissionID, tags: tags)
+        note: note, day: day, createdAt: createdAt, submissionID: submissionID, tags: tags,
+        isRefund: isRefund)
       clearEntrySaveFailure()
       return .saved
     } catch {
@@ -870,7 +910,7 @@ public final class LedgerJourney {
         clearEntrySaveFailure()
         let same = storedEntry(
           stored, matchesAmount: amountLiteral, kind: kind, accountID: accountID,
-          categoryID: categoryID, note: note, day: day, tags: tags)
+          categoryID: categoryID, note: note, day: day, tags: tags, isRefund: isRefund)
         return same ? .saved : .savedEarlier(Self.entrySavedEarlierMessage)
       }
       failClosed(message: Self.entrySaveFailure)
@@ -882,10 +922,11 @@ public final class LedgerJourney {
   private func storedEntry(
     _ stored: LedgerTransactionSnapshot, matchesAmount amountLiteral: String,
     kind: LedgerTransactionKind, accountID: String, categoryID: String?, note: String?,
-    day: SourceLocalDate?, tags: LedgerTagLinks
+    day: SourceLocalDate?, tags: LedgerTagLinks, isRefund: Bool
   ) -> Bool {
     let draft = stored.currentRevision.draft
-    guard draft.kind == kind, draft.categoryID == categoryID, draft.note == note,
+    guard draft.reportKind == kind, draft.isRefund == isRefund,
+      draft.reportCategoryID == categoryID, draft.note == note,
       day == nil || draft.occurredAt.localDay == day,
       draft.effects.count == 1, draft.effects[0].accountID == accountID,
       let account = snapshot?.accounts.first(where: { $0.id == accountID }),
@@ -901,7 +942,7 @@ public final class LedgerJourney {
     if lastFailure == Self.entrySaveFailure { lastFailure = nil }
   }
 
-  private static func nativeSubmissionKey(_ submissionID: String) -> String {
+  static func nativeSubmissionKey(_ submissionID: String) -> String {
     SHA256.hash(data: Data("mac-native-submission:\(submissionID)".utf8))
       .map { String(format: "%02x", $0) }.joined()
   }
@@ -921,11 +962,11 @@ public final class LedgerJourney {
   public func createNativeTransaction(
     amountLiteral: String, kind: LedgerTransactionKind, accountID: String,
     categoryID: String?, note: String?, day: SourceLocalDate? = nil, createdAt: UTCInstant,
-    submissionID: String? = nil, tags: LedgerTagLinks = .empty
+    submissionID: String? = nil, tags: LedgerTagLinks = .empty, isRefund: Bool = false
   ) throws -> LedgerTransactionRevision {
     guard application != nil, let snapshot,
       let account = snapshot.accounts.first(where: { $0.id == accountID }),
-      kind == .income || kind == .expense
+      kind == .income || kind == .expense, !isRefund || kind == .expense
     else { throw LedgerApplication.Error.invalidCommand }
     let origin = try LedgerOrigin.macNative()
     let amount = try CurrencyAmount(
@@ -936,15 +977,20 @@ public final class LedgerJourney {
       submissionID.map(Self.nativeSubmissionKey)
       ?? SHA256.hash(
         data: Data(
-          "mac-native:\(createdAt.epochMilliseconds):\(amountLiteral):\(kind.rawValue):\(accountID):\(categoryID ?? ""):\(note ?? "")"
+          "mac-native:\(createdAt.epochMilliseconds):\(amountLiteral):\(isRefund ? "refund" : kind.rawValue):\(accountID):\(categoryID ?? ""):\(note ?? "")"
             .utf8)
       ).map { String(format: "%02x", $0) }.joined()
-    let draft = try LedgerTransactionDraft(
-      effects: [
-        try LedgerTransactionEffect(
-          accountID: account.id,
-          direction: kind == .income ? .increase : .decrease, amount: amount)
-      ], categoryID: categoryID, kind: kind, occurredAt: when, note: note, origin: origin)
+    let draft =
+      isRefund
+      ? try LedgerTransactionDraft.refund(
+        amount, into: account.id, categoryID: categoryID, occurredAt: when, note: note,
+        origin: origin)
+      : try LedgerTransactionDraft(
+        effects: [
+          try LedgerTransactionEffect(
+            accountID: account.id,
+            direction: kind == .income ? .increase : .decrease, amount: amount)
+        ], categoryID: categoryID, kind: kind, occurredAt: when, note: note, origin: origin)
     return try createTransaction(
       idempotencyKey: key, draft: draft, createdAt: createdAt, tags: tags)
   }
@@ -1031,10 +1077,8 @@ public final class LedgerJourney {
     sourceLiteral: String, sourceUnit: String, destinationLiteral: String, destinationUnit: String
   ) -> String? {
     guard
-      let source = try? ExactDecimal(sourceLiteral.trimmingCharacters(in: .whitespacesAndNewlines)),
-      let destination = try? ExactDecimal(
-        destinationLiteral.trimmingCharacters(in: .whitespacesAndNewlines)),
-      source.isPositive, destination.isPositive,
+      let source = EntryAmount.value(sourceLiteral),
+      let destination = EntryAmount.value(destinationLiteral),
       let perUnit = try? destination.divided(by: source, scale: 6, rounding: .halfEven)
     else { return nil }
     return "1 \(sourceUnit) = \(perUnit.rawLiteral) \(destinationUnit)"
@@ -1588,10 +1632,11 @@ public final class LedgerJourney {
   /// The only path from a receipt to ledger data. The person reviews the amount, account and
   /// category (text recognition may have suggested the amount) and confirms. This records one
   /// expense and links the receipt to it. The submission ID keys the write, so confirming
-  /// twice records one expense.
+  /// twice records one expense. Without a `day` it is dated today.
   public func createExpense(
     fromReceipt receiptID: String, amountLiteral: String, accountID: String,
-    categoryID: String?, createdAt: UTCInstant, submissionID: String
+    categoryID: String?, note: String? = nil, day: SourceLocalDate? = nil, createdAt: UTCInstant,
+    submissionID: String
   ) throws -> LedgerTransactionRevision {
     guard application != nil, let store = mutableStore,
       try store.receiptAttachments().contains(where: {
@@ -1599,8 +1644,8 @@ public final class LedgerJourney {
       })
     else { throw LedgerApplication.Error.invalidCommand }
     let revision = try createNativeTransaction(
-      amountLiteral: amountLiteral.trimmingCharacters(in: .whitespacesAndNewlines),
-      kind: .expense, accountID: accountID, categoryID: categoryID, note: nil,
+      amountLiteral: AmountInput.literal(amountLiteral) ?? amountLiteral,
+      kind: .expense, accountID: accountID, categoryID: categoryID, note: note, day: day,
       createdAt: createdAt, submissionID: "receipt:\(submissionID)")
     do {
       try store.linkReceipt(receiptID, to: revision.transactionID)
@@ -1947,14 +1992,14 @@ public final class LedgerJourney {
         let draft = $0.currentRevision.draft
         let amount = draft.movement.first.map { money.plain($0.amount) } ?? money.figure("0")
         return SurfaceRow(
-          id: $0.id, title: draft.kind.rawValue,
+          id: $0.id, title: draft.kindName,
           detail: "\(amount) · \($0.currentRevision.lifecycle.rawValue)")
       }
     case .toReview:
       return snapshot.transactions.filter { waitingReviewIDs.contains($0.id) }.map {
         let draft = $0.currentRevision.draft
         let amount = draft.movement.first.map { money.plain($0.amount) } ?? money.figure("0")
-        return SurfaceRow(id: $0.id, title: draft.kind.rawValue, detail: amount)
+        return SurfaceRow(id: $0.id, title: draft.kindName, detail: amount)
       }
     case .receipts:
       return []
@@ -2048,7 +2093,7 @@ public final class LedgerJourney {
     case .search:
       return LedgerApplication.search(searchQuery, in: snapshot).map {
         SurfaceRow(
-          id: $0.id, title: $0.currentRevision.draft.kind.rawValue,
+          id: $0.id, title: $0.currentRevision.draft.kindName,
           detail: $0.currentRevision.draft.note ?? $0.currentRevision.lifecycle.rawValue)
       }
     case .backupRestore:

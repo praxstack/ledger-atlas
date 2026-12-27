@@ -178,7 +178,7 @@ public struct LedgerApplication: LedgerClient {
       LedgerStore.CorrectTransactionRequest(
         transactionID: entry.transactionID, expectedCurrentRevisionID: entry.afterRevisionID,
         draft: try LedgerBulkEditPlan.correctedDraft(
-          entry.before.draft, categoryID: entry.before.draft.categoryID),
+          entry.before.draft, categoryID: entry.before.draft.reportCategoryID),
         createdAt: createdAt, tags: entry.beforeTags)
     }
     _ = try store.correctLinkedTransactions(requests)
@@ -279,6 +279,44 @@ public struct LedgerApplication: LedgerClient {
       requests.count > 1 || !isCurrent
         || entry.currentRevision.draft.occurredAt.localDay != day
     else { return entry.currentRevision }
+    return try store.correctLinkedTransactions(requests)[0].revision
+  }
+
+  /// Corrects everything about an entry at once (#271): one new revision, and none when nothing
+  /// changes. A new date moves what moves with the entry (`movingAlong`), all in one database
+  /// transaction. Nil `tags` keep the entry's tags.
+  public func editEntry(
+    transactionID: String, expectedCurrentRevisionID: String, to edit: LedgerEntryEdit,
+    tags: LedgerTagLinks? = nil, createdAt: UTCInstant
+  ) throws -> LedgerTransactionRevision {
+    let snapshot = try snapshot()
+    guard let entry = snapshot.transactions.first(where: { $0.id == transactionID }),
+      !LedgerEntryEdit.isSplitLine(entry), entry.currentRevision.lifecycle == .active
+    else { throw Error.invalidCommand }
+    let current = entry.currentRevision
+    guard current.id == expectedCurrentRevisionID else { throw LedgerStore.Error.revisionConflict }
+    var draft = try edit.draft(correcting: current.draft, accounts: snapshot.accounts)
+    var requests: [LedgerStore.CorrectTransactionRequest] = []
+    if edit.day != current.draft.occurredAt.localDay {
+      draft = try Self.draft(draft, occurredAt: draft.occurredAt.moved(to: edit.day))
+      requests = try Self.movingAlong(with: entry, in: snapshot.transactions).map { other in
+        let revision = other.currentRevision
+        return .init(
+          transactionID: other.id, expectedCurrentRevisionID: revision.id,
+          draft: try Self.draft(
+            revision.draft, occurredAt: revision.draft.occurredAt.moved(to: edit.day)),
+          createdAt: max(createdAt, revision.createdAt))
+      }
+    }
+    // Only a real change is written: the dropped import markers alone are not one.
+    let currentTags = snapshot.tags(forRevision: current.id)
+    guard edit != LedgerEntryEdit(current.draft) || (tags ?? currentTags) != currentTags else {
+      return current
+    }
+    requests.insert(
+      .init(
+        transactionID: entry.id, expectedCurrentRevisionID: current.id, draft: draft,
+        createdAt: max(createdAt, current.createdAt), tags: tags), at: 0)
     return try store.correctLinkedTransactions(requests)[0].revision
   }
 
@@ -446,8 +484,9 @@ public struct LedgerApplication: LedgerClient {
 
   /// Edits a split purchase in one step: line amounts, categories, descriptions and order,
   /// plus the purchase's account, date and note. The total is the new sum of the lines. Every
-  /// changed line is corrected in a single database transaction, so a failure changes nothing.
-  /// The set of lines stays the same; repeating the same edit changes nothing.
+  /// line that changed is corrected, one that is gone is closed and a new one is added in a
+  /// single database transaction, so a failure changes nothing. Repeating the same edit changes
+  /// nothing.
   public func editSplit(_ draft: LedgerSplitDraft, createdAt: UTCInstant) throws
     -> LedgerSplitPurchase
   {
@@ -456,9 +495,8 @@ public struct LedgerApplication: LedgerClient {
       (try? group.read())?.id == draft.id
     }), let existing = try? group.read()
     else { throw Error.invalidCommand }
-    guard draft.origin == existing.origin,
-      Set(draft.lines.map(\.id)) == Set(existing.lines.map(\.id))
-    else { throw Error.invalidCommand }
+    // Fewer than two lines is no split; closing the purchase is its own action.
+    guard draft.origin == existing.origin, draft.lines.count >= 2 else { throw Error.invalidCommand }
     let expected = try LedgerSplitPurchase(
       id: draft.id, accountID: draft.accountID, parentAmount: draft.parentAmount,
       lines: draft.lines, occurredAt: draft.occurredAt, note: draft.note, origin: draft.origin)
@@ -474,8 +512,15 @@ public struct LedgerApplication: LedgerClient {
       membersByLine[lineID] = member
     }
     var requests: [LedgerStore.CorrectTransactionRequest] = []
+    var additions: [LedgerStore.CreateTransactionRequest] = []
     for line in draft.lines {
-      guard let member = membersByLine[line.id] else { throw Error.invalidCommand }
+      guard let member = membersByLine.removeValue(forKey: line.id) else {
+        additions.append(
+          .init(
+            idempotencyKey: line.id, draft: try Self.splitLineDraft(line, of: draft),
+            createdAt: createdAt))
+        continue
+      }
       let current = member.currentRevision
       let lineDraft = try Self.splitLineDraft(
         line, of: draft, keeping: current.draft.sourceLiterals)
@@ -485,7 +530,17 @@ public struct LedgerApplication: LedgerClient {
           transactionID: member.id, expectedCurrentRevisionID: current.id, draft: lineDraft,
           createdAt: max(createdAt, current.createdAt)))
     }
-    if !requests.isEmpty { _ = try store.correctLinkedTransactions(requests) }
+    // Lines no longer in the purchase. Their history stays, like any closed entry's.
+    let removals = membersByLine.values.map { member in
+      LedgerStore.TombstoneTransactionRequest(
+        transactionID: member.id, expectedCurrentRevisionID: member.currentRevision.id,
+        createdAt: max(createdAt, member.currentRevision.createdAt))
+    }.sorted { $0.transactionID < $1.transactionID }
+    if !requests.isEmpty || !additions.isEmpty || !removals.isEmpty {
+      try store.changeLinkedTransactions(
+        correcting: requests, closing: removals, adding: additions, linkedFrom: group.parentID,
+        linkKind: .split)
+    }
     guard
       let purchase = Self.splitPurchaseListing(from: try store.readSnapshot()).purchases.first(
         where: { $0.id == draft.id })
@@ -523,6 +578,7 @@ public struct LedgerApplication: LedgerClient {
         closedIDs.formUnion(group.memberIDs)
       } else if let purchase = try? group.read() {
         purchases.append(purchase)
+        closedIDs.formUnion(group.closedMemberIDs)
       } else {
         unreadableIDs.formUnion(group.memberIDs)
         unreadableGroups += 1
@@ -541,20 +597,27 @@ public struct LedgerApplication: LedgerClient {
 
   private static func splitPurchaseGroups(
     from snapshot: LedgerStore.LedgerReadSnapshot
-  ) -> [(memberIDs: [String], isClosed: Bool, read: () throws -> LedgerSplitPurchase)] {
+  ) -> [(
+    parentID: String, memberIDs: [String], closedMemberIDs: [String], isClosed: Bool,
+    read: () throws -> LedgerSplitPurchase
+  )] {
     let transactions = Dictionary(uniqueKeysWithValues: snapshot.transactions.map { ($0.id, $0) })
     let links = snapshot.transactions.flatMap(\.links).filter { $0.kind == .split }
     let parentIDs = Set(links.map(\.fromTransactionID)).sorted()
     return parentIDs.map { parentID in
       let linkedIDs = [parentID]
         + links.filter { $0.fromTransactionID == parentID }.map(\.toTransactionID)
-      let uniqueIDs = Array(Set(linkedIDs)).sorted()
-      // A purchase closed as a whole leaves the ledger; one with only some lines closed is
-      // unreadable as a purchase, so its lines are listed one by one.
-      let isClosed = uniqueIDs.allSatisfy {
+      let allIDs = Array(Set(linkedIDs)).sorted()
+      let closedIDs = allIDs.filter {
         transactions[$0]?.currentRevision.lifecycle == .tombstoned
       }
-      return (uniqueIDs, isClosed, {
+      let openIDs = allIDs.filter { !closedIDs.contains($0) }
+      // A closed line has left the purchase, which is what its open lines add up to (#275). A
+      // purchase closed as a whole leaves the ledger; one with a single line left is unreadable
+      // as a purchase, so its lines are listed one by one.
+      let isClosed = openIDs.isEmpty
+      let uniqueIDs = openIDs.count >= 2 ? openIDs : allIDs
+      return (parentID, uniqueIDs, openIDs.count >= 2 ? closedIDs : [], isClosed, {
       guard uniqueIDs.count >= 2,
         let members = uniqueIDs.compactMap({ transactions[$0] }) as [LedgerTransactionSnapshot]?,
         members.count == uniqueIDs.count
@@ -848,15 +911,28 @@ public struct LedgerApplication: LedgerClient {
     _ query: LedgerSearchQuery, in snapshot: LedgerStore.LedgerReadSnapshot
   ) -> [LedgerTransactionSnapshot] {
     let accounts = Dictionary(uniqueKeysWithValues: snapshot.accounts.map { ($0.id, $0) })
+    let words = LedgerTextSearch(query.textContains ?? "")
+    let accountNames = accounts.mapValues(\.name)
     let categoryNames = Dictionary(
       snapshot.categories.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
     let tagNames = Dictionary(
       snapshot.tags.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
     return snapshot.transactions.filter { transaction in
-      matches(
-        transaction, accounts: accounts, query: query, categoryNames: categoryNames,
-        tagNames: snapshot.tags(forRevision: transaction.currentRevision.id).tagIDs
-          .compactMap { tagNames[$0] })
+      let revision = transaction.currentRevision
+      // Tags are records linked to the revision; ledgers from before v12 kept them as literals.
+      let tags =
+        snapshot.tags(forRevision: revision.id).tagIDs.compactMap { tagNames[$0] }
+        + tagLiterals(revision.draft)
+      guard matches(transaction, accounts: accounts, query: query, tagNames: tags) else {
+        return false
+      }
+      // The words Transactions searches (`LedgerBrowser`), so both screens find the same entry.
+      return words.isEmpty
+        || words.matches(
+          LedgerTextSearch.text(
+            of: revision.draft, lifecycle: revision.lifecycle, accountNames: accountNames,
+            categoryNames: categoryNames, tagNames: tags),
+          amounts: revision.draft.effects.map(\.amount.amount))
     }
   }
 
@@ -888,9 +964,15 @@ public struct LedgerApplication: LedgerClient {
     return (transactions, purchases)
   }
 
+  /// Tags an import kept as text.
+  private static func tagLiterals(_ draft: LedgerTransactionDraft) -> [String] {
+    draft.sourceLiterals.filter { $0.field == "tag" || $0.field.hasPrefix("tag.") }.map(\.literal)
+  }
+
+  /// Whether every part of the query but its words fits.
   static func matches(
     _ snapshot: LedgerTransactionSnapshot, accounts: [String: LedgerAccount],
-    query: LedgerSearchQuery, categoryNames: [String: String] = [:], tagNames: [String] = []
+    query: LedgerSearchQuery, tagNames: [String] = []
   ) -> Bool {
     let revision = snapshot.currentRevision
     let draft = revision.draft
@@ -909,35 +991,15 @@ public struct LedgerApplication: LedgerClient {
         return true
       }) else { return false }
     }
-    if let categoryID = query.categoryID, draft.categoryID != categoryID { return false }
-    if let kind = query.kind, draft.kind != kind { return false }
+    if let categoryID = query.categoryID, draft.reportCategoryID != categoryID { return false }
+    if let kind = query.kind, draft.reportKind != kind { return false }
     if let noteContains = query.noteContains {
       guard let note = draft.note, note.localizedCaseInsensitiveContains(noteContains) else {
         return false
       }
     }
-    // Tags are records linked to the revision; ledgers from before v12 kept them as literals.
-    let tags =
-      tagNames
-      + draft.sourceLiterals.filter {
-        $0.field == "tag" || $0.field.hasPrefix("tag.")
-      }.map(\.literal)
     if let tagContains = query.tagContains {
-      guard tags.contains(where: { $0.localizedCaseInsensitiveContains(tagContains) }) else {
-        return false
-      }
-    }
-    if let textContains = query.textContains {
-      // The words Transactions searches (`LedgerBrowser`), so both screens find the same entry.
-      let category = draft.categoryID.flatMap { categoryNames[$0] }
-      let haystacks =
-        [draft.note, draft.kind.rawValue, revision.lifecycle.rawValue, category].compactMap {
-          $0
-        } + tags
-        + draft.effects.flatMap {
-          [$0.amount.amount.rawLiteral, $0.amount.unitCode, accounts[$0.accountID]?.name ?? ""]
-        }
-      guard haystacks.contains(where: { $0.localizedCaseInsensitiveContains(textContains) }) else {
+      guard tagNames.contains(where: { $0.localizedCaseInsensitiveContains(tagContains) }) else {
         return false
       }
     }
@@ -985,7 +1047,7 @@ public struct LedgerApplication: LedgerClient {
           && accounts[$0.accountID]?.countsInActivity == true
       }
       guard !matching.isEmpty else { continue }
-      var entry = totals[draft.kind] ?? (zero, zero, 0)
+      var entry = totals[draft.reportKind] ?? (zero, zero, 0)
       var transactionIn = zero
       var transactionOut = zero
       for effect in matching {
@@ -1004,7 +1066,7 @@ public struct LedgerApplication: LedgerClient {
       // account still contributes its visible leg alongside fully visible transfers.
       entry.oneLeg = try entry.oneLeg.adding(max(transactionIn, transactionOut))
       entry.count += 1
-      totals[draft.kind] = entry
+      totals[draft.reportKind] = entry
     }
     let rows = try LedgerTransactionKind.allCases.compactMap { kind -> LedgerReportRow? in
       guard let entry = totals[kind] else { return nil }
@@ -1037,9 +1099,10 @@ public struct LedgerApplication: LedgerClient {
     let zero = try ExactDecimal("0")
     for transaction in snapshot.transactions where transaction.currentRevision.lifecycle == .active {
       let draft = transaction.currentRevision.draft
-      guard let categoryID = draft.categoryID, draft.kind == .income || draft.kind == .expense
+      guard let categoryID = draft.reportCategoryID,
+        draft.reportKind == .income || draft.reportKind == .expense
       else { continue }
-      let counted: LedgerEffectDirection = draft.kind == .income ? .increase : .decrease
+      let counted: LedgerEffectDirection = draft.reportKind == .income ? .increase : .decrease
       let matching = draft.effects.filter {
         $0.amount.unitCode == unitCode
           && accounts[$0.accountID]?.countsInActivity == true
