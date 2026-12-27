@@ -43,14 +43,26 @@ extension LedgerReimport {
     }
   }
 
-  /// The phone's entries the import kept only as source records, by `Entry.key`. One the phone
-  /// itself calls deleted is not among them.
-  static func leftOutKeys(_ source: LedgerImportedSource) -> Set<String> {
-    Set(
-      source.records(in: Vocabulary.transactionTables).compactMap { record in
-        guard (record.text(Vocabulary.deletedAliases) ?? "0") == "0" else { return nil }
-        return record.text(Vocabulary.uidAliases).map { "uid\u{0}" + $0 }
-      })
+  /// The phone's entries the import kept only as source records: `Entry.key` and when the phone
+  /// last saved each. One the phone itself calls deleted is not among them.
+  static func leftOut(_ source: LedgerImportedSource) -> [String: Int64?] {
+    var times: [String: Int64?] = [:]
+    for record in source.records(in: Vocabulary.transactionTables) {
+      guard (record.text(Vocabulary.deletedAliases) ?? "0") == "0",
+        let uid = record.text(Vocabulary.uidAliases)
+      else { continue }
+      times.updateValue(
+        record.text(MoneyManagerV19Semantics.changedAtAliases).flatMap(Int64.init),
+        forKey: "uid\u{0}" + uid)
+    }
+    return times
+  }
+
+  /// When the phone last saved each entry it has, whether or not the import could use it.
+  static func savedTimes(_ source: LedgerImportedSource) -> [String: Int64?] {
+    var times = leftOut(source)
+    for event in source.events.values { times.updateValue(event.changedAt, forKey: event.key) }
+    return times
   }
 
   /// Whether two backups say the same about an entry's money and day.

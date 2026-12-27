@@ -175,6 +175,37 @@ struct OddAmountImportTests {
     }
   }
 
+  @Test("an older file is refused, whichever side has the entry left out", arguments: [true, false])
+  func olderFile(oddInTheOlderFile: Bool) throws {
+    try withDirectory { directory in
+      let entry = SyntheticV19Backup.expense(
+        "tx-newest", amount: "9.00", day: "2025-02-07", at: 1_738_900_000_000)
+      let odd = "UPDATE INOUTCOME SET ZMONEY='0' WHERE uid='tx-newest';"
+      let later = "UPDATE INOUTCOME SET UTIME=UTIME+1 WHERE uid='tx-newest';"
+      let ledger = try importBackup(
+        in: directory, "ledger", phone: .android,
+        changes: entry + later + (oddInTheOlderFile ? "" : odd))
+      let older = try importBackup(
+        in: directory, "older", phone: .android, changes: entry + (oddInTheOlderFile ? odd : ""))
+      #expect(throws: LedgerReimport.Refusal.olderBackup) {
+        try LedgerReimport.carryForward(from: ledger.store, to: older.store)
+      }
+    }
+  }
+
+  @Test("deleting a left-out entry on the phone doesn't make the backup look older")
+  func deletedAfterwards() throws {
+    try withDirectory { directory in
+      let odd = SyntheticV19Backup.expense(
+        "tx-zero", amount: "0", day: "2025-02-07", at: 1_738_900_000_000)
+      let old = try importBackup(in: directory, "old", phone: .android, changes: odd)
+      let new = try importBackup(in: directory, "new", phone: .android)
+      let outcome = try LedgerReimport.carryForward(from: old.store, to: new.store)
+      #expect(!outcome.summary.mayBeOlder)
+      #expect(outcome.summary.leftOutNow == 0)
+    }
+  }
+
   // MARK: Helpers
 
   private struct Imported {
