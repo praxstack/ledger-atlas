@@ -15,7 +15,7 @@ could not come back, so deleting many at once was too risky to offer.
   active, and it may not be dated before the one it follows. Two closings in a row are still damage.
 - **What belongs together goes together.** Deleting one line of a split deletes the whole purchase.
   Deleting a transfer deletes its fee. A fee alone, or one payment of an installment plan, goes alone.
-  Restoring a transfer brings back only the fee that was deleted with it.
+  Restoring one brings back only the lines, or the fee, deleted in the same step.
 - **Many entries are changed in one transaction**: all of them, or none.
 
 ## Consequences
