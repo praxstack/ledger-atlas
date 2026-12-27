@@ -355,12 +355,9 @@ public struct LedgerAtlasRootView: View {
     .onChange(of: productSettings.hidesAmounts) { productSettings.save() }
     .onChange(of: productSettings, initial: true) { _, settings in portal.pageSettings = settings }
     // Off, the default: this returns at once and the app connects to nothing (#295).
-    .task(id: productSettings.exchangeRates) {
-      exchangeRates.use(productSettings.exchangeRates)
-      while productSettings.exchangeRates.interval != nil, !Task.isCancelled {
-        await exchangeRates.updateIfDue()
-        try? await Task.sleep(for: .seconds(1_800))
-      }
+    .task(id: ExchangeRateSchedule(frequency: productSettings.exchangeRates, isLocked: appLock.isLocked)) {
+      await exchangeRates.follow(
+        productSettings.exchangeRates, paused: appLock.isLocked || LedgerDemoTour.isRequested)
     }
     .tint(LedgerTheme.accent)
   }

@@ -11,7 +11,7 @@ Product promises the interface makes visible:
 - Every amount is exact, aligned, and carries its currency.
 - Every import is reviewed before it writes. Imported rows say where they came from.
 - Every destructive or history-changing action states its consequence.
-- Source files stay read-only. Nothing in a ledger leaves the Mac; the app goes online only for exchange rates, and only once the person turns them on.
+- Source files stay read-only. Nothing in a ledger goes to the internet. Two things use a network, and both are off until the person turns them on: exchange rates, which download one public list, and the phone and iPad view, which shows figures to devices on the home network.
 
 ## 2. The look in five rules
 

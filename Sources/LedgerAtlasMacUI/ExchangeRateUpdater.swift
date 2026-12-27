@@ -2,6 +2,12 @@ import Foundation
 import LedgerCore
 import Observation
 
+/// What decides whether updates run by themselves; a change starts the schedule again.
+struct ExchangeRateSchedule: Equatable {
+  var frequency: LedgerProductSettings.ExchangeRates
+  var isLocked: Bool
+}
+
 /// Keeps the exchange rates as fresh as the person asked for (#295). While the setting is off it
 /// downloads nothing and holds no rates.
 @MainActor
@@ -16,10 +22,11 @@ final class ExchangeRateUpdater {
   }
 
   private(set) var rates: LedgerExchangeRates?
-  private(set) var isUpdating = false
+  var isUpdating: Bool { running != nil }
   /// The last try failed. The rates from before stay, with their day.
   private(set) var failed = false
 
+  private var running: Task<LedgerExchangeRates?, Never>?
   @ObservationIgnored private var saved: Saved
   @ObservationIgnored private var frequency = Frequency.off
   @ObservationIgnored private let defaults: UserDefaults
@@ -42,10 +49,13 @@ final class ExchangeRateUpdater {
       ?? Saved()
   }
 
-  /// Follows the setting. Off also forgets the rates, so no total is worked out with them.
+  /// Follows the setting. Off also breaks off a download under way and forgets the rates, so no
+  /// total is worked out with them.
   func use(_ frequency: Frequency) {
     self.frequency = frequency
     guard frequency != .off else {
+      running?.cancel()
+      running = nil
       saved = Saved()
       defaults.removeObject(forKey: Self.key)
       (rates, failed) = (nil, false)
@@ -54,40 +64,61 @@ final class ExchangeRateUpdater {
     rates = saved.rates
   }
 
+  /// Follows the setting for as long as the screen's task runs. While paused (the app is locked,
+  /// or shows its demo tour) no download starts by itself; one that fell due starts afterwards.
+  func follow(_ frequency: Frequency, paused: Bool) async {
+    use(frequency)
+    while !paused, frequency.next(after: now()) != nil, !Task.isCancelled {
+      await updateIfDue()
+      try? await Task.sleep(for: .seconds(1_800))
+    }
+  }
+
   func updateIfDue() async {
     guard isDue else { return }
     await update()
   }
 
   private var isDue: Bool {
-    guard let interval = frequency.interval else { return false }
+    guard frequency.next(after: now()) != nil else { return false }
     // A time that is ahead was written before the Mac's clock was set back; it says nothing.
-    func isOver(_ time: Date?, _ wait: TimeInterval) -> Bool {
-      guard let time, time <= now() else { return true }
-      return now().timeIntervalSince(time) >= wait
+    func isOver(_ time: Date?, _ next: (Date) -> Date?) -> Bool {
+      guard let time, time <= now(), let due = next(time) else { return true }
+      return now() >= due
     }
-    return isOver(saved.updatedAt, interval) && isOver(saved.triedAt, Self.retryAfter)
+    return isOver(saved.updatedAt, frequency.next)
+      && isOver(saved.triedAt) { $0.addingTimeInterval(Self.retryAfter) }
   }
 
   /// "Update Now", and what a due update runs.
   func update() async {
     guard frequency != .off, !isUpdating else { return }
-    isUpdating = true
-    defer { isUpdating = false }
     saved.triedAt = now()
     // In a task of its own, so choosing another frequency meanwhile doesn't break it off.
-    let read = await Task { [download] in
+    let task = Task { [download] in
       try? LedgerExchangeRates(ecbDailyFile: await download())
-    }.value
-    // Turned off while it ran: keep nothing.
-    guard frequency != .off else { return }
-    failed = read == nil
-    if let read {
+    }
+    running = task
+    let read = await task.value
+    // Turned off while it ran: keep nothing, even if rates are on again by now.
+    guard !task.isCancelled else { return }
+    running = nil
+    failed = !(read.map(isPlausible) ?? false)
+    if let read, !failed {
       saved.rates = read
       saved.updatedAt = now()
       rates = read
     }
     if let data = try? JSONEncoder().encode(saved) { defaults.set(data, forKey: Self.key) }
+  }
+}
+
+extension ExchangeRateUpdater {
+  /// A day that hasn't begun anywhere, or one before the rates already here, means the wrong file.
+  /// The same day again is usual: the bank publishes nothing at weekends.
+  private func isPlausible(_ read: LedgerExchangeRates) -> Bool {
+    let latest = LedgerPeriodRule.today(in: TimeZone(secondsFromGMT: 14 * 3_600)!, now: now())
+    return read.day <= latest && read.day >= (rates?.day ?? read.day)
   }
 }
 

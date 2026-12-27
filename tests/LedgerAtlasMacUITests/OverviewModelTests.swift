@@ -143,8 +143,10 @@ private func entry(
       id: StableLedgerID.account(origin: origin, localKey: key(seed)), name: unit,
       currencyUnit: unit, origin: origin)
   }
+  /// The first account also gets a second entry of 0.50, so its currency is the screen's.
   func model(_ accounts: [LedgerAccount], _ amounts: [String]) throws -> OverviewModel {
-    let pay = try zip(accounts, amounts).enumerated().map { index, pair in
+    let all = Array(zip(accounts, amounts)) + [(accounts[0], "0.50")]
+    let pay = try all.enumerated().map { index, pair in
       try entry(
         "\(index + 1)", pair.0, .increase, pair.1, kind: .income, month: 11, day: 1)
     }
@@ -182,6 +184,8 @@ private func entry(
   // An empty account needs no rate, so it doesn't stand in the way of the others.
   let empty = try model([rupees, dollars, dirhams], ["2000", "10"])
   #expect(OverviewWording.withOtherCurrencies(empty, rates: rates, formatter: formatter) == line)
+  let emptied = try model([rupees, dollars, dirhams], ["2000", "10", "0.00000000000582"])
+  #expect(OverviewWording.withOtherCurrencies(emptied, rates: rates, formatter: formatter) == line)
   let nothing = try model([rupees, dollars], ["2000"])
   #expect(OverviewWording.withOtherCurrencies(nothing, rates: rates, formatter: formatter) == nil)
 }

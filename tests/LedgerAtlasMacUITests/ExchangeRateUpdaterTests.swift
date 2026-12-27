@@ -4,14 +4,19 @@ import Testing
 
 @testable import LedgerAtlasMacUI
 
-private let list = Data(
-  "<Cube time='2026-12-24'><Cube currency='USD' rate='1.25'/><Cube currency='INR' rate='100'/></Cube>"
-    .utf8)
+private func file(_ day: String) -> Data {
+  Data(
+    "<Cube time='\(day)'><Cube currency='USD' rate='1.25'/><Cube currency='INR' rate='100'/></Cube>"
+      .utf8)
+}
+
+private let list = file("2026-12-24")
 
 /// A clock, a server and settings of the test's own.
 @MainActor
 private final class Bench {
-  var clock = Date(timeIntervalSince1970: 1_798_000_000)
+  /// 25 December 2026, 06:13 UTC.
+  var clock = Date(timeIntervalSince1970: 1_798_179_200)
   var answer: Data? = list
   var downloads = 0
   /// Runs while a download is under way.
@@ -63,7 +68,8 @@ private final class Bench {
 
 @MainActor
 @Test(arguments: [
-  (LedgerProductSettings.ExchangeRates.daily, 86_400.0), (.weekly, 604_800), (.monthly, 2_592_000),
+  // December has 31 days.
+  (LedgerProductSettings.ExchangeRates.daily, 86_400.0), (.weekly, 604_800), (.monthly, 2_678_400),
 ])
 func exchangeRatesUpdateAsOftenAsChosen(
   _ frequency: LedgerProductSettings.ExchangeRates, _ interval: Double
@@ -109,6 +115,61 @@ func exchangeRatesUpdateAsOftenAsChosen(
   #expect(!updater.failed)
 }
 
+@Test func everyMonthNeverSkipsFebruary() throws {
+  let january = Date(timeIntervalSince1970: 1_801_396_800)  // 31 January 2027, 12:00 UTC.
+  let next = try #require(LedgerProductSettings.ExchangeRates.monthly.next(after: january))
+  #expect(next.timeIntervalSince(january) == 28 * 86_400)
+}
+
+@MainActor
+@Test func aListFromTheWrongDayIsRefused() async {
+  let bench = Bench()
+  defer { bench.clean() }
+  let updater = bench.updater(.whenAsked)
+  // The future is refused even with no rates yet.
+  bench.answer = file("2026-12-26")
+  await updater.update()
+  #expect(updater.failed && updater.rates == nil)
+  // At 11:00 UTC the 26th has begun on the date line.
+  bench.clock = Date(timeIntervalSince1970: 1_798_196_400)
+  await updater.update()
+  #expect(!updater.failed && updater.rates?.day.day == 26)
+  for (day, isRefused) in [("2099-01-01", true), ("2026-12-24", true), ("2026-12-26", false)] {
+    bench.answer = file(day)
+    await updater.update()
+    #expect(updater.failed == isRefused, "\(day)")
+    #expect(updater.rates?.day.day == 26 && updater.rates?.day.year == 2026)
+  }
+}
+
+@MainActor
+@Test func noDownloadStartsByItselfWhilePaused() async {
+  let bench = Bench()
+  defer { bench.clean() }
+  let updater = bench.updater(.off)
+  await updater.follow(.daily, paused: true)
+  #expect(bench.downloads == 0)
+  // Unlocked: what fell due runs at once.
+  let schedule = Task { await updater.follow(.daily, paused: false) }
+  bench.meanwhile = { schedule.cancel() }
+  await schedule.value
+  #expect(bench.downloads == 1 && updater.rates?.covers("INR") == true)
+}
+
+@MainActor
+@Test func aDamagedSavedListIsDropped() async throws {
+  let bench = Bench()
+  defer { bench.clean() }
+  await bench.updater(.daily).updateIfDue()
+  let saved = try #require(bench.defaults.data(forKey: ExchangeRateUpdater.key))
+  let damaged = String(decoding: saved, as: UTF8.self).replacingOccurrences(of: "1.25", with: "-1.25")
+  bench.defaults.set(Data(damaged.utf8), forKey: ExchangeRateUpdater.key)
+  let reopened = bench.updater(.daily)
+  #expect(reopened.rates == nil)
+  await reopened.updateIfDue()
+  #expect(bench.downloads == 2 && reopened.rates?.covers("USD") == true)
+}
+
 @MainActor
 @Test func turningExchangeRatesOffForgetsThem() async {
   let bench = Bench()
@@ -120,10 +181,29 @@ func exchangeRatesUpdateAsOftenAsChosen(
 
   // Turned off while the list is still arriving.
   updater.use(.whenAsked)
-  bench.meanwhile = { updater.use(.off) }
+  var brokenOff = false
+  bench.meanwhile = {
+    updater.use(.off)
+    brokenOff = Task.isCancelled
+  }
   await updater.update()
+  #expect(brokenOff, "the download went on although rates are off")
   #expect(updater.rates == nil && !updater.isUpdating)
   #expect(bench.defaults.data(forKey: ExchangeRateUpdater.key) == nil)
+
+  // Turned off and on again meanwhile: the broken-off download counts for nothing, not even as a
+  // failure, and a new one starts at once.
+  updater.use(.daily)
+  bench.meanwhile = {
+    updater.use(.off)
+    updater.use(.daily)
+  }
+  await updater.updateIfDue()
+  #expect(updater.rates == nil && !updater.failed && !updater.isUpdating)
+  bench.meanwhile = {}
+  let downloads = bench.downloads
+  await updater.updateIfDue()
+  #expect(bench.downloads == downloads + 1 && updater.rates?.covers("INR") == true)
 }
 
 @Test func theExchangeRateLinesSayWhatHappened() {

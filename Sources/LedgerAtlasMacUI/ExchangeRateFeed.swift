@@ -1,4 +1,5 @@
 import Foundation
+import LedgerCore
 
 /// The app's only connection out (#295, ADR 0016). It is made only when the person has turned
 /// exchange rates on. It downloads one public file, the same for everyone, so the request says
@@ -18,10 +19,18 @@ enum ExchangeRateFeed {
     // Instead of the app's name and version, which macOS would send by itself.
     request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
     let session = URLSession(configuration: configuration)
-    defer { session.finishTasksAndInvalidate() }
-    let (data, response) = try await session.data(for: request, delegate: NoRedirects())
+    // Also breaks off the download when the answer is refused below.
+    defer { session.invalidateAndCancel() }
+    let (bytes, response) = try await session.bytes(for: request, delegate: NoRedirects())
     guard (response as? HTTPURLResponse)?.statusCode == 200 else {
       throw URLError(.badServerResponse)
+    }
+    var data = Data()
+    for try await byte in bytes {
+      guard data.count < LedgerExchangeRates.maximumBytes else {
+        throw URLError(.dataLengthExceedsMaximum)
+      }
+      data.append(byte)
     }
     return data
   }

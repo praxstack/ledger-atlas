@@ -1,5 +1,9 @@
 import Foundation
 
+#if canImport(FoundationXML)
+  import FoundationXML
+#endif
+
 /// One day's exchange rates, as the European Central Bank publishes them: how much of each
 /// currency one euro buys. They are only for reading totals in one currency (#295). No rate is
 /// ever written into a ledger, and no recorded amount is changed by one.
@@ -14,34 +18,45 @@ public struct LedgerExchangeRates: Codable, Equatable, Sendable {
   public let perEuro: [String: ExactDecimal]
 
   public static let maximumBytes = 65_536
+  /// Decimals kept until the one rounding that shows, so rounding twice never moves the total.
+  private static let workingScale = 30
 
   public init(day: SourceLocalDate, perEuro: [String: ExactDecimal]) {
     self.day = day
     self.perEuro = perEuro
   }
 
-  /// Reads the bank's daily file. A file with no day, a currency listed twice, or a rate that isn't
-  /// a positive number is refused whole: a wrong rate would be a wrong total.
+  /// Reads the bank's daily file. A file that isn't whole, has no day, lists a currency twice, or
+  /// has a rate that isn't a positive number is refused: a wrong rate would be a wrong total.
   public init(ecbDailyFile data: Data) throws {
-    guard data.count <= Self.maximumBytes, let text = String(data: data, encoding: .utf8) else {
-      throw Error.unreadable
-    }
-    var day: SourceLocalDate?
-    var rates: [String: ExactDecimal] = [:]
-    for tag in text.split(separator: "<") where tag.hasPrefix("Cube") {
-      if let time = Self.attribute("time", in: tag) {
-        guard day == nil, let read = Self.day(time) else { throw Error.unreadable }
-        day = read
+    // The bank's file has no document type. Refusing one rules out entity tricks.
+    guard data.count <= Self.maximumBytes, let text = String(data: data, encoding: .utf8),
+      !text.contains("<!DOCTYPE"), !text.contains("<!ENTITY")
+    else { throw Error.unreadable }
+    let reader = ECBDailyFileReader()
+    let parser = XMLParser(data: data)
+    parser.shouldResolveExternalEntities = false
+    parser.delegate = reader
+    // Not true for a file that breaks off, or for what the reader refused.
+    guard parser.parse(), reader.openElements == 0, let day = reader.day else { throw Error.unreadable }
+    self.init(day: day, perEuro: reader.rates)
+    guard isUsable else { throw Error.unreadable }
+  }
+
+  /// Saved rates are held to the same rules as downloaded ones.
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(
+      day: try container.decode(SourceLocalDate.self, forKey: .day),
+      perEuro: try container.decode([String: ExactDecimal].self, forKey: .perEuro))
+    guard isUsable else { throw Error.unreadable }
+  }
+
+  private var isUsable: Bool {
+    !perEuro.isEmpty
+      && perEuro.allSatisfy { code, rate in
+        code.count == 3 && code.allSatisfy { $0.isASCII && $0.isUppercase } && rate.isPositive
       }
-      guard let currency = Self.attribute("currency", in: tag) else { continue }
-      guard currency.count == 3, currency.allSatisfy({ $0.isASCII && $0.isUppercase }),
-        let literal = Self.attribute("rate", in: tag), literal.utf8.count <= 32,
-        let rate = try? ExactDecimal(literal), rate.isPositive, rates[currency] == nil
-      else { throw Error.unreadable }
-      rates[currency] = rate
-    }
-    guard let day, !rates.isEmpty else { throw Error.unreadable }
-    self.init(day: day, perEuro: rates)
   }
 
   public func covers(_ unitCode: String) -> Bool { rate(of: unitCode) != nil }
@@ -59,7 +74,7 @@ public struct LedgerExchangeRates: Codable, Equatable, Sendable {
       }
       guard let source = rate(of: unit),
         let converted = try? amount.multiplied(by: target)
-          .divided(by: source, scale: 6, rounding: .halfEven),
+          .divided(by: source, scale: Self.workingScale, rounding: .halfEven),
         let sum = try? total.adding(converted)
       else { return nil }
       total = sum
@@ -73,15 +88,37 @@ public struct LedgerExchangeRates: Codable, Equatable, Sendable {
   private func rate(of unitCode: String) -> ExactDecimal? {
     unitCode == "EUR" ? try? ExactDecimal("1") : perEuro[unitCode]
   }
+}
 
-  private static func attribute(_ name: String, in tag: Substring) -> String? {
-    for quote in ["'", "\""] {
-      guard let start = tag.range(of: " \(name)=\(quote)") else { continue }
-      let rest = tag[start.upperBound...]
-      guard let end = rest.range(of: quote) else { return nil }
-      return String(rest[..<end.lowerBound])
+/// Takes the day and the rates from `<Cube time='…'><Cube currency='…' rate='…'/>…</Cube>`.
+private final class ECBDailyFileReader: NSObject, XMLParserDelegate {
+  var day: SourceLocalDate?
+  var rates: [String: ExactDecimal] = [:]
+  /// Counted too, because Linux's parser calls a file that breaks off complete.
+  var openElements = 0
+
+  func parser(
+    _ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
+    qualifiedName: String?, attributes: [String: String] = [:]
+  ) {
+    openElements += 1
+    guard elementName == "Cube" else { return }
+    if let time = attributes["time"] {
+      guard day == nil, let read = Self.day(time) else { return parser.abortParsing() }
+      day = read
     }
-    return nil
+    guard let currency = attributes["currency"] else { return }
+    guard day != nil, let literal = attributes["rate"], literal.utf8.count <= 32,
+      let rate = try? ExactDecimal(literal), rates[currency] == nil
+    else { return parser.abortParsing() }
+    rates[currency] = rate
+  }
+
+  func parser(
+    _ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?,
+    qualifiedName: String?
+  ) {
+    openElements -= 1
   }
 
   private static func day(_ text: String) -> SourceLocalDate? {

@@ -99,8 +99,10 @@ struct OverviewModel: Sendable {
     let counted = Set(otherUnits).union([unit])
     netByUnit = Dictionary(
       sheet.summaries.filter {
-        counted.contains($0.unitCode)
-          && ($0.unitCode == unit || $0.net.isPositive || $0.net.isNegative)
+        // What a phone's binary arithmetic leaves behind in an emptied account is nothing too.
+        let left = $0.net.withoutBinaryNoise
+        return counted.contains($0.unitCode)
+          && ($0.unitCode == unit || left.isPositive || left.isNegative)
       }.map { ($0.unitCode, $0.net) },
       uniquingKeysWith: { first, _ in first })
     if closes.count >= 2 {

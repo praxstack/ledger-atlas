@@ -42,13 +42,14 @@ public struct LedgerProductSettings: Codable, Equatable, Sendable {
     case weekly
     case monthly
 
-    /// Seconds between two updates; nil when none starts by itself.
-    public var interval: TimeInterval? {
+    /// When the update after one at `time` is due; nil when none starts by itself.
+    public func next(after time: Date) -> Date? {
       switch self {
       case .off, .whenAsked: nil
-      case .daily: 86_400
-      case .weekly: 7 * 86_400
-      case .monthly: 30 * 86_400
+      case .daily: time.addingTimeInterval(86_400)
+      case .weekly: time.addingTimeInterval(7 * 86_400)
+      // A calendar month: 30 days would come twice in January and miss February.
+      case .monthly: Calendar(identifier: .gregorian).date(byAdding: .month, value: 1, to: time)
       }
     }
   }
