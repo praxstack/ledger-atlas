@@ -1591,6 +1591,11 @@ private func nativeJourney(in directory: URL) throws
   #expect(
     ImportReviewWording.timeZoneMismatch(days: 5, of: 9, fitting: []).contains(
       "No single time zone fits every entry"))
+  let tooLarge = LedgerJourney.failureMessage(
+    for: StagingError.totalLimitExceeded, otherwise: "The backup could not be read.")
+  #expect(tooLarge.contains("up to 512 MB of records"))
+  #expect(
+    LedgerJourney.failureMessage(for: StagingError.invalidRequest, otherwise: "Kept.") == "Kept.")
 }
 
 /// #172: approving an import leaves a balance-match receipt beside the ledger; reopening the

@@ -1,11 +1,29 @@
 import Foundation
 import LedgerCore
+package import MMImport
 
 /// The plain words of Import Review (#202, #204). The codes and counts the reader works with stay
 /// under "Technical details".
 package enum ImportReviewWording {
   package static let blocked =
     "Ledger Atlas can't import this file. It isn't a Money Manager backup, or it comes from a version of Money Manager this app doesn't know. Nothing was changed. On the phone, choose More > Backup in Money Manager, send the new file to this Mac and choose it here."
+
+  /// Why reading the backup stopped, when it is something the person can act on.
+  package static func reason(_ failure: StagingError) -> String? {
+    switch failure {
+    case .tableLimitExceeded, .recordCountLimitExceeded, .fieldLimitExceeded,
+      .metadataLimitExceeded, .canonicalLimitExceeded, .valueLimitExceeded, .recordLimitExceeded,
+      .totalLimitExceeded:
+      "It holds more than Ledger Atlas can read at once: up to 512 MB of records, and 64 MB in one of them. Photos kept inside the backup are the usual cause; make a backup without them on the phone."
+    case .sourceChanged:
+      "The file changed while it was being read. Wait until it has finished copying, then choose it again."
+    case .sourceReadFailed:
+      "The file could not be read to the end. Copy it to this Mac again, then choose it."
+    case .sourceSQLiteInvalid:
+      "The file is damaged. Send it from the phone again."
+    default: nil
+    }
+  }
 
   package static let timeZoneHelp =
     "The time zone your phone was in when you used Money Manager. It decides which day and time each entry falls on, and can't be changed after the import."

@@ -428,7 +428,8 @@ public enum MoneyManagerV19Adapter {
         companionsAbsent(url)
       else { throw MoneyManagerV19AdapterError.invalidStagingInventory }
     }
-    guard sqlite3_db_readonly(database, "main") == 1,
+    guard csqlite_set_defensive(database) == SQLITE_OK,
+      sqlite3_db_readonly(database, "main") == 1,
       CanonicalStagingPreflight.validate(
         database: database, descriptorSize: Int64(before.st_size), expected: expected),
       scalarText(database, "PRAGMA quick_check") == "ok",
@@ -597,8 +598,7 @@ public enum MoneyManagerV19Adapter {
         containerMember: member, table: table, recordKey: key, columnOrdinal: ordinal,
         columnName: name)
       guard ordinal == fields.count,
-        fieldID == StableStagingID.field(stagingID: manifest.stagingID, locator: locator),
-        storage != .text || String(data: payload, encoding: .utf8) != nil
+        fieldID == StableStagingID.field(stagingID: manifest.stagingID, locator: locator)
       else { throw MoneyManagerV19AdapterError.invalidStagingInventory }
       fields.append(
         try .init(
@@ -813,13 +813,14 @@ public struct MoneyManagerV19SourceField: Equatable, Sendable {
     self.declaredType = declaredType
     self.storageClass = storageClass
   }
+  /// `payload` may be text that isn't valid UTF-8, such as a note cut in the middle of an emoji.
+  /// It is kept byte for byte and has no mapping literal, so it never decides anything (#204).
   public init(
     name: String, payload: Data, provenance: FieldProvenance, declaredType: String?,
     storageClass: CanonicalFieldStorageClass
   ) throws {
     guard !name.isEmpty, name.utf8.count <= 1_024, payload.count <= 1_048_576,
-      CanonicalIdentifier.isValid(provenance.deterministicID),
-      storageClass != .text || String(data: payload, encoding: .utf8) != nil
+      CanonicalIdentifier.isValid(provenance.deterministicID)
     else { throw MoneyManagerV19AdapterError.invalidSourceRecord }
     self.name = name
     self.value = String(data: payload, encoding: .utf8) ?? ""

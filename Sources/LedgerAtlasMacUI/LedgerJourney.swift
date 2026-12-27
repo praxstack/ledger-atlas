@@ -558,6 +558,9 @@ public final class LedgerJourney {
     if case MoneyManagerV19AdapterError.timeZoneMismatch(let days, let entries, let fitting) = error {
       return ImportReviewWording.timeZoneMismatch(days: days, of: entries, fitting: fitting)
     }
+    if let failure = error as? StagingError, let reason = ImportReviewWording.reason(failure) {
+      return "\(message) \(reason)"
+    }
     return switch error as? LedgerStore.Error {
     case .busy:
       "\(message) Something else is using this ledger. Wait a moment, then try again."

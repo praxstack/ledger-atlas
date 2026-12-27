@@ -394,6 +394,47 @@ struct ImportBalanceReceiptTests {
   }
 }
 
+/// #204: a note or name cut in the middle of a character (`C3 28` is not UTF-8) used to stop the
+/// whole import. The entry now comes in, and the bytes stay in the import record as they were.
+@Test func textThatIsNotUTF8DoesNotStopTheImport() throws {
+  let broken = "CAST(x'486FC328' AS TEXT)"
+  var differing = 0
+  try withImportedFixture { differing = $0.receipt.differingCount }
+  try withImportedFixture(
+    extraSQL: """
+      UPDATE INOUTCOME SET ZCONTENT = \(broken) WHERE uid = 'tx-expense';
+      UPDATE ASSETS SET NIC_NAME = \(broken) WHERE uid = 'acct-a';
+      UPDATE ZCATEGORY SET NAME = \(broken) WHERE uid = 'cat-snacks';
+      """
+  ) { fixture in
+    #expect(fixture.receipt.differingCount == differing)
+    let expense = try #require(
+      fixture.snapshot.transactions.first {
+        $0.currentRevision.draft.kind == .expense
+          && $0.currentRevision.draft.movement.first?.amount.amount.rawLiteral.contains("12.5")
+            == true
+      })
+    #expect(expense.currentRevision.draft.categoryID != nil)
+    #expect(fixture.snapshot.accounts.allSatisfy { !$0.name.isEmpty })
+    #expect(fixture.snapshot.categories.allSatisfy { !$0.name.isEmpty })
+    // The ledger opens and passes every check again.
+    _ = try LedgerStore.openForMutation(at: fixture.canonicalURL)
+  }
+}
+
+/// A row whose account can't be read is kept in the record and left out of the entries, like any
+/// other row with a missing field. A date that isn't a number does the same.
+@Test func unreadableRequiredFieldsKeepTheRowOutOfTheEntries() throws {
+  var complete = 0
+  try withImportedFixture { complete = $0.snapshot.transactions.count }
+  try withImportedFixture(
+    extraSQL: """
+      UPDATE INOUTCOME SET assetUid = CAST(x'61FF' AS TEXT) WHERE uid = 'tx-expense';
+      UPDATE INOUTCOME SET ZDATE = 'yesterday' WHERE uid = 'tx-income';
+      """, allowUnbuiltReceipt: true
+  ) { #expect($0.snapshot.transactions.count == complete - 2) }
+}
+
 private struct ImportedFixture {
   let canonicalURL: URL
   let commitResult: ImportWorkspace.CommitResult
