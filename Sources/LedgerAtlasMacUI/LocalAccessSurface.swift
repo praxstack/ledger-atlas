@@ -59,10 +59,13 @@ struct LocalAccessSurface: View {
         .accessibilityLabel("Who can open it")
       }
       if scope == .homeNetwork {
-        Label(Self.homeNetworkCaution, systemImage: "wifi.exclamationmark")
-          .font(LedgerTheme.Typeface.caption)
-          .foregroundStyle(LedgerTheme.inkSecondary)
-          .fixedSize(horizontal: false, vertical: true)
+        // Not a `Label`: a list lines its labels' icons up across rows, which a wrapped one fights.
+        HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.s) {
+          Image(systemName: "wifi.exclamationmark").accessibilityHidden(true)
+          Text(Self.homeNetworkCaution).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(LedgerTheme.Typeface.caption)
+        .foregroundStyle(LedgerTheme.inkSecondary)
       }
       // The card's header already says Stopped; this line is only for a stop nobody asked for.
       if let reason = portal.lastStopReason, reason != .requested {
