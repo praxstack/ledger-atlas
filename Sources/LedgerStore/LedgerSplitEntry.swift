@@ -28,6 +28,11 @@ extension LedgerApplication {
     if let done = Self.splitPurchaseListing(from: snapshot).purchases.first(where: {
       $0.id == purchaseID
     }) {
+      guard
+        snapshot.transactions.contains(where: {
+          $0.id == transactionID && $0.currentRevision.draft.splitPurchaseID == purchaseID
+        })
+      else { throw Error.invalidCommand }
       let asked = try LedgerSplitLine.settling(
         lines.sorted(by: Self.lineOrder), to: done.parentAmount)
       guard done.lines == asked else { throw Error.invalidCommand }
@@ -49,6 +54,16 @@ extension LedgerApplication {
         occurredAt: current.draft.occurredAt, note: current.draft.note,
         origin: current.draft.origin)
     else { throw LedgerSplitEntryRefusal.linesDoNotAddUp }
+    // An undone split keeps its closed lines, so its IDs can't be used for another one.
+    let known = Set(snapshot.transactions.map(\.id))
+    guard
+      !snapshot.transactions.contains(where: {
+        $0.currentRevision.draft.splitPurchaseID == purchaseID
+      }),
+      try draft.lines.allSatisfy({
+        try !known.contains(StableLedgerID.transaction(origin: draft.origin, localKey: $0.id))
+      })
+    else { throw Error.invalidCommand }
     let tags = snapshot.tags(forRevision: current.id)
     try store.changeLinkedTransactions(
       correcting: [

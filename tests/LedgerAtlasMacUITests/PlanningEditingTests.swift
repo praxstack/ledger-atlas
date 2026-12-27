@@ -561,6 +561,31 @@ func anEntryWithABinaryTailIsSplitInTheForm(stored: String) throws {
   }
 }
 
+/// Lines smaller than any binary tail still add up, show what they are and can be edited.
+@MainActor
+@Test func aSplitWithATinyLineCanBeEdited() throws {
+  try withFixture { ledger in
+    var fields = SplitFields(accountID: ledger.bank.id, day: day(3, 10))
+    fields.total = "1.000000001"
+    fields[line: 0].amount = "1"
+    fields[line: 0].categoryID = ledger.food.id
+    fields[line: 1].amount = "0.000000001"
+    fields[line: 1].categoryID = ledger.home.id
+    let draft = try saved(fields.reading(accounts: ledger.accounts, formatter: plain))
+    #expect(ledger.journey.saveNew(draft, createdAt: now) == nil)
+    let purchase = try ledger.split()
+    var edit = SplitFields(purchase, hidesAmounts: false)
+    #expect(edit[line: 1].amount == "0.000000001")
+    edit[line: 1].categoryID = ledger.travel.id
+    let changed = try saved(
+      edit.reading(changing: purchase, accounts: ledger.accounts, formatter: plain))
+    #expect(ledger.journey.saveChanged(changed, createdAt: now) == nil)
+    let after = try ledger.split()
+    #expect(after.parentAmount == purchase.parentAmount)
+    #expect(after.lines[1].categoryID == ledger.travel.id)
+  }
+}
+
 /// The merge form says what moves, and why it can't when it can't.
 @MainActor
 @Test func aMergeSaysWhatItMoves() throws {

@@ -186,7 +186,7 @@ public final class LedgerStore {
   public struct CorrectTransactionRequest: Sendable {
     package let transactionID: String
     package let expectedCurrentRevisionID: String
-    package let draft: LedgerTransactionDraft
+    package var draft: LedgerTransactionDraft
     package let createdAt: UTCInstant
     /// The new revision's tags. Nil keeps the tags of the revision being corrected.
     package let tags: LedgerTagLinks?
@@ -207,11 +207,17 @@ public final class LedgerStore {
     package let transactionID: String
     package let expectedCurrentRevisionID: String
     package let createdAt: UTCInstant
+    /// What the entry says from this step on. Nil keeps what it says.
+    package let draft: LedgerTransactionDraft?
 
-    package init(transactionID: String, expectedCurrentRevisionID: String, createdAt: UTCInstant) {
+    package init(
+      transactionID: String, expectedCurrentRevisionID: String, createdAt: UTCInstant,
+      draft: LedgerTransactionDraft? = nil
+    ) {
       self.transactionID = transactionID
       self.expectedCurrentRevisionID = expectedCurrentRevisionID
       self.createdAt = createdAt
+      self.draft = draft
     }
   }
 
@@ -895,11 +901,16 @@ public final class LedgerStore {
         throw Error.incompatibleCanonicalStore
       }
       let lookup = try revisionLookup(in: snapshot)
+      // The tags a new line takes over from the entry it is split from, retired ones too.
+      let parentTags = lookup.current[parentID].flatMap { lookup.tags[$0] } ?? .empty
       var results = try corrections.map { try applyCorrection($0, in: snapshot, lookup: lookup) }
-      results += try closing.map { try applyLifecycle(.tombstoned, to: $0, lookup: lookup) }
+      results += try closing.map {
+        try applyLifecycle(.tombstoned, to: $0, in: snapshot, lookup: lookup)
+      }
       for (revision, request) in zip(revisions, additions) {
         results.append(
-          try Self.insertNew(revision, tags: request.tags, in: snapshot, on: database))
+          try Self.insertNew(
+            revision, tags: request.tags, inheriting: parentTags, in: snapshot, on: database))
         try Self.insertLink(
           from: parentID, to: revision.transactionID, kind: linkKind, on: database)
       }
@@ -935,7 +946,7 @@ public final class LedgerStore {
 
   private static func insertNew(
     _ revision: LedgerTransactionRevision, tags: LedgerTagLinks = .empty,
-    newAccount: LedgerAccount? = nil, in snapshot: LedgerReadSnapshot,
+    inheriting parentTags: LedgerTagLinks = .empty, newAccount: LedgerAccount? = nil, in snapshot: LedgerReadSnapshot,
     on database: OpaquePointer
   ) throws -> MutationResult {
     // A repeated submission (same idempotency key and content) returns what is stored, even
@@ -955,7 +966,7 @@ public final class LedgerStore {
       "INSERT INTO main.ledger_transaction(transaction_id, current_revision_id) VALUES (?, ?)",
       values: [.text(revision.transactionID), .text(revision.id)], on: database)
     try insert(revision, on: database)
-    try writeRevisionTags(tags, revisionID: revision.id, previous: .empty, on: database)
+    try writeRevisionTags(tags, revisionID: revision.id, previous: parentTags, on: database)
     return .init(status: .committed, revision: revision)
   }
 
@@ -1034,7 +1045,8 @@ public final class LedgerStore {
 
   func applyCorrection(
     _ request: CorrectTransactionRequest, in snapshot: LedgerReadSnapshot,
-    lookup: RevisionLookup? = nil, onClosedAccounts: Bool = false
+    lookup: RevisionLookup? = nil, toOwnClosedCategory: Bool = false,
+    onClosedAccounts: Bool = false
   ) throws -> MutationResult {
     let predecessor: LedgerTransactionRevision
     if let lookup {
@@ -1078,8 +1090,16 @@ public final class LedgerStore {
     }
     guard currentID == predecessor.id else { throw Error.revisionConflict }
     try Self.validateReferences(
-      revision, correcting: predecessor, onClosedAccounts: onClosedAccounts, in: snapshot,
-      on: database)
+      revision, correcting: predecessor,
+      hadCategoryBefore: toOwnClosedCategory
+        && predecessor.draft.reportCategoryID != revision.draft.reportCategoryID
+        && snapshot.categories.contains {
+          $0.id == revision.draft.reportCategoryID && $0.lifecycle != .active
+        }
+        && snapshot.revisionHistory.contains {
+          $0.transactionID == revision.transactionID
+            && $0.draft.reportCategoryID == revision.draft.reportCategoryID
+        }, onClosedAccounts: onClosedAccounts, in: snapshot, on: database)
     try Self.insert(revision, on: database)
     try Self.writeRevisionTags(
       tags, revisionID: revision.id, previous: previousTags, on: database)
@@ -1134,17 +1154,21 @@ public final class LedgerStore {
     }
     _ = try mutate { snapshot in
       let lookup = try revisionLookup(in: snapshot)
-      let results = try steps.map { step in
+      let results = try steps.map { step -> MutationResult in
         switch step {
-        case .correct(let request):
+        case .correct(var request):
+          request.draft = try Self.followingMerges(request.draft, in: snapshot)
           // A refund refiled with its expense goes back with it, on an account closed since too.
-          try applyCorrection(
-            request, in: snapshot, lookup: lookup,
+          // An entry can go back to a category of its own that was closed since.
+          return try applyCorrection(
+            request, in: snapshot, lookup: lookup, toOwnClosedCategory: true,
             onClosedAccounts: request.draft.isRefund
               && lookup.history[request.expectedCurrentRevisionID]?.draft.effects
                 == request.draft.effects)
-        case .close(let request): try applyLifecycle(.tombstoned, to: request, lookup: lookup)
-        case .reopen(let request): try applyLifecycle(.active, to: request, lookup: lookup)
+        case .close(let request):
+          return try applyLifecycle(.tombstoned, to: request, in: snapshot, lookup: lookup)
+        case .reopen(let request):
+          return try applyLifecycle(.active, to: request, in: snapshot, lookup: lookup)
         }
       }
       try settleRefunds(after: results, in: snapshot)
@@ -1161,24 +1185,36 @@ public final class LedgerStore {
     var results: [MutationResult] = []
     _ = try mutate { snapshot in
       let lookup = try revisionLookup(in: snapshot)
-      results = try requests.map { try applyLifecycle(lifecycle, to: $0, lookup: lookup) }
+      results = try requests.map {
+        try applyLifecycle(lifecycle, to: $0, in: snapshot, lookup: lookup)
+      }
       try settleRefunds(after: results, in: snapshot)
       return results[0]
     }
     return results
   }
 
+  private static func followingMerges(
+    _ draft: LedgerTransactionDraft, in snapshot: LedgerReadSnapshot
+  ) throws -> LedgerTransactionDraft {
+    guard let target = draft.reportCategoryID.flatMap(snapshot.categories.mergeDestination(of:))
+    else { return draft }
+    return try LedgerBulkEditPlan.correctedDraft(draft, categoryID: target.id)
+  }
+
   private func applyLifecycle(
     _ lifecycle: LedgerLifecycleState, to request: TombstoneTransactionRequest,
-    lookup: RevisionLookup
+    in snapshot: LedgerReadSnapshot, lookup: RevisionLookup
   ) throws -> MutationResult {
     guard let predecessor = lookup.history[request.expectedCurrentRevisionID],
       predecessor.transactionID == request.transactionID, predecessor.lifecycle != lifecycle
     else { throw Error.incompatibleCanonicalStore }
+    var draft = try Self.withoutImportMarkers(request.draft ?? predecessor.draft)
+    // Its category was merged into another while the entry was closed: it goes where the rest went.
+    if lifecycle == .active { draft = try Self.followingMerges(draft, in: snapshot) }
     let revision = try makeRevision(
       transactionID: request.transactionID, number: predecessor.revision + 1,
-      predecessorID: predecessor.id,
-      draft: Self.withoutImportMarkers(predecessor.draft), lifecycle: lifecycle,
+      predecessorID: predecessor.id, draft: draft, lifecycle: lifecycle,
       createdAt: Self.creationTime(request.createdAt, after: predecessor))
     if let existing = lookup.history[revision.id] {
       guard Self.sameSubmission(existing, revision) else { throw Error.revisionConflict }
@@ -1355,6 +1391,7 @@ public final class LedgerStore {
       guard let existing = snapshot.categories.first(where: { $0.id == category.id }),
         existing.origin == category.origin, existing.kind == category.kind
       else { throw Error.incompatibleCanonicalStore }
+      let category = try Self.keepingMergeMark(category, replacing: existing)
       try Self.ensureCategoryParent(category, in: snapshot)
       try Self.ensureCategoryMutation(category, in: snapshot)
       try Self.run(
@@ -1374,14 +1411,32 @@ public final class LedgerStore {
       let replacement = try LedgerCategory(
         id: category.id, name: category.name, kind: category.kind, origin: category.origin,
         lifecycle: .tombstoned, parentID: category.parentID,
-        displayOrder: category.displayOrder, hidden: category.hidden)
+        displayOrder: category.displayOrder, hidden: category.isMergedAway)
       try Self.ensureCategoryMutation(replacement, in: snapshot)
       try Self.run(
         "UPDATE main.ledger_category SET lifecycle=? WHERE category_id=?",
         values: [.text(LedgerLifecycleState.tombstoned.rawValue), .text(category.id)],
         on: database)
+      try Self.writeCategoryTree(replacement, on: database)
       return try Self.placeholderResult(origin: category.origin)
     }
+  }
+
+  /// Closed and hidden together say that a category was merged (`LedgerCategory.isMergedAway`), so
+  /// only a merge writes both. One closed by hand is not hidden, and a merged one that is opened
+  /// again shows again.
+  private static func keepingMergeMark(
+    _ category: LedgerCategory, replacing existing: LedgerCategory
+  ) throws -> LedgerCategory {
+    let hidden =
+      category.lifecycle == .tombstoned
+      ? existing.isMergedAway && category.parentID == existing.parentID
+      : category.hidden && !existing.isMergedAway
+    guard hidden != category.hidden else { return category }
+    return try LedgerCategory(
+      id: category.id, name: category.name, kind: category.kind, origin: category.origin,
+      lifecycle: category.lifecycle, parentID: category.parentID,
+      displayOrder: category.displayOrder, hidden: hidden)
   }
 
   public func persistLink(_ link: LedgerTransactionLink) throws {
@@ -1441,7 +1496,7 @@ public final class LedgerStore {
           to: .init(
             transactionID: payment.id, expectedCurrentRevisionID: payment.currentRevision.id,
             createdAt: createdAt),
-          lookup: lookup)
+          in: snapshot, lookup: lookup)
       }
       try settleRefunds(after: results, in: snapshot)
       changed = payments.count
@@ -3007,8 +3062,8 @@ public final class LedgerStore {
   /// (#271). A refund's category is the one it takes spending back from.
   private static func validateReferences(
     _ revision: LedgerTransactionRevision, correcting predecessor: LedgerTransactionRevision? = nil,
-    newAccount: LedgerAccount? = nil, onClosedAccounts: Bool = false,
-    in snapshot: LedgerReadSnapshot, on database: OpaquePointer
+    newAccount: LedgerAccount? = nil, hadCategoryBefore: Bool = false,
+    onClosedAccounts: Bool = false, in snapshot: LedgerReadSnapshot, on database: OpaquePointer
   ) throws {
     let accounts = snapshot.accounts + (newAccount.map { [$0] } ?? [])
     guard
@@ -3021,7 +3076,7 @@ public final class LedgerStore {
         && originMatches(revision.draft.origin, on: database)
         && categoryIsUsable(
           revision.draft.reportCategoryID, for: revision.draft.reportKind,
-          evenIfClosed: onClosedAccounts
+          evenIfClosed: onClosedAccounts || hadCategoryBefore
             || predecessor?.draft.reportCategoryID == revision.draft.reportCategoryID, on: database)
     else { throw Error.incompatibleCanonicalStore }
   }

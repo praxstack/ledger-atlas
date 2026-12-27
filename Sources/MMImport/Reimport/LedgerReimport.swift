@@ -427,30 +427,17 @@ extension LedgerReimport {
       }
     }
 
-    /// A merged category is closed inside the one it went into, and nothing uses it any more:
-    /// its entries went from it to that one, or it was moved there from where the phone has it.
+    /// A merged category stays closed inside the one it went into, wherever the phone has it now.
     /// One that was only closed opens again when the phone uses it.
     private mutating func findMergedCategories() {
-      let base = (try? LedgerReimport.phoneCategories(old.source)) ?? [:]
-      var inUse = Set(
-        old.snapshot.recurrenceRules.filter { $0.lifecycle == .active }.compactMap(\.categoryID))
-      var refiled: [String: Set<String>] = [:]
-      for entry in oldEntries {
-        let filed = entry.history.compactMap(\.draft.reportCategoryID)
-        if entry.current.lifecycle == .active, let id = entry.current.draft.reportCategoryID {
-          inUse.insert(id)
-        }
-        for (from, to) in zip(filed, filed.dropFirst()) where from != to {
-          refiled[from, default: []].insert(to)
-        }
-      }
+      let inUse = Set(
+        old.snapshot.recurrenceRules.filter { $0.lifecycle == .active }.compactMap(\.categoryID)
+          + oldEntries.filter { $0.current.lifecycle == .active }
+          .compactMap(\.current.draft.reportCategoryID))
       var into: [String: String] = [:]
       for category in old.snapshot.categories
-      where category.lifecycle == .tombstoned && !inUse.contains(category.id) {
-        guard let parentID = category.parentID,
-          refiled[category.id]?.contains(parentID) == true
-            || base[category.id]?.parentID != parentID
-        else { continue }
+      where category.isMergedAway && !inUse.contains(category.id) {
+        guard let parentID = category.parentID else { continue }
         into[ids.category(category.id)] = ids.category(parentID)
       }
       for (id, first) in into where categories[id]?.lifecycle == .tombstoned {
@@ -461,6 +448,8 @@ extension LedgerReimport {
           found.kind == categories[id]?.kind
         else { continue }
         mergedCategories[id] = target
+        // The phone may have moved it since; that says nothing about where it went here.
+        categories[id] = try? edited(categories[id]!, parentID: first)
       }
     }
 
@@ -672,13 +661,13 @@ extension LedgerReimport {
         if let phone = pairs.phoneEntry[entry.id] {
           plan.transactionIDs[entry.id] = phone.id
           kept.append((entry, phone))
-        } else if entry.key == nil {
+        } else if entry.key == nil || entry.isGoneFromPhone {
           plan.transactionIDs[entry.id] = entry.id
           plan.summary.macEntriesKept += 1
           kept.append((entry, nil))
         } else {
           let active = entry.current.lifecycle == .active
-          guard (entry.history.count > 1 && active) || isLinked(entry) else {
+          guard (active && wasEdited(entry)) || isLinked(entry) else {
             if active, let key = entry.key, leftOut.keys.contains(key) {
               plan.summary.leftOutNow += 1
             } else if active {
@@ -724,6 +713,23 @@ extension LedgerReimport {
       findPossibleDuplicates(among: pairs.unclaimed)
       for id in waitingForReview {
         if let moved = plan.transactionIDs[id] { plan.reviewTransactionIDs.insert(moved) }
+      }
+    }
+
+    /// Whether the person changed the entry on the Mac. Moving along with a merged category
+    /// isn't about the entry itself, so the phone may still delete it.
+    private func wasEdited(_ entry: Entry) -> Bool {
+      entry.history.dropFirst().contains { revision in
+        let (mine, base) = (revision.draft, entry.first.draft)
+        let followedMerge =
+          mine.categoryID == base.categoryID
+          || base.categoryID.flatMap(old.snapshot.categories.mergeDestination(of:))?.id
+            == entry.current.draft.categoryID
+        return !followedMerge || revision.lifecycle != .active
+          || old.snapshot.revisionTags[revision.id] ?? .empty
+            != old.snapshot.revisionTags[entry.first.id] ?? .empty
+          || Movement(mine, effects: mine.effects) != Movement(base, effects: base.effects)
+          || mine.occurredAt != base.occurredAt || mine.note != base.note
       }
     }
 
@@ -779,6 +785,14 @@ extension LedgerReimport {
 
     /// An entry only this ledger has: every version of it, as it was.
     private mutating func carryWhole(_ entry: Entry, replacements: [String: String]) throws {
+      // An entry of the phone keeps the phone's name for it, in case it comes back there.
+      let phoneName = try entry.key.map {
+        [
+          try LedgerSourceLiteral(
+            field: LedgerReimport.keptPhoneKeyField,
+            literal: $0.replacingOccurrences(of: "\u{0}", with: "\u{1F}"))
+        ]
+      } ?? []
       for revision in entry.history {
         let draft = revision.draft
         let kind = draft.kind
@@ -789,7 +803,8 @@ extension LedgerReimport {
               draft.categoryID.map(ids.category), kind: kind, otherwise: nil),
             kind: kind, occurredAt: draft.occurredAt, note: draft.note,
             roundingPolicy: draft.roundingPolicy,
-            sourceLiterals: literals(of: draft, replacements: replacements),
+            sourceLiterals: literals(of: draft, replacements: replacements)
+              + (revision.id == entry.first.id ? phoneName : []),
             origin: draft.origin),
           lifecycle: revision.lifecycle, createdAt: revision.createdAt,
           tags: old.snapshot.revisionTags[revision.id])
@@ -827,7 +842,9 @@ extension LedgerReimport {
       for revision in joined ? entry.history[...] : entry.history.dropFirst() {
         let mine = revision.draft
         let effects = try mine.effects.map(mapped)
-        let movedHere = Movement(mine, effects: effects) != baseMovement
+        // What a split's line costs is the Mac's: the phone knows only the whole payment.
+        let movedHere =
+          mine.isSplitLineDraft || Movement(mine, effects: effects) != baseMovement
         let kind = movedHere ? mine.kind : theirs.kind
         let category = mine.categoryID.map(ids.category)
         let note: String?
@@ -847,7 +864,8 @@ extension LedgerReimport {
           effects: movedHere ? effects : theirs.effects,
           categoryID: usable(
             merged(base: baseCategory, mac: category, phone: theirs.categoryID), kind: kind,
-            otherwise: theirs.categoryID),
+            // A split of something the phone calls income now is still an expense here.
+            otherwise: movedHere ? category : theirs.categoryID),
           kind: kind,
           // A split's lines share one date, and the phone only knows the first of them.
           occurredAt: mine.isSplitLineDraft
@@ -908,7 +926,7 @@ extension LedgerReimport {
         return repeatStart == nil && entry.phoneChanged(to: phone, ids: ids)
       }
       let baseMovement = try Movement(base, effects: base.effects.map(mapped))
-      let movement = try Movement(mine, effects: mine.effects.map(mapped))
+      let movement = try Movement(mine, effects: wholePayment(mine).map(mapped))
       let phoneMovement = Movement(theirs, effects: theirs.effects)
       let baseCategory = base.categoryID.map(ids.category)
       let category = mine.categoryID.map(ids.category)
@@ -923,16 +941,41 @@ extension LedgerReimport {
             : differ(baseCategory, category, theirs.categoryID))
           || differ(base.note, mine.note, theirs.note)
       }
-      return differ(baseMovement, movement, phoneMovement)
+      // Lines that don't add up to a changed payment ask, also when they never did.
+      let moneyDiffers =
+        mine.isSplitLineDraft
+        ? phoneMovement != baseMovement && movement != phoneMovement
+        : differ(baseMovement, movement, phoneMovement)
+      return moneyDiffers
         || (!LedgerReimport.sameSecond(base.occurredAt, theirs.occurredAt)
           && mine.isSplitLineDraft
           && !LedgerReimport.sameSecond(mine.occurredAt, theirs.occurredAt))
         || (!LedgerReimport.sameSecond(base.occurredAt, theirs.occurredAt)
           && differ(base.occurredAt, mine.occurredAt, theirs.occurredAt))
+        // The phone filed the whole payment elsewhere, and only the person knows which lines go.
         || (entry.categoryUID != phone.categoryUID
-          && differ(baseCategory, category, theirs.categoryID))
+          && (differ(baseCategory, category, theirs.categoryID)
+            || (mine.isSplitLineDraft && baseCategory != theirs.categoryID)))
         || (entry.source?.note != phone.source?.note && mine.note != base.note
           && mine.note != theirs.note)
+    }
+
+    /// What the entry moved, or what all lines of its split did together: that is what the phone's
+    /// one entry says.
+    private func wholePayment(_ draft: LedgerTransactionDraft) throws -> [LedgerTransactionEffect] {
+      guard let purchaseID = draft.splitPurchaseID, let own = draft.effects.first else {
+        return draft.effects
+      }
+      var total = try ExactDecimal("0")
+      for entry in oldEntries
+      where entry.current.lifecycle == .active && entry.current.draft.splitPurchaseID == purchaseID {
+        for effect in entry.current.draft.effects { total = try total.adding(effect.amount.amount) }
+      }
+      return [
+        try LedgerTransactionEffect(
+          accountID: own.accountID, direction: own.direction,
+          amount: CurrencyAmount(unitCode: own.amount.unitCode, amount: total))
+      ]
     }
 
     @discardableResult
@@ -969,7 +1012,9 @@ extension LedgerReimport {
     private func literals(
       of draft: LedgerTransactionDraft, replacements: [String: String]
     ) throws -> [LedgerSourceLiteral] {
-      try draft.sourceLiterals.filter { !$0.field.hasPrefix("import.") }.map {
+      try draft.sourceLiterals.filter {
+        !$0.field.hasPrefix("import.") && $0.field != LedgerReimport.keptPhoneKeyField
+      }.map {
         guard let replacement = replacements[$0.literal] else { return $0 }
         return try LedgerSourceLiteral(
           field: $0.field, literal: replacement, provenanceID: $0.provenanceID)

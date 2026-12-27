@@ -183,8 +183,11 @@ extension LedgerTransactionDraft {
     sourceLiterals.contains { $0.field == Self.wholeAgainField }
   }
 
-  package var isSplitLineDraft: Bool {
-    sourceLiterals.contains { $0.field == "split.purchaseID" }
+  package var isSplitLineDraft: Bool { splitPurchaseID != nil }
+
+  /// The split purchase this entry is a line of.
+  package var splitPurchaseID: String? {
+    sourceLiterals.first { $0.field == "split.purchaseID" }?.literal
   }
 
   /// The draft with the mark, or without it.

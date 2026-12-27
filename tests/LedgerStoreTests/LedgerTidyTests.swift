@@ -183,6 +183,105 @@ struct LedgerSplitEntryTests {
     }
   }
 
+  @Test("a purchase or line already used for something else is refused, and nothing is written")
+  func usedIDs() throws {
+    let f = try Tidy()
+    defer { f.done() }
+    let paid = try f.spend(20, "100", f.food)
+    let other = try f.spend(21, "100", f.food)
+    let old = try f.app.snapshot()
+    let parts = [("60", f.food), ("40", f.home)]
+    try f.split(paid, parts)
+    let change = try #require(try LedgerEntryChange.between(old, f.app.snapshot()))
+    var before = try f.app.checksum()
+    #expect(throws: LedgerApplication.Error.invalidCommand) { try f.split(other, parts) }
+    #expect(try f.app.checksum() == before)
+    try f.app.undo(change, createdAt: at(20))
+    before = try f.app.checksum()
+    let whole = try f.current(paid.transactionID).currentRevision
+    #expect(throws: LedgerApplication.Error.invalidCommand) { try f.split(whole, parts) }
+    #expect(throws: LedgerApplication.Error.invalidCommand) {
+      try f.split(whole, parts, purchase: 91)
+    }
+    #expect(try f.app.checksum() == before)
+  }
+
+  @Test("a retired tag goes with every line")
+  func retiredTag() throws {
+    let f = try Tidy()
+    defer { f.done() }
+    let paid = try f.spend(20, "100", f.food)
+    try f.app.updateTag(f.trip.tombstoned())
+    try f.split(paid, [("60", f.food), ("40", f.home)])
+    let snapshot = try f.app.snapshot()
+    #expect(
+      snapshot.transactions.allSatisfy {
+        snapshot.tags(forRevision: $0.currentRevision.id).tagIDs == [f.trip.id]
+      })
+  }
+
+  @Test("undo gives back a category that was closed before the split")
+  func undoToClosedCategory() throws {
+    let f = try Tidy()
+    defer { f.done() }
+    let paid = try f.spend(20, "100", f.snacks)
+    try f.app.tombstoneCategory(f.snacks.id)
+    let old = try f.app.snapshot()
+    try f.split(paid, [("60", f.food), ("40", f.home)])
+    let change = try #require(try LedgerEntryChange.between(old, f.app.snapshot()))
+    try f.app.undo(change, createdAt: at(20))
+    #expect(try f.current(paid.transactionID).currentRevision.draft.categoryID == f.snacks.id)
+  }
+
+  @Test("moving a split that a rule made keeps the day it was due")
+  func movedRepeat() throws {
+    let f = try Tidy()
+    defer { f.done() }
+    let rule = try LedgerSourceLiteral(field: "recurrence.ruleID", literal: hex(70))
+    let paid = try f.spend(20, "100", f.food, literals: [rule])
+    let purchase = try f.split(paid, [("60", f.food), ("40", f.home)])
+    let later = try purchase.occurredAt.moved(to: SourceLocalDate(year: 2026, month: 3, day: 12))
+    _ = try f.app.editSplit(
+      LedgerSplitDraft(
+        id: purchase.id, accountID: purchase.accountID, parentAmount: purchase.parentAmount,
+        lines: purchase.lines, occurredAt: later, note: purchase.note, origin: purchase.origin),
+      createdAt: at(20))
+    let literals = try f.current(paid.transactionID).currentRevision.draft.sourceLiterals
+    #expect(literals.contains { $0.field == "recurrence.date" && $0.literal == "2026-03-10" })
+  }
+
+  @Test("taking off the first line keeps the entry the phone knows")
+  func firstLineRemoved() throws {
+    let f = try Tidy()
+    defer { f.done() }
+    let paid = try f.spend(20, "100", f.food)
+    let id = paid.transactionID
+    let purchase = try f.split(paid, [("50", f.food), ("30", f.home), ("20", f.snacks)])
+    let old = try f.app.snapshot()
+    let left = Array(purchase.lines.dropFirst())
+    let smaller = try LedgerSplitDraft(
+      id: purchase.id, accountID: purchase.accountID, parentAmount: f.inr("50"), lines: left,
+      occurredAt: purchase.occurredAt, note: purchase.note, origin: purchase.origin)
+    let edited = try f.app.editSplit(smaller, createdAt: at(20))
+    let half = try f.inr("50")
+    #expect(edited.lines == left && edited.parentAmount == half)
+    let first = try f.current(id).currentRevision
+    #expect(first.lifecycle == .active && first.draft.categoryID == f.home.id)
+    #expect(try f.app.editSplit(smaller, createdAt: at(21)) == edited)
+    // The closed entry says what was taken off, so restoring it brings that line back.
+    let change = try #require(try LedgerEntryChange.between(old, f.app.snapshot()))
+    let gone = try #require(
+      try f.app.snapshot().transactions.first { $0.currentRevision.lifecycle == .tombstoned })
+    #expect(gone.currentRevision.draft.categoryID == f.food.id)
+    #expect(gone.currentRevision.draft.effects[0].amount == (try f.inr("50")))
+    try f.app.undo(change, createdAt: at(22))
+    #expect(try f.app.splitPurchases() == [purchase])
+    _ = try f.app.editSplit(smaller, createdAt: at(23))
+    try f.app.reopenTransactions([gone.id], createdAt: at(24))
+    let back = try #require(try f.app.splitPurchases().first)
+    #expect(back.parentAmount == purchase.parentAmount && back.lines == purchase.lines)
+  }
+
   @Test("undo makes the entry whole and editable again, and redo splits it again")
   func undo() throws {
     let f = try Tidy()
@@ -313,6 +412,49 @@ struct LedgerCategoryMergeTests {
     let again = try LedgerStoreLifecycle.open(
       at: f.directory.appendingPathComponent("ledger.sqlite"))
     #expect(try again.store.readSnapshot().transactions.count == after.transactions.count)
+  }
+
+  @Test("an entry restored after a merge goes where the rest went")
+  func restoredAfterMerge() throws {
+    let f = try Tidy()
+    defer { f.done() }
+    let paid = try f.spend(20, "100", f.snacks)
+    _ = try f.app.tombstoneTransaction(
+      transactionID: paid.transactionID, expectedCurrentRevisionID: paid.id, createdAt: at(10))
+    try f.app.mergeCategory(f.snacks.id, into: f.food.id, createdAt: at(11))
+    try f.app.mergeCategory(f.food.id, into: f.home.id, createdAt: at(12))
+    try f.app.reopenTransactions([paid.transactionID], createdAt: at(13))
+    #expect(try f.current(paid.transactionID).currentRevision.draft.categoryID == f.home.id)
+  }
+
+  @Test("only a merge marks a category as merged, and opening it again takes that away")
+  func mergeMark() throws {
+    let f = try Tidy()
+    defer { f.done() }
+    func now(_ id: String) throws -> LedgerCategory {
+      try #require(try f.app.snapshot().categories.first { $0.id == id })
+    }
+    func set(
+      _ category: LedgerCategory, _ lifecycle: LedgerLifecycleState, hidden: Bool, in parent: String?
+    ) throws {
+      try f.app.updateCategory(
+        LedgerCategory(
+          id: category.id, name: category.name, kind: category.kind, origin: category.origin,
+          lifecycle: lifecycle, parentID: parent, displayOrder: 1, hidden: hidden))
+    }
+    try set(f.snacks, .active, hidden: true, in: f.food.id)
+    #expect(try now(f.snacks.id).hidden)
+    try f.app.tombstoneCategory(f.snacks.id)
+    #expect(try !now(f.snacks.id).isMergedAway)
+    try set(f.snacks, .active, hidden: true, in: f.food.id)
+    try set(f.snacks, .tombstoned, hidden: true, in: f.food.id)
+    #expect(try !now(f.snacks.id).isMergedAway)
+    try set(f.snacks, .active, hidden: false, in: nil)
+    try f.app.mergeCategory(f.snacks.id, into: f.food.id, createdAt: at(11))
+    #expect(try now(f.snacks.id).isMergedAway)
+    try set(f.snacks, .active, hidden: true, in: f.food.id)
+    let open = try now(f.snacks.id)
+    #expect(open.lifecycle == .active && !open.hidden)
   }
 
   @Test("entries on an account closed since move too")

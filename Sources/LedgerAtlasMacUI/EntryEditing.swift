@@ -102,8 +102,12 @@ struct EntryEditFields: Equatable {
 enum EntryAmount {
   static let problem = "Write the amount as a number above zero, like 1,250 or 1250.50."
 
-  /// How a field starts: a stored amount without a phone's binary tail.
-  static func text(_ stored: ExactDecimal) -> String { stored.withoutBinaryNoise.rawLiteral }
+  /// How a field starts: a stored amount without a phone's binary tail. An amount smaller than
+  /// any tail shows in full, since a field that says 0 could never be saved.
+  static func text(_ stored: ExactDecimal) -> String {
+    let shown = stored.withoutBinaryNoise
+    return (shown.isPositive ? shown : stored).rawLiteral
+  }
 
   /// What was typed, or `stored` exactly when the field still holds its text. Editing only a
   /// note must not change the amount, and refunding all that is left must not be a hair over it.

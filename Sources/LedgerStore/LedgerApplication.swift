@@ -425,6 +425,15 @@ public struct LedgerApplication: LedgerClient {
   private static func draft(
     _ draft: LedgerTransactionDraft, occurredAt: SourceTemporal
   ) throws -> LedgerTransactionDraft {
+    try LedgerTransactionDraft(
+      effects: draft.effects, categoryID: draft.categoryID, kind: draft.kind,
+      occurredAt: occurredAt, note: draft.note, roundingPolicy: draft.roundingPolicy,
+      sourceLiterals: literalsForAnotherDate(draft), origin: draft.origin)
+  }
+
+  private static func literalsForAnotherDate(_ draft: LedgerTransactionDraft) throws
+    -> [LedgerSourceLiteral]
+  {
     var literals = draft.sourceLiterals.filter { !$0.field.hasPrefix("import.") }
     if literals.contains(where: { $0.field == "recurrence.ruleID" }),
       !literals.contains(where: { $0.field == LedgerUpcoming.recurrenceDateField })
@@ -434,10 +443,7 @@ public struct LedgerApplication: LedgerClient {
           field: LedgerUpcoming.recurrenceDateField,
           literal: LedgerUpcoming.literal(for: draft.occurredAt.localDay)))
     }
-    return try LedgerTransactionDraft(
-      effects: draft.effects, categoryID: draft.categoryID, kind: draft.kind,
-      occurredAt: occurredAt, note: draft.note, roundingPolicy: draft.roundingPolicy,
-      sourceLiterals: literals, origin: draft.origin)
+    return literals
   }
 
   /// Records a transfer. A fee is spending: it is saved as an expense in `feeCategoryID`, linked
@@ -610,6 +616,20 @@ public struct LedgerApplication: LedgerClient {
         ?? member.id
       membersByLine[lineID] = member
     }
+    // The first entry is the one the phone knows, so it stays while the purchase does: when its
+    // own line goes, it takes over the first line that stays, and that line's entry is closed
+    // saying what was taken off.
+    var givenUp: LedgerTransactionSnapshot?
+    let staying = Set(draft.lines.map(\.id))
+    if let first = membersByLine.first(where: { $0.value.id == group.parentID }),
+      !staying.contains(first.key),
+      let next = draft.lines.first(where: { membersByLine[$0.id] != nil }),
+      let other = membersByLine.removeValue(forKey: next.id)
+    {
+      membersByLine[first.key] = nil
+      membersByLine[next.id] = first.value
+      givenUp = other
+    }
     var requests: [LedgerStore.CorrectTransactionRequest] = []
     var additions: [LedgerStore.CreateTransactionRequest] = []
     for line in draft.lines {
@@ -622,7 +642,9 @@ public struct LedgerApplication: LedgerClient {
       }
       let current = member.currentRevision
       let lineDraft = try Self.splitLineDraft(
-        line, of: draft, keeping: current.draft.sourceLiterals)
+        line, of: draft,
+        keeping: draft.occurredAt.localDay == current.draft.occurredAt.localDay
+          ? current.draft.sourceLiterals : Self.literalsForAnotherDate(current.draft))
       guard lineDraft != current.draft else { continue }
       requests.append(
         .init(
@@ -630,11 +652,26 @@ public struct LedgerApplication: LedgerClient {
           createdAt: max(createdAt, current.createdAt)))
     }
     // Lines no longer in the purchase. Their history stays, like any closed entry's.
-    let removals = membersByLine.values.map { member in
+    var removals = membersByLine.values.map { member in
       LedgerStore.TombstoneTransactionRequest(
         transactionID: member.id, expectedCurrentRevisionID: member.currentRevision.id,
         createdAt: max(createdAt, member.currentRevision.createdAt))
-    }.sorted { $0.transactionID < $1.transactionID }
+    }
+    if let givenUp, let first = transactions[group.parentID]?.currentRevision {
+      let keeps = Set(["split.purchaseID", "split.lineID", "split.lineOrder", "split.note", "split.description"])
+      let own = givenUp.currentRevision
+      removals.append(
+        .init(
+          transactionID: givenUp.id, expectedCurrentRevisionID: own.id,
+          createdAt: max(createdAt, own.createdAt),
+          draft: try LedgerTransactionDraft(
+            effects: first.draft.effects, categoryID: first.draft.categoryID, kind: first.draft.kind,
+            occurredAt: first.draft.occurredAt, note: first.draft.note,
+            sourceLiterals: own.draft.sourceLiterals.filter { !keeps.contains($0.field) }
+              + first.draft.sourceLiterals.filter { keeps.contains($0.field) },
+            origin: own.draft.origin)))
+    }
+    removals.sort { $0.transactionID < $1.transactionID }
     if !requests.isEmpty || !additions.isEmpty || !removals.isEmpty {
       try store.changeLinkedTransactions(
         correcting: requests, closing: removals, adding: additions, linkedFrom: group.parentID,
@@ -1232,11 +1269,14 @@ public struct LedgerApplication: LedgerClient {
         shown = entry.oneLeg
       }
       return LedgerReportRow(
-        id: kind.rawValue, label: kind.rawValue, amountLiteral: shown.rawLiteral,
+        id: kind.rawValue, label: kind.rawValue,
+        // Text for a person to read, so without the tail of a phone's rounding.
+        amountLiteral: shown.withoutBinaryNoise.rawLiteral,
         unitCode: unitCode, count: entry.count)
     }
     return LedgerReport(
-      title: "Activity by kind", rows: rows, totalLiteral: total.rawLiteral, unitCode: unitCode,
+      title: "Activity by kind", rows: rows,
+      totalLiteral: total.withoutBinaryNoise.rawLiteral, unitCode: unitCode,
       inventory: inventory(from: snapshot), categoryRows: try categoryRows(
         from: snapshot, accounts: accounts, unitCode: unitCode))
   }
@@ -1282,7 +1322,7 @@ public struct LedgerApplication: LedgerClient {
     return totals.compactMap { id, entry in
       guard let category = categories[id] else { return nil }
       return LedgerReportRow(
-        id: id, label: category.name, amountLiteral: entry.0.rawLiteral,
+        id: id, label: category.name, amountLiteral: entry.0.withoutBinaryNoise.rawLiteral,
         unitCode: unitCode, count: entry.1)
     }.sorted { ($0.label, $0.id) < ($1.label, $1.id) }
   }

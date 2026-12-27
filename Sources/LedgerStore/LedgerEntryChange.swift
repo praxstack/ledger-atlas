@@ -90,6 +90,8 @@ extension LedgerApplication {
     let current = Dictionary(
       snapshot.transactions.map { ($0.id, $0.currentRevision) },
       uniquingKeysWith: { first, _ in first })
+    let history = Dictionary(
+      snapshot.revisionHistory.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     var steps: [LedgerStore.EntryStep] = []
     var moved = 0
     for entry in change.entries {
@@ -107,15 +109,19 @@ extension LedgerApplication {
         continue
       }
       if entry.after == nil {
-        // A closed entry comes back as it was closed, which has to be what the change found.
-        let closed = LedgerEntryChange.State(
-          draft: try LedgerStore.withoutImportMarkers(revision.draft).markedWholeAgain(false),
-          tags: snapshot.revisionTags[revision.id] ?? .empty)
-        guard closed == before else {
+        // A closed entry comes back as it was before it was closed, which has to be what the
+        // change found. A line that made way for the first one says something else since.
+        guard let last = revision.predecessorID.flatMap({ history[$0] }),
+          try LedgerEntryChange.state(of: last, in: snapshot) == before
+        else {
           moved += 1
           continue
         }
-        steps.append(.reopen(request))
+        steps.append(
+          .reopen(
+            .init(
+              transactionID: entry.transactionID, expectedCurrentRevisionID: revision.id,
+              createdAt: createdAt, draft: last.draft)))
       } else {
         // Undoing a split: the entry says it is whole, because its links can't be taken away.
         let isJoined =

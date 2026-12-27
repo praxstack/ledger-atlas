@@ -507,7 +507,8 @@ struct SplitFields: Equatable {
       guard let typed = EntryAmount.value(total) else {
         return .problem("Total: \(EntryAmount.problem)")
       }
-      guard typed == sum?.withoutBinaryNoise else {
+      // A line under 0.00000001 is lost when tails are cut off, so the exact sum matches as well.
+      guard typed == sum || typed == sum?.withoutBinaryNoise else {
         return .problem(
           mismatch(unit: unit, formatter: formatter) ?? "The lines don't add up to the total yet.")
       }

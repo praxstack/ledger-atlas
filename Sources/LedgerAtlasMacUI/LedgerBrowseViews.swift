@@ -24,6 +24,8 @@ struct MeasuresWindowWidth: ViewModifier {
 struct LedgerBrowseList: View {
   let transactions: [LedgerTransactionSnapshot]
   let hiddenIDs: Set<String>
+  /// Lines of the split purchases below: counted in every total, but not rows of their own.
+  var splitLineIDs: Set<String> = []
   let accounts: [LedgerAccount]
   let categories: [LedgerCategory]
   let splitPurchases: [LedgerSplitPurchase]
@@ -80,6 +82,8 @@ struct LedgerBrowseList: View {
   @State private var totalsBarHeight: CGFloat = 0
   /// How many entries the view matches across all pages, for "Select all N".
   @State private var matchCount = 0
+  /// The split purchases with a line this view matches.
+  @State private var shownSplits: [LedgerSplitPurchase] = []
   /// What the selected entries add up to, when more than one is selected (#237).
   @State private var selectionTotals: [LedgerBrowseTotal] = []
   @State private var calendarMonth: LedgerBrowseMonth?
@@ -215,6 +219,8 @@ struct LedgerBrowseList: View {
     .onAppear { rebuild() }
     .onChange(of: transactions) { _, _ in rebuild() }
     .onChange(of: hiddenIDs) { _, _ in rebuild() }
+    .onChange(of: splitLineIDs) { _, _ in rebuild() }
+    .onChange(of: splitPurchases) { _, _ in refresh(keepingSelection: true) }
     .onChange(of: revisionTags) { _, _ in rebuild() }
     .onChange(of: tags) { _, _ in rebuild() }
     .onChange(of: mode) { _, _ in
@@ -225,8 +231,8 @@ struct LedgerBrowseList: View {
     .onChange(of: pageIndex) { _, _ in refreshPage() }
   }
 
-  /// File > Export > CSV: every row this view matches (all pages), in the order shown (#170).
-  /// Entries dated after today are in it, shown or not: a file has no line saying some are left out.
+  /// File > Export > CSV: every row this view matches (all pages), in the order shown (#170), and
+  /// each line of a split purchase. Entries dated after today are in it, shown or not: a file has no line saying some are left out.
   private var csvExport: LedgerViewCSV {
     let browser = browser
     let mode = mode
@@ -238,7 +244,7 @@ struct LedgerBrowseList: View {
     return LedgerViewCSV(modeName: mode.rawValue) {
       let byID = Dictionary(
         transactions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-      let shown = browser.matches(mode: mode, filter: filter).compactMap {
+      let shown = browser.counted(mode: mode, filter: filter).compactMap {
         byID[browser.entries[$0].id]
       }
       return LedgerCSVExport.data(shown, names: names, revisionTags: revisionTags)
@@ -431,10 +437,11 @@ struct LedgerBrowseList: View {
   /// "55 transactions", or "55 of 312 transactions" while a filter or search narrows them.
   private var subtitle: String {
     guard let page else { return "" }
-    let total = browser.entries.count
-    let noun = page.matchCount == 1 ? "transaction" : "transactions"
-    return filter.isActive && total != page.matchCount
-      ? "\(page.matchCount) of \(total) \(noun)" : "\(page.matchCount) \(noun)"
+    let total = browser.rowCount + splitPurchases.count
+    let shown = page.matchCount + shownSplits.count
+    let noun = shown == 1 ? "transaction" : "transactions"
+    return filter.isActive && total != shown
+      ? "\(shown) of \(total) \(noun)" : "\(shown) \(noun)"
   }
 
   /// Money in, spending and net for what is shown, in a bar that floats over the foot of the
@@ -508,8 +515,9 @@ struct LedgerBrowseList: View {
 
   @ViewBuilder private var content: some View {
     let state = LedgerBrowseContent.state(
-      isLoading: isLoading, entryCount: browser.entries.count + splitPurchases.count,
-      matchCount: page?.matchCount, filterActive: filter.isActive, mode: mode)
+      isLoading: isLoading, entryCount: browser.rowCount + splitPurchases.count,
+      matchCount: page.map { $0.matchCount + shownSplits.count }, filterActive: filter.isActive,
+      mode: mode)
     switch state {
     case .loading:
       ProgressView("Loading ledger…")
@@ -580,9 +588,9 @@ struct LedgerBrowseList: View {
             sectionHeader(section)
           }
         }
-        if !splitPurchases.isEmpty, page?.pageIndex == 0 {
+        if !shownSplits.isEmpty, page?.pageIndex == 0 {
           Section {
-            ForEach(splitPurchases, id: \.id) { purchase in
+            ForEach(shownSplits, id: \.id) { purchase in
               splitRow(purchase)
                 .contextMenu {
                   if let editSplit {
@@ -1049,14 +1057,16 @@ struct LedgerBrowseList: View {
   private func rebuild() {
     let transactions = transactions
     let hiddenIDs = hiddenIDs
+    let splitLineIDs = splitLineIDs
     let accountNames = accountNames
     let categoryNames = categoryNames
     let revisionTags = revisionTags
     let tagNames = tagNames
     let build: @Sendable () -> LedgerBrowser = {
       LedgerBrowser(
-        transactions: transactions, hiding: hiddenIDs, accountNames: accountNames,
-        categoryNames: categoryNames, revisionTags: revisionTags, tagNames: tagNames)
+        transactions: transactions, hiding: hiddenIDs, countingWithoutRows: splitLineIDs,
+        accountNames: accountNames, categoryNames: categoryNames, revisionTags: revisionTags,
+        tagNames: tagNames)
     }
     buildGeneration += 1
     guard transactions.count > Self.backgroundIndexThreshold else {
@@ -1115,6 +1125,8 @@ struct LedgerBrowseList: View {
       pageIndex = 0
     }
     totals = browser.totals(mode: mode, filter: shown)
+    let matchingSplits = browser.splitPurchaseIDs(mode: mode, filter: shown)
+    shownSplits = splitPurchases.filter { matchingSplits.contains($0.id) }
     refreshSelectionTotals()
     refreshPage()
     refreshCalendar()

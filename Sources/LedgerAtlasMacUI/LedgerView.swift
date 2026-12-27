@@ -86,14 +86,11 @@ struct LedgerView: View {
   /// The day that form starts on, when it was asked for on an empty day of the calendar.
   @State private var formDay: SourceLocalDate?
 
-  /// In To Review, every entry that isn't waiting is hidden too.
+  /// In To Review, every entry that isn't waiting is hidden. A line of a split purchase that
+  /// waits is a row there, so it can be looked at and marked reviewed.
   private var hiddenIDs: Set<String> {
-    guard let review else { return splitTransactionIDs }
-    var hidden = splitTransactionIDs
-    for transaction in transactions where !review.waitingIDs.contains(transaction.id) {
-      hidden.insert(transaction.id)
-    }
-    return hidden
+    guard let review else { return [] }
+    return Set(transactions.lazy.map(\.id).filter { !review.waitingIDs.contains($0) })
   }
 
   private var reviewIsEmpty: Bool {
@@ -116,7 +113,8 @@ struct LedgerView: View {
               .accessibilityLabel(splitNotice)
           }
           LedgerBrowseList(
-            transactions: transactions, hiddenIDs: hiddenIDs, accounts: accounts,
+            transactions: transactions, hiddenIDs: hiddenIDs,
+            splitLineIDs: review == nil ? splitTransactionIDs : [], accounts: accounts,
             categories: categories, splitPurchases: review == nil ? splitPurchases : [],
             selectedIDs: $selectedIDs,
             copy: copy, tombstone: isEditing ? tombstone : nil,

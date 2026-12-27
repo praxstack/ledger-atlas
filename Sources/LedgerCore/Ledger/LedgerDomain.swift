@@ -186,6 +186,25 @@ public struct LedgerCategory: Equatable, Sendable {
     self.displayOrder = displayOrder
     self.hidden = hidden
   }
+
+  /// Merged into the category it is in. Closing one by hand never leaves it hidden, so both
+  /// together say that a merge closed it (ADR 0018).
+  public var isMergedAway: Bool { lifecycle == .tombstoned && hidden && parentID != nil }
+}
+
+extension Collection<LedgerCategory> {
+  /// Where a merged category's entries went, through several merges if need be. Nil for a
+  /// category that wasn't merged.
+  package func mergeDestination(of id: String) -> LedgerCategory? {
+    let byID = Dictionary(map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    var seen: Set<String> = []
+    var cursor = byID[id]
+    while let category = cursor, category.isMergedAway, seen.insert(category.id).inserted {
+      cursor = category.parentID.flatMap { byID[$0] }
+    }
+    guard !seen.isEmpty, let cursor, cursor.lifecycle == .active else { return nil }
+    return cursor
+  }
 }
 
 public struct LedgerTransactionEffect: Equatable, Sendable {

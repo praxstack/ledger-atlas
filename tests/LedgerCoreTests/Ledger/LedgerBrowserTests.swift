@@ -326,6 +326,40 @@ struct LedgerBrowserTests {
     #expect(totals < .seconds(2), "totals took \(totals)")
   }
 
+  @Test("lines of a split count in every total but aren't rows")
+  func splitLinesCountWithoutRows() throws {
+    let lines = [
+      try Self.transaction(11, day: 2, hour: 23, amount: "100"),
+      try Self.transaction(12, day: 2, hour: 1, amount: "20", category: Self.salary),
+    ]
+    let paid = try Self.transaction(13, day: 2, amount: "7")
+    let later = try Self.transaction(14, day: 5, amount: "3")
+    let browser = LedgerBrowser(
+      transactions: lines + [paid, later], countingWithoutRows: Set(lines.map(\.id)))
+    func spent(_ totals: [LedgerBrowseTotal]) -> String? { totals.first?.expense?.description }
+
+    #expect(browser.rowCount == 2)
+    #expect(spent(browser.totals(mode: .daily)) == "130")
+    let page = browser.page(mode: .daily, pageIndex: 0)
+    #expect(page.matchCount == 2)
+    #expect(page.entries.map(\.id) == [later.id, paid.id])
+    #expect(page.sections.map { spent($0.totals) } == ["3", "127"])
+    #expect(
+      browser.page(mode: .monthly, pageIndex: 1, pageSize: 1).sections.map { spent($0.totals) }
+        == ["130"])
+    #expect(browser.pageIndex(of: paid.id, mode: .daily, pageSize: 1) == 1)
+    let days = browser.calendar(year: 2026, month: 1)
+    #expect(days.map { spent($0.totals) } == ["127", "3"])
+    // What a CSV file lists.
+    #expect(browser.counted(mode: .daily, filter: .init()).count == 4)
+
+    // A filter counts only the line that matches, and says which purchase it is part of.
+    let filter = LedgerBrowseFilter(categoryID: Self.salary)
+    #expect(spent(browser.totals(mode: .daily, filter: filter)) == "20")
+    #expect(browser.page(mode: .daily, filter: filter, pageIndex: 0).matchCount == 0)
+    #expect(browser.splitPurchaseIDs(mode: .daily, filter: filter).count == 1)
+  }
+
   @Test func tagFilterAndSearchUseTheCurrentRevisionsTags() throws {
     let transactions = try Self.sample()
     let trip = String(repeating: "e", count: 64)

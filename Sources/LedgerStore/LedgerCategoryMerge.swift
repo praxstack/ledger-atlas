@@ -61,7 +61,8 @@ extension LedgerStore {
   /// Files everything in one category under another and closes the first, in one database
   /// transaction. Every entry gets a new revision, so its history still says where it was.
   ///
-  /// The closed category is kept inside the one it went into. That is what remembers the merge:
+  /// The closed category is kept inside the one it went into, and hidden. That is what remembers
+  /// the merge (`LedgerCategory.isMergedAway`): an entry restored later goes to the new one, and
   /// a newer phone backup that still uses the old category lands in the new one (ADR 0018).
   public func mergeCategory(_ sourceID: String, into targetID: String, createdAt: UTCInstant)
     throws
@@ -97,7 +98,7 @@ extension LedgerStore {
         id: source.id, name: source.name, kind: source.kind, origin: source.origin,
         lifecycle: .tombstoned, parentID: targetID,
         displayOrder: (snapshot.categories.filter { $0.parentID == targetID }
-          .map(\.displayOrder).max() ?? -1) + 1)
+          .map(\.displayOrder).max() ?? -1) + 1, hidden: true)
       try Self.run(
         "UPDATE main.ledger_category SET lifecycle=? WHERE category_id=?",
         values: [.text(closed.lifecycle.rawValue), .text(closed.id)], on: database)

@@ -300,7 +300,8 @@ struct CategoryTreeRow: View {
         Text(summary).font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkTertiary)
       }
       Spacer(minLength: LedgerTheme.Space.s)
-      if category.hidden { LedgerBadge("Hidden", systemImage: "eye.slash") }
+      // A closed category is out of the pickers anyway; a merge leaves it hidden as its mark.
+      if category.hidden, category.lifecycle == .active { LedgerBadge("Hidden", systemImage: "eye.slash") }
       if let month {
         VStack(alignment: .trailing, spacing: LedgerTheme.Space.xs) {
           MoneyText(
@@ -330,7 +331,7 @@ struct CategoryTreeRow: View {
     .onTapGesture(count: 2) { if childCount > 0 { drillIn(category.id) } }
     .accessibilityElement(children: .contain)
     .accessibilityLabel(
-      "\(category.name), \(summary)\(category.hidden ? ", hidden" : "")"
+      "\(category.name), \(summary)\(category.hidden && category.lifecycle == .active ? ", hidden" : "")"
         + (month.map { ", \(formatter.amount($0.amount)) in \(monthTitle ?? "the month shown")" } ?? ""))
   }
 
@@ -367,7 +368,9 @@ struct CategoryTreeRow: View {
       Button("Move up") { move(by: -1) }.disabled(index == 0)
       Button("Move down") { move(by: 1) }.disabled(index >= siblings.count - 1)
       Divider()
-      if category.hidden {
+      if category.lifecycle != .active {
+        EmptyView()
+      } else if category.hidden {
         Button("Show category") { update { try $0.with(hidden: false) } }
       } else {
         Button("Hide category") { update { try $0.with(hidden: true) } }
@@ -437,8 +440,10 @@ struct CategoryEditForm: View {
           Text(tree.label(for: $0.id) ?? $0.name).tag(Optional($0.id))
         }
       }
-      Toggle("Hide this category", isOn: $hidden).disabled(hideBlocker != nil)
-      if let hideBlocker, !hidden { LedgerFormNote(hideBlocker) }
+      if category.lifecycle == .active {
+        Toggle("Hide this category", isOn: $hidden).disabled(hideBlocker != nil)
+        if let hideBlocker, !hidden { LedgerFormNote(hideBlocker) }
+      }
       LedgerFormNote("Past transactions keep this category when you rename or move it.")
     }
   }
