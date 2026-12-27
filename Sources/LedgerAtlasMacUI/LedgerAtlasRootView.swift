@@ -75,6 +75,9 @@ public struct LedgerAtlasRootView: View {
   private let scopeStopper: (URL) -> Void
   /// The calendar day Upcoming is made for. Tests fix it so captures read the same every day.
   private let todayOverride: (() -> SourceLocalDate)?
+  /// When each ledger was last backed up (#289). Tests don't write it to this Mac's settings.
+  @State private var backups: LedgerBackupLog
+  private let keepsBackupLog: Bool
 
   public init(
     initialSelection: AppDestination = .defaultSelection,
@@ -85,7 +88,7 @@ public struct LedgerAtlasRootView: View {
       appLock: LedgerAppLock(), productSettings: .load(),
       bookmarkStore: SecurityScopedBookmarkStore(),
       widgetProjectionPublisher: LedgerWidgetAvailability.publisherForThisBuild(),
-      intentConsumer: { LedgerIntentBridge.consume() })
+      intentConsumer: { LedgerIntentBridge.consume() }, backups: .load())
   }
 
   package init(
@@ -99,8 +102,11 @@ public struct LedgerAtlasRootView: View {
     scopeStarter: @escaping (URL) -> Bool = { LedgerLocations.startAccess($0) },
     scopeStopper: @escaping (URL) -> Void = { LedgerLocations.stopAccess($0) },
     initialColumnVisibility: NavigationSplitViewVisibility = .automatic,
-    today: (() -> SourceLocalDate)? = nil
+    today: (() -> SourceLocalDate)? = nil,
+    backups: LedgerBackupLog? = nil
   ) {
+    _backups = State(initialValue: backups ?? LedgerBackupLog())
+    keepsBackupLog = backups != nil
     _selection = State(initialValue: initialSelection)
     _columnVisibility = State(initialValue: initialColumnVisibility)
     _session = State(
@@ -125,6 +131,7 @@ public struct LedgerAtlasRootView: View {
         // snapshot cancels this task and its result is dropped.
         let snapshot = journey.snapshot
         let day = balanceDay
+        if snapshot != nil { noteBackup { $0.watch($1, on: day) } }
         let listed = await Task.detached(priority: .userInitiated) {
           snapshot.map {
             LedgerSidebarAccount.list(
@@ -1699,7 +1706,8 @@ public struct LedgerAtlasRootView: View {
     } else if selection == .overview {
       OverviewSurface(
         snapshot: journey.snapshot, generation: journey.snapshotGeneration,
-        settings: productSettings, today: balanceDay, show: { selection = $0 })
+        settings: productSettings, today: balanceDay, show: { selection = $0 },
+        backupDue: backupDue, backupLater: { noteBackup { $0.later($1, on: balanceDay) } })
     } else if selection == .ledger || selection == .toReview {
       let listing = splitListing
       LedgerView(
@@ -1860,7 +1868,9 @@ public struct LedgerAtlasRootView: View {
           panel.nameFieldStringValue = "ledger-atlas-backup.sqlite"
           guard panel.runModal() == .OK, let url = panel.url else { return }
           do {
+            let started = UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds())
             let digest = try journey.backupCanonicalLedger(to: url)
+            noteBackup { $0.saved($1, on: balanceDay, at: started) }
             // A backup with imported history opens on another Mac only with its recovery key.
             let needsKey = journey.ledgerURL.map {
               (try? LedgerReceiptTrust.recoveryKeyFile(for: $0)) != nil
@@ -1877,7 +1887,8 @@ public struct LedgerAtlasRootView: View {
         reset: journey.snapshot.map { _ in resetLedger },
         saveRecoveryKey: journey.snapshot.map { _ in saveRecoveryKey },
         exportXLSX: journey.snapshot.map { _ in exportXLSXWorkbook },
-        importXLSX: journey.snapshot.map { _ in importXLSXWorkbook }
+        importXLSX: journey.snapshot.map { _ in importXLSXWorkbook },
+        lastBackup: journey.snapshot == nil ? nil : lastBackup
       )
       .id(selection)
     } else if selection == .transfers {
@@ -2099,6 +2110,30 @@ public struct LedgerAtlasRootView: View {
       ) { openLedger() }
       .id(selection)
     }
+  }
+
+  /// Changes the backup log for the open ledger, and keeps it for the next launch.
+  private func noteBackup(_ change: (inout LedgerBackupLog, URL) -> Void) {
+    guard let ledger = journey.ledgerURL else { return }
+    var changed = backups
+    change(&changed, ledger)
+    guard changed != backups else { return }
+    backups = changed
+    if keepsBackupLog { changed.save() }
+  }
+
+  /// What Overview says when a month has passed without a backup; nil while there is no need.
+  private var backupDue: String? {
+    guard let snapshot = journey.snapshot, let ledger = journey.ledgerURL,
+      backups.isDue(ledger, on: balanceDay, transactions: snapshot.transactions)
+    else { return nil }
+    return lastBackup
+  }
+
+  private var lastBackup: String {
+    LedgerBackupLog.sentence(
+      journey.ledgerURL.flatMap { backups.lastBackup(of: $0) },
+      LedgerDisplayFormatter(settings: productSettings))
   }
 
   /// Answers questions typed into Search, from the ledger that is open.

@@ -460,6 +460,8 @@ struct BackupSurface: View {
   /// Spreadsheet exchange, wired by the XLSX work. Nil hides the buttons.
   var exportXLSX: (() -> Void)? = nil
   var importXLSX: (() -> Void)? = nil
+  /// When this ledger was last backed up, in words. Nil without a ledger.
+  var lastBackup: String? = nil
 
   var body: some View {
     LedgerCardColumn {
@@ -504,6 +506,12 @@ struct BackupSurface: View {
           .font(LedgerTheme.Typeface.secondary)
           .foregroundStyle(LedgerTheme.inkSecondary)
           .fixedSize(horizontal: false, vertical: true)
+        if let lastBackup {
+          Text(lastBackup)
+            .font(LedgerTheme.Typeface.bodyEmphasis)
+            .foregroundStyle(LedgerTheme.ink)
+            .fixedSize(horizontal: false, vertical: true)
+        }
         LedgerButtonRow {
           Button("Save 1:1 backup…", action: saveBackup)
             .buttonStyle(LedgerPrimaryButtonStyle())
