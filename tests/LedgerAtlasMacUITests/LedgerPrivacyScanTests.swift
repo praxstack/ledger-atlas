@@ -101,32 +101,32 @@ import Testing
   #expect(leaks.isEmpty, "ledger data was written outside the ledger's folder: \(leaks)")
 }
 
-/// Leaving the device: the signed app's and widget's sandboxes have no outgoing-network
-/// entitlement, so macOS refuses any connection they try to make. The one incoming one is the
-/// app's Local Web Access server.
+/// Leaving the device: macOS refuses any connection the widget tries to make. The app may connect
+/// out only for exchange rates, which are off until the person turns them on (ADR 0016); the code
+/// checks below hold it to that. The incoming one is the app's Local Web Access server.
 @Test(arguments: ["LedgerAtlas.entitlements", "LedgerAtlasWidget.entitlements"])
-func theAppCannotOpenNetworkConnections(_ file: String) throws {
+func onlyTheAppMayConnectOut(_ file: String) throws {
   let url = repositoryRoot().appendingPathComponent(file)
   let data = try Data(contentsOf: url)
   let entitlements = try #require(
     try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
   #expect(entitlements["com.apple.security.app-sandbox"] as? Bool == true, "\(file): sandbox off")
-  #expect(entitlements["com.apple.security.network.client"] == nil, "\(file): may connect out")
   var allowed: Set<String> = ["com.apple.security.app-sandbox", "com.apple.security.application-groups"]
   if file == "LedgerAtlas.entitlements" {
     allowed.formUnion([
       "com.apple.security.files.user-selected.read-write",
       "com.apple.security.files.bookmarks.app-scope", "com.apple.security.network.server",
+      "com.apple.security.network.client",
     ])
   }
   #expect(Set(entitlements.keys).subtracting(allowed).isEmpty, "\(file): new entitlements, review them")
 }
 
-/// Leaving the device, in the code: only the phone and iPad view's server touches the network
-/// (ADR 0013). It listens on one address, loopback or the Mac's private home-network address,
+/// Leaving the device, in the code: only the phone and iPad view's server (ADR 0013) and the
+/// exchange rate download (ADR 0016) touch the network. The server listens on one address, loopback or the Mac's private home-network address,
 /// never on every address, and drops connections from anywhere but this Mac and private
 /// home-network addresses. The address rules themselves are tested in LedgerWebTests.
-@Test func onlyTheWebPortalUsesTheNetwork() throws {
+@Test func onlyTheWebPortalAndTheExchangeRatesUseTheNetwork() throws {
   let networkAPIs = [
     "URLSession", "URLRequest", "NWConnection(", "NWListener", "NWBrowser", "CFSocket",
     "CFStream", "socket(", "import Network", "WKWebView", "NSURLConnection",
@@ -137,7 +137,20 @@ func theAppCannotOpenNetworkConnections(_ file: String) throws {
       if !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") { users.insert(file) }
     }
   }
-  #expect(users == ["LedgerWebPortal.swift"], "network code outside the web portal: \(users)")
+  #expect(
+    users == ["LedgerWebPortal.swift", "ExchangeRateFeed.swift"],
+    "network code outside the web portal and the exchange rates: \(users)")
+  let feed = try #require(try shippedSources().first { $0.0 == "ExchangeRateFeed.swift" })
+  let addresses = feed.1.joined(separator: "\n").matches(of: try Regex(#"https?://[^"\s]+"#))
+    .map { String($0.0) }
+  #expect(addresses == [ExchangeRateFeed.address], "the rates have one address: \(addresses)")
+  // The request carries nothing of the person's: it takes no arguments and has no body.
+  #expect(feed.1.contains { $0.contains("static func download() async throws -> Data") })
+  #expect(!feed.1.contains { $0.contains("httpBody") || $0.contains("httpMethod") })
+  let callers = try shippedSources().filter { file, lines in
+    file != "ExchangeRateFeed.swift" && lines.contains { $0.contains("ExchangeRateFeed.") }
+  }.map(\.0)
+  #expect(callers == ["LedgerAtlasRootView.swift"], "only the updater may start a download")
   let portal = try #require(try shippedSources().first { $0.0 == "LedgerWebPortal.swift" })
   let source = portal.1.joined(separator: "\n")
   #expect(source.contains("host = .loopback"), "This Mac only no longer binds to loopback")

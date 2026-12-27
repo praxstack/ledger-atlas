@@ -135,3 +135,37 @@ private func entry(
     #expect(line.amount == move.from.1)
   }
 }
+
+/// #295: with rates on, one line adds the other currencies; without, nothing changes.
+@Test func overviewEstimatesEveryCurrencyTogetherOnlyWithRates() throws {
+  func account(_ seed: String, _ unit: String) throws -> LedgerAccount {
+    try LedgerAccount(
+      id: StableLedgerID.account(origin: origin, localKey: key(seed)), name: unit,
+      currencyUnit: unit, origin: origin)
+  }
+  func model(_ accounts: [LedgerAccount]) throws -> OverviewModel {
+    let pay = try entry("1", accounts[0], .increase, "1000", kind: .income, month: 11, day: 1)
+    return try OverviewModel(
+      snapshot: LedgerStore.LedgerReadSnapshot(
+        accounts: accounts, transactions: [pay], revisionHistory: [pay.currentRevision],
+        undisplayedImportedEventCount: 0, categories: []),
+      today: SourceLocalDate(year: 2026, month: 11, day: 20), rule: LedgerPeriodRule())
+  }
+  let rates = LedgerExchangeRates(
+    day: try SourceLocalDate(year: 2026, month: 11, day: 19),
+    perEuro: ["INR": try ExactDecimal("100"), "USD": try ExactDecimal("1.25")])
+  let formatter = LedgerDisplayFormatter(settings: LedgerProductSettings(localeIdentifier: "en_IN"))
+  let rupees = try account("a", "INR")
+  let two = try model([rupees, try account("b", "USD")])
+  #expect(two.netByUnit["INR"] == (try ExactDecimal("1000")))
+  #expect(OverviewWording.withOtherCurrencies(two, rates: nil, formatter: formatter) == nil)
+  let line = try #require(
+    OverviewWording.withOtherCurrencies(two, rates: rates, formatter: formatter))
+  #expect(line.hasPrefix("About ") && line.contains("1,000") && line.contains("Central Bank"))
+  let one = try model([rupees])
+  #expect(OverviewWording.withOtherCurrencies(one, rates: rates, formatter: formatter) == nil)
+  let unknown = try model([rupees, try account("c", "AED")])
+  #expect(
+    OverviewWording.withOtherCurrencies(unknown, rates: rates, formatter: formatter)
+      == "No exchange rate for AED, so there is no total with other currencies.")
+}

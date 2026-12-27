@@ -21,3 +21,5 @@ new version; the app does not update itself.
 - The app lock hides the open ledger. Ledger files and backups on disk are not encrypted.
 - The phone and iPad view uses plain HTTP on the home network, is read-only and is off until you
   start it (`docs/decisions/0013-phone-and-ipad-view.md`).
+- The app goes online only to download exchange rates, and only once you turn that on in Settings
+  (`docs/decisions/0016-exchange-rates-off-by-default.md`).

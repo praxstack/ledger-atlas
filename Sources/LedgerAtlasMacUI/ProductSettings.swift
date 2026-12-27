@@ -33,6 +33,26 @@ public struct LedgerProductSettings: Codable, Equatable, Sendable {
     case reduced
   }
 
+  /// How often exchange rates are downloaded (#295). Off until the person chooses otherwise,
+  /// because it is the only thing the app connects to the internet for.
+  public enum ExchangeRates: String, CaseIterable, Codable, Sendable {
+    case off
+    case whenAsked
+    case daily
+    case weekly
+    case monthly
+
+    /// Seconds between two updates; nil when none starts by itself.
+    public var interval: TimeInterval? {
+      switch self {
+      case .off, .whenAsked: nil
+      case .daily: 86_400
+      case .weekly: 7 * 86_400
+      case .monthly: 30 * 86_400
+      }
+    }
+  }
+
   /// Fields that can hold an invalid value. Settings UI focuses the reported field.
   public enum Field: String, CaseIterable, Hashable, Sendable {
     case localeIdentifier
@@ -69,6 +89,7 @@ public struct LedgerProductSettings: Codable, Equatable, Sendable {
   /// Hide amounts (#173, ⇧⌘H): every figure on screen shows as bullets, and on the phone and
   /// iPad view too. Exports and App Intent results are not covered, and Settings says so.
   public var hidesAmounts: Bool
+  public var exchangeRates: ExchangeRates
 
   /// What Hide amounts covers, as Settings states it.
   public static let hideAmountsScope =
@@ -85,7 +106,8 @@ public struct LedgerProductSettings: Codable, Equatable, Sendable {
     firstWeekday: Int = 1, periodStartDay: Int = 1,
     startScreen: AppDestination = .overview, amountColors: AmountColors = .incomeGreen,
     carryOverEnabled: Bool = false, motion: Motion = .followSystem,
-    remindersEnabled: Bool = false, reminderHour: Int = 9, hidesAmounts: Bool = false
+    remindersEnabled: Bool = false, reminderHour: Int = 9, hidesAmounts: Bool = false,
+    exchangeRates: ExchangeRates = .off
   ) {
     self.appearance = appearance
     self.localeIdentifier = localeIdentifier
@@ -99,6 +121,7 @@ public struct LedgerProductSettings: Codable, Equatable, Sendable {
     self.remindersEnabled = remindersEnabled
     self.reminderHour = min(max(reminderHour, Self.reminderHours.lowerBound), Self.reminderHours.upperBound)
     self.hidesAmounts = hidesAmounts
+    self.exchangeRates = exchangeRates
   }
 
   // MARK: Validation
@@ -178,7 +201,7 @@ public struct LedgerProductSettings: Codable, Equatable, Sendable {
   private enum CodingKeys: String, CodingKey {
     case appearance, localeIdentifier, timeZoneIdentifier, firstWeekday, periodStartDay
     case startScreen, amountColors, carryOverEnabled, motion, remindersEnabled, reminderHour
-    case hidesAmounts
+    case hidesAmounts, exchangeRates
   }
 
   /// Decodes field by field. A missing or invalid field falls back to its default instead of
@@ -204,6 +227,7 @@ public struct LedgerProductSettings: Codable, Equatable, Sendable {
     remindersEnabled = value(.remindersEnabled, defaults.remindersEnabled)
     reminderHour = value(.reminderHour, defaults.reminderHour) { Self.reminderHours.contains($0) }
     hidesAmounts = value(.hidesAmounts, defaults.hidesAmounts)
+    exchangeRates = value(.exchangeRates, defaults.exchangeRates)
   }
 
   private static func isKnownLocale(_ identifier: String) -> Bool {

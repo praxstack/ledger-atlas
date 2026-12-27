@@ -3,7 +3,7 @@ import SwiftUI
 
 /// What the About screen says about the app: its links and its version.
 enum LedgerAbout {
-  /// One row that opens a web page in the person's browser. The app itself never connects.
+  /// One row that opens a web page in the person's browser. The app itself connects to nothing here.
   struct WebLink: Identifiable {
     let id: String
     let title: String

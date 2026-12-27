@@ -55,6 +55,8 @@ struct OverviewModel: Sendable {
   /// The currency of each account that counts in totals but not here, because Overview adds up
   /// `unitCode` only and never converts. The screen says how many there are.
   let otherUnits: [String]
+  /// Net worth in each currency that counts, `unitCode` included, for an estimate of it all.
+  let netByUnit: [String: ExactDecimal]
   /// Twelve month-end closes, oldest first. The month in progress closes today.
   let history: [NetWorthPoint]
   /// This month's statistics and the six-month trend (money in and out).
@@ -93,6 +95,10 @@ struct OverviewModel: Sendable {
     hasLaterEntries = sheet.laterChanges[unit] != nil
     otherUnits = snapshot.accounts.filter { $0.countsInTotals && $0.currencyUnit != unit }
       .map(\.currencyUnit)
+    let counted = Set(otherUnits).union([unit])
+    netByUnit = Dictionary(
+      sheet.summaries.filter { counted.contains($0.unitCode) }.map { ($0.unitCode, $0.net) },
+      uniquingKeysWith: { first, _ in first })
     if closes.count >= 2 {
       monthChange = try CurrencyAmount(
         unitCode: unit, amount: try closes[closes.count - 1].subtracting(closes[closes.count - 2]))
