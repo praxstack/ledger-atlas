@@ -69,3 +69,24 @@ import Testing
   #expect(published.lastPathComponent == "Home.sqlite")
   #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["Home.sqlite"])
 }
+
+/// Removing a ledger after a change to it leaves nothing behind, and leaves other ledgers alone.
+/// The journal binding, which the store writes at the first change, used to stay.
+@Test func removingAnEditedLedgerLeavesNoFiles() throws {
+  let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: base) }
+  let directory = try LedgerLocations.ledgersDirectory(base: base)
+  let ledger = directory.appendingPathComponent("Home.sqlite")
+  let other = directory.appendingPathComponent("Home 2.sqlite")
+  try LedgerDemoTour.makeDemoLedger(at: ledger, withBalanceReceipt: true)
+  try Data("other".utf8).write(to: other)
+  let binding = URL(fileURLWithPath: ledger.path + "-journal.ledger-atlas-binding")
+  #expect(FileManager.default.fileExists(atPath: binding.path), "nothing to remove any more")
+
+  LedgerLocations.removeLedgerFiles(at: ledger)
+
+  // The store's hidden lifecycle lock is shared by every ledger in the folder.
+  #expect(
+    try FileManager.default.contentsOfDirectory(atPath: directory.path)
+      .filter { !$0.hasPrefix(".") } == ["Home 2.sqlite"])
+}

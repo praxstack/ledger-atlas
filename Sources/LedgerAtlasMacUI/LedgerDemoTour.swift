@@ -98,8 +98,10 @@ package enum LedgerDemoTour {
   }
 
   /// Screens photographed again halfway down, in light and in dark, to see that the toolbar
-  /// stays readable over what scrolls under it.
-  package static let scrolled: [AppDestination] = [.overview, .ledger, .insights, .accounts, .search]
+  /// stays readable over what scrolls under it. The last two are short: they are here for dark.
+  package static let scrolled: [AppDestination] = [
+    .overview, .ledger, .insights, .accounts, .search, .budgets, .localAccess,
+  ]
 
   /// Scrolls the screen (the widest scroll view, so not the sidebar) to its middle.
   @MainActor
