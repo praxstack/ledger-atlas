@@ -91,6 +91,7 @@ struct LedgerUpdateReviewView: View {
   private var unchangedText: String {
     let count = update.unchangedAccountCount
     if update.changedBalances.isEmpty { return "No balance changes" }
+    if count == 0 { return "" }
     return "\(count) \(count == 1 ? "account" : "accounts") unchanged"
   }
 
