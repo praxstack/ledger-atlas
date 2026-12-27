@@ -131,8 +131,15 @@ import Testing
     captureLog("opened \(sheet.title)")
     pump(0.6)
     // The sheet and the window behind it, read on the main thread.
-    let text = (inProcessAccessibilityTree(of: sheetWindow) + root.accessibilityElements())
+    let sheetElements = inProcessAccessibilityTree(of: sheetWindow)
+    let text = (sheetElements + root.accessibilityElements())
       .map { "\($0.spokenName) \($0.value)" }
+    if case .editAccount(_, let name) = sheet {
+      // The window behind the sheet names every account, so only the sheet's own field shows
+      // whose sheet this is.
+      let opened = sheetElements.contains { $0.spokenName == "Account name" && $0.value == name }
+      #expect(opened, "\(record.key): the sheet that opened isn't \(name)'s")
+    }
     captureLog("read \(text.count) elements")
     var pair: [Data] = []
     for appearance in CaptureAppearance.allCases {
@@ -563,7 +570,8 @@ enum CaptureSheet: Sendable {
       guard root.click(named: "New account") else { return nil }
     case .editAccount(let row, let name):
       // The Actions menus only work while editing. Each account row has one, labelled
-      // with the account's name; `row` is the fallback, counting pop-ups from the top.
+      // with the account's name; `row` is the fallback, counting the rows' own menus from the
+      // top. A group's menu has its label, so it is never counted.
       guard root.click(named: "Edit") else { return nil }
       try await root.settle()
       guard root.chooseMenuItem("Edit account", from: "Actions for \(name)", orRow: row)
@@ -918,7 +926,7 @@ extension MountedRoot {
   }
 
   /// Picks an item from the pop-up button with this accessibility label (or else the n-th
-  /// pop-up, top to bottom), as choosing it with the mouse would, without opening the menu.
+  /// pop-up without a label, top to bottom), as choosing it with the mouse would, without opening the menu.
   func chooseMenuItem(_ title: String, from label: String, orRow row: Int) -> Bool {
     func popUps(in view: NSView) -> [NSPopUpButton] {
       ((view as? NSPopUpButton).map { [$0] } ?? []) + view.subviews.flatMap(popUps)
@@ -929,9 +937,10 @@ extension MountedRoot {
     }
     let described = ordered.map { ($0.accessibilityLabel() ?? "-") + ($0.isEnabled ? "" : " (off)") }
     captureLog("pop-ups: \(described)")
+    let unnamed = ordered.filter { ($0.accessibilityLabel() ?? "").isEmpty }
     let popUp =
       ordered.first { $0.accessibilityLabel() == label }
-      ?? (ordered.indices.contains(row) ? ordered[row] : nil)
+      ?? (unnamed.indices.contains(row) ? unnamed[row] : nil)
     guard let popUp, let menu = popUp.menu else {
       captureLog("no pop-up \(label) or \(row); \(ordered.count) pop-ups")
       return false

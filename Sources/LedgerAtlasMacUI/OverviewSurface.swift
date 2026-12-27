@@ -272,6 +272,11 @@ private struct NetWorthHero: View {
               .font(LedgerTheme.Typeface.caption)
               .foregroundStyle(LedgerTheme.inkTertiary)
           }
+          if let notCounted = OverviewWording.notCounted(model.otherUnits) {
+            Text(notCounted)
+              .font(LedgerTheme.Typeface.caption)
+              .foregroundStyle(LedgerTheme.inkTertiary)
+          }
         }
         Spacer(minLength: LedgerTheme.Space.s)
         // One range would be a switch with nothing to switch to.

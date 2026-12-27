@@ -444,7 +444,7 @@ public struct LedgerAtlasRootView: View {
     }
     let url = LedgerLocations.availableURL(named: "Sample Household", in: directory)
     do {
-      try LedgerDemoTour.makeDemoLedger(at: url, withBalanceReceipt: false)
+      try LedgerDemoTour.makeDemoLedger(at: url, withBalanceReceipt: false, today: balanceDay)
     } catch {
       journey.recordFailure("The sample ledger could not be made.")
       return
@@ -712,7 +712,7 @@ public struct LedgerAtlasRootView: View {
       log("showing 00-welcome.png")
       try await Task.sleep(for: .milliseconds(2_500))
       for line in LedgerDemoTour.layoutReport("Welcome") { log(line) }
-      try LedgerDemoTour.makeDemoLedger(at: url)
+      try LedgerDemoTour.makeDemoLedger(at: url, today: balanceDay)
       log("demo ledger created")
       performLedgerSelection(.open, url: url)
       for _ in 0..<100 where journey.snapshot == nil {

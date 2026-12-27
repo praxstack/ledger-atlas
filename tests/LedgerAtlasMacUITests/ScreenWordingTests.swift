@@ -159,3 +159,10 @@ private func rupees(_ literal: String) throws -> CurrencyAmount {
       == "Nothing came in or went out. Not counted: 2 transfers and 1 balance adjustment, because they are neither."
   )
 }
+
+@Test func overviewSaysWhichAccountsItDoesNotAddUp() {
+  #expect(OverviewWording.notCounted([]) == nil)
+  #expect(OverviewWording.notCounted(["USD"]) == "Not counting 1 account in USD.")
+  #expect(OverviewWording.notCounted(["USD", "USD"]) == "Not counting 2 accounts in USD.")
+  #expect(OverviewWording.notCounted(["USD", "EUR"]) == "Not counting 2 accounts in other currencies.")
+}
