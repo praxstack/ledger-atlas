@@ -40,12 +40,11 @@ script**. You can't change environment settings from a session. Remind them:
 - Keep the run under ~5 minutes so the environment is cached. Default budget: 240 s.
 - Never put a token in the setup script.
 
-## Private repos (praxstack/agent-skills)
+## Private repos
 
-They are unreachable during setup, so they show as skipped. To add them in the
-current session: if the repo is attached to the session, re-run the script; or
-the user sets `SKILL_SETUP_GH_TOKEN` (read-only) in that shell. The lasting fix
-is to move the needed skills into a public repo.
+A setup script can't read them, so every source must be public. To add a skill,
+put it in `library/` of praxstack/skills-and-personas (licence allows sharing,
+nothing personal in it), bump `LIBRARY_REF`, and add its name to `EXTRA_SKILLS`.
 
 ## Bump a pin
 

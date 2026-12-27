@@ -1,17 +1,23 @@
 #!/usr/bin/env bash
+[ "${SKILL_SETUP_DRY_RUN:-0}" = 1 ] || KIT_GSTACK=0 timeout 60 bash -c 'curl -fsSL --retry 3 --max-time 20 https://raw.githubusercontent.com/praxstack/claude-cloud-kit/main/loader.sh | bash' || true
 # =============================================================================
-# cloud-skill-setup.sh  v2.0.1
+# cloud-skill-setup.sh  v2.1.0
 # Skills and tools for Claude Code cloud sessions (claude.ai/code environments).
 #
-# Runs with no agent and no questions. Every source is pinned. Downloads run in
+# Runs with no agent and no questions. Every pack is pinned. Downloads run in
 # parallel under one time budget, so the run stays under the ~5 minute limit that
 # lets Anthropic cache the environment. Every failure is logged and skipped.
 # The script always exits 0, so it can never stop a session from starting.
 #
+# The curl line above installs the shared rules and skills from
+# praxstack/claude-cloud-kit first. Skills the kit already installed are kept. It
+# follows that repo's main branch on purpose, so kit updates need no new paste. It
+# gets at most 60 s, and that time counts toward the budget below.
+#
 # Packs, in priority order (the first pack to claim a skill name wins):
 #   gstack       garrytan/gstack (MIT). Runs its own ./setup (needs bun).
-#   tstack       Theo's skills incl. council. praxstack/agent-skills/tstack when
-#                reachable, else t3dotgg/tstack (MIT).
+#   tstack       Theo's skills incl. council, with Prax's edits:
+#                praxstack/tstack-generic, branch prax-main (MIT).
 #   pstack       praxstack/cursor-plugins/pstack (MIT).
 #   superpowers  obra/superpowers (MIT). Skills only, no hook.
 #   matt         mattpocock/skills (MIT): engineering, productivity, misc.
@@ -24,8 +30,8 @@
 #   community    vetted gap-fillers: find-skills, find-docs (Context7), playwright-cli.
 #   anthropic    anthropics/skills, Apache-2.0 ones. OFF by default: the claude.ai
 #                account already ships them as anthropic-skills:*.
-#   research     deep-research, local-deep-research (praxstack/agent-skills).
-#   extras       hand-picked list from praxstack/agent-skills (EXTRA_SKILLS).
+#   research     deep-research (praxstack/skills-and-personas, library/).
+#   extras       hand-picked list from the same library (EXTRA_SKILLS).
 #
 # Not installed on purpose: llm-council-plus is a web app that needs OpenRouter
 # keys, not a skill. tstack's `council` skill covers multi-model review.
@@ -35,12 +41,8 @@
 #   B) Or run it in a session:  bash scripts/cloud-skill-setup.sh
 #   Dry run (changes nothing):  SKILL_SETUP_DRY_RUN=1 bash scripts/cloud-skill-setup.sh
 #
-# Private repos: a setup script runs before the environment's variables, network
-# secrets and GitHub proxy exist, so praxstack/agent-skills (private) cannot be read
-# there. The script tries once, fails fast, and falls back. In a running session,
-# or locally, set SKILL_SETUP_GH_TOKEN (read-only token) and re-run to add it.
-# The token goes to git through GIT_CONFIG_* variables, never argv or the log,
-# and only for https://github.com/praxstack/.
+# Every source is public: a setup script runs before the environment's variables,
+# secrets and GitHub proxy exist, so it can never read a private repo.
 #
 # Output:  ~/.claude/skill-setup/report.md   (read this first)
 #          ~/.claude/skill-setup/report.json (machine readable)
@@ -56,14 +58,14 @@ if [ -z "${BASH_VERSINFO:-}" ] || [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
   exit 0
 fi
 
-SETUP_VERSION="2.0.1"
+SETUP_VERSION="2.1.0"
 
 # ---------- settings ----------------------------------------------------------
 
 SKILL_PACKS="${SKILL_PACKS:-gstack tstack pstack superpowers matt personas openspec speckit graphify hyperframes uizze community research extras}"
 
-# core = curated lists (recommended). broad = also every skill in agent-skills and
-# skills-and-personas/skills. Hundreds of skills crowd Claude's skill list.
+# core = curated lists (recommended). broad = also every skill in library/ and
+# skills/ of skills-and-personas. Hundreds of skills crowd Claude's skill list.
 SKILL_PROFILE="${SKILL_PROFILE:-core}"
 
 # Skill names never to install, from any pack (space separated). Account skills
@@ -95,7 +97,6 @@ SKILL_SETUP_DRY_RUN="${SKILL_SETUP_DRY_RUN:-0}"
 
 # ---- pins: third-party. To update: read upstream changes, bump, re-test. ----
 GSTACK_REF="${GSTACK_REF:-c1900088d55d7c9e11037b0df98133559af9a1a3}"
-TSTACK_UPSTREAM_REF="${TSTACK_UPSTREAM_REF:-1085050f3baed1ac724caa4a8166145fb2ac88af}"
 SUPERPOWERS_REF="${SUPERPOWERS_REF:-2ce8aa15d05bd57213e6f746f953aafb7ded7a8b}"
 MATT_REF="${MATT_REF:-4ae2317ddb22b046e26455e4f9c9b3aaaf62212d}"
 OPENSPEC_REF="${OPENSPEC_REF:-27c0515724decc633818c735ee596481eec78a8b}"
@@ -109,8 +110,9 @@ ANTHROPIC_SKILLS_REF="${ANTHROPIC_SKILLS_REF:-ca45fc496a3436251f191354091d557da3
 
 # ---- pins: Prax's repos. Pinned for repeatable builds; `main` follows the branch. ----
 PSTACK_REF="${PSTACK_REF:-465182b4ddffe141eeca774ee2c22d72f684553c}"
-PERSONAS_REF="${PERSONAS_REF:-b47380c9b254ab26c655ef04dd69b9795b2bccfa}"
-AGENT_SKILLS_REF="${AGENT_SKILLS_REF:-main}"   # private, so it cannot be pre-resolved
+TSTACK_REF="${TSTACK_REF:-6c53ef1e427b55718e3eedfe6c4ce8a7f0269d5b}"
+PERSONAS_REF="${PERSONAS_REF:-64e1384177afb9721688ed965db26c512f1b42a2}"
+LIBRARY_REF="${LIBRARY_REF:-81983acff019bad75c064aa9ddeafc9bd8bcc475}"
 
 # ---- curated lists ----
 EXTRA_SKILLS="${EXTRA_SKILLS:-api-design api-and-interface-design accessibility animation
@@ -122,7 +124,7 @@ PERSONA_SKILLS="${PERSONA_SKILLS:-teacher teach-pro-max superimprove coding-agen
   cross-agent-handoff ultra-reasoning-operator measure-before-you-fix resolve-before-asking
   data-loss-gate repo-architecture testing fact-check}"
 
-RESEARCH_SKILLS="${RESEARCH_SKILLS:-deep-research local-deep-research}"
+RESEARCH_SKILLS="${RESEARCH_SKILLS:-deep-research}"
 
 HYPERFRAMES_SKILLS="${HYPERFRAMES_SKILLS:-hyperframes hyperframes-cli hyperframes-registry media-use
   remotion-to-hyperframes reverse-any-video slideshow figma}"
@@ -183,19 +185,9 @@ export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"
 STATUS=(); SKIPPED=(); JSON_PACKS=()
 declare -gA CLAIMED=() ACCOUNT=() SKIPSET=()
 FAILED_ANY=0
-START_EPOCH="$(date +%s)"
+START_EPOCH=$(( $(date +%s) - SECONDS ))  # SECONDS: time already spent on the kit
 DRY=0; [ "$SKILL_SETUP_DRY_RUN" = 1 ] && DRY=1
 for s in $SKIP_SKILLS; do SKIPSET["$s"]=1; done
-
-HAVE_TOKEN=0
-if [ -n "${SKILL_SETUP_GH_TOKEN:-}" ]; then
-  _b64="$(printf 'x-access-token:%s' "$SKILL_SETUP_GH_TOKEN" | base64 | tr -d '\n')"
-  export GIT_CONFIG_COUNT=1
-  export GIT_CONFIG_KEY_0="http.https://github.com/praxstack/.extraheader"
-  export GIT_CONFIG_VALUE_0="Authorization: Basic $_b64"
-  unset _b64
-  HAVE_TOKEN=1
-fi
 
 # ---------- helpers -----------------------------------------------------------
 
@@ -421,17 +413,14 @@ wait_all() {
 
 # ---- job bodies (no shared state: they only write files) ----
 
-AGENT_SKILLS="$STORE/agent-skills"
-job_agent_skills() {
-  CURRENT_JOB=agent_skills
-  if [ "$SKILL_PROFILE" = broad ]; then
-    enough_disk || return 1
-    fetch_repo https://github.com/praxstack/agent-skills.git "$AGENT_SKILLS" "$AGENT_SKILLS_REF"
-  else
-    # shellcheck disable=SC2046
-    fetch_repo https://github.com/praxstack/agent-skills.git "$AGENT_SKILLS" "$AGENT_SKILLS_REF" \
-      tstack $(words "$RESEARCH_SKILLS") $(words "$EXTRA_SKILLS")
-  fi
+LIBRARY="$STORE/skill-library"
+job_library() {
+  CURRENT_JOB=library
+  local s paths=()
+  if [ "$SKILL_PROFILE" = broad ]; then paths=(library)
+  else for s in $RESEARCH_SKILLS $EXTRA_SKILLS; do paths+=("library/$s"); done; fi
+  enough_disk || return 1
+  fetch_repo https://github.com/praxstack/skills-and-personas.git "$LIBRARY" "$LIBRARY_REF" "${paths[@]}"
 }
 
 job_gstack() {
@@ -456,7 +445,7 @@ job_gstack() {
   fi
 }
 
-job_tstack()      { CURRENT_JOB=tstack; fetch_repo https://github.com/t3dotgg/tstack.git "$STORE/t3-tstack" "$TSTACK_UPSTREAM_REF" skills; }
+job_tstack()      { CURRENT_JOB=tstack; fetch_repo https://github.com/praxstack/tstack-generic.git "$STORE/tstack" "$TSTACK_REF" skills; }
 job_pstack()      { CURRENT_JOB=pstack; fetch_repo https://github.com/praxstack/cursor-plugins.git "$STORE/cursor-plugins" "$PSTACK_REF" pstack; }
 job_superpowers() { CURRENT_JOB=superpowers; fetch_repo https://github.com/obra/superpowers.git "$STORE/superpowers" "$SUPERPOWERS_REF" skills; }
 job_matt()        { CURRENT_JOB=matt; fetch_repo https://github.com/mattpocock/skills.git "$STORE/matt" "$MATT_REF" skills/engineering skills/productivity skills/misc; }
@@ -606,12 +595,12 @@ rm -rf "$JOBS"; mkdir -p "$JOBS"
 
 # ---------- preflight ---------------------------------------------------------
 
-log "v$SETUP_VERSION start $(date -u +%Y-%m-%dT%H:%M:%SZ) profile=$SKILL_PROFILE dry=$DRY token=$HAVE_TOKEN budget=${SETUP_BUDGET_SECS}s"
+log "v$SETUP_VERSION start $(date -u +%Y-%m-%dT%H:%M:%SZ) profile=$SKILL_PROFILE dry=$DRY budget=${SETUP_BUDGET_SECS}s"
 log "packs: $SKILL_PACKS"
 if ! have git; then log "git is missing; nothing can be installed"; return 0; fi
 GIT_V="$(git --version | awk '{print $3}')"
 if [ "$(printf '%s\n2.31.0\n' "$GIT_V" | sort -V | head -n 1)" != "2.31.0" ]; then
-  log "git $GIT_V is older than 2.31; sparse checkout and token passing may fail"
+  log "git $GIT_V is older than 2.31; sparse checkout may fail"
 fi
 load_account_names
 
@@ -624,8 +613,7 @@ fi
 
 # ---------- phase 1: downloads and installs, in parallel ----------------------
 
-wants_agent_skills=0
-if wants tstack || wants research || wants extras; then wants_agent_skills=1; bg agent_skills job_agent_skills; fi
+if wants research || wants extras; then bg library job_library; fi
 wants gstack      && bg gstack job_gstack
 wants tstack      && bg tstack job_tstack
 wants pstack      && bg pstack job_pstack
@@ -644,11 +632,6 @@ wait_all
 hash -r
 log "phase 1 done at $(elapsed)s"
 
-AGENT_SKILLS_OK=0
-[ "$wants_agent_skills" = 1 ] && job_ok agent_skills && AGENT_SKILLS_OK=1
-[ "$wants_agent_skills" = 1 ] && [ "$AGENT_SKILLS_OK" = 0 ] &&
-  log "praxstack/agent-skills not reachable (private; expected inside a setup script). Fallbacks used."
-
 # ---------- phase 2: link skills in priority order ----------------------------
 
 if wants gstack; then
@@ -663,11 +646,9 @@ if wants gstack; then
 fi
 
 if wants tstack; then
-  if [ "$AGENT_SKILLS_OK" = 1 ] && [ -d "$AGENT_SKILLS/tstack" ]; then
-    link_all_under "$AGENT_SKILLS/tstack" tstack; note tstack "linked $COUNT" "praxstack/agent-skills (Prax's edits)"
-  elif job_ok tstack; then
-    link_all_under "$STORE/t3-tstack/skills" tstack; note tstack "linked $COUNT" "t3dotgg/tstack ${TSTACK_UPSTREAM_REF:0:7}"
-  else failed tstack "failed" "neither source reachable"; fi
+  if job_ok tstack; then link_all_under "$STORE/tstack/skills" tstack
+    note tstack "linked $COUNT" "praxstack/tstack-generic ${TSTACK_REF:0:7} (Prax's edits)"
+  else failed tstack "failed" "clone failed, see log"; fi
 fi
 
 if wants pstack; then
@@ -773,21 +754,21 @@ if wants anthropic; then
   else failed anthropic "failed" "clone failed, see log"; fi
 fi
 
+LIBRARY_SOURCE="praxstack/skills-and-personas ${LIBRARY_REF:0:7} library/"
 if wants research; then
-  if [ "$AGENT_SKILLS_OK" = 1 ]; then
+  if job_ok library; then
     # shellcheck disable=SC2046
-    link_named "$AGENT_SKILLS" research $(words "$RESEARCH_SKILLS"); note research "linked $COUNT" "praxstack/agent-skills"
-  else note research "skipped" "praxstack/agent-skills is private; re-run in a session with SKILL_SETUP_GH_TOKEN"; fi
+    link_named "$LIBRARY/library" research $(words "$RESEARCH_SKILLS"); note research "linked $COUNT" "$LIBRARY_SOURCE"
+  else failed research "failed" "clone failed, see log"; fi
 fi
 
 if wants extras; then
-  if [ "$AGENT_SKILLS_OK" != 1 ]; then
-    note extras "skipped" "praxstack/agent-skills is private; re-run in a session with SKILL_SETUP_GH_TOKEN"
+  if ! job_ok library; then failed extras "failed" "clone failed, see log"
   elif [ "$SKILL_PROFILE" = broad ]; then
-    link_all_under "$AGENT_SKILLS" agent-skills; note extras "linked $COUNT (broad)" "all of praxstack/agent-skills"
+    link_all_under "$LIBRARY/library" extras; note extras "linked $COUNT (broad)" "$LIBRARY_SOURCE"
   else
     # shellcheck disable=SC2046
-    link_named "$AGENT_SKILLS" extras $(words "$EXTRA_SKILLS"); note extras "linked $COUNT" "EXTRA_SKILLS list"
+    link_named "$LIBRARY/library" extras $(words "$EXTRA_SKILLS"); note extras "linked $COUNT" "$LIBRARY_SOURCE"
   fi
 fi
 
