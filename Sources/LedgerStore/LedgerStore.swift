@@ -2974,14 +2974,21 @@ public final class LedgerStore {
 
   /// The typed failure for a SQLite code that says the Mac, not the ledger, stopped the work.
   /// `SQLITE_CANTOPEN` is left out: the pinned VFS returns it for files it refuses (ADR 0010).
+  /// A ledger file moved or replaced while open is a refused file too. macOS's SQLite watches
+  /// for that itself and can stop the write before this store's own check does.
   static func storageFailure(_ code: Int32) -> Error? {
-    switch code & 0xff {
+    if code == fileReplacedCode { return .incompatibleCanonicalStore }
+    return switch code & 0xff {
     case SQLITE_BUSY, SQLITE_LOCKED: .busy
     case SQLITE_FULL: .storageFull
     case SQLITE_IOERR: .ioFailure(code: code)
     default: nil
     }
   }
+
+  /// `SQLITE_IOERR_VNODE`: the open file was renamed, replaced or deleted. The macro does not
+  /// reach Swift.
+  static let fileReplacedCode = SQLITE_IOERR | (27 << 8)
 
   /// The same for the `errno` of a file call; any other `errno` is a refused file.
   static func fileFailure(_ code: Int32) -> Error {
