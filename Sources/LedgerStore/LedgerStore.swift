@@ -365,26 +365,31 @@ public final class LedgerStore {
   /// any of `others`, the recovery key opens this one, and the person agreed (`replacing`).
   /// Without that agreement the call throws `storedKeyIsWrong`; a stored key that still opens a
   /// ledger gives `conflictingKeys` (#226).
+  ///
+  /// A replacement cut short leaves the right key in one place and the old one in another.
+  /// Choosing the recovery key again finds the old copy and finishes it.
   package static func installRecoveryKey(
     _ file: Data, for url: URL, replacing: Bool = false, keepingKeyFor others: [URL] = []
   ) throws {
     let candidate = try LedgerReceiptTrust.recoveryKey(from: file, for: url)
     if let existing = try LedgerReceiptTrust.key(for: url, create: false) {
-      if existing == candidate.key { return }
-      guard signaturesFail(at: url, trustKey: existing) else {
+      let wrong = Set([existing] + (try LedgerReceiptTrust.storedKeys(account: candidate.account)))
+        .subtracting([candidate.key])
+      if wrong.isEmpty { return }
+      guard wrong.allSatisfy({ signaturesFail(at: url, trustKey: $0) }) else {
         throw LedgerReceiptTrustError.conflictingKeys
       }
       _ = try openReadOnly(at: url, trustKey: candidate.key)
       // Two ledgers made from the same backup share one key account.
       for other in others where !sameLedgerFile(other, url) {
         guard (try? LedgerReceiptTrust.recoveryKey(from: file, for: other)) != nil else { continue }
-        guard signaturesFail(at: other, trustKey: existing) else {
+        guard wrong.allSatisfy({ signaturesFail(at: other, trustKey: $0) }) else {
           throw LedgerReceiptTrustError.conflictingKeys
         }
       }
       guard replacing else { throw LedgerReceiptTrustError.storedKeyIsWrong }
-      try LedgerReceiptTrust.replaceKey(
-        existing, with: candidate.key, account: candidate.account)
+      try LedgerReceiptTrust.replaceKeys(
+        wrong, with: candidate.key, account: candidate.account)
       return
     }
     _ = try openReadOnly(at: url, trustKey: candidate.key)

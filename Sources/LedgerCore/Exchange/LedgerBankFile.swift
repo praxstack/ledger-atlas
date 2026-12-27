@@ -18,6 +18,8 @@ public enum LedgerBankFile: Equatable, Sendable {
     case unreadable
     case noEntries
     case tooManyRows
+    /// The entries belong to more than one account, and an import goes into one.
+    case severalAccounts
   }
 
   public static let maximumBytes = 32 << 20
@@ -109,9 +111,14 @@ public enum LedgerBankFile: Equatable, Sendable {
   /// A day written as numbers or with the month's name. `order` is used only where the text itself
   /// doesn't settle it.
   static func day(_ text: String, order: DateOrder) -> SourceLocalDate? {
-    // "2026-03-01T10:00", "01/03/2026 10:00:00": the day comes first.
-    let head = text.split(whereSeparator: { $0 == "T" || $0 == "\t" }).first.map(String.init) ?? ""
-    var parts = head.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    // "2026-03-01T10:00", "01/03/2026 10:00:00": the day comes first. A "T" in a month's name
+    // ("03-OCT-2026") is not the start of a time.
+    let characters = Array(text)
+    let time = characters.indices.first { index in
+      characters[index] == "T" && index > 0 && index + 1 < characters.count
+        && characters[index - 1].isASCIIDigit && characters[index + 1].isASCIIDigit
+    }
+    var parts = characters[..<(time ?? characters.count)].split { !$0.isLetter && !$0.isNumber }.map { String($0) }
     if parts.count == 1, let packed = parts.first, packed.count == 8, packed.allSatisfy(\.isASCIIDigit)
     {
       parts = [String(packed.prefix(4)), String(packed.dropFirst(4).prefix(2)), String(packed.suffix(2))]
@@ -180,7 +187,9 @@ public enum LedgerBankFile: Equatable, Sendable {
   static func amount(_ text: String, decimalComma: Bool) -> ExactDecimal? {
     var body = text.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
       .replacingOccurrences(of: "\u{2212}", with: "-")
-    guard body.contains(where: \.isASCIIDigit) else { return nil }
+    // "500/-" is how whole rupees are written; any other "/" is a date or a reference.
+    body = body.replacingOccurrences(of: "/-", with: "")
+    guard body.contains(where: \.isASCIIDigit), !body.contains("/") else { return nil }
     var negative = false
     if body.hasPrefix("("), body.hasSuffix(")") {
       negative = true
@@ -194,7 +203,8 @@ public enum LedgerBankFile: Equatable, Sendable {
     if body.contains("-") {
       // One minus, before or after the digits; a second one means this is not an amount.
       guard body.filter({ $0 == "-" }).count == 1 else { return nil }
-      negative.toggle()
+      // "-12.00 DR" says it twice; it is still money out.
+      negative = true
     }
     // Currency signs, codes and spaces around or inside the number.
     let digits = body.filter { $0.isASCIIDigit || $0 == "." || $0 == "," }
@@ -281,7 +291,7 @@ extension LedgerBankFile {
       public var amount: Int?
       public var moneyOut: Int?
       public var moneyIn: Int?
-      /// A column that says DR or CR.
+      /// A column that says DR or CR. Where it says anything else, the amount keeps its own sign.
       public var direction: Int?
       public var dateOrder: DateOrder
       public var decimalComma: Bool
@@ -348,9 +358,13 @@ extension LedgerBankFile {
           return value(mapping.moneyIn).map(magnitude)
         }
         guard let value = value(mapping.amount) else { return nil }
-        let direction = cell(row, mapping.direction).uppercased().filter(\.isLetter)
-        if direction.hasPrefix("D") || direction.hasPrefix("W") { return magnitude(value).opposite }
-        if direction.hasPrefix("C") { return magnitude(value) }
+        guard mapping.direction == nil else {
+          return switch Self.isMoneyIn(cell(row, mapping.direction)) {
+          case true?: magnitude(value)
+          case false?: magnitude(value).opposite
+          case nil: value
+          }
+        }
         return mapping.spendingIsPositive ? value.opposite : value
       }
       var result = Statement(rows: [], skipped: 0, currency: nil)
@@ -372,6 +386,19 @@ extension LedgerBankFile {
       return result
     }
 
+    /// What a direction column says: money in, money out, or nothing it is known for. Whole words
+    /// only, so "DEPOSIT" is not read as a debit nor "CHECK_PAID" as a credit.
+    static func isMoneyIn(_ text: String) -> Bool? {
+      let words = text.uppercased().split { !$0.isLetter }.map(String.init)
+      // Paying a credit card is not a credit.
+      let isCard = zip(words, words.dropFirst()).contains { $0 == "CREDIT" && $1 == "CARD" }
+      let moneyIn = !isCard && words.contains { ["C", "CR", "CREDIT", "CREDITS", "DEPOSIT", "DEPOSITS"].contains($0) }
+      let moneyOut = words.contains {
+        ["D", "DR", "DB", "DEBIT", "DEBITS", "W", "WD", "WDL", "WITHDRAWAL", "WITHDRAWALS"].contains($0)
+      }
+      return moneyIn == moneyOut ? nil : moneyIn
+    }
+
     // MARK: Columns
 
     enum Role: Equatable {
@@ -384,7 +411,7 @@ extension LedgerBankFile {
         func says(_ choices: String...) -> Bool { choices.contains { text.contains($0) } }
         self =
           if has("balance", "saldo") { .other }
-          else if has("date", "datum", "fecha", "posted", "day") {
+          else if has("date", "dt", "datum", "fecha", "posted", "day") {
             says("value date", "value dt") ? .valueDate : .date
           }
           else if (has("dr") && has("cr")) || text == "type" || says("transaction type", "debit credit", "credit debit") {
@@ -449,13 +476,14 @@ extension LedgerBankFile {
       let money = texts(mapping.amount) + texts(mapping.moneyOut) + texts(mapping.moneyIn)
       mapping.decimalComma = LedgerBankFile.usesDecimalComma(money)
       if mapping.direction != nil {
-        // A "type" column is only a direction when it says so.
-        let says = texts(mapping.direction).count {
-          let word = $0.uppercased().filter(\.isLetter)
-          return ["D", "DR", "DEBIT", "C", "CR", "CREDIT", "WITHDRAWAL", "DEPOSIT"].contains(word)
-            || word.hasPrefix("DEBIT") || word.hasPrefix("CREDIT")
+        // A "type" column is only a direction when it says so, and it adds nothing where the
+        // amounts carry their own minus and agree with it.
+        let says = texts(mapping.direction).count { Self.isMoneyIn($0) != nil }
+        if says == 0 || says < texts(mapping.direction).count / 2
+          || Self.signsAgree(rows: sample, mapping: mapping)
+        {
+          mapping.direction = nil
         }
-        if says == 0 || says < texts(mapping.direction).count / 2 { mapping.direction = nil }
       }
       if mapping.amount != nil, mapping.direction == nil {
         // A file with no minus anywhere lists what a card was charged.
@@ -468,9 +496,26 @@ extension LedgerBankFile {
       return (mapping, ambiguous)
     }
 
+    /// Whether the file writes money out with a minus wherever its direction column says so, and
+    /// money in without one.
+    private static func signsAgree(rows: ArraySlice<[String]>, mapping: Mapping) -> Bool {
+      guard let column = mapping.amount, let direction = mapping.direction else { return false }
+      var hasMinus = false
+      for row in rows where column < row.count && direction < row.count {
+        guard
+          let value = LedgerBankFile.amount(row[column], decimalComma: mapping.decimalComma),
+          value != .zero, let isMoneyIn = isMoneyIn(row[direction])
+        else { continue }
+        guard value.isNegative != isMoneyIn else { return false }
+        if value.isNegative { hasMinus = true }
+      }
+      return hasMinus
+    }
+
     // MARK: Cells
 
-    /// RFC 4180, with whichever separator the file uses. Line numbers are the file's own.
+    /// RFC 4180, with whichever separator the file uses. Line numbers are the file's own. A quote
+    /// that is never closed would take the lines after it into one cell, so such a file is refused.
     static func cells(_ text: String) throws -> [(number: Int, cells: [String])] {
       let separator = Self.separator(text)
       var lines: [(number: Int, cells: [String])] = []
@@ -500,6 +545,11 @@ extension LedgerBankFile {
               next = characters.next()
             } else {
               quoted = false
+              // The quote that closes a cell ends it. After several lines, anything else means the
+              // opening one was a stray and this one opens another cell.
+              if cell.contains(where: \.isNewline), let next, next != separator, !next.isWhitespace {
+                throw Error.unreadable
+              }
             }
           } else {
             if character.isNewline { number += 1 }
@@ -519,6 +569,7 @@ extension LedgerBankFile {
           cell.append(character)
         }
       }
+      guard !quoted else { throw Error.unreadable }
       try endLine()
       return lines
     }
@@ -557,10 +608,14 @@ extension LedgerBankFile {
   }
 
   /// The bank, cash and card lists of a QIF file. Categories, prices and investments are left out.
+  /// A file with the entries of several accounts names each one before its list.
   static func qifRecords(_ text: String) throws -> [QIFRecord] {
     var records: [QIFRecord] = []
     var fields: [Character: String] = [:]
     var isEntryList = false
+    var isAccount = false
+    var account = ""
+    var accounts: Set<String> = []
     for line in text.split(whereSeparator: \.isNewline) {
       let line = line.trimmingCharacters(in: .whitespaces)
       guard let mark = line.first else { continue }
@@ -569,10 +624,14 @@ extension LedgerBankFile {
       case "!":
         let title = value.lowercased().trimmingCharacters(in: .whitespaces)
         isEntryList = ["type:bank", "type:cash", "type:ccard", "type:oth a", "type:oth l"].contains(title)
+        isAccount = title == "account"
         fields = [:]
       case "^":
+        if isAccount { account = fields["N"] ?? "" }
         if isEntryList, let date = fields["D"], let amount = fields["T"] ?? fields["U"] {
           guard records.count < maximumRows else { throw Error.tooManyRows }
+          accounts.insert(account)
+          guard accounts.count == 1 else { throw Error.severalAccounts }
           records.append(
             QIFRecord(
               position: records.count + 1, date: date, amount: amount,
@@ -632,6 +691,10 @@ extension LedgerBankFile {
     var result = Statement(rows: [], skipped: 0, currency: nil)
     var fields: [String: String]?
     var count = 0
+    var statements = 0
+    // The account of the statement being read, and those that had entries.
+    var account: [String] = []
+    var accounts: Set<[String]> = []
     var rest = text[...]
     while let open = rest.firstIndex(of: "<") {
       let afterOpen = rest.index(after: open)
@@ -641,10 +704,18 @@ extension LedgerBankFile {
       let end = rest.firstIndex(of: "<") ?? rest.endIndex
       let value = unescaped(rest[..<end])
       switch name {
+      case "STMTRS", "CCSTMTRS":
+        statements += 1
+        account = []
+      // An entry can name the other account of a transfer; only the statement's own counts.
+      case "BANKID", "ACCTID", "ACCTTYPE":
+        if fields == nil { account.append(value) }
       case "STMTTRN": fields = [:]
       case "/STMTTRN":
         count += 1
         guard count <= maximumRows else { throw Error.tooManyRows }
+        accounts.insert(account.isEmpty ? ["\(statements)"] : account)
+        guard accounts.count == 1 else { throw Error.severalAccounts }
         if let fields, let row = ofxRow(fields, position: count) { result.rows.append(row) } else {
           result.skipped += 1
         }

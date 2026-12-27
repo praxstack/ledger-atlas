@@ -217,15 +217,29 @@ package enum LedgerReceiptTrust {
     }
   }
 
-  /// Puts `key` in the place of `old` wherever this Mac keeps the ledger's receipt key. The old
-  /// key is first written beside the key files as a recovery key file, so it can still be chosen
-  /// for a ledger it signed. Only `LedgerStore.installRecoveryKey`, which checks that the old key
-  /// is the wrong one, calls this (#226).
-  static func replaceKey(_ old: Data, with key: Data, account: String) throws {
-    guard key.count == 32, old.count == 32 else { throw LedgerReceiptTrustError.invalidKey }
+  /// Every copy of the account's key on this Mac. They are the same key, except after a
+  /// replacement that was cut short.
+  package static func storedKeys(account: String) throws -> [Data] {
+    [
+      try read(account: account, synchronizable: true),
+      try read(account: account, synchronizable: false),
+      try LedgerReceiptKeyFile.read(account: account, in: keyDirectory()),
+    ].compactMap { $0 }
+  }
+
+  /// Puts `key` in the place of the `old` keys wherever this Mac keeps the ledger's receipt key.
+  /// Each old key is first written beside the key files as a recovery key file, so it can still be
+  /// chosen for a ledger it signed. Only `LedgerStore.installRecoveryKey`, which checks that the
+  /// old keys are wrong ones, calls this (#226).
+  static func replaceKeys(_ old: Set<Data>, with key: Data, account: String) throws {
+    guard key.count == 32, old.allSatisfy({ $0.count == 32 }) else {
+      throw LedgerReceiptTrustError.invalidKey
+    }
     let directory = try keyDirectory()
-    try LedgerReceiptKeyFile.keepReplacedKey(
-      recoveryKeyText(account: account, key: old), account: account, in: directory)
+    for old in old {
+      try LedgerReceiptKeyFile.keepReplacedKey(
+        recoveryKeyText(account: account, key: old), account: account, in: directory)
+    }
     // Every copy is changed in place, so there is never a moment without a key. If one change
     // fails, choosing the recovery key again finishes the rest.
     for synchronizable in [true, false]
@@ -289,7 +303,11 @@ package enum LedgerReceiptTrust {
     /// committed package fixture signed with that key can be restored. Returns false when a
     /// different key already exists for the identity; nothing is replaced.
     package static func installKeyForTesting(_ key: Data, identity: String) throws -> Bool {
-      try storeLocal(key, account: account(for: identity, namespace: currentNamespace)) == key
+      try installKeyForTesting(key, account: account(for: identity, namespace: currentNamespace))
+    }
+
+    package static func installKeyForTesting(_ key: Data, account: String) throws -> Bool {
+      try storeLocal(key, account: account) == key
     }
   #endif
 

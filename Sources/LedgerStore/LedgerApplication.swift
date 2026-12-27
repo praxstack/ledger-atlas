@@ -224,14 +224,18 @@ public struct LedgerApplication: LedgerClient {
   }
 
   /// Reopens closed entries in one step (#236), each with the details and tags it was closed
-  /// with. A split's lines come back together, and a transfer brings back the fee closed with it.
+  /// with. A split's lines and a transfer's fee come back with it when they were closed in the same
+  /// step; a line or fee deleted before that was meant to go.
   /// Returns the new revisions, those asked for first.
   @discardableResult
   public func reopenTransactions(_ transactionIDs: [String], createdAt: UTCInstant) throws
     -> [LedgerTransactionRevision]
   {
+    let snapshot = try snapshot()
     let transactions = Dictionary(
-      try snapshot().transactions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+      snapshot.transactions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let history = Dictionary(
+      snapshot.revisionHistory.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     var ordered: [String] = []
     var seen = Set<String>()
     for id in transactionIDs where seen.insert(id).inserted {
@@ -247,9 +251,7 @@ public struct LedgerApplication: LedgerClient {
       for companion in companions where !seen.contains(companion) {
         guard let revision = transactions[companion]?.currentRevision,
           revision.lifecycle == .tombstoned,
-          // A fee deleted on its own, earlier, was meant to go.
-          entry.currentRevision.draft.kind != .transfer
-            || revision.createdAt == entry.currentRevision.createdAt
+          Self.closedTogether(revision, entry.currentRevision, in: history)
         else { continue }
         seen.insert(companion)
         ordered.append(companion)
@@ -261,6 +263,20 @@ public struct LedgerApplication: LedgerClient {
           transactionID: $0.transactionID, expectedCurrentRevisionID: $0.id, createdAt: createdAt)
       }
     ).map(\.revision)
+  }
+
+  /// Whether two closing revisions can come from one step. Everything a step writes has the step's
+  /// time, except on an entry whose version before it is later, after the Mac's clock was set
+  /// back: that one keeps the later time, which only says the step was no later.
+  private static func closedTogether(
+    _ first: LedgerTransactionRevision, _ second: LedgerTransactionRevision,
+    in history: [String: LedgerTransactionRevision]
+  ) -> Bool {
+    func isLate(_ revision: LedgerTransactionRevision) -> Bool {
+      revision.predecessorID.flatMap { history[$0] }?.createdAt == revision.createdAt
+    }
+    if first.createdAt == second.createdAt { return true }
+    return first.createdAt < second.createdAt ? isLate(second) : isLate(first)
   }
 
   /// Closes a transfer and its fee in one step. A fee closed earlier is left as it is.

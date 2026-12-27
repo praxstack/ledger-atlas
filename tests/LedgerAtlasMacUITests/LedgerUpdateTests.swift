@@ -168,6 +168,11 @@ struct LedgerUpdateTests {
     #expect(try read(kept.lastPathComponent + ImportBalanceReceipt.sidecarSuffix) == "receipt")
     #expect(try read("Home.sqlite" + LedgerReviewQueue.sidecarSuffix) == "waiting")
     #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 4)
+    // No ledger with a second name opens, so neither file may have one, not even for a moment.
+    for url in [ledger, kept] {
+      let links = try FileManager.default.attributesOfItem(atPath: url.path)[.referenceCount]
+      #expect((links as? NSNumber)?.intValue == 1)
+    }
 
     // A ledger with a write in progress is left alone, and so is everything beside it.
     let next = try write("newer", ".importing-2.sqlite")

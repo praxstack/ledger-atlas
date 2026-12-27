@@ -213,6 +213,8 @@ struct BankImport: Equatable, Sendable {
     case LedgerBankFile.Error.noEntries: "This file has no entries to import."
     case LedgerBankFile.Error.tooManyRows:
       "This file has more than \(LedgerBankFile.maximumRows.formatted(.number.locale(Locale(identifier: "en_US")))) lines. Download a shorter period from your bank."
+    case LedgerBankFile.Error.severalAccounts:
+      "This file has entries from more than one account. Download each account's statement on its own, then import them one at a time."
     default:
       "This file could not be read. Download your statement as CSV, QIF or OFX. PDF and Excel files don't work."
     }

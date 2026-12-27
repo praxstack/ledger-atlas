@@ -44,6 +44,21 @@ struct BankImportTests {
       fileName: "statement.csv", file: try file(text), accounts: accounts, categories: categories)
   }
 
+  @Test("A direction column read the wrong way can be turned off")
+  func directionCanBeTurnedOff() throws {
+    var bank = try make(
+      "Date,Narration,Type,Amount\n14/04/2026,A,DR,10.00\n15/04/2026,B,CR,20.00\n",
+      accounts: [try account("1", "Current")])
+    #expect(bank.statement.rows.map(\.amount.rawLiteral) == ["-10.00", "20.00"])
+    let reading = bank.reading
+    bank.mapping?.direction = nil
+    #expect(bank.reading > reading)
+    #expect(bank.statement.rows.map(\.amount.rawLiteral) == ["10.00", "20.00"])
+    bank.mapping?.spendingIsPositive = true
+    #expect(bank.statement.rows.map(\.amount.rawLiteral) == ["-10.00", "-20.00"])
+    #expect(BankImport.failure(LedgerBankFile.Error.severalAccounts).contains("more than one account"))
+  }
+
   @Test("The only account is chosen, and a statement is summed up before anything is added")
   func oneAccount() throws {
     let current = try account("1", "Current")

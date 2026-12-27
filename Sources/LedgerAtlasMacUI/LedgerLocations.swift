@@ -112,9 +112,11 @@ package enum LedgerLocations {
   /// Puts a complete update from its hidden name under `ledger`'s name, and keeps the ledger it
   /// replaces under `name`, with everything kept beside it. Returns where that is.
   ///
-  /// `ledger` always names a complete ledger: the old one gets its second name first, and the
-  /// new one then takes the first name in one step. What the update keeps beside itself moves
-  /// first, so the new ledger is never without it. On a failure everything is as it was.
+  /// `ledger` always names a complete ledger that opens, even after a crash half way: the old one
+  /// is copied under its new name first, and the new one then takes the first name in one step. A
+  /// second name for the same file would do without the copy, but no ledger with two names opens.
+  /// What the update keeps beside itself moves first, so the new ledger is never without it. On a
+  /// failure everything is as it was.
   package static func publishUpdate(
     _ inProgress: URL, replacing ledger: URL, keepingItAs name: String
   ) throws -> URL {
@@ -125,7 +127,21 @@ package enum LedgerLocations {
     }
     let directory = ledger.deletingLastPathComponent()
     let kept = availableURL(named: name, in: directory)
-    guard link(ledger.path, kept.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+    // Instant on APFS, where both files share their bytes. The copy gets its own name only once it
+    // is complete, and a hidden one left by a crash goes with the next copy.
+    let copy = directory.appendingPathComponent(
+      "\(copyInProgressPrefix)\(UUID().uuidString).sqlite", isDirectory: false)
+    do {
+      try FileManager.default.copyItem(at: ledger, to: copy)
+      try synchronizeFile(copy)
+    } catch {
+      unlink(copy.path)
+      throw error
+    }
+    guard renamex_np(copy.path, kept.path, UInt32(RENAME_EXCL)) == 0 else {
+      unlink(copy.path)
+      throw CocoaError(.fileWriteUnknown)
+    }
     var moved: [String] = []
     for suffix in companionSuffixes
     where renamex_np(ledger.path + suffix, kept.path + suffix, UInt32(RENAME_EXCL)) == 0 {
@@ -148,6 +164,13 @@ package enum LedgerLocations {
     for suffix in companionSuffixes { unlink(inProgress.path + suffix) }
     synchronize(directory)
     return kept
+  }
+
+  private static func synchronizeFile(_ url: URL) throws {
+    let descriptor = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+    guard descriptor >= 0 else { throw CocoaError(.fileWriteUnknown) }
+    defer { Darwin.close(descriptor) }
+    guard fsync(descriptor) == 0 else { throw CocoaError(.fileWriteUnknown) }
   }
 
   /// Makes the names in `directory` as lasting as the files behind them.

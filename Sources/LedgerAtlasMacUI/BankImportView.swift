@@ -171,6 +171,8 @@ struct BankImportSheet: View {
             column("Money in", \.moneyIn, table)
           } else {
             column("Amount", \.amount, table)
+            // Without it, each amount keeps the sign the file gives it.
+            column("Debit or credit", \.direction, table)
           }
         }
       }

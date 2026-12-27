@@ -264,6 +264,18 @@ func wrongStoredKeyIsReplacedOnlyWhenTheRecoveryKeyOpensTheLedger() throws {
       file, for: url, replacing: true, keepingKeyFor: [url, copy])
     #expect(try LedgerReceiptTrust.key(for: url, create: false) == saved.key)
     #expect(try LedgerStoreLifecycle.open(at: url).disposition == .opened)
+
+    // A replacement cut short: one place has the new key, another still the old one. Choosing
+    // the recovery key again finishes it.
+    try LedgerReceiptTrust.removeKeyForTesting(account: saved.account)
+    _ = try LedgerReceiptKeyFile.store(
+      saved.key, account: saved.account, in: LedgerReceiptTrust.keyDirectory())
+    try #require(try LedgerReceiptTrust.installKeyForTesting(wrong, account: saved.account))
+    let halfway = try LedgerReceiptTrust.storedKeys(account: saved.account)
+    #expect(Set(halfway) == [saved.key, wrong])
+    try LedgerStore.installRecoveryKey(file, for: url, replacing: true)
+    let finished = try LedgerReceiptTrust.storedKeys(account: saved.account)
+    #expect(finished.count >= 2 && Set(finished) == [saved.key])
   }
 }
 

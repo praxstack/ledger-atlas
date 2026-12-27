@@ -29,6 +29,8 @@ private func table(_ text: String, preferring order: File.DateOrder = .dayMonthY
   #expect(read("1,250.00 DR") == "-1250.00")
   #expect(read("1,250.00 Cr.") == "1250.00")
   #expect(read("USD 5.25") == "5.25")
+  #expect(read("-12.00 DR") == "-12.00")
+  #expect(read("Rs. 500/-") == "500")
   #expect(read(".75") == "0.75")
   #expect(read("1.250,50", comma: true) == "1250.50")
   #expect(read("-1.250", comma: true) == "-1250")
@@ -39,6 +41,7 @@ private func table(_ text: String, preferring order: File.DateOrder = .dayMonthY
   #expect(read("12,5") == nil)
   #expect(read("1.2.3") == nil)
   #expect(read("2026-01-02") == nil)
+  #expect(read("01/03/2026") == nil)
   #expect(File.usesDecimalComma(["1.250,50", "3,00"]))
   #expect(!File.usesDecimalComma(["1,250.50", "1,250"]))
 }
@@ -51,6 +54,11 @@ private func table(_ text: String, preferring order: File.DateOrder = .dayMonthY
   ] {
     #expect(File.day(text, order: .dayMonthYear) == expected, "\(text)")
   }
+  // A "T" in the month's name doesn't start a time.
+  #expect(try File.day("03-OCT-2026", order: .dayMonthYear) == day(2026, 10, 3))
+  #expect(try File.day("03 OCT 2026T10:00", order: .dayMonthYear) == day(2026, 10, 3))
+  #expect(try File.day("AUGUST 3, 2026", order: .dayMonthYear) == day(2026, 8, 3))
+  #expect(try File.day("3 SEPT 26", order: .dayMonthYear) == day(2026, 9, 3))
   #expect(try File.day("03/04/2026", order: .monthDayYear) == day(2026, 3, 4))
   #expect(try File.day("1/2'06", order: .monthDayYear) == day(2006, 1, 2))
   #expect(File.day("31/02/2026", order: .dayMonthYear) == nil)
@@ -103,6 +111,94 @@ private func table(_ text: String, preferring order: File.DateOrder = .dayMonthY
   var income = card.suggested
   income.spendingIsPositive = false
   #expect(card.statement(income).rows.map(\.amount.rawLiteral) == ["4.50"])
+}
+
+@Test func aDirectionColumnIsReadByItsWholeWords() throws {
+  func amounts(_ table: File.Table, _ mapping: File.Table.Mapping? = nil) -> [String] {
+    table.statement(mapping ?? table.suggested).rows.map(\.amount.rawLiteral)
+  }
+  // No minus anywhere: the words decide.
+  let plain = try table(
+    "Date,Narration,Type,Amount\n14/03/2026,A,DEPOSIT,1000.00\n15/03/2026,B,CASH WITHDRAWAL,40.00\n16/03/2026,C,Debit card,5.00\n")
+  #expect(plain.suggested.direction == 2)
+  #expect(amounts(plain) == ["1000.00", "-40.00", "-5.00"])
+
+  // A minus that agrees with the words says everything, also where a word is unknown.
+  let signed = try table(
+    "Posting Date,Description,Type,Amount\n14/03/2026,A,CHECK_PAID,-50.00\n15/03/2026,B,DEBIT,-10.00\n16/03/2026,C,CREDIT,25.00\n17/03/2026,D,CASH WITHDRAWAL,-40.00\n")
+  #expect(signed.suggested.direction == nil)
+  #expect(!signed.suggested.spendingIsPositive)
+  #expect(amounts(signed) == ["-50.00", "-10.00", "25.00", "-40.00"])
+  // Turning the column on by hand gives the same.
+  var chosen = signed.suggested
+  chosen.direction = 2
+  #expect(amounts(signed, chosen) == ["-50.00", "-10.00", "25.00", "-40.00"])
+
+  // Turning it off leaves the file's own signs.
+  var off = plain.suggested
+  off.direction = nil
+  #expect(amounts(plain, off) == ["1000.00", "40.00", "5.00"])
+
+  #expect(File.Table.isMoneyIn("Credit card payment") == nil)
+  #expect(File.Table.isMoneyIn("Cr.") == true)
+  #expect(File.Table.isMoneyIn("Card") == nil)
+}
+
+@Test func aValueDateIsNeverTheAmount() throws {
+  let table = try table(
+    "Date,Narration,Value Dt,Amount,Dr/Cr\n28/02/2026,Shop,01/03/2026,250.00,DR\n28/02/2026,Pay,01/03/2026,900.00,CR\n")
+  #expect(table.suggested.amount == 3)
+  #expect(table.statement(table.suggested).rows.map(\.amount.rawLiteral) == ["-250.00", "900.00"])
+}
+
+@Test func aQuoteThatNeverClosesIsRefused() throws {
+  let rest = "15/03/2026,Cafe,-4.00\n16/03/2026,Books,-9.00\n"
+  #expect(throws: File.Error.unreadable) {
+    try table("Date,Payee,Amount\n14/03/2026,\"Bob,-1.00\n" + rest)
+  }
+  // The next quote in the file closes it, in the middle of nothing.
+  #expect(throws: File.Error.unreadable) {
+    try table("Date,Payee,Amount\n14/03/2026,\"Bob,-1.00\n" + rest + "17/03/2026,\"Shop, Main\",-2.00\n")
+  }
+  // A note over two lines is fine, and so is a quote inside a cell.
+  let notes = try table(
+    "Date,Payee,Amount\n14/03/2026,\"Bob\nand Ann\",-1.00\n15/03/2026,5\" pipe,-2.00\n")
+  #expect(notes.statement(notes.suggested).rows.map(\.payee) == ["Bob and Ann", "5\" pipe"])
+}
+
+@Test func aFileWithSeveralAccountsIsRefused() throws {
+  func ofx(_ first: String, _ second: String) -> Data {
+    func statement(_ kind: String, _ entry: String) -> String {
+      """
+      <STMTRS><CURDEF>INR<BANKACCTFROM><BANKID>1<ACCTID>42<ACCTTYPE>\(kind)</BANKACCTFROM>
+      <BANKTRANLIST>\(entry)</BANKTRANLIST></STMTRS>
+      """
+    }
+    return Data(
+      ("<OFX>" + statement("CHECKING", first) + statement("SAVINGS", second) + "</OFX>").utf8)
+  }
+  let entry =
+    "<STMTTRN><DTPOSTED>20260314<TRNAMT>-5.00<FITID>1<BANKACCTTO><ACCTID>77</BANKACCTTO></STMTTRN>"
+  #expect(throws: File.Error.severalAccounts) { try File(data: ofx(entry, entry)) }
+  // An account without entries changes nothing, nor does the other side of a transfer.
+  guard case .ofx(let one) = try File(data: ofx(entry + entry, "")) else {
+    Issue.record("not read as OFX")
+    return
+  }
+  #expect(one.rows.count == 2)
+
+  func list(_ name: String) -> String {
+    "!Account\nN\(name)\nTBank\n^\n!Type:Bank\nD14/03/2026\nT-5.00\nPShop\n^\n"
+  }
+  #expect(throws: File.Error.severalAccounts) {
+    try File(data: Data((list("Current") + list("Savings")).utf8))
+  }
+  guard case .qif(let records) = try File(data: Data((list("Current") + list("Current")).utf8))
+  else {
+    Issue.record("not read as QIF")
+    return
+  }
+  #expect(records.count == 2)
 }
 
 @Test func aCSVWithoutTitlesGetsNumberedColumnsAndASuggestion() throws {

@@ -450,6 +450,36 @@ private struct BulkFixture {
   #expect(one.changeCount == 1 && one.linkedCount == 0)
 }
 
+@Test func restoringAPurchaseLeavesOutALineRemovedBeforeIt() throws {
+  let fixture = try BulkFixture()
+  let app = fixture.app
+  let lines = try app.createSplit(
+    idempotencyKey: hex(61), accountID: fixture.cash.id, parentAmount: inr("12"),
+    components: [
+      (inr("6"), fixture.food.id), (inr("4"), fixture.home.id), (inr("2"), fixture.food.id),
+    ],
+    occurredAt: fixture.when, origin: fixture.origin,
+    createdAt: UTCInstant(epochMilliseconds: 1)
+  ).map(\.transactionID)
+  let purchase = try #require(try LedgerApplication.splitPurchases(from: app.snapshot()).first)
+  let removed = try inr("2")
+  _ = try app.editSplit(
+    LedgerSplitDraft(
+      id: purchase.id, accountID: purchase.accountID, parentAmount: inr("10"),
+      lines: purchase.lines.filter { $0.amount != removed }, occurredAt: purchase.occurredAt,
+      note: purchase.note, origin: purchase.origin),
+    createdAt: UTCInstant(epochMilliseconds: 2))
+  let kept = try lines.filter { try fixture.current($0).lifecycle == .active }
+  #expect(kept.count == 2)
+  try app.closeSplit(purchaseID: purchase.id, createdAt: UTCInstant(epochMilliseconds: 3))
+
+  let reopened = try app.reopenTransactions(
+    [kept[0]], createdAt: UTCInstant(epochMilliseconds: 4))
+  #expect(Set(reopened.map(\.transactionID)) == Set(kept))
+  let restored = try LedgerApplication.splitPurchases(from: app.snapshot())
+  #expect(restored.map(\.parentAmount) == [try inr("10")])
+}
+
 @Test func deletedEntriesAreSkippedAndRevertIsRefusedOnceOneWasRestored() throws {
   let fixture = try BulkFixture(expenses: 3)
   let app = fixture.app

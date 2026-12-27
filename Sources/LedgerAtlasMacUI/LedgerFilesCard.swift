@@ -138,8 +138,9 @@ struct LedgerFilesCard: View {
     alert.alertStyle = .warning
     alert.messageText = title
     alert.informativeText = explanation
-    alert.addButton(withTitle: "Move to Trash")
+    // Cancel comes first, so Return never deletes anything (#202).
     alert.addButton(withTitle: "Cancel")
-    return alert.runModal() == .alertFirstButtonReturn
+    alert.addButton(withTitle: "Move to Trash").hasDestructiveAction = true
+    return alert.runModal() == .alertSecondButtonReturn
   }
 }
