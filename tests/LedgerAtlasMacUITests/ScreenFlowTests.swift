@@ -227,8 +227,8 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) asy
   #expect(try await root.sheet(isOpen: true) != nil, "New opened nothing")
 }
 
-/// The view picker once followed the width of the screen it changes. With Calendar and the
-/// inspector open in a narrow window, the capture run for v1.1.0 never came back.
+/// The view picker's shape must not follow the width of the screen it sits in: the picker and the
+/// inspector change that width, so the two could keep changing each other.
 @MainActor
 @Test func calendarAndTheInspectorFitANarrowWindowTogether() async throws {
   let root = try await MountedRoot(

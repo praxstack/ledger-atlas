@@ -362,3 +362,14 @@ public enum LedgerTheme {
       blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
   }
 }
+
+/// Fades a control that can't be used, less with Increase Contrast. It lives here because views
+/// never fade anything themselves.
+struct LedgerDisabledFade: ViewModifier {
+  @Environment(\.isEnabled) private var isEnabled
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  func body(content: Content) -> some View {
+    content.opacity(isEnabled ? 1 : contrast == .increased ? 0.6 : 0.45)
+  }
+}

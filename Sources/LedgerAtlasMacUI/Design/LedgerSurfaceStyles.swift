@@ -215,11 +215,10 @@ struct LedgerGlassModifier: ViewModifier {
 struct LedgerPressFeedback: ViewModifier {
   let isPressed: Bool
   @Environment(\.ledgerReduceMotion) private var reduceMotion
-  @Environment(\.isEnabled) private var isEnabled
 
   func body(content: Content) -> some View {
     content
-      .opacity(isEnabled ? 1 : 0.45)
+      .modifier(LedgerDisabledFade())
       .scaleEffect(isPressed && !reduceMotion ? 0.97 : 1)
       .animation(MotionPolicy.pressAnimation(reduceMotion: reduceMotion), value: isPressed)
   }

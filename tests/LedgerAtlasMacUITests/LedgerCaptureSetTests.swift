@@ -911,6 +911,30 @@ func pump(_ seconds: TimeInterval) {
   RunLoop.main.run(until: Date().addingTimeInterval(seconds))
 }
 
+/// A left click at a point in the window. AppKit's own controls (toolbar buttons, segments, table
+/// rows) track the mouse inside the press until the release arrives in the app's queue, so it has
+/// to be waiting there, or the press never returns. A SwiftUI button returns at once and leaves
+/// it, and then it is sent like any other event.
+@MainActor
+func sendClick(at location: NSPoint, in window: NSWindow) -> Bool {
+  func event(_ type: NSEvent.EventType) -> NSEvent? {
+    NSEvent.mouseEvent(
+      with: type, location: location, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)
+  }
+  guard let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return false }
+  NSApplication.shared.postEvent(up, atStart: false)
+  window.sendEvent(down)
+  if let waiting = NSApplication.shared.nextEvent(
+    matching: .leftMouseUp, until: Date(), inMode: .default, dequeue: true)
+  {
+    pump(0.05)
+    window.sendEvent(waiting)
+  }
+  return true
+}
+
 /// The AppKit screen frame (bottom-left origin) of the first element in the window whose
 /// label or title is `name`, read in-process on the main thread. It looks where
 /// `inProcessAccessibilityTree` looks, so whatever that names can be clicked.
@@ -997,24 +1021,7 @@ extension MountedRoot {
     }
     let centre = NSPoint(x: frame.midX, y: frame.midY)
     let location = window.convertPoint(fromScreen: centre)
-    func event(_ type: NSEvent.EventType) -> NSEvent? {
-      NSEvent.mouseEvent(
-        with: type, location: location, modifierFlags: [],
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-        context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)
-    }
-    guard let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return false }
-    // AppKit's own controls (toolbar buttons, segments, table rows) track the mouse inside the
-    // press until the release arrives in the app's queue, so it has to be waiting there. A
-    // SwiftUI button returns at once and leaves it, and then it is sent like any other event.
-    NSApplication.shared.postEvent(up, atStart: false)
-    window.sendEvent(down)
-    if let waiting = NSApplication.shared.nextEvent(
-      matching: .leftMouseUp, until: Date(), inMode: .default, dequeue: true)
-    {
-      pump(0.05)
-      window.sendEvent(waiting)
-    }
+    guard sendClick(at: location, in: window) else { return false }
     pump(0.5)
     return true
   }
