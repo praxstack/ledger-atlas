@@ -104,9 +104,7 @@ import Testing
     defer {
       // Closing a window with a sheet still attached ended the whole test process.
       // Drop any input still queued (such as a spare Escape) so it can't reach later windows.
-      while NSApplication.shared.nextEvent(
-        matching: .any, until: Date(), inMode: .default, dequeue: true) != nil
-      {}
+      dropWaitingInput(.any)
       // Dismiss the sheet the way a person does, with its Cancel button, so SwiftUI ends it
       // itself. Ending it from outside (or closing the window under it) has ended the whole
       // test process.
@@ -411,7 +409,9 @@ private func captureKeyStates(
       sheet.appearance = NSAppearance(named: appearance.name)
       pump(0.6)
       let capture = try #require(windowPNG(sheet))
-      expectUsable(capture.png, text: text, expecting: form.expects, for: form.name)
+      // The merge form is small and mostly empty: about 19,000 bytes when it is drawn right.
+      expectUsable(
+        capture.png, text: text, expecting: form.expects, for: form.name, minimumBytes: 10_000)
       try capture.png.write(
         to: output.appendingPathComponent("look-\(form.name)-\(appearance.rawValue).png"))
     }
@@ -785,8 +785,10 @@ private func captureDirectory() throws -> URL {
 /// also includes what the screen said before scrolling, so it shows the screen's content, not
 /// that the scrolled part is in view (the scroll itself is checked where it happens). The
 /// home-folder check likewise reads that text, so a path drawn only as pixels would pass.
-private func expectUsable(_ png: Data, text: [String], expecting: [String], for key: String) {
-  #expect(png.count > 20_000, "\(key): capture is only \(png.count) bytes; it looks blank")
+private func expectUsable(
+  _ png: Data, text: [String], expecting: [String], for key: String, minimumBytes: Int = 20_000
+) {
+  #expect(png.count > minimumBytes, "\(key): capture is only \(png.count) bytes; it looks blank")
   if let image = NSBitmapImageRep(data: png) {
     #expect(distinctColours(in: image) > 8, "\(key): capture is almost one colour")
   }
@@ -909,6 +911,17 @@ private func drainLog(_ step: String, seconds: Double = 0.3) {
 
 func pump(_ seconds: TimeInterval) {
   RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+}
+
+/// Takes input that nobody read out of the app's queue. The tests don't run the app's own event
+/// loop, so a spare Escape waits there until the next menu opens, and closes it at once.
+@MainActor
+func dropWaitingInput(_ kinds: NSEvent.EventTypeMask = [.keyDown, .keyUp, .leftMouseUp]) {
+  var dropped = 0
+  while NSApplication.shared.nextEvent(
+    matching: kinds, until: Date(), inMode: .default, dequeue: true) != nil
+  { dropped += 1 }
+  if dropped > 0 { captureLog("dropped \(dropped) waiting events") }
 }
 
 /// A left click at a point in the window. AppKit's own controls (toolbar buttons, segments, table
@@ -1088,6 +1101,7 @@ extension MountedRoot {
     }
     RunLoop.main.add(timer, forMode: .common)
     let location = popUp.convert(NSPoint(x: popUp.bounds.midX, y: popUp.bounds.midY), to: nil)
+    dropWaitingInput()
     // The press returns once the menu closes.
     if let press = NSEvent.mouseEvent(
       with: .leftMouseDown, location: location, modifierFlags: [],
@@ -1101,6 +1115,8 @@ extension MountedRoot {
       "press returned; chosen \(picked.chosen) after \(picked.ticks) ticks, "
         + "\(picked.closeAttempts) close attempts")
     drainLog("menu closed")
+    // The Escape that closed the menu, when the menu was already closing without it.
+    dropWaitingInput()
     guard picked.chosen else {
       captureLog("pop-up \(row) has \(picked.titles), not \(title)")
       return false
