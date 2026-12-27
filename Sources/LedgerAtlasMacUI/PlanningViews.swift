@@ -616,7 +616,13 @@ struct BudgetsView: View {
   /// Saves a new budget, or says why it can't be saved.
   let onCreate: (LedgerBudget) -> String?
   let onUpdate: (LedgerBudget) -> String?
+  var goals: [LedgerGoal] = []
+  var onCreateGoal: (LedgerGoal) -> String? = { _ in FormText.notSaved }
+  /// Saves one goal, or every goal whose place in the order changed.
+  var onUpdateGoals: ([LedgerGoal]) -> String? = { _ in FormText.notSaved }
   let open: () -> Void
+  @State private var goalForm: GoalFormRequest?
+  @State private var opensGoalFormWhenEditing = false
   @State private var form: FormRequest?
   @State private var problem: String?
   /// A form was asked for while read-only: `formWhenEditing` opens once editing has begun.
@@ -654,7 +660,7 @@ struct BudgetsView: View {
       categories: categories, today: today)
     let nextBudget = suggestion(unit: summary?.available.unitCode ?? mainUnit)
     VStack(alignment: .leading, spacing: 0) {
-      if budgets.isEmpty {
+      if budgets.isEmpty, goals.isEmpty {
         PlanningEmptyView(
           title: "No budgets yet",
           message: "Set what a category may cost each month, and see how much is left as you spend.",
@@ -668,6 +674,13 @@ struct BudgetsView: View {
             .frame(maxWidth: 560)
             .frame(maxWidth: .infinity)
             .padding(LedgerTheme.Space.xl)
+        }
+        if canSave {
+          GoalStartRow(add: startGoal)
+            .ledgerCard(padding: LedgerTheme.Space.l)
+            .frame(maxWidth: 560)
+            .frame(maxWidth: .infinity)
+            .padding([.horizontal, .bottom], LedgerTheme.Space.xl)
         }
       } else {
         // What is left across every budget is the screen's one hero figure, straight on the
@@ -699,21 +712,32 @@ struct BudgetsView: View {
             BudgetSuggestionRow(suggestion: nextBudget) { start(nextBudget) }
               .modifier(LedgerCardRow())
           }
+          if goals.isEmpty {
+            if canSave { GoalStartRow(add: startGoal).modifier(LedgerCardRow()) }
+          } else {
+            GoalRows(
+              goals: goals, accounts: accounts, transactions: transactions, today: today,
+              isEditing: isEditing, edit: { goalForm = GoalFormRequest(goal: $0) },
+              update: { problem = onUpdateGoals($0) })
+          }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
       }
-      if state.isLoaded, problem ?? lastFailure != nil || (isEditing && !budgets.isEmpty) {
+      if state.isLoaded, problem ?? lastFailure != nil || (isEditing && hasContent) {
         LedgerActionBar {
-          if isEditing, !budgets.isEmpty {
+          if isEditing, hasContent {
             Button("New budget") { start() }.buttonStyle(LedgerPrimaryButtonStyle())
+            Button("New goal", action: startGoal)
+              .buttonStyle(LedgerSecondaryButtonStyle())
+              .disabled(!canSave)
           }
           LedgerStatusLine(failure: problem ?? lastFailure)
         }
       }
     }
     .ledgerEditToolbar(
-      "budgets", isShown: !isEditing && state.isLoaded && !budgets.isEmpty, begin: beginEditing)
+      "budgets", isShown: !isEditing && state.isLoaded && hasContent, begin: beginEditing)
     .ledgerCanvas()
     .navigationTitle("Budgets")
     .sheet(item: $form) { request in
@@ -724,6 +748,27 @@ struct BudgetsView: View {
         onSave: { request.budget == nil ? onCreate($0) : onUpdate($0) })
     }
     .ledgerOpensForm($opensFormWhenEditing, isEditing: isEditing) { form = formWhenEditing }
+    .modifier(
+      GoalFormSheet(
+        request: $goalForm, opensWhenEditing: $opensGoalFormWhenEditing, isEditing: isEditing,
+        goals: goals, accounts: accounts, today: today ?? EntryDateField.today(),
+        hidesAmounts: formatter.hidesAmounts, onCreate: onCreateGoal,
+        onUpdate: { onUpdateGoals([$0]) }))
+  }
+
+  private var hasContent: Bool { !budgets.isEmpty || !goals.isEmpty }
+  /// A goal needs an open account to save in.
+  private var canSave: Bool {
+    state.isLoaded && accounts.contains { $0.lifecycle == .active }
+  }
+
+  private func startGoal() {
+    if isEditing {
+      goalForm = GoalFormRequest()
+    } else {
+      opensGoalFormWhenEditing = true
+      beginEditing()
+    }
   }
 
   /// The currency most open accounts use, for a suggestion before there is any budget.
@@ -1181,7 +1226,7 @@ private struct BudgetRow: View {
           .strikethrough(budget.lifecycle == .tombstoned)
           .lineLimit(1)
         Text(
-          [entry.category, budget.period.rawValue.capitalized, budget.rollover ? "Rolls over" : nil]
+          [entry.category, budget.cycleLabel, budget.rollover ? "Rolls over" : nil]
             .compactMap { $0 }.joined(separator: " · ")
         )
         .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkTertiary)
@@ -1318,15 +1363,15 @@ private struct BudgetForm: View {
           ForEach(units, id: \.self) { Text($0).tag($0) }
         }
       }
-      Picker("Period", selection: $fields.period) {
-        ForEach(LedgerBudget.Period.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+      Picker("Period", selection: $fields.cycle) {
+        ForEach(BudgetCycle.allCases, id: \.self) { Text($0.title).tag($0) }
+      }
+      if fields.cycle == .days {
+        TextField("Days in each period", text: $fields.dayCount)
       }
       Toggle("Roll unused amount forward", isOn: $fields.rollover)
       EntryDateField("Starts", day: $fields.start)
-      LedgerFormNote(
-        fields.period == .monthly
-          ? "Counts spending from this day. Each month begins on the same day."
-          : "Counts spending from this day. Each year begins on the same day.")
+      LedgerFormNote(fields.cycle.startNote)
       if budget != nil, fields.rollover {
         LedgerFormNote("What rolls over is worked out again, from the start and with this limit.")
       }

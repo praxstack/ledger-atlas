@@ -65,10 +65,11 @@ struct UpcomingPanel: View {
       case .recurrence: "Recurring"
       // Installment payments are entries already in the ledger and its balances.
       case .installment: "Installment, already recorded"
+      case .statement: "Card statement"
       }
     return HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.s) {
       VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
-        Text(category ?? item.kind.rawValue.capitalized)
+        Text(title(of: item, category: category))
           .font(LedgerTheme.Typeface.bodyEmphasis)
           .foregroundStyle(LedgerTheme.ink)
         Text([source, account].compactMap { $0 }.joined(separator: " · "))
@@ -79,6 +80,12 @@ struct UpcomingPanel: View {
       MoneyText(item.amount, size: .row, sign: item.kind == .income ? .always : .never)
     }
     .accessibilityElement(children: .combine)
+  }
+
+  /// The category, or what paying a card is called.
+  private func title(of item: LedgerUpcoming.Item, category: String?) -> String {
+    if case .statement = item.source { return "Card payment" }
+    return category ?? item.kind.rawValue.capitalized
   }
 
   private var totalLine: some View {

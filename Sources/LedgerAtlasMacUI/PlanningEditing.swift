@@ -18,6 +18,24 @@ extension LedgerJourney {
   func saveNew(_ budget: LedgerBudget) -> String? { saving { try createBudget(budget) } }
   func saveChanged(_ budget: LedgerBudget) -> String? { saving { try updateBudget(budget) } }
 
+  func saveNew(_ goal: LedgerGoal) -> String? {
+    closedReference(accountIDs: [goal.accountID], categoryIDs: [])
+      ?? saving { try createGoal(goal) }
+  }
+
+  func saveChanged(_ goals: [LedgerGoal]) -> String? {
+    goals.isEmpty ? nil : saving { try updateGoals(goals) }
+  }
+
+  /// Nil for `statement` takes the account's statement days away.
+  func save(_ statement: LedgerAccountStatement?, for accountID: String) -> String? {
+    if let statement {
+      return closedReference(accountIDs: [accountID, statement.paymentAccountID], categoryIDs: [])
+        ?? saving { try saveAccountStatement(statement) }
+    }
+    return saving { try removeAccountStatement(accountID: accountID) }
+  }
+
   func saveNew(
     _ plan: LedgerInstallmentPlan, firstPayment: SourceTemporal, createdAt: UTCInstant
   ) -> String? {

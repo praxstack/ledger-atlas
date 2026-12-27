@@ -539,8 +539,8 @@ struct BackupSurface: View {
       .ledgerCard()
 
       VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
-        LedgerCardHeader("Portable package") { Text("A smaller file, without receipts") }
-        Text("Moves a ledger to another Mac, or merges one into this ledger. For a ledger with receipts, or a very large one, use a 1:1 backup.")
+        LedgerCardHeader("Portable package") { Text("One file to move or merge") }
+        Text("Moves a ledger to another Mac, or merges one into this ledger. For a very large ledger, or one with many receipts, use a 1:1 backup.")
           .font(LedgerTheme.Typeface.secondary)
           .foregroundStyle(LedgerTheme.inkSecondary)
           .fixedSize(horizontal: false, vertical: true)

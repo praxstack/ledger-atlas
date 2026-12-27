@@ -1537,7 +1537,7 @@ public struct LedgerAtlasRootView: View {
   }
 
   package static let resetExplanation =
-    "Erase transactions only keeps your accounts, categories, tags and templates, and removes transactions, budgets, recurring rules, installment plans, memos and receipts. Erase everything starts an empty ledger. Your current ledger file is kept, so you can reopen it from Open Ledger."
+    "Erase transactions only keeps your accounts, categories, tags and templates, and removes transactions, budgets, goals, recurring rules, installment plans, memos and receipts. Erase everything starts an empty ledger. Your current ledger file is kept, so you can reopen it from Open Ledger."
 
   package static func currentLedgerName(_ journey: LedgerJourney) -> String {
     journey.ledgerURL?.deletingPathExtension().lastPathComponent ?? "Ledger"
@@ -2323,6 +2323,7 @@ public struct LedgerAtlasRootView: View {
           do { try journey.createAccountGroup(group) }
           catch { journey.recordFailure("Account group could not be created.", for: error) }
         },
+        cards: cardStatements,
         open: openLedger)
       .id(selection)
     } else if selection == .categories {
@@ -2439,6 +2440,9 @@ public struct LedgerAtlasRootView: View {
         beginEditing: { try? journey.performBeginEditing() },
         onCreate: { budget in journey.saveNew(budget) },
         onUpdate: { budget in journey.saveChanged(budget) },
+        goals: journey.snapshot?.goals ?? [],
+        onCreateGoal: { goal in journey.saveNew(goal) },
+        onUpdateGoals: { goals in journey.saveChanged(goals) },
         open: openLedger)
       .id(selection)
     } else if selection == .settings {
@@ -2588,6 +2592,18 @@ public struct LedgerAtlasRootView: View {
     route(LedgerIntentRequest(kind: .addExpense, showsUpcoming: true))
   }
 
+  private var cardStatements: CardStatementActions {
+    CardStatementActions(
+      statements: journey.snapshot?.accountStatements ?? [],
+      categories: journey.snapshot?.categories ?? [], today: balanceDay,
+      save: { statement, accountID in journey.save(statement, for: accountID) },
+      pay: { payment in
+        journey.saveNew(
+          payment,
+          createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
+      })
+  }
+
   /// What is due soon in the open ledger (#171), for the person's calendar day.
   /// Worked out once per snapshot and day, not on every render.
   private func upcoming() -> LedgerUpcoming? {
@@ -2596,7 +2612,13 @@ public struct LedgerAtlasRootView: View {
     return upcomingCache.value(for: UpcomingKey(generation: journey.snapshotGeneration, today: today)) {
       LedgerUpcoming(
         rules: snapshot.recurrenceRules, installmentPlans: snapshot.installmentPlans,
-        transactions: snapshot.transactions, today: today)
+        transactions: snapshot.transactions,
+        statements: snapshot.accountStatements.compactMap { statement in
+          guard let account = snapshot.accounts.first(where: { $0.id == statement.accountID })
+          else { return nil }
+          return try? statement.status(
+            on: today, account: account, transactions: snapshot.transactions)
+        }, today: today)
     }
   }
 

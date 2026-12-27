@@ -330,11 +330,11 @@ private func withFixture(_ body: (Fixture) throws -> Void) throws {
 @Test func aBudgetStartsWithTheMonthInProgress() throws {
   var fields = BudgetFields(unit: "INR", today: day(12, 26))
   #expect(fields.start == day(12, 1))
-  fields.period = .yearly
+  fields.cycle = .year
   #expect(fields.start == day(1, 1))
   // A picked day stays, whatever else changes.
   fields.start = day(12, 5)
-  fields.period = .monthly
+  fields.cycle = .month
   #expect(fields.start == day(12, 5))
 
   let salary = LedgerPeriodRule(monthStartDay: 25)
@@ -506,5 +506,131 @@ private func withFixture(_ body: (Fixture) throws -> Void) throws {
     let refused = ledger.journey.saveNew(late, createdAt: now)
     #expect(refused?.hasPrefix("Card is closed.") == true)
     #expect(ledger.journey.snapshot?.transactions.count == 2)
+  }
+}
+
+// MARK: - Weekly budgets, goals and card statements (#174)
+
+@MainActor
+@Test func aBudgetCanStartAgainEveryWeekOrAfterSomeDays() throws {
+  try withFixture { ledger in
+    var fields = BudgetFields(
+      unit: "INR", today: day(12, 26), rule: LedgerPeriodRule(firstWeekday: 2))
+    fields.categoryID = ledger.food.id
+    fields.amount = "700"
+    fields.cycle = .week
+    // 26 December 2026 is a Saturday; the week began on Monday the 21st.
+    #expect(fields.start == day(12, 21))
+    let weekly = try saved(fields.reading(categories: ledger.categories))
+    #expect(weekly.cycleDays == 7 && weekly.period == .monthly && weekly.cycleLabel == "Weekly")
+    fields.cycle = .twoWeeks
+    #expect(try saved(fields.reading(categories: ledger.categories)).cycleLabel == "Every 2 weeks")
+    fields.cycle = .days
+    for wrong in ["", "0", "367", "ten"] {
+      fields.dayCount = wrong
+      #expect(
+        problem(fields.reading(categories: ledger.categories))
+          == "Enter how many days each period lasts, from 1 to 366.")
+    }
+    fields.dayCount = " 10 "
+    let tenDays = try saved(fields.reading(categories: ledger.categories))
+    #expect(tenDays.cycleLabel == "Every 10 days" && tenDays.start == day(12, 26))
+    #expect(ledger.journey.saveNew(tenDays) == nil)
+    // Closing, restoring and editing keep the days.
+    #expect(tenDays.changing(lifecycle: .tombstoned)?.cycleDays == 10)
+    var edit = BudgetFields(tenDays, hidesAmounts: false)
+    #expect(edit.cycle == .days && edit.dayCount == "10")
+    edit.cycle = .month
+    #expect(
+      try saved(edit.reading(changing: tenDays, categories: ledger.categories)).cycleDays == nil)
+  }
+}
+
+@MainActor
+@Test func aGoalIsMadeChangedAndMovedInTheList() throws {
+  try withFixture { ledger in
+    let journey = ledger.journey
+    @MainActor func goals() -> [LedgerGoal] {
+      (journey.snapshot?.goals ?? []).sorted(by: LedgerGoal.areInOrder)
+    }
+    var fields = GoalFields(accountID: "", today: day(12, 26))
+    @MainActor func reading() -> FormReading<LedgerGoal> {
+      fields.reading(goals: goals(), accounts: ledger.accounts)
+    }
+    #expect(problem(reading()) == "Name what you are saving for.")
+    fields.name = "Laptop"
+    #expect(problem(reading()) == "Choose the account you save in.")
+    fields.accountID = ledger.bank.id
+    #expect(problem(reading()) == EntryAmount.problem)
+    fields.amount = "60,000"
+    let laptop = try saved(reading())
+    #expect(laptop.target == nil && laptop.amount.unitCode == "INR")
+    #expect(journey.saveNew(laptop) == nil)
+
+    fields = GoalFields(accountID: ledger.bank.id, today: day(12, 26))
+    fields.name = "Trip"
+    fields.amount = "900"
+    fields.hasTarget = true
+    let trip = try saved(fields.reading(goals: goals(), accounts: ledger.accounts))
+    #expect(trip.displayOrder == 1 && trip.target != nil)
+    #expect(journey.saveNew(trip) == nil)
+    #expect(journey.saveChanged(LedgerGoal.reordered(goals(), moving: trip.id, by: -1)) == nil)
+    #expect(goals().map(\.name) == ["Trip", "Laptop"])
+    #expect(LedgerGoal.reordered(goals(), moving: trip.id, by: -1).isEmpty)
+
+    let stored = try #require(goals().last)
+    let hidden = GoalFields(stored, today: day(12, 26), hidesAmounts: true)
+    #expect(hidden.amount.isEmpty)
+    let accounts = ledger.accounts
+    let kept = try saved(
+      hidden.reading(changing: stored, goals: goals(), accounts: accounts, hidesAmounts: true))
+    #expect(kept == stored)
+    let closed = try #require(stored.changing(lifecycle: .tombstoned))
+    #expect(journey.saveChanged([closed]) == nil)
+    #expect(goals().filter { $0.lifecycle == .active }.map(\.name) == ["Trip"])
+  }
+}
+
+@MainActor
+@Test func aCardsStatementDaysFillInItsPayment() throws {
+  try withFixture { ledger in
+    let journey = ledger.journey
+    #expect(CardStatementText.isOffered(for: ledger.card, statement: nil))
+    #expect(!CardStatementText.isOffered(for: ledger.bank, statement: nil))
+    var fields = CardStatementFields()
+    fields.closingDay = 5
+    fields.dueDay = 25
+    fields.paymentAccountID = ledger.bank.id
+    let statement = try saved(fields.reading(accountID: ledger.card.id))
+    #expect(journey.save(statement, for: ledger.card.id) == nil)
+    #expect(journey.snapshot?.accountStatements == [statement])
+
+    _ = try journey.createNativeTransaction(
+      amountLiteral: "400", kind: .expense, accountID: ledger.card.id, categoryID: ledger.food.id,
+      note: nil, day: day(3, 2), createdAt: now)
+    let transactions = try #require(journey.snapshot?.transactions)
+    let status = try #require(
+      try statement.status(on: day(3, 10), account: ledger.card, transactions: transactions))
+    #expect(!status.isPaid)
+    #expect(CardStatementText.headline(status, formatter: plain).hasPrefix("Pay "))
+    let payment = TransferFields.payment(
+      of: status, from: ledger.bank.id, accounts: ledger.accounts, day: day(3, 10),
+      hidesAmounts: false)
+    #expect(payment.sourceAccountID == ledger.bank.id)
+    #expect(payment.destinationAccountID == ledger.card.id)
+    let transfer = try saved(payment.reading(submissionID: "pay", accounts: ledger.accounts))
+    #expect(transfer.sourceAmount == "400")
+    #expect(
+      TransferFields.payment(
+        of: status, from: nil, accounts: ledger.accounts, day: day(3, 10), hidesAmounts: true
+      ).sent.isEmpty)
+    #expect(journey.saveNew(transfer, createdAt: now) == nil)
+    let paid = try #require(journey.snapshot?.transactions)
+    let after = try #require(
+      try statement.status(on: day(3, 10), account: ledger.card, transactions: paid))
+    #expect(after.isPaid)
+
+    #expect(journey.save(nil, for: ledger.card.id) == nil)
+    #expect(journey.snapshot?.accountStatements.isEmpty == true)
   }
 }

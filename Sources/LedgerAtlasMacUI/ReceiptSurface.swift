@@ -29,6 +29,9 @@ struct ReceiptSurface: View {
   @State private var isWorking = false
   @State private var receiptToRemove: LedgerReceiptAttachment?
   @State private var isDropTarget = false
+  /// Receipts an earlier version removed but left in the file.
+  @State private var leftover: (count: Int, byteCount: Int) = (0, 0)
+  @State private var asksToErase = false
 
   private var selected: LedgerReceiptAttachment? {
     receipts.first { $0.id == selectedID }
@@ -73,6 +76,21 @@ struct ReceiptSurface: View {
         LedgerActionBar { LedgerStatusLine(status: status) }
           .padding(.top, LedgerTheme.Space.l)
       }
+      if leftover.count > 0 {
+        HStack(spacing: LedgerTheme.Space.s) {
+          Text(Self.leftoverText(leftover))
+            .font(LedgerTheme.Typeface.caption)
+            .foregroundStyle(LedgerTheme.inkSecondary)
+          Button("Erase…") {
+            if !journey.isEditing { try? journey.performBeginEditing() }
+            asksToErase = journey.isEditing
+          }
+          .buttonStyle(LedgerLinkButtonStyle())
+          .accessibilityLabel("Erase removed receipts")
+        }
+        .padding(.horizontal, LedgerTheme.Space.l)
+        .padding(.top, LedgerTheme.Space.m)
+      }
       // Privacy notes sit quietly at the foot, after the thing people came to do.
       Text(Self.privacyNote)
         .font(LedgerTheme.Typeface.caption)
@@ -107,14 +125,44 @@ struct ReceiptSurface: View {
       Button("Remove receipt", role: .destructive) { remove(receipt) }
       Button("Cancel", role: .cancel) {}
     } message: { _ in
-      Text("It can't be linked or added again. Entries already made from it stay.")
+      Text(
+        "The file is erased from this ledger. Entries already made from it stay, and earlier backups still have it."
+      )
+    }
+    .confirmationDialog("Erase removed receipts?", isPresented: $asksToErase) {
+      Button("Erase", role: .destructive, action: eraseLeftover)
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text(
+        "\(Self.leftoverText(leftover)) They were removed before, but their files stayed in this ledger. Earlier backups still have them."
+      )
     }
     .task(id: journey.snapshotGeneration) { reload() }
     .onChange(of: formatter.hidesAmounts) { reload() }
   }
 
   static let privacyNote =
-    "Receipts live inside the open ledger, so backups carry them. Images are kept as picked, including any location data. Text recognition runs on this Mac and only suggests values; nothing is saved until you confirm."
+    "Receipts live inside the open ledger, so backups carry them. Where a photo was taken is removed when you add it. Text recognition runs on this Mac and only suggests values; nothing is saved until you confirm."
+
+  /// "2 removed receipts still take up 3.1 MB."
+  static func leftoverText(_ leftover: (count: Int, byteCount: Int)) -> String {
+    let size = ByteCountFormatter.string(
+      fromByteCount: Int64(leftover.byteCount), countStyle: .file)
+    return leftover.count == 1
+      ? "1 removed receipt still takes up \(size)."
+      : "\(leftover.count) removed receipts still take up \(size)."
+  }
+
+  private func eraseLeftover() {
+    do {
+      try journey.eraseRemovedReceipts()
+      status = "The removed receipts are erased."
+    } catch {
+      status = LedgerJourney.failureMessage(
+        for: error, otherwise: "The removed receipts could not be erased. Nothing was changed.")
+    }
+    reload()
+  }
 
   @ViewBuilder private var progress: some View {
     if isWorking {
@@ -220,12 +268,13 @@ struct ReceiptSurface: View {
           ByteCountFormatter.string(fromByteCount: Int64(receipt.byteCount), countStyle: .file)
         ).monospacedDigit()
       }
-      ReceiptPreview(receiptID: receipt.id, isPDF: receipt.mediaType == .pdf) {
-        try? journey.receiptBytes(receipt.id)
+      if receipt.lifecycle == .active {
+        ReceiptPreview(receiptID: receipt.id, isPDF: receipt.mediaType == .pdf) {
+          try? journey.receiptBytes(receipt.id)
+        }
       }
       if receipt.lifecycle == .tombstoned {
-        LedgerStatusLine(
-          status: "Removed. It can't be linked or added again. The file itself stays in this ledger and its backups.")
+        LedgerStatusLine(status: "Removed. Add the same file again to bring it back.")
       } else if journey.isEditing {
         linkChooser
         Button("Save link") { saveLink(receipt) }
@@ -249,7 +298,7 @@ struct ReceiptSurface: View {
         LedgerRowDivider()
         Button("Remove receipt…", role: .destructive) { receiptToRemove = receipt }
           .buttonStyle(LedgerDestructiveButtonStyle())
-          .accessibilityHint("Permanent: a removed receipt can't be linked or added again.")
+          .accessibilityHint("Erases the file from this ledger.")
           .disabled(isWorking)
       } else {
         LedgerKeyValue("Transaction", linkText(for: receipt))
@@ -373,6 +422,7 @@ struct ReceiptSurface: View {
 
   private func reload() {
     receipts = (try? journey.receiptAttachments()) ?? []
+    leftover = (try? journey.removedReceiptsStillStored()) ?? (0, 0)
     transactionRows = journey.rows(for: .ledger, hidesAmounts: formatter.hidesAmounts)
     rowsByID = Dictionary(transactionRows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     if let selectedID, !receipts.contains(where: { $0.id == selectedID }) {
@@ -426,10 +476,16 @@ struct ReceiptSurface: View {
     defer { if scoped { source.stopAccessingSecurityScopedResource() } }
     do {
       let receipt = try journey.addReceipt(from: source, linkedTo: transactionID, createdAt: now)
+      let added =
+        transactionID == nil
+        ? "Receipt added to the ledger." : "Receipt added and linked to this transaction."
+      let keepsLocation =
+        (try? journey.receiptBytes(receipt.id)).map(ReceiptFiles.hasLocation) ?? false
       return (
         receipt.id,
-        transactionID == nil
-          ? "Receipt added to the ledger." : "Receipt added and linked to this transaction."
+        keepsLocation
+          ? added + " It still says where the photo was taken; this kind of file can't be changed."
+          : added
       )
     } catch ReceiptAttachmentError.linkedToAnotherTransaction(let other) {
       let row = journey.rows(for: .ledger, hidesAmounts: hidesAmounts).first { $0.id == other }
@@ -441,8 +497,6 @@ struct ReceiptSurface: View {
       return (nil, "Choose a receipt file, not a folder or alias.")
     } catch LedgerStore.Error.unsupportedReceipt, ReceiptAttachmentError.unsupportedImage {
       return (nil, "That file isn't a JPEG, PNG, HEIC or PDF receipt.")
-    } catch LedgerStore.Error.receiptRemoved {
-      return (nil, "This receipt was removed from the ledger earlier and can't be added again.")
     } catch {
       return (nil, "The receipt could not be added. Nothing was changed.")
     }
@@ -511,7 +565,7 @@ struct ReceiptSurface: View {
     do {
       try journey.removeReceipt(receipt.id)
       reload()
-      status = "Receipt removed. It can't be linked or added again. The file itself stays in this ledger and its backups."
+      status = "Receipt removed and its file erased from this ledger. Earlier backups still have it."
     } catch {
       status = "The receipt could not be removed."
     }
