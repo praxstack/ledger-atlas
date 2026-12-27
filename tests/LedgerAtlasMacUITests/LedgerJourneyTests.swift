@@ -262,10 +262,10 @@ import Testing
   #expect(found[0].detail.contains("find-me-note"))
 
   let insights = journey.rows(for: .insights)
-  #expect(insights.contains { $0.title == "Tombstones" })
+  #expect(insights.contains { $0.title == "Deleted" })
   #expect(insights.contains { $0.title == "Transfers" })
   #expect(insights.contains { $0.title == "Corrections" })
-  #expect(journey.insightTable.contains("Tombstones"))
+  #expect(journey.insightTable.contains("Deleted"))
   #expect(journey.insightTable.contains("Activity by kind"))
 }
 

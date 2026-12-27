@@ -399,14 +399,14 @@ struct DataBackedSurface: View {
 
   var body: some View {
     if rows.isEmpty {
-      LedgerEmptyState(destination.title, systemImage: "tray", message: emptyMessage) {
+      LedgerEmptyState(destination.sidebarTitle, systemImage: "tray", message: emptyMessage) {
         Button("Open…", action: open).buttonStyle(LedgerPrimaryButtonStyle())
       }
       .ledgerCanvas()
-      .navigationTitle(destination.title)
+      .navigationTitle(destination.sidebarTitle)
     } else {
       LedgerSurfaceRowList(rows: rows)
-        .navigationTitle(destination.title)
+        .navigationTitle(destination.sidebarTitle)
     }
   }
 }

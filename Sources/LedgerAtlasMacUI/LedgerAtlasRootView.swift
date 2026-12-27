@@ -1361,12 +1361,13 @@ public struct LedgerAtlasRootView: View {
       return alert.runModal() == .alertFirstButtonReturn ? .replace : .cancel
     }
     alert.informativeText = contents + " " + Self.restoreModesExplanation
-    alert.addButton(withTitle: "Replace open ledger")
-    alert.addButton(withTitle: "Merge into open ledger…")
+    // Cancel comes first, so Return never replaces anything (#202).
     alert.addButton(withTitle: "Cancel")
+    alert.addButton(withTitle: "Merge into open ledger…")
+    alert.addButton(withTitle: "Replace open ledger").hasDestructiveAction = true
     switch alert.runModal() {
-    case .alertFirstButtonReturn: return .replace
     case .alertSecondButtonReturn: return .merge
+    case .alertThirdButtonReturn: return .replace
     default: return .cancel
     }
   }
@@ -1421,13 +1422,14 @@ public struct LedgerAtlasRootView: View {
     alert.alertStyle = .warning
     alert.messageText = "Reset this ledger?"
     alert.informativeText = Self.resetExplanation
-    alert.addButton(withTitle: "Erase transactions only")
-    alert.addButton(withTitle: "Erase everything")
+    // Cancel comes first, so Return never erases anything (#202).
     alert.addButton(withTitle: "Cancel")
+    alert.addButton(withTitle: "Erase transactions only").hasDestructiveAction = true
+    alert.addButton(withTitle: "Erase everything").hasDestructiveAction = true
     let scope: LedgerResetScope
     switch alert.runModal() {
-    case .alertFirstButtonReturn: scope = .contentsOnly
-    case .alertSecondButtonReturn: scope = .complete
+    case .alertSecondButtonReturn: scope = .contentsOnly
+    case .alertThirdButtonReturn: scope = .complete
     default: return
     }
     guard let directory = try? LedgerLocations.ledgersDirectory() else {

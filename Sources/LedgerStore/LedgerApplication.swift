@@ -1168,7 +1168,7 @@ public struct LedgerApplication: LedgerClient {
         id: "corrections", label: "Corrections", amountLiteral: "0", unitCode: "",
         count: correctionCount),
       LedgerReportRow(
-        id: "tombstones", label: "Tombstones", amountLiteral: "0", unitCode: "",
+        id: "tombstones", label: "Deleted", amountLiteral: "0", unitCode: "",
         count: tombstoneCount),
     ]
   }

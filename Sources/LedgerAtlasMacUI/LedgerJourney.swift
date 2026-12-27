@@ -215,7 +215,7 @@ public final class LedgerJourney {
       guard generation == started else { return }
       guard updating else {
         return failClosed(
-          message: Self.failureMessage(for: error, otherwise: "Import could not be prepared."))
+          message: Self.failureMessage(for: error, otherwise: "The backup could not be read, so nothing was imported."))
       }
       stopUpdate(of: canonicalDatabaseURL, for: error)
     }
@@ -334,7 +334,7 @@ public final class LedgerJourney {
         sourceURL, stagingDatabaseURL: stagingDatabaseURL,
         canonicalDatabaseURL: canonicalDatabaseURL, sourceTimeZone: sourceTimeZone)
     } catch {
-      failClosed(message: "Import could not be prepared.")
+      failClosed(message: "The backup could not be read, so nothing was imported.")
     }
   }
 
@@ -2178,9 +2178,9 @@ public final class LedgerJourney {
           id: "transactions-count", title: "Transactions",
           detail: "\(snapshot.transactions.count)"),
         SurfaceRow(
-          id: "unresolved-types", title: "Unresolved source types",
+          id: "unresolved-types", title: "Rows Ledger Atlas doesn't know",
           detail: certificationBlocked
-            ? "\(unresolved) (lossless certification blocked)" : "\(unresolved)"),
+            ? "\(unresolved) (kept in the import record, not shown as entries)" : "\(unresolved)"),
       ]
       if let income = report?.rows.first(where: { $0.id == "income" }),
         let expense = report?.rows.first(where: { $0.id == "expense" }),
