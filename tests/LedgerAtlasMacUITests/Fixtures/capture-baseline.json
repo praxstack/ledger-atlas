@@ -132,12 +132,12 @@
   "14-accounts.account_info-existing.edit-dark.png" : {
     "lines" : 173,
     "looks" : "82e262e3f1c966e0",
-    "text" : "02853d51662aebee6b287729de96ce87a6e7f3b578092287bea1010cf776e188"
+    "text" : "ef6cbb7006426b6e7df73d283f01865f81745111c5a67f951e56541c0f87396d"
   },
   "14-accounts.account_info-existing.edit-light.png" : {
     "lines" : 173,
     "looks" : "821cb87868301d92",
-    "text" : "02853d51662aebee6b287729de96ce87a6e7f3b578092287bea1010cf776e188"
+    "text" : "ef6cbb7006426b6e7df73d283f01865f81745111c5a67f951e56541c0f87396d"
   },
   "15-settings.configuration-index-dark.png" : {
     "lines" : 290,
@@ -212,12 +212,12 @@
   "22-accounts.account_info-savings.edit-dark.png" : {
     "lines" : 173,
     "looks" : "82e260f3f1c966e0",
-    "text" : "bb9fa00ff8fec4e164bb4fe8ebfec59cd9894dbbfac3a98610f8dadd29c9eb25"
+    "text" : "a2fd75e9cc6b4c95709d9f43ef2eb174595ba077b237330ed2eeceddb2d24ac0"
   },
   "22-accounts.account_info-savings.edit-light.png" : {
     "lines" : 173,
     "looks" : "821cb86868301d92",
-    "text" : "bb9fa00ff8fec4e164bb4fe8ebfec59cd9894dbbfac3a98610f8dadd29c9eb25"
+    "text" : "a2fd75e9cc6b4c95709d9f43ef2eb174595ba077b237330ed2eeceddb2d24ac0"
   },
   "23-security.set_passcode-first_entry.empty-dark.png" : {
     "lines" : 165,
