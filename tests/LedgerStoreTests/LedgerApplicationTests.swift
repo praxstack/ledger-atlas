@@ -2742,8 +2742,8 @@ func b08RecurrenceGenerationIsBoundedAndAtomic(candidateCount: Int) throws {
 
 @Test(arguments: ["excluded", "inAndOut", "crossCurrency"])
 func activityReportCountsEachTransferOncePerTransaction(_ scenario: String) throws {
-  // Review M1: a transfer with only one leg visible in the report (other leg excluded from
-  // totals or in another currency) must still add its leg next to fully visible transfers.
+  // Review M1: a transfer with only one leg visible in the report (other leg in
+  // another currency) must still add its leg next to fully visible transfers.
   let app = LedgerApplication(store: try makeApplicationStore())
   let origin = try LedgerOrigin(id: String(repeating: "9", count: 64), label: "local")
   func account(_ key: Character, _ name: String, _ unit: String, included: Bool = true) throws
@@ -2784,7 +2784,7 @@ func activityReportCountsEachTransferOncePerTransaction(_ scenario: String) thro
   case "excluded":
     try transfer(one, two, usd("25"), usd("25"))
     try transfer(one, off, usd("10"), usd("10"))
-    (expectedTransfer, expectedTotal) = ("35", "-10")
+    (expectedTransfer, expectedTotal) = ("35", "0")
   case "inAndOut":
     try transfer(off, one, usd("10"), usd("10"))
     try transfer(one, off, usd("10"), usd("10"))

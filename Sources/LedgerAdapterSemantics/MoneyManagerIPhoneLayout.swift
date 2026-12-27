@@ -32,7 +32,9 @@ public enum MoneyManagerIPhoneLayout {
     "ZASSET": [
       "ZUID": "uid", "ZNICNAME": "NIC_NAME", "ZGROUPUID": "groupUid",
       "ZCURRENCYUID": "currencyUid", "ZCARDASSETUID": "cardAssetUid", "ZORDER": "ORDERSEQ",
-      "ZZDATA": "ZDATA", "ZZDATA2": "ZDATA2",
+      // Not ZZDATA and ZZDATA2: those hold what an Android phone said before the move, and the
+      // iPhone doesn't update them.
+      "ZISDEL": "ZDATA", "ZISREFLECT": "ZDATA2",
     ],
     "ZASSETGROUP": [
       "ZUID": "uid", "ZASSETGROUPNAME": "ACC_GROUP_NAME", "ZSTATUS": "TYPE",

@@ -1315,7 +1315,7 @@ private struct BudgetForm: View {
       fields.categoryID = suggestion.categoryID
       fields.unit = suggestion.monthly.unitCode
       // With amounts hidden (#173), opening a form must not show one, so the field starts empty.
-      if !hidesAmounts { fields.amount = suggestion.monthly.amount.description }
+      if !hidesAmounts { fields.amount = suggestion.monthly.amount.withoutBinaryNoise.description }
     }
     units = Set(
       accounts.filter { $0.lifecycle == .active }.map(\.currencyUnit) + [fields.unit]

@@ -209,6 +209,11 @@ struct LedgerUpdateTests {
     #expect(LedgerUpdate.keptName("Home", on: day) == "Home before 26 Dec 2026")
     #expect(LedgerUpdateWording.rows(.init()).isEmpty)
     #expect(LedgerUpdateWording.bringsNothing(.init()))
+    // The same backup again can correct accounts an older import counted (v1.1.0 and before).
+    var marks = LedgerReimport.Summary()
+    marks.accountMarksChanged = 2
+    #expect(!LedgerUpdateWording.bringsNothing(marks))
+    #expect(LedgerUpdateWording.rows(marks).map(\.label) == ["Accounts set as on the phone"])
     #expect(
       LedgerUpdateWording.failure(LedgerStore.Error.storageFull, ledger: "Home")
         .contains("The disk is full"))

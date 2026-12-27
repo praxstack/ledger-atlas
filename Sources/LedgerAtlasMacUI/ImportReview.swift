@@ -840,6 +840,10 @@ struct ImportReviewSurface: View {
       of: summary, imported: balanceReceipt != nil, work: backgroundWork)
   }
 
+  private var isWorking: Bool {
+    if case .working = status { true } else { false }
+  }
+
   private var decisionTint: Color {
     if balanceReceipt != nil { return LedgerTheme.positive }
     return switch summary.decision {
@@ -874,7 +878,8 @@ struct ImportReviewSurface: View {
         }
         if showsTechnicalDetails { metadataCard }
       }
-      actionsCard
+      // Nothing in it can be used while a backup is being read.
+      if !isWorking { actionsCard }
     }
     .navigationTitle("Import Review")
   }
@@ -1028,8 +1033,7 @@ struct ImportReviewSurface: View {
             .disabled(backgroundWork != nil)
         }
       }
-      // The card at the top has it while a backup is being read.
-      if let backgroundWork, status != .working(backgroundWork) {
+      if let backgroundWork {
         ImportProgressView(work: backgroundWork)
       }
     }

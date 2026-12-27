@@ -121,6 +121,38 @@ package struct LedgerImportedSource: Sendable {
     CanonicalReceiptDigest.hash(["ledger-atlas/mm-account-group/v1", profileID, sourceGroupUID])
   }
 
+  /// What the phone's Accounts screen does with an account.
+  package struct AccountMarks: Equatable, Sendable {
+    /// Closed for an account deleted on the phone, whose entries it keeps.
+    package let lifecycle: LedgerLifecycleState
+    package let hidden: Bool
+    package let includeInTotals: Bool
+
+    package static let none = AccountMarks(
+      lifecycle: .active, hidden: false, includeInTotals: true)
+
+    package init(lifecycle: LedgerLifecycleState, hidden: Bool, includeInTotals: Bool) {
+      self.lifecycle = lifecycle
+      self.hidden = hidden
+      self.includeInTotals = includeInTotals
+    }
+
+    package init(_ account: LedgerAccount) {
+      self.init(
+        lifecycle: account.lifecycle, hidden: account.hidden,
+        includeInTotals: account.includeInTotals)
+    }
+
+    package init(_ record: Record) {
+      let state = record.text(MoneyManagerV19Semantics.accountStateAliases)
+      self.init(
+        lifecycle: state == MoneyManagerV19Semantics.deletedAccountState ? .tombstoned : .active,
+        hidden: state == MoneyManagerV19Semantics.hiddenAccountState,
+        includeInTotals: record.text(MoneyManagerV19Semantics.leftOutOfTotalsAliases)
+          != MoneyManagerV19Semantics.leftOutOfTotalsFlag)
+    }
+  }
+
   /// A phone list position as a display order.
   package static func displayOrder(_ record: Record) -> Int {
     max(0, record.text(MoneyManagerV19Semantics.displayOrderAliases).flatMap(Int.init) ?? 0)
@@ -243,11 +275,10 @@ extension LedgerStore {
     guard result == SQLITE_DONE else { throw Error.incompatibleCanonicalStore }
   }
 
-  /// Gives a fresh import the phone's account groups and list order. Whether the phone hides an
-  /// account or leaves it out of its totals is not applied: there it only affects the balance
-  /// total, while here it would also drop the account's entries from spending and income. The
-  /// balance check after the import still names those accounts.
-  package static func applyImportedAccountGroups(on database: OpaquePointer) throws {
+  /// Gives a fresh import the phone's account groups, list order and marks: an account deleted
+  /// there is closed here, and one hidden or left out of totals there is so here. Without the
+  /// marks net worth adds up accounts the phone doesn't count.
+  package static func applyImportedAccountSettings(on database: OpaquePointer) throws {
     let source = try importedSource(on: database)
     guard let profileID = source.profileID else { return }
     let known = Set(try load(sql: "SELECT account_id FROM main.ledger_account", on: database) { $0[0] })
@@ -278,15 +309,22 @@ extension LedgerStore {
           ], on: database)
       }
       let order = LedgerImportedSource.displayOrder(record)
-      guard group != nil || order != 0 else { continue }
+      let marks = LedgerImportedSource.AccountMarks(record)
+      if marks.lifecycle != .active {
+        try run(
+          "UPDATE main.ledger_account SET lifecycle=? WHERE account_id=?",
+          values: [.text(marks.lifecycle.rawValue), .text(accountID)], on: database)
+      }
+      guard group != nil || order != 0 || marks.hidden || !marks.includeInTotals else { continue }
       try run(
         """
         INSERT INTO main.ledger_account_preferences(
           account_id, group_id, display_order, hidden, include_in_totals, variant
-        ) VALUES (?, ?, ?, 0, 1, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?)
         """,
         values: [
           .text(accountID), .optionalText(group?.id), .int(order),
+          .int(marks.hidden ? 1 : 0), .int(marks.includeInTotals ? 1 : 0),
           .text(LedgerAccountVariant.standard.rawValue),
         ], on: database)
     }

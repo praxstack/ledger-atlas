@@ -36,6 +36,8 @@ public enum LedgerReimport {
     public internal(set) var leftOutNow = 0
     /// Phone entries whose edits, deletions or tags from the Mac are kept.
     public internal(set) var editsKept = 0
+    /// Accounts closed, hidden or left out of totals now, or no longer, because the phone's are.
+    public package(set) var accountMarksChanged = 0
     /// Entries that were added on the Mac.
     public internal(set) var macEntriesKept = 0
     /// Repeating entries that both the Mac and the phone had added, now one entry each.
@@ -288,7 +290,9 @@ extension LedgerReimport {
       let base = try LedgerReimport.phoneAccounts(
         old.source, groups: baseGroups,
         orders: Dictionary(
-          uniqueKeysWithValues: old.snapshot.accounts.map { ($0.id, $0.displayOrder) }))
+          uniqueKeysWithValues: old.snapshot.accounts.map { ($0.id, $0.displayOrder) }),
+        marks: Dictionary(
+          uniqueKeysWithValues: old.snapshot.accounts.map { ($0.id, .init($0)) }))
       let referenced = referencedOldAccounts()
       for account in old.snapshot.accounts {
         let id = ids.account(account.id)
@@ -298,8 +302,8 @@ extension LedgerReimport {
           // still uses it.
           if let was = base[account.id], !referenced.contains(account.id),
             account.name == was.name, account.groupID == was.groupID,
-            account.displayOrder == was.displayOrder, account.lifecycle == .active,
-            !account.hidden, account.includeInTotals, account.variant == .standard
+            account.displayOrder == was.displayOrder, .init(account) == was.marks,
+            account.variant == .standard
           { continue }
           try keepGroup(mappedGroup, from: account)
           accounts[id] = try LedgerAccount(
@@ -312,19 +316,23 @@ extension LedgerReimport {
         guard phone.currencyUnit == account.currencyUnit || !referenced.contains(account.id)
         else { throw Refusal.currencyChanged(accountName: account.name) }
         let was = base[account.id]
+        let marks = was?.marks ?? .none
         let groupID = merged(base: was?.groupID.map(ids.group), mac: mappedGroup, phone: phone.groupID)
         if groupID == mappedGroup { try keepGroup(groupID, from: account) }
         accounts[id] = try LedgerAccount(
           id: id, name: merged(base: was?.name ?? phone.name, mac: account.name, phone: phone.name),
           currencyUnit: phone.currencyUnit, origin: phone.origin,
-          lifecycle: merged(base: .active, mac: account.lifecycle, phone: phone.lifecycle),
+          lifecycle: merged(base: marks.lifecycle, mac: account.lifecycle, phone: phone.lifecycle),
           groupID: groupID,
           displayOrder: merged(
             base: was?.displayOrder ?? 0, mac: account.displayOrder, phone: phone.displayOrder),
-          hidden: merged(base: false, mac: account.hidden, phone: phone.hidden),
+          hidden: merged(base: marks.hidden, mac: account.hidden, phone: phone.hidden),
           includeInTotals: merged(
-            base: true, mac: account.includeInTotals, phone: phone.includeInTotals),
+            base: marks.includeInTotals, mac: account.includeInTotals, phone: phone.includeInTotals),
           variant: merged(base: .standard, mac: account.variant, phone: phone.variant))
+        if LedgerImportedSource.AccountMarks(accounts[id]!) != .init(account) {
+          plan.summary.accountMarksChanged += 1
+        }
       }
     }
 
@@ -959,7 +967,10 @@ extension LedgerReimport {
       let claimed = Set(plan.transactionIDs.values)
       for entry in newEntries where !claimed.contains(entry.id) {
         for effect in entry.current.draft.effects {
-          if let account = accounts[effect.accountID], account.lifecycle == .tombstoned {
+          // One the phone itself deleted stays closed, with its entries.
+          if let account = accounts[effect.accountID], account.lifecycle == .tombstoned,
+            new.snapshot.accounts.first(where: { $0.id == account.id })?.lifecycle == .active
+          {
             accounts[account.id] = try LedgerReimport.account(account, lifecycle: .active)
           }
         }

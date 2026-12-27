@@ -211,6 +211,9 @@ package enum LedgerUpdateWording {
     add(
       "Can't be imported any more", summary.leftOutNow,
       "The phone still has them, but not in a form that can be imported. They go here too.")
+    add(
+      "Accounts set as on the phone", summary.accountMarksChanged,
+      "Closed when deleted there, hidden, left out of totals, or counted again. Net worth changes with them; spending and income don't.")
     for account in receipt?.rows ?? [] {
       add(
         "Left out of \(account.name)", account.oddAmounts?.count ?? 0,
@@ -231,6 +234,6 @@ package enum LedgerUpdateWording {
 
   package static func bringsNothing(_ summary: LedgerReimport.Summary) -> Bool {
     summary.newEntries + summary.changedOnPhone + summary.removedOnPhone + summary.leftOutNow
-      + summary.conflicts == 0
+      + summary.conflicts + summary.accountMarksChanged == 0
   }
 }

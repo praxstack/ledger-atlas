@@ -135,12 +135,6 @@ public struct MoneyManagerV19SourceBalances: Codable, Equatable, Sendable {
 }
 
 enum MoneyManagerV19BalanceOracle {
-  static let shownStateAliases = ["ZDATA", "ZZDATA", "IS_SHOW"]
-  static let excludedFromTotalsAliases = ["ZDATA2", "ZZDATA2"]
-  static let deletedAccountState = "1"
-  static let hiddenAccountState = "3"
-  static let excludedFromTotalsFlag = "1"
-
   /// The sign each `DO_TYPE` gives an account's balance in Money Manager. Nil for a type the
   /// app has never been observed to use; an account with such a row gets no figure.
   static func sign(forType type: String) -> Int? {
@@ -314,16 +308,17 @@ enum MoneyManagerV19BalanceOracle {
       if currencyUnit == nil, case .amount = figure {
         figure = .unavailable(reason: "the account's currency is not in the backup")
       }
-      let shownState = literal(asset, shownStateAliases) ?? ""
+      let shownState = literal(asset, MoneyManagerV19Semantics.accountStateAliases) ?? ""
       let order = literal(asset, MoneyManagerV19Vocabulary.displayOrderAliases).flatMap(Int.init) ?? index
       accounts.append(
         .init(
           sourceAccountUID: uid, ledgerAccountID: ledgerAccountID, name: name,
           currencyUnit: currencyUnit, figure: figure,
-          deletedInSource: shownState == deletedAccountState,
-          hiddenInSource: shownState == hiddenAccountState,
-          excludedFromTotalsInSource: literal(asset, excludedFromTotalsAliases)
-            == excludedFromTotalsFlag,
+          deletedInSource: shownState == MoneyManagerV19Semantics.deletedAccountState,
+          hiddenInSource: shownState == MoneyManagerV19Semantics.hiddenAccountState,
+          excludedFromTotalsInSource: literal(
+            asset, MoneyManagerV19Semantics.leftOutOfTotalsAliases)
+            == MoneyManagerV19Semantics.leftOutOfTotalsFlag,
           countedRowCount: state.counted, notImportedRowCount: state.notImported,
           displayOrder: order, debitCardRowCount: state.fromDebitCards,
           movesAccountName: payingName, selfTransferRowCount: state.selfTransfers,

@@ -30,8 +30,7 @@ extension LedgerBudget {
   /// starting on the 31st runs to the day before the next month's 31st, or its last day).
   /// With rollover, each period's unused amount carries forward; overspending does not.
   /// Spending counts by the same rules as `LedgerPeriodStatistics`, so a budget agrees with the
-  /// category's total in Insights: subcategories are included, and accounts left out of totals
-  /// are not.
+  /// category's total in Insights: subcategories are included, on every account.
   public func status(
     on day: SourceLocalDate, transactions: [LedgerTransactionSnapshot], accounts: [LedgerAccount],
     categories: [LedgerCategory]
@@ -51,7 +50,7 @@ extension LedgerBudget {
     let currentEnd = try LedgerSchedule.addingDays(-1, to: periodStart(starts.count))
 
     let zero = try ExactDecimal("0")
-    let counted = Set(accounts.filter(\.countsInActivity).map(\.id))
+    let counted = Set(accounts.map(\.id))
     let watched = watchedCategoryIDs(in: categories)
     var spentByPeriod = [ExactDecimal](repeating: zero, count: starts.count)
     for transaction in transactions {
