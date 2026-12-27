@@ -75,7 +75,7 @@ struct LedgerReimportTests {
       let before = try old.readSnapshot()
       let after = try again.readSnapshot()
       #expect(after.transactions.count == before.transactions.count)
-      #expect(try phone.shown(after) == phone.shown(before))
+      #expect(phone.shown(after) == phone.shown(before))
       // And once more, from the updated ledger.
       let third = try phone.importBackup("third")
       _ = try LedgerReimport.carryForward(from: again, to: third)
@@ -1015,6 +1015,408 @@ struct LedgerReimportTests {
       let kept = try #require(back.draft.refundedTransactionID)
       #expect(after.transactions.contains { $0.id == kept })
       #expect(outcome.reviewQueue.waitingIDs(in: after.transactions).contains(kept))
+    }
+  }
+
+  @Test("a category merged on the Mac stays merged when the phone goes on using it")
+  func mergedCategory() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old")
+      let app = LedgerApplication(store: old)
+      let before = try old.readSnapshot()
+      let bought = try phone.entry("tx-expense", in: before)
+      let snacks = try #require(bought.draft.categoryID)
+      let food = try #require(before.categories.first { $0.name == "Food" })
+      #expect(food.id != snacks)
+      let treats = try LedgerCategory(
+        id: StableLedgerID.category(origin: phone.origin, localKey: phone.key("treats")),
+        name: "Treats", kind: .expense, origin: phone.origin)
+      try app.createCategory(treats)
+      let at = UTCInstant(epochMilliseconds: 1_738_800_000_000)
+      // Snacks goes into its own parent, and that one into a category made here.
+      try app.mergeCategory(snacks, into: food.id, createdAt: at)
+      try app.mergeCategory(food.id, into: treats.id, createdAt: at)
+
+      let useAgain = """
+        UPDATE INOUTCOME SET ctgUid=(SELECT ctgUid FROM INOUTCOME WHERE uid='tx-expense')
+          WHERE uid='tx-new';
+        """
+      let new = try phone.importBackup(
+        "new",
+        changes: SyntheticV19Backup.expense("tx-new", amount: "3.10", note: "lunch") + useAgain)
+      let outcome = try LedgerReimport.carryForward(from: old, to: new)
+      func check(_ store: LedgerStore) throws {
+        let result = try store.readSnapshot()
+        #expect(try phone.entry("tx-new", in: result).draft.categoryID == treats.id)
+        #expect(try phone.entry("tx-expense", in: result).draft.categoryID == treats.id)
+        let open = result.categories.filter { $0.lifecycle == .active }.map(\.name)
+        #expect(open.contains("Treats") && !open.contains("Food") && !open.contains("Snacks"))
+        #expect(!result.recurrenceRules.contains { $0.categoryID != treats.id && $0.kind == .expense })
+      }
+      try check(new)
+      #expect(outcome.summary.newEntries == 1 && outcome.summary.conflicts == 0)
+      _ = try LedgerStore.openForMutation(at: phone.url("new"))
+      // And from the updated ledger, once more.
+      let third = try phone.importBackup(
+        "third",
+        changes: SyntheticV19Backup.expense("tx-new", amount: "3.10", note: "lunch") + useAgain)
+      let again = try LedgerReimport.carryForward(from: new, to: third)
+      #expect(again.summary.conflicts == 0)
+      try check(third)
+    }
+  }
+
+  @Test("a category that was only closed opens again when the phone uses it")
+  func closedCategoryOpensAgain() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old")
+      let snacks = try #require(try phone.entry("tx-expense", in: old.readSnapshot()).draft.categoryID)
+      let name = try #require(try old.readSnapshot().categories.first { $0.id == snacks }?.name)
+      try LedgerApplication(store: old).tombstoneCategory(snacks)
+      let new = try phone.importBackup(
+        "new",
+        changes: SyntheticV19Backup.expense("tx-new", amount: "3.10", note: "lunch") + """
+          UPDATE INOUTCOME SET ctgUid=(SELECT ctgUid FROM INOUTCOME WHERE uid='tx-expense')
+            WHERE uid='tx-new';
+          """)
+      _ = try LedgerReimport.carryForward(from: old, to: new)
+      let result = try new.readSnapshot()
+      let filed = try phone.entry("tx-new", in: result).draft.categoryID
+      #expect(result.categories.first { $0.id == filed }?.name == name)
+      #expect(result.categories.first { $0.id == filed }?.lifecycle == .active)
+    }
+  }
+
+  @Test("an entry split on the Mac stays one whole purchase whatever the phone does to it")
+  func splitEntryAndThePhone() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old")
+      let snapshot = try old.readSnapshot()
+      let bought = try phone.entry("tx-expense", in: snapshot)
+      let paid = bought.draft.effects[0].amount
+      let food = try #require(snapshot.categories.first { $0.name == "Food" })
+      let rest = try CurrencyAmount(
+        unitCode: "USD", amount: paid.amount.subtracting(ExactDecimal("1")))
+      let purchase = try LedgerApplication(store: old).splitEntry(
+        transactionID: bought.transactionID, expectedCurrentRevisionID: bought.id,
+        purchaseID: phone.key("purchase"),
+        lines: [
+          LedgerSplitLine(
+            id: phone.key("l1"), amount: rest, categoryID: #require(bought.draft.categoryID),
+            displayOrder: 0),
+          LedgerSplitLine(
+            id: phone.key("l2"), amount: phone.usd("1"), categoryID: food.id, displayOrder: 1),
+        ], createdAt: UTCInstant(epochMilliseconds: 1_738_800_000_000))
+
+      let edits: [(name: String, changes: String?, asks: Bool)] = [
+        ("same", nil, false),
+        (
+          "amount",
+          """
+          UPDATE INOUTCOME SET ZMONEY='15.00', IN_ZMONEY='15.00', AMOUNT_ACCOUNT=15.0,
+            UTIME=1738900000000 WHERE uid='tx-expense';
+          """, true
+        ),
+        (
+          "date",
+          """
+          UPDATE INOUTCOME SET ZDATE='1738700000000', WDATE='2025-02-05', UTIME=1738900000000
+            WHERE uid='tx-expense';
+          """, true
+        ),
+        (
+          "gone",
+          SyntheticV19Backup.expense(
+            "tx-later", amount: "2.00", day: "2025-02-07", at: 1_738_900_000_000)
+            + "DELETE FROM INOUTCOME WHERE uid='tx-expense';", true
+        ),
+      ]
+      for edit in edits {
+        let new = try phone.importBackup(edit.name, changes: edit.changes)
+        let outcome = try LedgerReimport.carryForward(from: old, to: new)
+        let result = try new.readSnapshot()
+        let listing = LedgerApplication.splitPurchaseListing(from: result)
+        #expect(listing.unreadableGroupCount == 0, "\(edit.name)")
+        let kept = try #require(listing.purchases.first, "\(edit.name)")
+        #expect(kept.parentAmount == purchase.parentAmount, "\(edit.name)")
+        #expect(kept.occurredAt == purchase.occurredAt, "\(edit.name)")
+        #expect(
+          outcome.reviewQueue.waitingIDs(in: result.transactions).isEmpty != edit.asks,
+          "\(edit.name)")
+      }
+    }
+  }
+
+  @Test("a split that the phone's amount no longer fits asks each time that amount changes")
+  func splitAndTwoPhoneChanges() throws {
+    try withPhone { phone in
+      let first = try phone.importBackup("old")
+      let bought = try phone.entry("tx-expense", in: first.readSnapshot())
+      let category = try #require(bought.draft.categoryID)
+      let paid = bought.draft.effects[0].amount
+      let rest = try CurrencyAmount(
+        unitCode: "USD", amount: paid.amount.subtracting(ExactDecimal("1")))
+      _ = try LedgerApplication(store: first).splitEntry(
+        transactionID: bought.transactionID, expectedCurrentRevisionID: bought.id,
+        purchaseID: phone.key("purchase"),
+        lines: [
+          LedgerSplitLine(
+            id: phone.key("l1"), amount: rest, categoryID: category, displayOrder: 0),
+          LedgerSplitLine(
+            id: phone.key("l2"), amount: phone.usd("1"), categoryID: category, displayOrder: 1),
+        ], createdAt: UTCInstant(epochMilliseconds: 1_738_800_000_000))
+      // First exactly what the first line costs, then something else.
+      var store = first
+      for (index, amount) in [rest.amount.description, "80.00"].enumerated() {
+        let new = try phone.importBackup(
+          "change\(index)",
+          changes: """
+            UPDATE INOUTCOME SET ZMONEY='\(amount)', IN_ZMONEY='\(amount)',
+              AMOUNT_ACCOUNT=\(amount), UTIME=\(1_738_900_000_000 + index * 1000)
+              WHERE uid='tx-expense';
+            """)
+        let outcome = try LedgerReimport.carryForward(from: store, to: new)
+        let result = try new.readSnapshot()
+        let kept = try #require(LedgerApplication.splitPurchaseListing(from: result).purchases.first)
+        #expect(kept.parentAmount == paid && kept.lines[0].amount == rest, "\(amount)")
+        #expect(outcome.summary.conflicts == 1, "\(amount)")
+        #expect(!outcome.reviewQueue.waitingIDs(in: result.transactions).isEmpty, "\(amount)")
+        store = new
+      }
+    }
+  }
+
+  @Test(
+    "a split the phone files elsewhere or turns into income stays whole and asks",
+    arguments: ["ctgUid='cat-food'", "DO_TYPE='0', ctgUid='cat-salary'"])
+  func splitThenPhoneChangesWhatItWasFor(change: String) throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old")
+      let before = try old.readSnapshot()
+      let bought = try phone.entry("tx-expense", in: before)
+      let snacks = try #require(bought.draft.categoryID)
+      let food = try #require(before.categories.first { $0.name == "Food" }?.id)
+      let paid = bought.draft.effects[0].amount
+      _ = try LedgerApplication(store: old).splitEntry(
+        transactionID: bought.transactionID, expectedCurrentRevisionID: bought.id,
+        purchaseID: phone.key("purchase"),
+        lines: [
+          LedgerSplitLine(
+            id: phone.key("l1"),
+            amount: CurrencyAmount(
+              unitCode: "USD", amount: paid.amount.subtracting(ExactDecimal("1"))),
+            categoryID: snacks, displayOrder: 0),
+          LedgerSplitLine(
+            id: phone.key("l2"), amount: phone.usd("1"), categoryID: food, displayOrder: 1),
+        ], createdAt: UTCInstant(epochMilliseconds: 1_738_800_000_000))
+      let new = try phone.importBackup(
+        "new",
+        changes: "UPDATE INOUTCOME SET \(change), UTIME=1738900000000 WHERE uid='tx-expense';")
+      let outcome = try LedgerReimport.carryForward(from: old, to: new)
+      let result = try new.readSnapshot()
+      let listing = LedgerApplication.splitPurchaseListing(from: result)
+      #expect(listing.unreadableGroupCount == 0)
+      #expect(listing.purchases.first?.parentAmount == paid)
+      // The lines stay as they were filed here, so marking it reviewed keeps them.
+      let names = Dictionary(uniqueKeysWithValues: result.categories.map { ($0.id, $0.name) })
+      #expect(listing.purchases.first?.lines.map { names[$0.categoryID] } == ["Snacks", "Food"])
+      #expect(outcome.summary.conflicts == 1)
+      #expect(!outcome.reviewQueue.waitingIDs(in: result.transactions).isEmpty)
+    }
+  }
+
+  @Test("the phone can delete an entry that only moved along with a merged category")
+  func deletedAfterMerge() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old")
+      let before = try old.readSnapshot()
+      let snacks = try #require(phone.entry("tx-expense", in: before).draft.categoryID)
+      let food = try #require(before.categories.first { $0.name == "Food" }?.id)
+      try LedgerApplication(store: old).mergeCategory(
+        snacks, into: food, createdAt: UTCInstant(epochMilliseconds: 1_738_800_000_000))
+      let new = try phone.importBackup(
+        "new", changes: "UPDATE INOUTCOME SET IS_DEL=1 WHERE uid='tx-expense';")
+      let outcome = try LedgerReimport.carryForward(from: old, to: new)
+      #expect(outcome.summary.conflicts == 0 && outcome.summary.removedOnPhone == 1)
+      #expect(try new.readSnapshot().transactions.count == before.transactions.count - 1)
+    }
+  }
+
+  @Test("an entry whose category was cleared on the Mac isn't deleted without asking")
+  func deletedAfterClearingTheCategory() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old")
+      try phone.edit(old, "tx-expense") {
+        try LedgerTransactionDraft(
+          effects: $0.effects, categoryID: nil, kind: $0.kind, occurredAt: $0.occurredAt,
+          note: $0.note, roundingPolicy: $0.roundingPolicy, sourceLiterals: $0.sourceLiterals,
+          origin: $0.origin)
+      }
+      // An update that changes nothing keeps the choice, and still knows it was made here.
+      let same = try phone.importBackup("same")
+      #expect(try LedgerReimport.carryForward(from: old, to: same).summary.editsKept == 1)
+      #expect(try phone.entry("tx-expense", in: same.readSnapshot()).draft.categoryID == nil)
+      let new = try phone.importBackup(
+        "new", changes: "UPDATE INOUTCOME SET IS_DEL=1 WHERE uid='tx-expense';")
+      let outcome = try LedgerReimport.carryForward(from: same, to: new)
+      #expect(outcome.summary.conflicts == 1 && outcome.summary.removedOnPhone == 0)
+      #expect(
+        try outcome.reviewQueue.waitingIDs(in: new.readSnapshot().transactions).count == 1)
+    }
+  }
+
+  @Test("a split repeat asks when the phone added the same one with another amount")
+  func splitRepeatWithAnotherAmount() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old")
+      let app = LedgerApplication(store: old)
+      let before = try old.readSnapshot()
+      let rule = try #require(before.recurrenceRules.first)
+      let at = UTCInstant(epochMilliseconds: 1_741_100_000_000)
+      let made = try #require(try app.generateOccurrences(rule, through: rule.start, createdAt: at).first)
+      let rest = try rule.amount.amount.subtracting(ExactDecimal("1"))
+      let food = try #require(before.categories.first { $0.name == "Food" }?.id)
+      _ = try app.splitEntry(
+        transactionID: made.transactionID, expectedCurrentRevisionID: made.id,
+        purchaseID: phone.key("purchase"),
+        lines: [
+          LedgerSplitLine(
+            id: phone.key("l1"), amount: CurrencyAmount(unitCode: "USD", amount: rest),
+            categoryID: food, displayOrder: 0),
+          LedgerSplitLine(
+            id: phone.key("l2"), amount: phone.usd("1"), categoryID: food, displayOrder: 1),
+        ], createdAt: at)
+      let day = LedgerUpcoming.literal(for: rule.start)
+      // The phone says exactly what the first line costs.
+      let new = try phone.importBackup(
+        "new",
+        changes: SyntheticV19Backup.expense(
+          "rule-1_\(day)_1", amount: rest.description, category: "cat-food", day: day,
+          at: 1_741_000_000_000)
+          + "UPDATE REPEATTRANSACTION SET NEXT_DATE=1743600000000 WHERE uid='rule-1';")
+      let outcome = try LedgerReimport.carryForward(from: old, to: new)
+      let result = try new.readSnapshot()
+      #expect(outcome.summary.repeatsJoined == 1 && outcome.summary.conflicts == 1)
+      #expect(!outcome.reviewQueue.waitingIDs(in: result.transactions).isEmpty)
+      #expect(
+        LedgerApplication.splitPurchaseListing(from: result).purchases.first?.parentAmount
+          == rule.amount)
+    }
+  }
+
+  @Test("a merge is remembered when nothing was filed in the category")
+  func mergedEmptyCategory() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old")
+      let app = LedgerApplication(store: old)
+      let before = try old.readSnapshot()
+      let bought = try phone.entry("tx-expense", in: before)
+      let snacks = try #require(before.categories.first { $0.id == bought.draft.categoryID })
+      let food = try #require(before.categories.first { $0.id == snacks.parentID })
+      // Its entries are refiled one by one first, so that the merge itself moves only a budget.
+      let filed = before.transactions.filter {
+        $0.currentRevision.draft.reportCategoryID == snacks.id
+      }.map(\.id)
+      let other = try LedgerCategory(
+        id: StableLedgerID.category(origin: phone.origin, localKey: phone.key("other")),
+        name: "Other", kind: .expense, origin: phone.origin)
+      try app.createCategory(other)
+      let at = UTCInstant(epochMilliseconds: 1_738_800_000_000)
+      _ = try app.applyBulkEdit(
+        LedgerBulkEditPlan.make(.category(other.id), transactionIDs: filed, in: app.snapshot()),
+        createdAt: at)
+      try app.mergeCategory(snacks.id, into: food.id, createdAt: at)
+      let new = try phone.importBackup(
+        "new",
+        changes: SyntheticV19Backup.expense("tx-new", amount: "3.10", note: "lunch") + """
+          UPDATE INOUTCOME SET ctgUid=(SELECT ctgUid FROM INOUTCOME WHERE uid='tx-expense')
+            WHERE uid='tx-new';
+          """)
+      _ = try LedgerReimport.carryForward(from: old, to: new)
+      let result = try new.readSnapshot()
+      let target = try phone.entry("tx-new", in: result).draft.categoryID
+      #expect(result.categories.first { $0.id == target }?.name == food.name)
+      #expect(result.categories.contains { $0.name == snacks.name && $0.isMergedAway })
+    }
+  }
+
+  @Test("an entry the phone sets to 0 and back is still one entry")
+  func zeroAndBack() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old")
+      try phone.edit(old, "tx-expense") { try $0.changing(note: "typed here") }
+      let count = try old.readSnapshot().transactions.count
+      var store = old
+      let steps: [(name: String, changes: String?)] = [
+        ("zero", "UPDATE INOUTCOME SET ZMONEY='0', IN_ZMONEY='0', AMOUNT_ACCOUNT=0, UTIME=1738900000000 WHERE uid='tx-expense';"),
+        ("still", "UPDATE INOUTCOME SET ZMONEY='0', IN_ZMONEY='0', AMOUNT_ACCOUNT=0, UTIME=1738900000000 WHERE uid='tx-expense';"),
+        ("back", "UPDATE INOUTCOME SET UTIME=1738900001000 WHERE uid='tx-expense';"),
+      ]
+      for step in steps {
+        let new = try phone.importBackup(step.name, changes: step.changes)
+        let outcome = try LedgerReimport.carryForward(from: store, to: new)
+        let result = try new.readSnapshot()
+        #expect(result.transactions.count == count, "\(step.name)")
+        #expect(
+          result.transactions.filter { $0.currentRevision.draft.note == "typed here" }.count == 1,
+          "\(step.name)")
+        #expect(outcome.summary.conflicts == (step.name == "zero" ? 1 : 0), "\(step.name)")
+        store = new
+      }
+    }
+  }
+
+  @Test(
+    "an entry kept here and typed again on the phone is pointed out", arguments: [false, true])
+  func keptEntryTypedAgain(split: Bool) throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old")
+      let entry = try phone.entry("tx-expense", in: old.readSnapshot())
+      let amount = try #require(entry.draft.effects.first?.amount)
+      if split {
+        let one = try phone.usd("1")
+        let rest = try CurrencyAmount(
+          unitCode: "USD", amount: amount.amount.subtracting(one.amount))
+        let category = try #require(entry.draft.categoryID)
+        _ = try LedgerApplication(store: old).splitEntry(
+          transactionID: entry.transactionID, expectedCurrentRevisionID: entry.id,
+          purchaseID: phone.key("purchase"),
+          lines: [
+            LedgerSplitLine(
+              id: phone.key("l1"), amount: rest, categoryID: category, displayOrder: 0),
+            LedgerSplitLine(
+              id: phone.key("l2"), amount: one, categoryID: category, displayOrder: 1),
+          ], createdAt: UTCInstant(epochMilliseconds: 1_741_100_000_000))
+      } else {
+        try phone.edit(old, "tx-expense") { try $0.changing(note: "typed here") }
+      }
+      let gone = "UPDATE INOUTCOME SET IS_DEL=1 WHERE uid='tx-expense';"
+      let again =
+        gone + SyntheticV19Backup.expense("tx-again", amount: amount.amount.description)
+        + """
+        UPDATE INOUTCOME SET (ZDATE, WDATE, assetUid) =
+          (SELECT ZDATE, WDATE, assetUid FROM INOUTCOME WHERE uid='tx-expense')
+          WHERE uid='tx-again';
+        """
+      if split {
+        // The phone still has the first one, so another like it is just another one.
+        let both = try phone.importBackup("both", changes: String(again.dropFirst(gone.count)))
+        #expect(
+          try LedgerReimport.carryForward(from: old, to: both).summary.possibleDuplicates == 0)
+      }
+      let without = try phone.importBackup("without", changes: gone)
+      #expect(
+        try LedgerReimport.carryForward(from: old, to: without).summary.possibleDuplicates == 0)
+      // In the same update as the deletion, and in a later one.
+      for store in [old, without] {
+        let new = try phone.importBackup(store === old ? "together" : "later", changes: again)
+        let outcome = try LedgerReimport.carryForward(from: store, to: new)
+        let result = try new.readSnapshot()
+        #expect(outcome.summary.possibleDuplicates == 1)
+        #expect(
+          outcome.reviewQueue.waitingIDs(in: result.transactions)
+            .contains(try phone.entry("tx-again", in: result).transactionID))
+      }
     }
   }
 

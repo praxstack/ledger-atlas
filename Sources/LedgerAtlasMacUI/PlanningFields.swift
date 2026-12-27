@@ -388,16 +388,27 @@ struct SplitFields: Equatable {
   }
 
   init(_ purchase: LedgerSplitPurchase, hidesAmounts: Bool) {
-    total = hidesAmounts ? "" : purchase.parentAmount.amount.rawLiteral
+    total = hidesAmounts ? "" : EntryAmount.text(purchase.parentAmount.amount)
     accountID = purchase.accountID
     note = purchase.note ?? ""
     day = purchase.occurredAt.localDay
     lines = purchase.lines.enumerated().map { index, line in
       SplitLineInput(
-        id: index, amount: hidesAmounts ? "" : line.amount.amount.rawLiteral,
+        id: index, amount: hidesAmounts ? "" : EntryAmount.text(line.amount.amount),
         categoryID: line.categoryID, description: line.description ?? "", lineID: line.id)
     }
     nextID = lines.count
+  }
+
+  /// An entry about to be split: its total, account and date are settled, and its own category
+  /// starts the first line.
+  init(splitting entry: LedgerTransactionRevision) {
+    let paid = entry.draft.effects.first
+    total = (paid?.amount.amount).map(EntryAmount.text) ?? ""
+    accountID = paid?.accountID ?? ""
+    note = entry.draft.note ?? ""
+    day = entry.draft.occurredAt.localDay
+    lines[0].categoryID = entry.draft.categoryID ?? ""
   }
 
   subscript(line id: Int) -> SplitLineInput {
@@ -462,7 +473,14 @@ struct SplitFields: Equatable {
       let kept = existing?.lines.first { $0.id == line.lineID }
       let value: ExactDecimal
       if let typed = EntryAmount.value(line.amount) {
-        value = typed
+        // An amount nobody touched stays what it is to the last decimal.
+        if let kept, kept.amount.unitCode == unit,
+          EntryAmount.text(kept.amount.amount) == line.amount
+        {
+          value = kept.amount.amount
+        } else {
+          value = typed
+        }
       } else if formatter.hidesAmounts, FormText.trimmed(line.amount) == nil, let kept,
         kept.amount.unitCode == unit
       {
@@ -489,10 +507,17 @@ struct SplitFields: Equatable {
       guard let typed = EntryAmount.value(total) else {
         return .problem("Total: \(EntryAmount.problem)")
       }
-      guard typed == sum else {
+      // A line under 0.00000001 is lost when tails are cut off, so the exact sum matches as well.
+      guard typed == sum || typed == sum?.withoutBinaryNoise else {
         return .problem(
           mismatch(unit: unit, formatter: formatter) ?? "The lines don't add up to the total yet.")
       }
+    }
+    if let whole = existing?.parentAmount, whole.unitCode == unit,
+      let settled = try? LedgerSplitLine.settling(built, to: whole)
+    {
+      built = settled
+      sum = try? built.reduce(ExactDecimal("0")) { try $0.adding($1.amount.amount) }
     }
     guard let sum, let parent = try? CurrencyAmount(unitCode: unit, amount: sum),
       let occurredAt = try? existing?.occurredAt.moved(to: day)

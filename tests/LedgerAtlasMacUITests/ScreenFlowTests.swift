@@ -212,6 +212,41 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) asy
   sendKey("\u{1b}", keyCode: 53, into: form)
 }
 
+/// In a narrow window the five views side by side pushed New into the toolbar's overflow menu.
+/// 900 points is the narrowest the app allows; under 612 points of height it isn't a real window.
+@MainActor
+@Test func aNarrowWindowKeepsNewInTheToolbar() async throws {
+  let root = try await MountedRoot(
+    showing: .ledger, size: NSSize(width: 900, height: 700), appWindow: true,
+    readsInProcess: true)
+  defer { root.close() }
+  #expect(!root.shows("Calendar"), "the views are still side by side: \(root.spoken())")
+  #expect(root.chooseMenuItem("Calendar", from: "Ledger view"), "no menu of views")
+  try await root.settle()
+  #expect(root.shows("Calendar"), "picking Calendar changed nothing: \(root.spoken())")
+  #expect(root.click(named: "New"), "New is not in the toolbar: \(root.spoken())")
+  #expect(try await root.sheet(isOpen: true) != nil, "New opened nothing")
+}
+
+/// The view picker's shape must not follow the width of the screen it sits in: the picker and the
+/// inspector change that width, so the two could keep changing each other.
+@MainActor
+@Test func calendarAndTheInspectorFitANarrowWindowTogether() async throws {
+  let root = try await MountedRoot(
+    showing: .ledger, size: captureSize, appWindow: true, readsInProcess: true)
+  defer {
+    root.close()
+    UserDefaults.standard.removeObject(forKey: LedgerBrowseList.inspectorDefaultsKey)
+  }
+  #expect(root.chooseMenuItem("Calendar", from: "Ledger view"), "no menu of views")
+  try await root.settle()
+  // The choice is shared by every window, as when it is made in another one.
+  UserDefaults.standard.set(1, forKey: LedgerBrowseList.inspectorDefaultsKey)
+  try await root.settle()
+  #expect(root.shows("Select a transaction to see its details"), "no inspector: \(root.spoken())")
+  #expect(root.window.frame.width < LedgerBrowseList.viewTabsMinimumWindowWidth)
+}
+
 /// Escape leaves a form without saving; Return saves it, and only once it can be saved.
 @MainActor
 @Test func aFormAnswersEscapeAndReturn() async throws {

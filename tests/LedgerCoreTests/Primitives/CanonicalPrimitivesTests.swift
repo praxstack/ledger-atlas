@@ -21,10 +21,12 @@ import Testing
 @Test func binaryNoiseIsDroppedOnlyPastEightDecimals() throws {
   let cases = [
     ("12345.75000000000582", "12345.75"), ("-135790.99999999999418", "-135791"),
-    ("0.00000000000582", "0"), ("-0.00000000000582", "0"),
+    ("0.00000000000582", "0"), ("-0.00000000000582", "0"), ("0.0000000021", "0"),
     ("1234.0200000000000000", "1234.02"),
     // Eight decimals or fewer can be typed, so they stay.
     ("0.12345678", "0.12345678"), ("-10.125", "-10.125"), ("420.00", "420"),
+    // A sliver of a coin is an amount, not a tail.
+    ("0.000000010000000001", "0.000000010000000001"), ("-0.0000123456789", "-0.0000123456789"),
   ]
   for (stored, meant) in cases {
     #expect(try ExactDecimal(stored).withoutBinaryNoise.description == meant, "\(stored)")

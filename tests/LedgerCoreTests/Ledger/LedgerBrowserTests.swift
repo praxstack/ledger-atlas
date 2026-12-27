@@ -15,7 +15,7 @@ struct LedgerBrowserTests {
     _ n: Int, year: Int = 2026, month: Int = 1, day: Int = 1, hour: Int = 9,
     kind: LedgerTransactionKind = .expense, amount: String = "1.00", unit: String = "USD",
     note: String? = nil, account: String = cash, category: String? = food, revision: Int = 1,
-    lifecycle: LedgerLifecycleState = .active
+    lifecycle: LedgerLifecycleState = .active, literals: [LedgerSourceLiteral] = []
   ) throws -> LedgerTransactionSnapshot {
     let transactionID = try StableLedgerID.transaction(
       origin: origin, localKey: String(format: "%064x", n))
@@ -38,7 +38,7 @@ struct LedgerBrowserTests {
       in: SourceTimeZone(fixedOffsetSeconds: 0), precision: .minute)
     let draft = try LedgerTransactionDraft(
       effects: effects, categoryID: kind == .transfer ? nil : category, kind: kind,
-      occurredAt: when, note: note, origin: origin)
+      occurredAt: when, note: note, sourceLiterals: literals, origin: origin)
     let revisionRecord = try LedgerTransactionRevision(
       id: StableLedgerID.revision(transactionID: transactionID, revision: revision),
       transactionID: transactionID, revision: revision,
@@ -324,6 +324,57 @@ struct LedgerBrowserTests {
     #expect(filtered < .seconds(1), "filtered page took \(filtered)")
     #expect(locate < .seconds(1), "locating an entry took \(locate)")
     #expect(totals < .seconds(2), "totals took \(totals)")
+  }
+
+  @Test("lines of a split count in every total but aren't rows")
+  func splitLinesCountWithoutRows() throws {
+    let split = [
+      try LedgerSourceLiteral(field: "split.purchaseID", literal: Self.bank),
+      try LedgerSourceLiteral(field: "split.note", literal: "Weekly market"),
+    ]
+    let lines = [
+      try Self.transaction(11, day: 2, hour: 23, amount: "100", note: "Rice", literals: split),
+      try Self.transaction(
+        12, day: 2, hour: 1, amount: "20", category: Self.salary, literals: split),
+    ]
+    let paid = try Self.transaction(13, day: 2, amount: "7")
+    let later = try Self.transaction(14, day: 5, amount: "3")
+    let browser = LedgerBrowser(
+      transactions: lines + [paid, later], countingWithoutRows: Set(lines.map(\.id)))
+    func spent(_ totals: [LedgerBrowseTotal]) -> String? { totals.first?.expense?.description }
+
+    #expect(browser.rowCount == 2)
+    #expect(spent(browser.totals(mode: .daily)) == "130")
+    let page = browser.page(mode: .daily, pageIndex: 0)
+    #expect(page.matchCount == 2)
+    #expect(page.entries.map(\.id) == [later.id, paid.id])
+    #expect(page.sections.map { spent($0.totals) } == ["3", "127"])
+    #expect(
+      browser.page(mode: .monthly, pageIndex: 1, pageSize: 1).sections.map { spent($0.totals) }
+        == ["130"])
+    #expect(browser.pageIndex(of: paid.id, mode: .daily, pageSize: 1) == 1)
+    let days = browser.calendar(year: 2026, month: 1)
+    #expect(days.map { spent($0.totals) } == ["127", "3"])
+    // What a CSV file lists.
+    #expect(browser.counted(mode: .daily, filter: .init()).count == 4)
+
+    // A purchase dated later is one entry, also when it is the only one.
+    let new = try SourceLocalDate(year: 2026, month: 1, day: 1)
+    let all = browser.count(after: new, mode: .daily, filter: .init())
+    #expect(all.later == 3 && all.all == 3)
+    let onlySplit = LedgerBrowser(
+      transactions: lines + [try Self.transaction(15)], countingWithoutRows: Set(lines.map(\.id)))
+      .count(after: new, mode: .daily, filter: .init())
+    #expect(onlySplit.later == 1 && onlySplit.all == 2)
+
+    // The purchase's own note finds its lines, whatever each one says.
+    #expect(spent(browser.totals(mode: .daily, filter: .init(text: "weekly"))) == "120")
+
+    // A filter counts only the line that matches, and says which purchase it is part of.
+    let filter = LedgerBrowseFilter(categoryID: Self.salary)
+    #expect(spent(browser.totals(mode: .daily, filter: filter)) == "20")
+    #expect(browser.page(mode: .daily, filter: filter, pageIndex: 0).matchCount == 0)
+    #expect(browser.splitPurchaseIDs(mode: .daily, filter: filter) == [Self.bank])
   }
 
   @Test func tagFilterAndSearchUseTheCurrentRevisionsTags() throws {

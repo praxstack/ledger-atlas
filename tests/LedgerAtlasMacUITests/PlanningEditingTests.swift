@@ -469,6 +469,180 @@ private func withFixture(_ body: (Fixture) throws -> Void) throws {
   }
 }
 
+/// An entry already in the ledger is split by its lines alone; the rest stays as it is.
+@MainActor
+@Test func anEntryIsSplitInTheForm() throws {
+  try withFixture { ledger in
+    _ = try ledger.journey.createTransaction(
+      idempotencyKey: String(repeating: "a", count: 64),
+      draft: LedgerTransactionDraft(
+        effects: [
+          LedgerTransactionEffect(
+            accountID: ledger.bank.id, direction: .decrease,
+            amount: CurrencyAmount(unitCode: "INR", amount: ExactDecimal("1100")))
+        ], categoryID: ledger.food.id, kind: .expense,
+        occurredAt: SourceTemporal(
+          startOf: day(3, 4), in: SourceTimeZone(ianaIdentifier: "Asia/Kolkata")),
+        note: "Market", origin: LedgerOrigin.macNative()), createdAt: now)
+    let entry = try #require(ledger.journey.snapshot?.transactions.first)
+    #expect(LedgerJourney.splitProblem(for: entry) == nil)
+    var fields = SplitFields(splitting: entry.currentRevision)
+    #expect(fields[line: 0].categoryID == ledger.food.id)
+    fields[line: 0].amount = "800"
+    fields[line: 1].amount = "200"
+    fields[line: 1].categoryID = ledger.home.id
+    #expect(
+      problem(fields.reading(accounts: ledger.accounts, formatter: plain))?.contains("100") == true)
+    fields[line: 1].amount = "300"
+    let draft = try saved(fields.reading(accounts: ledger.accounts, formatter: plain))
+    #expect(
+      ledger.journey.saveSplit(of: entry.currentRevision, as: draft, createdAt: now) == nil)
+    let purchase = try ledger.split()
+    #expect(purchase.lines.map(\.amount.amount.rawLiteral) == ["800", "300"])
+    #expect(purchase.note == "Market")
+    let line = try #require(ledger.journey.snapshot?.transactions.first { $0.id == entry.id })
+    #expect(LedgerJourney.splitProblem(for: line)?.contains("belongs to a split") == true)
+  }
+}
+
+/// An iPhone can store 420 as 420.00000000000582: the form works with what is shown, and the
+/// ledger keeps what is stored, also when the split is edited later.
+@MainActor
+@Test(arguments: ["420.00000000000582", "419.99999999999418"])
+func anEntryWithABinaryTailIsSplitInTheForm(stored: String) throws {
+  try withFixture { ledger in
+    _ = try ledger.journey.createTransaction(
+      idempotencyKey: String(repeating: "a", count: 64),
+      draft: LedgerTransactionDraft(
+        effects: [
+          LedgerTransactionEffect(
+            accountID: ledger.bank.id, direction: .decrease,
+            amount: CurrencyAmount(unitCode: "INR", amount: ExactDecimal(stored)))
+        ], categoryID: ledger.food.id, kind: .expense,
+        occurredAt: SourceTemporal(
+          startOf: day(3, 4), in: SourceTimeZone(ianaIdentifier: "Asia/Kolkata")),
+        origin: LedgerOrigin.macNative()), createdAt: now)
+    let entry = try #require(ledger.journey.snapshot?.transactions.first?.currentRevision)
+    var fields = SplitFields(splitting: entry)
+    fields[line: 0].amount = "300"
+    fields[line: 1].amount = "120"
+    fields[line: 1].categoryID = ledger.home.id
+    #expect(fields.mismatch(unit: "INR", formatter: plain) == nil)
+    let draft = try saved(fields.reading(accounts: ledger.accounts, formatter: plain))
+    #expect(ledger.journey.saveSplit(of: entry, as: draft, createdAt: now) == nil)
+    let whole = try ExactDecimal(stored)
+    #expect(try ledger.split().parentAmount.amount == whole)
+
+    @MainActor func edit(_ change: (inout SplitFields) -> Void) throws {
+      let purchase = try ledger.split()
+      var fields = SplitFields(purchase, hidesAmounts: false)
+      #expect(!fields.total.contains("0000000") && !fields.total.contains("9999"))
+      #expect(fields.lines.allSatisfy { $0.amount.count < 12 })
+      change(&fields)
+      #expect(fields.mismatch(unit: "INR", formatter: plain) == nil)
+      let draft = try saved(
+        fields.reading(changing: purchase, accounts: ledger.accounts, formatter: plain))
+      #expect(ledger.journey.saveChanged(draft, createdAt: now) == nil)
+    }
+    // Another category, then other amounts with the same total: what was paid stays exact.
+    try edit { $0[line: 1].categoryID = ledger.travel.id }
+    #expect(try ledger.split().parentAmount.amount == whole)
+    try edit {
+      $0[line: 0].amount = "290"
+      $0[line: 1].amount = "130"
+    }
+    #expect(try ledger.split().parentAmount.amount == whole)
+    // Another total is what the person typed.
+    try edit {
+      $0.total = "430"
+      $0[line: 0].amount = "300"
+    }
+    #expect(try ledger.split().parentAmount.amount == (try ExactDecimal("430")))
+  }
+}
+
+/// The amount bar is filled in with 420 for a stored 420.00000000000582.
+@MainActor
+@Test func savingAnUnchangedAmountChangesNothing() throws {
+  try withFixture { ledger in
+    let revision = try ledger.journey.createTransaction(
+      idempotencyKey: String(repeating: "a", count: 64),
+      draft: LedgerTransactionDraft(
+        effects: [
+          LedgerTransactionEffect(
+            accountID: ledger.bank.id, direction: .decrease,
+            amount: CurrencyAmount(unitCode: "INR", amount: ExactDecimal("420.00000000000582")))
+        ], categoryID: ledger.food.id, kind: .expense,
+        occurredAt: SourceTemporal(
+          startOf: day(3, 4), in: SourceTimeZone(ianaIdentifier: "Asia/Kolkata")),
+        origin: LedgerOrigin.macNative()), createdAt: now)
+    let id = revision.transactionID
+    ledger.journey.performCorrectAmount(transactionID: id, amountLiteral: "420", createdAt: now)
+    #expect(ledger.journey.lastFailure == nil)
+    #expect(ledger.journey.snapshot?.transactions.first?.currentRevision == revision)
+    ledger.journey.performCorrectAmount(transactionID: id, amountLiteral: "421", createdAt: now)
+    #expect(ledger.journey.snapshot?.transactions.first?.currentRevision.revision == 2)
+
+    // One line of a split has no amount bar of its own: the lines would no longer add up.
+    var fields = SplitFields(accountID: ledger.bank.id, day: day(3, 10))
+    fields[line: 0].amount = "10"
+    fields[line: 0].categoryID = ledger.food.id
+    fields[line: 1].amount = "5"
+    fields[line: 1].categoryID = ledger.home.id
+    let draft = try saved(fields.reading(accounts: ledger.accounts, formatter: plain))
+    #expect(ledger.journey.saveNew(draft, createdAt: now) == nil)
+    let line = try #require(
+      ledger.journey.snapshot?.transactions.first { LedgerEntryEdit.isSplitLine($0) })
+    ledger.journey.performCorrectAmount(
+      transactionID: line.id, amountLiteral: "7", createdAt: now)
+    #expect(ledger.journey.lastFailure != nil)
+    #expect(try ledger.split().parentAmount.amount == (try ExactDecimal("15")))
+  }
+}
+
+/// Lines smaller than any binary tail still add up, show what they are and can be edited.
+@MainActor
+@Test func aSplitWithATinyLineCanBeEdited() throws {
+  try withFixture { ledger in
+    var fields = SplitFields(accountID: ledger.bank.id, day: day(3, 10))
+    fields.total = "1.000000001"
+    fields[line: 0].amount = "1"
+    fields[line: 0].categoryID = ledger.food.id
+    fields[line: 1].amount = "0.000000001"
+    fields[line: 1].categoryID = ledger.home.id
+    let draft = try saved(fields.reading(accounts: ledger.accounts, formatter: plain))
+    #expect(ledger.journey.saveNew(draft, createdAt: now) == nil)
+    let purchase = try ledger.split()
+    var edit = SplitFields(purchase, hidesAmounts: false)
+    #expect(edit[line: 1].amount == "0.000000001")
+    edit[line: 1].categoryID = ledger.travel.id
+    let changed = try saved(
+      edit.reading(changing: purchase, accounts: ledger.accounts, formatter: plain))
+    #expect(ledger.journey.saveChanged(changed, createdAt: now) == nil)
+    let after = try ledger.split()
+    #expect(after.parentAmount == purchase.parentAmount)
+    #expect(after.lines[1].categoryID == ledger.travel.id)
+  }
+}
+
+/// The merge form says what moves, and why it can't when it can't.
+@MainActor
+@Test func aMergeSaysWhatItMoves() throws {
+  try withFixture { ledger in
+    let rule = try ledger.rent(from: day(3, 1))
+    var snapshot = try #require(ledger.journey.snapshot)
+    let reading = CategoryMerging.reading(ledger.home.id, into: ledger.food.id, in: snapshot)
+    #expect(reading.plan?.ruleCount == 1)
+    #expect(reading.message.hasPrefix("Moves 0 entries and 1 repeat, then closes this category."))
+    #expect(CategoryMerging.reading(ledger.home.id, into: "", in: snapshot).plan == nil)
+    try ledger.journey.tombstoneCategory(ledger.travel.id)
+    snapshot = try #require(ledger.journey.snapshot)
+    let closed = CategoryMerging.reading(ledger.home.id, into: ledger.travel.id, in: snapshot)
+    #expect(closed.plan == nil && closed.message.contains("closed or hidden"))
+    #expect(rule.categoryID == ledger.home.id)
+  }
+}
+
 // MARK: - Transfers
 
 /// #273: a transfer that can't be saved says why, and nothing is written.

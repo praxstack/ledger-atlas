@@ -241,6 +241,7 @@ public struct LedgerAtlasRootView: View {
       // must lose its foot, not slide its first rows and its title under the toolbar.
       .frame(
         minWidth: 900, maxWidth: .infinity, minHeight: 560, maxHeight: .infinity, alignment: .top)
+      .modifier(MeasuresWindowWidth())
   }
 
   /// The split view and the settings every screen under it reads.
@@ -943,6 +944,8 @@ public struct LedgerAtlasRootView: View {
         try await Task.sleep(for: .milliseconds(2_500))
         let saved = LedgerDemoTour.capture(to: output.appendingPathComponent(name))
         for line in LedgerDemoTour.layoutReport(destination.title) { log(line) }
+        // CI's screen is 1024 pt wide, so this is the toolbar in a narrow window.
+        if destination == .ledger { log(LedgerDemoTour.toolbarReport()) }
         lines.append("\(name)\t\(destination.title)\t\(saved ? "ok" : "failed")")
         log("\(destination.title): \(saved ? "saved" : "capture failed")")
       }
@@ -2161,6 +2164,11 @@ public struct LedgerAtlasRootView: View {
             createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
             hidesAmounts: productSettings.hidesAmounts)
         },
+        saveSplit: { entry, draft in
+          journey.saveSplit(
+            of: entry, as: draft,
+            createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
+        },
         copy: { transactionID in
           do {
             _ = try journey.copyTransaction(
@@ -2347,6 +2355,15 @@ public struct LedgerAtlasRootView: View {
         createCategory: { category in
           do { try journey.createCategory(category) }
           catch { journey.recordFailure("Category could not be created.", for: error) }
+        },
+        mergeCategory: { plan in
+          Task {
+            do {
+              try await journey.mergeCategory(
+                plan,
+                createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
+            } catch { journey.recordFailure(CategoryMerging.message(for: error)) }
+          }
         },
         open: openLedger)
       .id(selection)
@@ -2553,9 +2570,7 @@ public struct LedgerAtlasRootView: View {
   private func splitTransactionIDs(_ listing: LedgerSplitPurchaseListing?) -> Set<String> {
     guard let snapshot = journey.snapshot else { return [] }
     return Set(
-      snapshot.transactions.filter { transaction in
-        transaction.links.contains { $0.kind == .split }
-      }.map(\.id)
+      snapshot.transactions.filter(LedgerEntryEdit.isSplitLine).map(\.id)
     ).subtracting(listing?.unreadableTransactionIDs ?? [])
       .subtracting(listing?.closedTransactionIDs ?? [])
   }

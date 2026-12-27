@@ -114,7 +114,8 @@ enum PlanningInsights {
     }
     guard let top, let name = candidates[top.id], let total = whole[top.id], total > zero,
       let averaged = try? ExactDecimal(String(min(thisMonth - firstMonth, 3))),
-      let monthly = try? total.divided(by: averaged, scale: 0, rounding: .ceiling),
+      let monthly = try? total.withoutBinaryNoise.divided(
+        by: averaged, scale: 0, rounding: .ceiling),
       let amount = try? CurrencyAmount(unitCode: unit, amount: monthly)
     else { return nil }
     return BudgetSuggestion(categoryID: top.id, categoryName: name, monthly: amount)
