@@ -835,6 +835,13 @@ struct BudgetsView: View {
     return available > 0 ? spent / available : (spent > 0 ? 2 : 0)
   }
 
+  /// "77%"; nil when the budget allows nothing, where a share means nothing.
+  static func percent(_ status: LedgerBudgetStatus) -> String? {
+    guard status.available.isPositive else { return nil }
+    // A tiny limit can make the share larger than any whole number the app can hold.
+    return "\(Int(min(fraction(status) * 100, 999_999).rounded()))%"
+  }
+
   /// "Spent ₹4,200.00 of ₹6,000.00 · ₹1,800.00 left · ends 30 Nov 2026", in the display style.
   static func describe(
     _ status: LedgerBudgetStatus, formatter: LedgerDisplayFormatter, unit: String
@@ -884,9 +891,19 @@ struct BudgetsView: View {
     }
   }
 
+  private static func isCounted(
+    _ lhs: (budget: LedgerBudget, status: LedgerBudgetStatus),
+    before rhs: (budget: LedgerBudget, status: LedgerBudgetStatus)
+  ) -> Bool {
+    let days = (lhs.status.periodLength, rhs.status.periodLength)
+    return days.0 != days.1 ? days.0 > days.1 : lhs.budget.id < rhs.budget.id
+  }
+
   /// The totals for the currency most budgets use; amounts in different currencies are never
   /// added together. Nil when no budget is running today. A budget on a subcategory of another
-  /// budget's category is part of that budget, so it is listed but not added in again.
+  /// budget's category is part of that budget, so it is listed but not added in again. Of
+  /// several budgets on one category, such as one a week and one a month, only the one with the
+  /// longest period is added, because they all count the same spending.
   static func summary(
     of standing: [(budget: LedgerBudget, status: LedgerBudgetStatus)],
     categories: [LedgerCategory], today: SourceLocalDate?
@@ -897,7 +914,11 @@ struct BudgetsView: View {
     else { return nil }
     let watched = lead.value.map { $0.budget.watchedCategoryIDs(in: categories) }
     let counted = lead.value.filter { item in
-      !zip(lead.value, watched).contains { other, ids in
+      guard
+        lead.value.filter({ $0.budget.categoryID == item.budget.categoryID })
+          .max(by: { isCounted($1, before: $0) })?.budget.id == item.budget.id
+      else { return false }
+      return !zip(lead.value, watched).contains { other, ids in
         other.budget.categoryID != item.budget.categoryID && ids.contains(item.budget.categoryID)
       }
     }
@@ -1277,7 +1298,7 @@ private struct BudgetRow: View {
         ZStack {
           LedgerProgressRing(
             fraction: BudgetsView.fraction(status), tint: LedgerTheme.paletteColor(for: budget.name))
-          if let percent = Self.percent(status) {
+          if let percent = BudgetsView.percent(status) {
             Text(percent)
               .font(LedgerTheme.Typeface.captionEmphasis)
               .foregroundStyle(LedgerTheme.ink)
@@ -1320,12 +1341,6 @@ private struct BudgetRow: View {
       today.flatMap { BudgetsView.dailyAllowance(status, today: $0, unit: unit, formatter: formatter) }
       ?? "Ends \(formatter.date(status.periodEnd))"
     return "\(money(status.spent)) of \(money(status.available)) · \(pace)"
-  }
-
-  /// "77%"; nil when the budget allows nothing, where a share means nothing.
-  static func percent(_ status: LedgerBudgetStatus) -> String? {
-    guard status.available.isPositive else { return nil }
-    return "\(Int((BudgetsView.fraction(status) * 100).rounded()))%"
   }
 }
 

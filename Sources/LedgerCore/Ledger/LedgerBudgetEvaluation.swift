@@ -6,6 +6,10 @@ public struct LedgerBudgetStatus: Equatable, Sendable {
   /// First and last day (inclusive) of the period that contains the day asked about.
   public let periodStart: SourceLocalDate
   public let periodEnd: SourceLocalDate
+  /// How many days the period has.
+  public var periodLength: Int {
+    LedgerSchedule.dayNumber(periodEnd) - LedgerSchedule.dayNumber(periodStart) + 1
+  }
   /// Unused amount carried in from earlier periods (zero without rollover).
   public let carried: ExactDecimal
   /// The budget amount plus what was carried in.

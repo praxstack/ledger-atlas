@@ -188,6 +188,49 @@ private func fresh(in directory: URL) throws -> LedgerApplication {
   #expect(snapshot.goals.isEmpty && snapshot.accountStatements.isEmpty)
 }
 
+@Test("a package with plans the app would refuse is refused", arguments: [
+  "same goal twice", "same statement twice", "goal in another currency",
+])
+func aDamagedPackageOfPlansIsRefused(damage: String) throws {
+  let plans = try Plans()
+  defer { plans.remove() }
+  try plans.fill()
+  let package = try plans.app.exportPackage()
+  var object = try #require(
+    JSONSerialization.jsonObject(with: package.payload) as? [String: Any])
+  var goals = try #require(object["goals"] as? [[String: Any]])
+  var statements = try #require(object["accountStatements"] as? [[String: Any]])
+  switch damage {
+  case "same goal twice": goals.append(goals[0])
+  case "same statement twice": statements.append(statements[0])
+  default:
+    let other = LedgerApplication(
+      store: try LedgerStoreLifecycle.create(
+        at: plans.directory.appendingPathComponent("other.sqlite")
+      ).store)
+    let account = try LedgerAccount(
+      id: plans.bank.id, name: "Bank", currencyUnit: "USD", origin: origin)
+    try other.createAccount(account)
+    try other.createGoal(plans.goal("e", "Trip", unit: "USD"))
+    let foreign = try JSONSerialization.jsonObject(with: other.exportPackage().payload)
+    goals = try #require((foreign as? [String: Any])?["goals"] as? [[String: Any]])
+  }
+  object["goals"] = goals
+  object["accountStatements"] = statements
+  let payload = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+  let copy = try fresh(in: plans.directory)
+  let before = try copy.checksum()
+  #expect(throws: LedgerApplication.Error.invalidCommand) {
+    try copy.importPackage(
+      manifest: LedgerExportManifest(
+        formatVersion: package.manifest.formatVersion,
+        formatFingerprint: package.manifest.formatFingerprint,
+        payloadSHA256: SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined(),
+        createdAtMilliseconds: 0), payload: payload)
+  }
+  #expect(try copy.checksum() == before)
+}
+
 @Test func mergingAndResettingTreatPlansLikeTheRestOfTheLedger() throws {
   let plans = try Plans()
   defer { plans.remove() }

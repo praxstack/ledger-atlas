@@ -151,7 +151,7 @@ public enum LedgerStoreLifecycle {
   public static func upgradeSpace(ledgerBytes: UInt64) -> UInt64 {
     ledgerBytes.multipliedReportingOverflow(
       by: migrationCopiesOnLedgerVolume(recoveryExists: false, scratchSharesVolume: true)
-    ).partialValue
+    ).partialValue &+ migrationSpaceMargin
   }
 
   public static func create(at url: URL) throws -> Result {
@@ -375,6 +375,11 @@ public enum LedgerStoreLifecycle {
     // the store keeps. Checking it here as well doubled the time to open a large ledger.
     switch try inspect(source, trustKey: trustKey, checkingCurrent: false) {
     case .current:
+      // Finishing an interrupted upgrade checks the receipts, so a missing key is said as such
+      // and not as a damaged ledger.
+      if allowsUpgradeTransitionCompanions {
+        try requireReceiptKey(trustKey, for: source.descriptor)
+      }
       let recovered = try reconcilePublishedUpgrade(source, at: url, lease: lease, hook: hook)
       try lease.requireBound(destination)
       try requirePath(url, matches: source.identity)
@@ -409,6 +414,15 @@ public enum LedgerStoreLifecycle {
       try requireSourceCompanionsStillSafe(source, at: url)
       try requireLegacyMigrationSupported(source.descriptor)
       try requireReceiptKey(trustKey, for: source.descriptor)
+      if allowsUpgradeTransitionCompanions, try isPublishedReplacement(source, at: url) {
+        // An earlier version of the app put this ledger in place and was stopped before it had
+        // tidied up. Do that first, then open it again: only this upgrade is left then.
+        _ = try reconcilePublishedUpgrade(
+          source, at: url, lease: lease, hook: hook, madeByThisVersion: false)
+        lease.release()
+        return try openImpl(
+          at: url, hook: hook, allowingUpgrade: allowingUpgrade, verifiedFiles: verifiedFiles)
+      }
       try clearUnpublishedUpgradeState(source, at: url, lease: lease, hook: hook)
       var upgraded = try upgrade(source, at: url, lease: lease, hook: hook)
       upgraded.rolledBackInterruptedSave = repair == .rolledBackInterruptedSave
@@ -1084,8 +1098,24 @@ public enum LedgerStoreLifecycle {
     return try encoder.encode(state)
   }
 
+  /// Whether the active upgrade record says that this file is the finished ledger it put in place.
+  private static func isPublishedReplacement(_ file: PinnedFile, at url: URL) throws -> Bool {
+    let destination = try Destination(url)
+    defer { Darwin.close(destination.parentDescriptor) }
+    let stateURL = upgradeStateURL(for: url)
+    let (state, record) = try openUpgradeState(
+      at: stateURL, leaf: stateURL.lastPathComponent,
+      parentDescriptor: destination.parentDescriptor, namespace: destination.namespace)
+    Darwin.close(state.descriptor)
+    return UInt64(file.identity.st_dev) == record.replacementDevice
+      && UInt64(file.identity.st_ino) == record.replacementInode
+  }
+
+  /// `madeByThisVersion` is false for a ledger an earlier version upgraded to its own format.
+  /// That can't be made again here to compare, so the digest in the record vouches for it.
   private static func reconcilePublishedUpgrade(
-    _ current: PinnedFile, at url: URL, lease: LifecycleLease, hook: TestHook?
+    _ current: PinnedFile, at url: URL, lease: LifecycleLease, hook: TestHook?,
+    madeByThisVersion: Bool = true
   ) throws -> ReconciledRecovery? {
     let stateURL = upgradeStateURL(for: url)
     let stateLeaf = stateURL.lastPathComponent
@@ -1127,9 +1157,11 @@ public enum LedgerStoreLifecycle {
       record, destination: destination, recovery: recovery)
     defer { Darwin.close(displaced.descriptor) }
     try requirePinnedFileStillSafe(current, parentDescriptor: destination.parentDescriptor)
-    let expected = try migratedImage(from: recovery.descriptor, at: url)
-    guard try expected.digest() == current.contentDigest else {
-      throw Error.pathChanged
+    if madeByThisVersion {
+      let expected = try migratedImage(from: recovery.descriptor, at: url)
+      guard try expected.digest() == current.contentDigest else {
+        throw Error.pathChanged
+      }
     }
     try reconcilePublishedUpgradeCompanions(
       current: current, displaced: displaced, at: url, destination: destination, lease: lease)
@@ -1258,6 +1290,16 @@ public enum LedgerStoreLifecycle {
     guard try digest(source.descriptor) == record.recoveryDigest,
       try digest(recovery.descriptor) == record.recoveryDigest
     else { throw Error.pathChanged }
+    // An upgrade cancelled right after it wrote its record removes its unfinished ledger, and the
+    // record is all that is left. The ledger and its copy were checked above.
+    guard entryExists(record.replacementLeaf, in: destination.parentDescriptor) else {
+      try requireStateBound(state, destination: destination)
+      try requireSourceCompanionsStillSafe(source, at: url)
+      try removeUpgradeState(state, destination: destination, lease: lease)
+      try lease.requireBound(destination)
+      try scavengeOrphanedTemporaries(in: destination, authenticatingAgainst: source)
+      return
+    }
     let replacement = try openPinnedLeaf(
       record.replacementLeaf, parentDescriptor: destination.parentDescriptor, writable: true)
     defer { Darwin.close(replacement.descriptor) }
@@ -1283,11 +1325,13 @@ public enum LedgerStoreLifecycle {
       try scavengeOrphanedTemporaries(in: destination, authenticatingAgainst: source)
       return
     }
-    guard
+    // An earlier version of the app leaves a ledger in its own, now older, format.
+    let madeByThisVersion =
       try inspect(
-        replacement, trustKey: try LedgerReceiptTrust.key(for: url, create: false)) == .current,
-      try digest(replacement.descriptor) == record.currentDigest
-    else { throw Error.pathChanged }
+        replacement, trustKey: try LedgerReceiptTrust.key(for: url, create: false)) == .current
+    guard try digest(replacement.descriptor) == record.currentDigest else {
+      throw Error.pathChanged
+    }
     try requirePath(url, matches: source.identity)
     try requirePinnedFileStillSafe(
       recovery, leaf: recoveryURL.lastPathComponent,
@@ -1295,9 +1339,11 @@ public enum LedgerStoreLifecycle {
     try requirePinnedFileStillSafe(
       replacement, leaf: record.replacementLeaf,
       parentDescriptor: destination.parentDescriptor)
-    let expected = try migratedImage(from: source.descriptor, at: url)
-    guard try expected.digest() == replacement.contentDigest else {
-      throw Error.pathChanged
+    if madeByThisVersion {
+      let expected = try migratedImage(from: source.descriptor, at: url)
+      guard try expected.digest() == replacement.contentDigest else {
+        throw Error.pathChanged
+      }
     }
     try requirePath(url, matches: source.identity)
     try requirePinnedFileStillSafe(
@@ -1606,9 +1652,9 @@ public enum LedgerStoreLifecycle {
         }),
         leaf.hasSuffix(".tmp")
       else { continue }
-      // A namespaced temporary has no authenticated owner once its lifecycle state is
-      // absent/inactive.  Even a byte-identical file could belong to another operation.
-      // Inspect only; nonempty bytes are never truncated or otherwise repurposed here.
+      // What a killed upgrade was still writing. Nothing was put in place of the ledger (there is
+      // no active record), the ledger has just passed its check, and the lease shows that no
+      // other upgrade of it is running, so these bytes are only an unfinished copy of it.
       let temporary = try openPinnedLeaf(
         leaf, parentDescriptor: destination.parentDescriptor)
       defer { Darwin.close(temporary.descriptor) }
@@ -1617,7 +1663,11 @@ public enum LedgerStoreLifecycle {
         temporary.descriptor, expectedIdentity: temporary.identity,
         expectedDigest: temporary.contentDigest, leaf: leaf,
         parentDescriptor: destination.parentDescriptor)
-      if value.st_size > 0 { throw Error.pathChanged }
+      if value.st_size > 0 {
+        try requirePinnedFileBinding(
+          temporary, leaf: leaf, parentDescriptor: destination.parentDescriptor)
+        guard unlinkat(destination.parentDescriptor, leaf, 0) == 0 else { throw Error.pathChanged }
+      }
     }
   }
 
@@ -2911,7 +2961,7 @@ public enum LedgerStoreLifecycle {
       while offset < bytes.count {
         let count = Darwin.write(
           temporary.descriptor, base.advanced(by: offset), bytes.count - offset)
-        guard count > 0 else { throw Error.publicationFailed }
+        guard count > 0 else { throw writeFailure(errno) }
         offset += count
         temporary.recordAuthoredBytes(count)
       }
@@ -2921,6 +2971,11 @@ public enum LedgerStoreLifecycle {
     }
     try afterFsync?()
     try temporary.recordAuthoredState()
+  }
+
+  /// A disk that filled up while a copy was written is said as such.
+  package static func writeFailure(_ code: Int32) -> Error {
+    code == ENOSPC || code == EDQUOT ? .insufficientSpace : .publicationFailed
   }
 
   private static func copy(_ source: Int32, to temporary: TemporaryFile) throws {
@@ -2946,15 +3001,14 @@ public enum LedgerStoreLifecycle {
           Darwin.write(
             temporary.descriptor, $0.baseAddress!.advanced(by: written), count - written)
         }
-        guard result > 0 else { throw Error.publicationFailed }
+        guard result > 0 else { throw writeFailure(errno) }
         written += result
         temporary.recordAuthoredBytes(result)
       }
       offset += off_t(count)
     }
-    guard fsync(temporary.descriptor) == 0,
-      safeFile(try identity(of: temporary.descriptor))
-    else {
+    guard fsync(temporary.descriptor) == 0 else { throw writeFailure(errno) }
+    guard safeFile(try identity(of: temporary.descriptor)) else {
       throw Error.publicationFailed
     }
     try temporary.recordAuthoredState()

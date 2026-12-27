@@ -415,9 +415,21 @@ public struct LedgerAtlasRootView: View {
 
   /// Shows the import screen and its file panel.
   private func chooseImportSource() {
-    guard !appLock.isLocked, journey.backgroundWork == nil else { return }
+    guard !appLock.isLocked, journey.backgroundWork == nil, canImportNow() else { return }
     selection = .importReview
     isChoosingImportSource = true
+  }
+
+  /// A ledger that finishes opening replaces whatever is on screen, so an import started before
+  /// that would be thrown away.
+  private func canImportNow() -> Bool {
+    guard case .loading = session.state else { return true }
+    let alert = NSAlert()
+    alert.messageText = "A ledger is still opening"
+    alert.informativeText = LedgerUpgradeWording.importMustWait
+    alert.addButton(withTitle: "OK")
+    alert.runModal()
+    return false
   }
 
   /// Starts importing a Money Manager backup, from Import Backup or from Open Ledger when the
@@ -425,7 +437,7 @@ public struct LedgerAtlasRootView: View {
   ///
   /// With a ledger from an earlier backup open, it first asks whether this one updates it.
   private func importBackup(from url: URL, asNewLedger: Bool = false) {
-    guard !appLock.isLocked else { return }
+    guard !appLock.isLocked, canImportNow() else { return }
     var update: (ledger: URL, timeZone: SourceTimeZone)?
     if !asNewLedger, let ledger = journey.updatableLedger {
       switch Self.chooseImportTarget(ledger: ledger.ledger.deletingPathExtension().lastPathComponent)
@@ -1728,7 +1740,7 @@ public struct LedgerAtlasRootView: View {
     case .recoveryImageExists:
       return "A recovery copy from an earlier upgrade is in the way of this one. Nothing was changed. Choose Open Ledger and pick this ledger to clear the old copy."
     case .insufficientSpace:
-      return "There isn't enough free space on this Mac to upgrade this ledger. For a short while the upgrade needs about four times the ledger's size. Free some space, then open it again. Nothing was changed."
+      return "There isn't enough free space on this Mac to upgrade this ledger. For a short while the upgrade needs about four times the ledger's size, and 64 MB more. Free some space, then open it again. Nothing was changed."
     case .upgradeNotAllowed:
       return "This ledger needs an upgrade before it can open, and you hadn't been asked about it yet. It was not upgraded. Choose Open Ledger and pick it again."
     case .storageFull:

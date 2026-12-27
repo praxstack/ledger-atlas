@@ -7,7 +7,8 @@ import LedgerCore
 // structural tokens; replace JSONSerialization with a streaming decoder before raising them.
 private let maximumPortablePackageBytes = 64 * 1_024 * 1_024
 private let maximumPortableJSONNesting = 64
-private let maximumPortableJSONStringBytes = 1_024 * 1_024
+/// For names of fields. Values are as large as the package allows: a receipt is one string.
+private let maximumPortableJSONKeyBytes = 1_024 * 1_024
 private let maximumPortableJSONStructuralTokens = 1_000_000
 
 public struct LedgerApplication: LedgerClient {
@@ -1410,6 +1411,8 @@ public struct LedgerApplication: LedgerClient {
     guard payload.count <= maximumPortablePackageBytes else {
       throw Error.packageTooLarge
     }
+    // The reader's own limits, so nothing is exported that can't be imported again.
+    guard hasOnlyUniqueJSONKeys(payload) else { throw Error.packageTooLarge }
     let digest = CanonicalReceiptDigest.hex(SHA256.hash(data: payload))
     let manifest = LedgerExportManifest(
       formatVersion: LedgerPortablePackageFormat.version,
@@ -2162,6 +2165,12 @@ private func decodePackageShape(
         displayOrder: jsonInt(row, "displayOrder"),
         lifecycle: try requiredEnum(string(row, "lifecycle"), as: LedgerLifecycleState.self))
     }
+    // The rules the app keeps when these are made one at a time.
+    let units = Dictionary(accounts.map { ($0.id, $0.currencyUnit) }, uniquingKeysWith: { $1 })
+    guard Set(accountStatements.map(\.accountID)).count == accountStatements.count,
+      Set(goals.map(\.id)).count == goals.count,
+      goals.allSatisfy({ units[$0.accountID] == $0.amount.unitCode })
+    else { throw LedgerApplication.Error.invalidCommand }
     receipts = try maps("receipts").map { row in
       try exactKeys(
         row,
@@ -2370,46 +2379,30 @@ private struct JSONKeyScope {
   var keys: Set<String>?
 }
 
+/// Whether no object names a field twice, within the limits above.
 private func hasOnlyUniqueJSONKeys(_ data: Data) -> Bool {
   guard data.count <= maximumPortablePackageBytes else { return false }
-  var scopes: [JSONKeyScope] = []
-  var stringBytes: [UInt8] = []
-  var structuralTokens = 0
-  var isInsideString = false
-  var isEscaped = false
-  var index = data.startIndex
-  while index < data.endIndex {
-    let byte = data[index]
-    if isInsideString {
-      if isEscaped {
-        stringBytes.append(byte)
-        isEscaped = false
-      } else if byte == 0x5C {
-        stringBytes.append(byte)
-        isEscaped = true
-      } else if byte == 0x22 {
-        isInsideString = false
-        var next = data.index(after: index)
-        while next < data.endIndex, [0x20, 0x09, 0x0A, 0x0D].contains(data[next]) {
-          next = data.index(after: next)
-        }
-        if next < data.endIndex, data[next] == 0x3A {
-          guard !scopes.isEmpty, var keys = scopes[scopes.count - 1].keys,
-            let key = try? JSONDecoder().decode(
-              String.self, from: Data([0x22] + stringBytes + [0x22])),
+  return data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> Bool in
+    var scopes: [JSONKeyScope] = []
+    var structuralTokens = 0
+    var index = 0
+    while index < bytes.count {
+      switch bytes[index] {
+      case 0x22:
+        let start = index
+        index += 1
+        while index < bytes.count, bytes[index] != 0x22 { index += bytes[index] == 0x5C ? 2 : 1 }
+        guard index < bytes.count else { return false }
+        var next = index + 1
+        while next < bytes.count, [0x20, 0x09, 0x0A, 0x0D].contains(bytes[next]) { next += 1 }
+        if next < bytes.count, bytes[next] == 0x3A {
+          guard index - start - 1 <= maximumPortableJSONKeyBytes, !scopes.isEmpty,
+            var keys = scopes[scopes.count - 1].keys,
+            let key = try? JSONDecoder().decode(String.self, from: Data(bytes[start...index])),
             keys.insert(key).inserted
           else { return false }
           scopes[scopes.count - 1].keys = keys
         }
-      } else {
-        stringBytes.append(byte)
-      }
-      if stringBytes.count > maximumPortableJSONStringBytes { return false }
-    } else {
-      switch byte {
-      case 0x22:
-        isInsideString = true
-        stringBytes = []
       case 0x7B:
         scopes.append(JSONKeyScope(keys: []))
         structuralTokens += 1
@@ -2432,10 +2425,10 @@ private func hasOnlyUniqueJSONKeys(_ data: Data) -> Bool {
       {
         return false
       }
+      index += 1
     }
-    index = data.index(after: index)
+    return scopes.isEmpty
   }
-  return scopes.isEmpty && !isInsideString && !isEscaped
 }
 
 private func jsonInt(_ row: [String: Any], _ key: String) throws -> Int {

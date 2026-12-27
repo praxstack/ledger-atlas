@@ -625,6 +625,7 @@ public final class LedgerStore {
     do {
       try mutationTestHook?(.afterPinnedOpen)
       try execute("PRAGMA foreign_keys=ON", on: database)
+      try overwriteDeletedContent(on: database)
       // Each commit reaches the disk itself, not just its cache, as the journal's folder
       // already does (`csqlite_sync_directory`).
       try execute("PRAGMA fullfsync=ON", on: database)
@@ -4379,7 +4380,6 @@ extension LedgerStore {
       if existing.lifecycle == .tombstoned {
         return try Self.placeholderResult(origin: existing.origin, status: .unchanged)
       }
-      try Self.overwriteDeletedContent(on: database)
       try Self.run(
         "UPDATE main.ledger_receipt_attachment SET lifecycle=?, bytes=x'' WHERE attachment_id=?",
         values: [.text(LedgerLifecycleState.tombstoned.rawValue), .text(attachmentID)],
@@ -4405,7 +4405,6 @@ extension LedgerStore {
   public func eraseRemovedReceipts() throws {
     guard try removedReceiptsStillStored().count > 0 else { return }
     _ = try mutate { _ in
-      try Self.overwriteDeletedContent(on: database)
       try Self.run(
         "UPDATE main.ledger_receipt_attachment SET bytes=x'' WHERE \(Self.removedButStored)",
         values: [], on: database)
@@ -4413,14 +4412,15 @@ extension LedgerStore {
     }
   }
 
-  private static let removedButStored = "lifecycle='tombstoned' AND length(bytes)>0"
-
-  /// SQLite leaves deleted content in the free pages of the file unless told to overwrite it.
+  /// SQLite leaves deleted content in the free pages of the file unless told to overwrite it. Set
+  /// for every connection that writes: moving a receipt to another entry already frees its pages.
   private static func overwriteDeletedContent(on database: OpaquePointer) throws {
     guard scalarInt("PRAGMA secure_delete=ON", on: database) == 1 else {
       throw Error.incompatibleCanonicalStore
     }
   }
+
+  private static let removedButStored = "lifecycle='tombstoned' AND length(bytes)>0"
 
   /// Every receipt's metadata, without the bytes.
   public func receiptAttachments() throws -> [LedgerReceiptAttachment] {
@@ -4495,6 +4495,9 @@ extension LedgerStore {
     _ removed: LedgerReceiptAttachment, bytes: Data, linkedTo transactionID: String?,
     on database: OpaquePointer
   ) throws -> LedgerReceiptAttachment {
+    // What was kept about a removed image can't be checked until the image is back. A row from an
+    // edited package may say it is something else, and a ledger holding that would never open.
+    guard removed.matches(bytes) else { throw Error.unsupportedReceipt }
     if let transactionID { try ensureReceiptTarget(transactionID, on: database) }
     let link = transactionID ?? removed.transactionID
     try run(

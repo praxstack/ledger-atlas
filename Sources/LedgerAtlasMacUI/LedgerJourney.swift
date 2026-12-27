@@ -1847,6 +1847,7 @@ public final class LedgerJourney {
         throw ReceiptAttachmentError.linkedToAnotherTransaction(other)
       }
     }
+    exportRow = nil
     return try store.addReceipt(
       data, origin: origin, linkedTo: transactionID, createdAt: createdAt)
   }
@@ -1859,12 +1860,12 @@ public final class LedgerJourney {
     try store.linkReceipt(receiptID, to: transactionID)
   }
 
-  /// Removes a receipt from the app. Its bytes stay in the ledger, so older backups and this
-  /// ledger's history still match; deleting forever is not part of v1.
+  /// Removes a receipt and erases its bytes from the ledger.
   public func removeReceipt(_ receiptID: String) throws {
     guard application != nil, let store = mutableStore else {
       throw LedgerApplication.Error.invalidCommand
     }
+    exportRow = nil
     try store.tombstoneReceipt(receiptID)
   }
 
@@ -1877,6 +1878,7 @@ public final class LedgerJourney {
     guard application != nil, let store = mutableStore else {
       throw LedgerApplication.Error.invalidCommand
     }
+    exportRow = nil
     try store.eraseRemovedReceipts()
   }
 

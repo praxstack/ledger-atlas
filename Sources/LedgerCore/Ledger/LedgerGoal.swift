@@ -64,8 +64,11 @@ public struct LedgerGoalProgress: Equatable, Sendable, Identifiable {
       }
       let short = try goal.amount.amount.subtracting(available)
       let saved = short.isPositive ? available : goal.amount.amount
-      left[goal.accountID] = try CurrencyAmount(
-        unitCode: unit, amount: available.subtracting(saved))
+      // A goal in another currency takes nothing, and leaves the balance to the others.
+      if left[goal.accountID]?.unitCode == unit {
+        left[goal.accountID] = try CurrencyAmount(
+          unitCode: unit, amount: available.subtracting(saved))
+      }
       let months = goal.target.map { target in
         (target.year - day.year) * 12 + target.month - day.month + 1
       }

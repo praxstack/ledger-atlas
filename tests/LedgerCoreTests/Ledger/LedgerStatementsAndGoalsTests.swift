@@ -191,6 +191,21 @@ struct LedgerStatementsAndGoalsTests {
     #expect(third.monthsLeft == nil && !third.isPastTarget)
   }
 
+  @Test("a goal in another currency takes nothing from the goals beside it")
+  func aGoalInAnotherCurrency() throws {
+    let savings = try account("a")
+    let foreign = try LedgerGoal(
+      id: StableLedgerID.budget(origin: origin, localKey: String(repeating: "7", count: 64)),
+      origin: origin, name: "Foreign", accountID: savings.id,
+      amount: CurrencyAmount(unitCode: "USD", amount: decimal("5")), displayOrder: 0)
+    let own = try goal("1", savings, "100", order: 1)
+    let progress = try LedgerGoalProgress.progress(
+      of: [foreign, own],
+      balances: [savings.id: CurrencyAmount(unitCode: "INR", amount: decimal("40"))],
+      on: date(3, 10))
+    #expect(progress.map(\.saved.description) == ["0", "40"])
+  }
+
   private func budget(cycleDays: Int?, rollover: Bool, period: LedgerBudget.Period = .monthly)
     throws -> LedgerBudget
   {

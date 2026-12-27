@@ -23,6 +23,9 @@ package enum LedgerUpgradeWording {
       """
   }
 
+  package static let importMustWait =
+    "Import the backup once the ledger has opened. Nothing was imported."
+
   package static func declined(name: String) -> String {
     "“\(name)” was not upgraded, so it wasn't opened. Nothing was changed. Open it again when you want to upgrade it."
   }

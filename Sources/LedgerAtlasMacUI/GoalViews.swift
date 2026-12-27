@@ -183,7 +183,13 @@ enum GoalText {
 
   /// "77%", rounded down so that 100% means the goal is reached.
   static func percent(_ progress: LedgerGoalProgress) -> String {
-    progress.isReached ? "100%" : "\(min(Int(fraction(progress) * 100), 99))%"
+    if progress.isReached { return "100%" }
+    // In decimals: as a Double, 29 of 100 is 28.999….
+    guard let saved = Decimal(string: progress.saved.description, locale: nil),
+      let amount = Decimal(string: progress.goal.amount.amount.description, locale: nil), amount > 0
+    else { return "\(min(Int(fraction(progress) * 100), 99))%" }
+    let share = max(0, min(saved * 100 / amount, 99))
+    return "\(Int(NSDecimalNumber(decimal: share).doubleValue))%"
   }
 
   /// "of ₹60,000.00 · About ₹4,200.00 a month for 6 months".

@@ -283,6 +283,58 @@ struct PlanningInsightsTests {
     #expect(summary.categoryIDs == [Self.food, snacks, Self.rent])
   }
 
+  @Test("a weekly and a monthly budget on one category count its spending once")
+  func summaryCountsSpendingOnce() throws {
+    let today = try Self.date(2026, 10, 10)
+    let transactions = [try Self.spend(1, "60", on: Self.date(2026, 10, 9))]
+    let categories = [try Self.category(Self.food, "Food")]
+    let all = try [("1", 7 as Int?, "100"), ("2", nil, "400")].map { seed, days, limit in
+      let budget = try LedgerBudget(
+        id: String(repeating: seed, count: 64), origin: Self.origin, name: "Food \(seed)",
+        categoryID: Self.food, amount: Self.money(limit), period: .monthly, cycleDays: days,
+        rollover: false, start: Self.date(2026, 10, 1))
+      return (
+        budget: budget,
+        status: try #require(
+          try budget.status(
+            on: today, transactions: transactions, accounts: [Self.cash], categories: categories)))
+    }
+    let summary = try #require(BudgetsView.summary(of: all, categories: categories, today: today))
+    let spent = try Self.money("60")
+    let available = try Self.money("400")
+    #expect(summary.spent == spent)
+    #expect(summary.available == available)
+  }
+
+  @Test("a budget with a tiny limit shows a share instead of stopping the app")
+  func tinyLimit() throws {
+    let budget = try LedgerBudget(
+      id: String(repeating: "1", count: 64), origin: Self.origin, name: "Food",
+      categoryID: Self.food, amount: Self.money("0.000000000000000001"), period: .monthly,
+      rollover: false, start: Self.date(2026, 10, 1))
+    let status = try #require(
+      try budget.status(
+        on: Self.date(2026, 10, 10),
+        transactions: [Self.spend(1, "60", on: Self.date(2026, 10, 9))], accounts: [Self.cash],
+        categories: [Self.category(Self.food, "Food")]))
+    #expect(BudgetsView.percent(status) == "999999%")
+  }
+
+  @Test("a goal's share is exact and only reaches 100% when the goal does")
+  func goalShare() throws {
+    let day = try Self.date(2026, 10, 10)
+    for (saved, expected) in [
+      ("29", "29%"), ("57", "57%"), ("58", "58%"), ("99.99", "99%"), ("0", "0%"), ("100", "100%"),
+    ] {
+      let goal = try LedgerGoal(
+        id: String(repeating: "1", count: 64), origin: Self.origin, name: "Trip",
+        accountID: Self.cash.id, amount: Self.money("100"))
+      let progress = try LedgerGoalProgress.progress(
+        of: [goal], balances: [Self.cash.id: Self.money(saved)], on: day)
+      #expect(progress.map(GoalText.percent) == [expected])
+    }
+  }
+
   @Test("the three months before January reach into last year")
   func suggestionAcrossTheYear() throws {
     let suggestion = PlanningInsights.budgetSuggestion(
