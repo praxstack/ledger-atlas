@@ -171,6 +171,13 @@ public struct LedgerAtlasRootView: View {
         guard case .success(let urls) = result, let url = urls.first else { return }
         importBackup(from: url)
       }
+      .modifier(
+        BankImportFlow(
+          journey: journey, isLocked: appLock.isLocked, focusedAccountID: focusedAccountID,
+          finished: { message in
+            lifecycleMessage = message
+            selection = .toReview
+          }))
       .task {
         if LedgerDemoTour.isRequested {
           await runDemoTour()
@@ -2189,7 +2196,10 @@ public struct LedgerAtlasRootView: View {
         reset: journey.snapshot.map { _ in resetLedger },
         saveRecoveryKey: journey.snapshot.map { _ in saveRecoveryKey },
         exportXLSX: journey.snapshot.map { _ in exportXLSXWorkbook },
-        importXLSX: journey.snapshot.map { _ in importXLSXWorkbook }
+        importXLSX: journey.snapshot.map { _ in importXLSXWorkbook },
+        importBankFile: journey.snapshot.map { _ in
+          { NotificationCenter.default.post(name: Self.importBankFileRequested, object: nil) }
+        }
       )
       .id(selection)
     } else if selection == .transfers {

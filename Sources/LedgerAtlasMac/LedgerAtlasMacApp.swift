@@ -34,6 +34,10 @@ struct LedgerAtlasMacApp: App {
             name: LedgerAtlasRootView.importBackupRequested, object: nil)
         }
         .keyboardShortcut("i", modifiers: [.command, .shift])
+        Button("Import Bank File…") {
+          NotificationCenter.default.post(
+            name: LedgerAtlasRootView.importBankFileRequested, object: nil)
+        }
       }
       LedgerGoCommands()
       LedgerHideAmountsCommands()

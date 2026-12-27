@@ -155,7 +155,8 @@ public struct LedgerBankImportPlan: Equatable, Sendable {
       Data(fields.map { "\($0.utf8.count):\($0)" }.joined().utf8))
   }
 
-  static func folded(_ text: String) -> String {
+  /// One spelling for the same words, whatever their case and spacing.
+  package static func folded(_ text: String) -> String {
     text.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
   }
 

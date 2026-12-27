@@ -438,6 +438,8 @@ struct BackupSurface: View {
   /// Spreadsheet exchange, wired by the XLSX work. Nil hides the buttons.
   var exportXLSX: (() -> Void)? = nil
   var importXLSX: (() -> Void)? = nil
+  /// Adds a downloaded bank statement to one account (#174). Nil hides the card.
+  var importBankFile: (() -> Void)? = nil
 
   var body: some View {
     LedgerCardColumn {
@@ -528,6 +530,19 @@ struct BackupSurface: View {
         }
       }
       .ledgerCard()
+
+      if let importBankFile {
+        VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
+          LedgerCardHeader("Bank file") { Text("CSV, QIF or OFX") }
+          Text("Adds a statement you downloaded from your bank or card to one account. You see every entry first, and entries you already have are left out.")
+            .font(LedgerTheme.Typeface.secondary)
+            .foregroundStyle(LedgerTheme.inkSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+          Button("Import bank file…", action: importBankFile)
+            .buttonStyle(LedgerSecondaryButtonStyle())
+        }
+        .ledgerCard()
+      }
 
       if exportXLSX != nil || importXLSX != nil {
         VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {

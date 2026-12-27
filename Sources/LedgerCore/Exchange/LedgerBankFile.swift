@@ -66,6 +66,12 @@ public enum LedgerBankFile: Equatable, Sendable {
     /// Lines that hold no entry, such as totals, or could not be read.
     public var skipped: Int
     public var currency: String?
+
+    package init(rows: [Row], skipped: Int, currency: String? = nil) {
+      self.rows = rows
+      self.skipped = skipped
+      self.currency = currency
+    }
   }
 
   public enum DateOrder: String, CaseIterable, Sendable {

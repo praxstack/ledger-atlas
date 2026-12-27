@@ -2411,13 +2411,22 @@ extension LedgerJourney {
     }
   }
 
+  /// Reads a statement downloaded from a bank (#174). Nil when the ledger was closed meanwhile.
+  package func readBankFileInBackground(from source: URL) async throws -> LedgerBankFile? {
+    guard source.isFileURL else { throw LedgerBankFile.Error.unreadable }
+    return try await workOnFile("Reading the bank file…") {
+      try LedgerBankFile(
+        data: Self.readRegularFile(source, maximumBytes: LedgerBankFile.maximumBytes))
+    }
+  }
+
   /// `applyXLSXImport` off the main thread.
-  package func applyXLSXImportInBackground(_ plan: LedgerXLSXImportPlan, createdAt: UTCInstant)
-    async throws
-  {
+  package func applyXLSXImportInBackground(
+    _ plan: LedgerXLSXImportPlan, createdAt: UTCInstant, named title: String = "Importing the workbook…"
+  ) async throws {
     let before = transactionIDs
     try await writeInBackground(
-      .workingOnFile("Importing the workbook…"), "Importing a workbook",
+      .workingOnFile(title), "Importing a file",
       write: { try $0.applyXLSXImport(plan, createdAt: createdAt) },
       written: { self.sendAddedEntriesToReview(since: before) })
   }
