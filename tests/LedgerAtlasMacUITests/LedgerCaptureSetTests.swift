@@ -924,7 +924,7 @@ extension MountedRoot {
 
   /// Picks an item from the pop-up button with this accessibility label (or else the n-th
   /// pop-up without a label, top to bottom), as choosing it with the mouse would, without opening the menu.
-  func chooseMenuItem(_ title: String, from label: String, orRow row: Int) -> Bool {
+  func chooseMenuItem(_ title: String, from label: String, orRow row: Int = -1) -> Bool {
     func popUps(in view: NSView) -> [NSPopUpButton] {
       ((view as? NSPopUpButton).map { [$0] } ?? []) + view.subviews.flatMap(popUps)
     }
@@ -935,8 +935,9 @@ extension MountedRoot {
     let described = ordered.map { ($0.accessibilityLabel() ?? "-") + ($0.isEnabled ? "" : " (off)") }
     captureLog("pop-ups: \(described)")
     let unnamed = ordered.filter { ($0.accessibilityLabel() ?? "").isEmpty }
+    // The toolbar's menus sit beside the content, under the window's own frame view.
     let popUp =
-      ordered.first { $0.accessibilityLabel() == label }
+      popUps(in: content.superview ?? content).first { $0.accessibilityLabel() == label }
       ?? (unnamed.indices.contains(row) ? unnamed[row] : nil)
     guard let popUp, let menu = popUp.menu else {
       captureLog("no pop-up \(label) or \(row); \(ordered.count) pop-ups")

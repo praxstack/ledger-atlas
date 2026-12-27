@@ -220,6 +220,9 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) asy
     readsInProcess: true)
   defer { root.close() }
   #expect(!root.shows("Calendar"), "the views are still side by side: \(root.spoken())")
+  #expect(root.chooseMenuItem("Calendar", from: "Ledger view"), "no menu of views")
+  try await root.settle()
+  #expect(root.shows("Calendar"), "picking Calendar changed nothing: \(root.spoken())")
   #expect(root.click(named: "New"), "New is not in the toolbar: \(root.spoken())")
   #expect(try await root.sheet(isOpen: true) != nil, "New opened nothing")
 }
