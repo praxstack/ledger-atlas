@@ -936,8 +936,12 @@ extension MountedRoot {
     captureLog("pop-ups: \(described)")
     let unnamed = ordered.filter { ($0.accessibilityLabel() ?? "").isEmpty }
     // The toolbar's menus sit beside the content, under the window's own frame view.
+    // A picker's title and its accessibility label are both read, which doubles the name.
+    let names = [label, "\(label), \(label)"]
     let popUp =
-      popUps(in: content.superview ?? content).first { $0.accessibilityLabel() == label }
+      popUps(in: content.superview ?? content).first {
+        names.contains($0.accessibilityLabel() ?? "") || names.contains($0.accessibilityTitle() ?? "")
+      }
       ?? (unnamed.indices.contains(row) ? unnamed[row] : nil)
     guard let popUp, let menu = popUp.menu else {
       captureLog("no pop-up \(label) or \(row); \(ordered.count) pop-ups")
