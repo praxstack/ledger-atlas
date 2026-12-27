@@ -183,6 +183,9 @@ struct BankImport: Equatable, Sendable {
   static func entries(_ count: Int) -> String { count == 1 ? "1 entry" : "\(count) entries" }
 
   /// "42 new · 3 look like entries you already have · 12 imported before · 2 lines left out"
+  static let checkSigns =
+    "This file has amounts with and without a minus. Check a line you know in the list below: if money in and money out are swapped, change this."
+
   static func summary(_ plan: LedgerBankImportPlan, skipped: Int, splitEntries: Int = 0) -> String {
     let new = plan.count { $0 == .new }
     let before = plan.count { $0 == .alreadyImported }
