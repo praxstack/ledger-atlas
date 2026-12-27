@@ -1059,16 +1059,17 @@ public final class LedgerJourney {
   public func createMacNativeTransaction(
     amountLiteral: String, createdAt: UTCInstant
   ) throws -> LedgerTransactionRevision {
-    // The account the entry form last used, or the first one it would offer: never a closed or
-    // hidden one.
+    // The account the entry form would start on: never a closed or hidden one.
     let last = UserDefaults.standard.string(forKey: NativeTransactionForm.lastAccountKey)
     guard application != nil, let snapshot else { throw LedgerApplication.Error.invalidCommand }
     let open = EntryAccounts.choices(snapshot.accounts)
-    guard let account = open.first(where: { $0.id == last }) ?? open.first else {
-      throw LedgerApplication.Error.invalidCommand
-    }
+    guard
+      let accountID = LedgerEntrySuggestion.startingAccountID(
+        lastUsed: last, choices: open, transactions: snapshot.transactions,
+        today: EntryDateField.today())
+    else { throw LedgerApplication.Error.invalidCommand }
     return try createNativeTransaction(
-      amountLiteral: amountLiteral, kind: .expense, accountID: account.id,
+      amountLiteral: amountLiteral, kind: .expense, accountID: accountID,
       categoryID: nil, note: nil, createdAt: createdAt)
   }
 

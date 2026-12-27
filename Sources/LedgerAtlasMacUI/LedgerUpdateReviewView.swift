@@ -91,20 +91,24 @@ struct LedgerUpdateReviewView: View {
   private var unchangedText: String {
     let count = update.unchangedAccountCount
     if update.changedBalances.isEmpty { return "No balance changes" }
+    if count == 0 { return "" }
     return "\(count) \(count == 1 ? "account" : "accounts") unchanged"
   }
 
   private func text(of balance: LedgerUpdate.Balance) -> String {
     switch (balance.before, balance.after) {
-    case (let before?, let after?): "\(formatter.amount(before)) → \(formatter.amount(after))"
-    case (nil, let after?): "New, \(formatter.amount(after))"
-    case (let before?, nil): "Goes, was \(formatter.amount(before))"
+    case (let before?, let after?): "\(figure(before)) → \(figure(after))"
+    case (nil, let after?): "New, \(figure(after))"
+    case (let before?, nil): "Goes, was \(figure(before))"
     case (nil, nil): ""
     }
   }
 
   private func spokenText(of balance: LedgerUpdate.Balance) -> String {
     guard let before = balance.before, let after = balance.after else { return text(of: balance) }
-    return "from \(formatter.amount(before)) to \(formatter.amount(after))"
+    return "from \(figure(before)) to \(figure(after))"
   }
+
+  /// With the app's own minus sign, like every other balance.
+  private func figure(_ amount: CurrencyAmount) -> String { formatter.parts(amount).text }
 }
