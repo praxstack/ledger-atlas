@@ -54,7 +54,6 @@ struct InsightsSurface: View {
         ledger.combine(account.id)
         ledger.combine(account.currencyUnit)
         ledger.combine(account.countsInTotals)
-        ledger.combine(account.countsInActivity)
         ledger.combine(account.variant.rawValue)
       }
       for category in snapshot.categories {

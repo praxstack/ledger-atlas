@@ -135,8 +135,16 @@ EXPECTED=$(python3 scripts/ci/make-synthetic-backup.py "$CONTAINER_TMP/MM(full-s
 LEDGER_ATLAS_DEMO_TOUR=1 LEDGER_ATLAS_DEMO_IMPORT="MM(full-size).mmbak" \
   "$APP/Contents/MacOS/LedgerAtlas" >"$FULL_LOG" 2>&1 &
 PID=$!
+# Photograph the import while it runs: v1.1.0 called every backup refused while reading it, and
+# no picture showed that screen.
+READING=
 for _ in $(seq 1 900); do
   kill -0 "$PID" 2>/dev/null || break
+  if [ -z "$READING" ] && grep -q "showing 91-import-reading.png" "$FULL_LOG"; then
+    READING=1
+    sleep 5
+    screencapture -x "$OUT/91-import-reading.png" 2>>"$OUT/recording.log" || true
+  fi
   sleep 1
 done
 kill "$PID" 2>/dev/null || true

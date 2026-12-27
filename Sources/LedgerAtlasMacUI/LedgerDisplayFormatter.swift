@@ -38,7 +38,8 @@ public struct LedgerDisplayFormatter: Sendable {
   /// An amount as plain text ("1234.50 INR"), for summaries and captions that don't use the
   /// money typography. Hidden like every other figure.
   public func plain(_ value: ExactDecimal, unitCode: String? = nil) -> String {
-    figure(unitCode.map { "\(value.rawLiteral) \($0)" } ?? value.rawLiteral)
+    let shown = value.withoutBinaryNoise.rawLiteral
+    return figure(unitCode.map { "\(shown) \($0)" } ?? shown)
   }
 
   public func plain(_ value: CurrencyAmount) -> String {
@@ -69,9 +70,15 @@ public struct LedgerDisplayFormatter: Sendable {
   /// Decimal holds 38 significant digits; longer canonical values are shown verbatim.
   static let maximumFormattedDigits = 38
 
-  /// A localized currency string. Fraction digits never drop below the canonical scale,
-  /// so no displayed amount is rounded.
+  /// `value` as it is shown: see `ExactDecimal.withoutBinaryNoise`.
+  static func shown(_ value: CurrencyAmount) -> CurrencyAmount {
+    (try? CurrencyAmount(unitCode: value.unitCode, amount: value.amount.withoutBinaryNoise)) ?? value
+  }
+
+  /// A localized currency string. Fraction digits never drop below the scale of the amount as
+  /// it was entered, so nothing a person typed is rounded.
   public func amount(_ value: CurrencyAmount) -> String {
+    let value = Self.shown(value)
     let canonical = value.amount.description
     guard let prepared = numberFormatter(for: value) else { return figure("\(value.unitCode) \(canonical)") }
     return figure(
@@ -101,6 +108,7 @@ public struct LedgerDisplayFormatter: Sendable {
   }
 
   private func unhiddenParts(_ value: CurrencyAmount, sign style: SignStyle) -> MoneyParts {
+    let value = Self.shown(value)
     let negative = value.amount.isNegative
     let sign: MoneyParts.Sign =
       switch style {

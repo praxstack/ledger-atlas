@@ -928,7 +928,7 @@ public struct LedgerAtlasRootView: View {
       log("showing 00-welcome.png")
       try await Task.sleep(for: .milliseconds(2_500))
       for line in LedgerDemoTour.layoutReport("Welcome") { log(line) }
-      try LedgerDemoTour.makeDemoLedger(at: url, today: balanceDay)
+      try LedgerDemoTour.makeDemoLedger(at: url, today: balanceDay, withBinaryNoise: true)
       log("demo ledger created")
       performLedgerSelection(.open, url: url)
       for _ in 0..<100 where journey.snapshot == nil {
@@ -1039,6 +1039,11 @@ public struct LedgerAtlasRootView: View {
       journey.closeLedger()
       let canonical = LedgerLocations.availableURL(
         named: "Money Manager import", in: try LedgerLocations.ledgersDirectory())
+      if given != nil {
+        // Long enough to photograph while it is still being read.
+        selection = .importReview
+        log("showing 91-import-reading.png")
+      }
       await journey.selectSourceInBackground(
         backup, stagingDatabaseURL: folder.appendingPathComponent("stage.sqlite"),
         canonicalDatabaseURL: canonical,
@@ -2082,7 +2087,7 @@ public struct LedgerAtlasRootView: View {
         failure: journey.lastFailure,
         sourceTimeZoneIdentifier: $sourceTimeZoneIdentifier,
         timeZoneLocked: journey.isSourceTimeZoneSelectionLocked || journey.backgroundWork != nil,
-        backgroundWork: journey.backgroundWork,
+        backgroundWork: journey.backgroundWork, importStep: journey.importStep,
         canApprove: journey.phase == .reviewing,
         chooseBackup: { isChoosingImportSource = true },
         approve: { Task { await approveImport() } },

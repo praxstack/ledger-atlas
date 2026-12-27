@@ -1185,7 +1185,7 @@ public struct LedgerApplication: LedgerClient {
       let draft = transaction.currentRevision.draft
       let matching = draft.effects.filter {
         $0.amount.unitCode == unitCode
-          && accounts[$0.accountID]?.countsInActivity == true
+          && accounts[$0.accountID] != nil
       }
       guard !matching.isEmpty else { continue }
       var entry = totals[draft.reportKind] ?? (zero, zero, 0)
@@ -1246,7 +1246,7 @@ public struct LedgerApplication: LedgerClient {
       let counted: LedgerEffectDirection = draft.reportKind == .income ? .increase : .decrease
       let matching = draft.effects.filter {
         $0.amount.unitCode == unitCode
-          && accounts[$0.accountID]?.countsInActivity == true
+          && accounts[$0.accountID] != nil
       }
       guard !matching.isEmpty else { continue }
       var ancestors: Set<String> = []

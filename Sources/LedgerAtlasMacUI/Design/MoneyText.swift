@@ -98,10 +98,11 @@ public struct MoneyText: View {
     case .automatic:
       // A hidden amount keeps plain ink: a colour would still tell money in from money out.
       if formatter.hidesAmounts { return ink }
-      if amount.amount.isNegative, negativeIsAlert || (sign == .always && amountColors.tintsSpending) {
+      let shown = LedgerDisplayFormatter.shown(amount).amount
+      if shown.isNegative, negativeIsAlert || (sign == .always && amountColors.tintsSpending) {
         return (LedgerTheme.negative, LedgerTheme.negativeQuiet)
       }
-      guard amount.amount.isPositive, sign == .always else { return ink }
+      guard shown.isPositive, sign == .always else { return ink }
       switch amountColors {
       case .monochrome: return ink
       case .incomeBlueExpenseRed: return (LedgerTheme.positiveBlue, LedgerTheme.positiveBlueQuiet)

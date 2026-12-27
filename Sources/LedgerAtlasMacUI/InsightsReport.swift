@@ -199,16 +199,17 @@ public struct InsightsReport: Equatable, Sendable {
       return alias
     }
     let s = statistics
+    func money(_ value: ExactDecimal) -> String { value.withoutBinaryNoise.rawLiteral }
     var lines = [
       "Ledger Atlas statement",
       "\(title) · \(s.unitCode)",
       "",
-      "Income: \(s.income.rawLiteral) \(s.unitCode) (\(s.incomeCount))",
-      "Expense: \(s.expense.rawLiteral) \(s.unitCode) (\(s.expenseCount))",
-      "Net: \(s.net.rawLiteral) \(s.unitCode)",
+      "Income: \(money(s.income)) \(s.unitCode) (\(s.incomeCount))",
+      "Expense: \(money(s.expense)) \(s.unitCode) (\(s.expenseCount))",
+      "Net: \(money(s.net)) \(s.unitCode)",
     ]
     if let balance = s.closingBalance {
-      lines.append("Balance at period end: \(balance.net.rawLiteral) \(s.unitCode)")
+      lines.append("Balance at period end: \(money(balance.net)) \(s.unitCode)")
     }
     lines.append("Transfers: \(s.transferCount), adjustments: \(s.adjustmentCount) (not in income or expense)")
     for (heading, rows) in [("Expense by category", s.expenseCategories), ("Income by category", s.incomeCategories)]
@@ -216,13 +217,13 @@ public struct InsightsReport: Equatable, Sendable {
       lines += ["", heading]
       for row in rows {
         let indent = String(repeating: "  ", count: row.depth + 1)
-        lines.append("\(indent)\(name(row)): \(row.totalAmount.rawLiteral) (\(row.totalCount))")
+        lines.append("\(indent)\(name(row)): \(money(row.totalAmount)) (\(row.totalCount))")
       }
     }
     lines += ["", "Trend (income / expense / net)"]
     for point in trend {
       lines.append(
-        "  \(LedgerPeriodStatistics.isoText(point.period.start)): \(point.income.rawLiteral) / \(point.expense.rawLiteral) / \(point.net.rawLiteral)"
+        "  \(LedgerPeriodStatistics.isoText(point.period.start)): \(money(point.income)) / \(money(point.expense)) / \(money(point.net))"
       )
     }
     lines += [

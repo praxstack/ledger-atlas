@@ -20,12 +20,11 @@ extension LedgerAccount {
 
   /// The one rule for what is held today: closed, hidden, and excluded accounts keep their
   /// balances but do not add to totals.
-  public var countsInTotals: Bool { lifecycle == .active && countsInActivity }
-
-  /// The one rule for what happened: income, spending, budgets and reviews. Closing an account
-  /// must not rewrite the months it was used in, so a closed account's entries still count
-  /// (#267). Hiding it or leaving it out of totals does take them out.
-  public var countsInActivity: Bool { !hidden && includeInTotals }
+  ///
+  /// It is only about balances. Income, spending, budgets and reviews count the entries of every
+  /// account, as Money Manager does: what was spent was spent, whatever became of the account
+  /// (#267).
+  public var countsInTotals: Bool { lifecycle == .active && !hidden && includeInTotals }
 }
 
 /// Totals for one currency over the accounts that count in totals. An account below zero is

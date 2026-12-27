@@ -26,13 +26,15 @@ package struct LedgerNewImport: Sendable {
     package let leftOutRepeatCount: Int
   }
 
-  /// Writes the prepared backup to `hidden`. Leaves nothing there when it fails.
+  /// Writes the prepared backup to `hidden`. Leaves nothing there when it fails. Calls `written`
+  /// once the ledger is on disk, before it is opened and checked.
   static func prepare(
     _ prepared: ImportWorkspace.PreparedHandle, workspace: ImportWorkspace, at hidden: URL,
-    for destination: URL
+    for destination: URL, written: () -> Void = {}
   ) throws -> LedgerNewImport {
     do {
       _ = try workspace.commit(prepared, approval: workspace.approve(prepared))
+      written()
       let store = try LedgerStore.openReadOnly(at: hidden)
       let snapshot = try store.readSnapshot()
       let repeats = snapshot.recurrenceRules.count { $0.lifecycle == .active }
