@@ -452,6 +452,38 @@ struct LedgerReimportTests {
     }
   }
 
+  @Test("statement days, goals and weekly budgets made on the Mac stay")
+  func macPlansStay() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old")
+      let application = LedgerApplication(store: old)
+      let snapshot = try old.readSnapshot()
+      let account = try #require(snapshot.accounts.first { $0.name == "Wallet" })
+      let category = try #require(snapshot.categories.first { $0.kind == .expense })
+      let start = try SourceLocalDate(year: 2025, month: 2, day: 3)
+      let statement = try LedgerAccountStatement(accountID: account.id, closingDay: 5, dueDay: 25)
+      try application.saveAccountStatement(statement)
+      let amount = try CurrencyAmount(unitCode: account.currencyUnit, amount: ExactDecimal("70"))
+      let goal = try LedgerGoal(
+        id: StableLedgerID.goal(origin: phone.origin, localKey: String(repeating: "d", count: 64)),
+        origin: phone.origin, name: "Trip", accountID: account.id, amount: amount, target: start)
+      try application.createGoal(goal)
+      let budget = try LedgerBudget(
+        id: StableLedgerID.budget(
+          origin: phone.origin, localKey: String(repeating: "e", count: 64)),
+        origin: phone.origin, name: "Food", categoryID: category.id, amount: amount,
+        period: .monthly, cycleDays: 7, rollover: false, start: start)
+      try application.createBudget(budget)
+      let new = try phone.importBackup(
+        "new", changes: SyntheticV19Backup.expense("tx-new", amount: "3.10"))
+      _ = try LedgerReimport.carryForward(from: old, to: new)
+      let result = try new.readSnapshot()
+      #expect(result.accountStatements == [statement])
+      #expect(result.goals == [goal])
+      #expect(result.budgets == [budget])
+    }
+  }
+
   @Test("an account moved on the Mac into a group the phone deletes keeps that group")
   func accountMovedIntoAGroupThePhoneDeletes() throws {
     try withPhone { phone in

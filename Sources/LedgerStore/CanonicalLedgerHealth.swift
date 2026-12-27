@@ -1259,7 +1259,7 @@ package enum CanonicalLedgerHealth {
     for binding in bindings {
       let sidecars = try rows(
         database,
-        "SELECT declared_type, storage_class, payload FROM sidecar_reference WHERE event_id=?1 AND provenance_id=?2",
+        "SELECT declared_type, storage_class, payload FROM sidecar_reference WHERE event_id=?1 AND sidecar_id=?2 AND provenance_id=?2",
         binding: [eventID, binding.provenance.deterministicID], { $0 })
       guard sidecars.count <= 1 else { throw HealthError.invalid }
       let payloads = try rows(
