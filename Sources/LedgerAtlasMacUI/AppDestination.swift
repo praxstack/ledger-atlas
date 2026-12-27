@@ -198,9 +198,9 @@ public enum AppDestination: String, CaseIterable, Hashable, Identifiable, Sendab
     case .overview:
       "Net worth, cash flow and budgets appear here once a ledger is open."
     case .onboarding:
-      "Choose a Money Manager backup from Android, or an existing ledger, to begin."
+      "Choose a Money Manager backup or an existing ledger to begin."
     case .importReview:
-      "Choose a Money Manager backup from Android and check it here before it becomes a ledger."
+      "Choose a Money Manager backup and check it here before it becomes a ledger."
     case .accounts:
       "Accounts appear here once a ledger is open."
     case .ledger:

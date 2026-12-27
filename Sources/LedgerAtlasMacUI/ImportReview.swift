@@ -960,7 +960,7 @@ struct ImportReviewSurface: View {
   }
 
   private static let chooseBackupText =
-    "Choose a Money Manager backup from Android; iPhone backups can't be read yet. It is only read, never changed, and nothing is imported until you approve."
+    "Choose a Money Manager backup from an iPhone or an Android phone. It is only read, never changed, and nothing is imported until you approve."
 
   private var approveTitle: String { update == nil ? "Approve import" : "Update ledger" }
 

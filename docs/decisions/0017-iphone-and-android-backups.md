@@ -32,7 +32,7 @@ all read source fields. A second importer would have meant a second copy of each
 ## Consequences
 
 - Android imports give the same ledgers as before, with the same IDs.
-- A ledger made from an iPhone backup can't be opened by v1.1.0 or earlier. The release notes say so.
+- A ledger made from an iPhone backup can't be opened by v1.0.2 or earlier. The release notes say so.
 - Money Manager on another platform needs a translation table and tests, not another importer.
 - The iPhone layout is known from one backup. A backup that lacks a needed column is refused with the
   reason.
