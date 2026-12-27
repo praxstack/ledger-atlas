@@ -611,8 +611,8 @@ extension LedgerReimport {
     }
 
     /// A refund made here follows its expense into the category the phone gave it, unless it was
-    /// filed somewhere else on purpose. An expense the phone lowered below what was refunded here
-    /// asks for a look: the app can't know which of the two is right.
+    /// filed somewhere else on purpose. An expense the phone lowered below what was refunded here,
+    /// or turned into something else, asks for a look: the app can't know which is right.
     private mutating func settleRefunds(_ entries: [Entry]) throws {
       let before = Dictionary(uniqueKeysWithValues: oldEntries.map { ($0.id, $0.current.draft) })
       let brought = Dictionary(uniqueKeysWithValues: newEntries.map { ($0.id, $0.current) })
@@ -647,12 +647,15 @@ extension LedgerReimport {
           tags: old.snapshot.revisionTags[entry.current.id])
       }
       for (expenseID, back) in refunded {
-        guard let was = before[expenseID]?.effects.first?.amount,
+        guard let expense = before[expenseID], let was = expense.effects.first?.amount,
           let movedID = plan.transactionIDs[expenseID],
           let moved = carried[movedID] ?? brought[movedID],
-          let now = moved.draft.effects.first?.amount, now != was,
-          now.unitCode != was.unitCode || (now.amount < back && now.amount < was.amount)
+          let now = moved.draft.effects.first?.amount
         else { continue }
+        let isNoExpenseNow = expense.kind == .expense && moved.draft.kind != .expense
+        let isTooSmallNow =
+          now.unitCode != was.unitCode || (now.amount < back && now.amount < was.amount)
+        guard isNoExpenseNow || isTooSmallNow else { continue }
         if plan.reviewTransactionIDs.insert(movedID).inserted { plan.summary.conflicts += 1 }
       }
     }

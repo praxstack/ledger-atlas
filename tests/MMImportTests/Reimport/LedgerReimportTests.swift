@@ -753,6 +753,21 @@ struct LedgerReimportTests {
       #expect(below)
       #expect(!enough)
 
+      // The phone turns it into income: money can't be paid back from that, so it asks too.
+      let turned = try phone.importBackup(
+        "turned",
+        changes: """
+          UPDATE INOUTCOME SET DO_TYPE='0', ctgUid='cat-salary', UTIME=1738900000000
+            WHERE uid='tx-expense';
+          """)
+      let turnedOutcome = try LedgerReimport.carryForward(from: old, to: turned)
+      let turnedResult = try turned.readSnapshot()
+      let income = try phone.entry("tx-expense", in: turnedResult)
+      #expect(income.draft.kind == .income)
+      #expect(
+        turnedOutcome.reviewQueue.waitingIDs(in: turnedResult.transactions)
+          .contains(income.transactionID))
+
       // The phone deletes it: the refund would be money back from nothing, so it stays and asks.
       let gone = try phone.importBackup(
         "gone",
