@@ -92,6 +92,19 @@ struct BankImportTests {
         == ["120.50", "80", "5000"])
   }
 
+  @Test("An entry divided over categories is left out, and the summary says so")
+  func dividedEntries() throws {
+    let divided = "D14/03/2026\nT-100.00\nPShop\nSFood\n$-60.00\nS[Savings]\n$-40.00\n^\n"
+    let accounts = [try account("1", "Current")]
+    let bank = try make("!Type:Bank\n" + divided + "D15/03/2026\nT-5.00\nPCafe\n^\n", accounts: accounts)
+    let (plan, read) = try bank.plan(transactions: [])
+    #expect(
+      BankImport.summary(try #require(plan), skipped: read.skipped, splitEntries: read.splitEntries)
+        == "1 new · 1 divided over several categories left out: add it by hand")
+    let only = try make("!Type:Bank\n" + divided, accounts: accounts)
+    #expect(only.problem(only.statement)?.contains("divided over several categories") == true)
+  }
+
   @Test("Two accounts: the person has to say which one, in the file's currency")
   func whichAccount() throws {
     let (rupees, dollars) = (try account("1", "Current"), try account("2", "Travel", unit: "USD"))
