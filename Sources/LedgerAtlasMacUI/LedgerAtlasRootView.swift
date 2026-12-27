@@ -241,6 +241,7 @@ public struct LedgerAtlasRootView: View {
       // must lose its foot, not slide its first rows and its title under the toolbar.
       .frame(
         minWidth: 900, maxWidth: .infinity, minHeight: 560, maxHeight: .infinity, alignment: .top)
+      .modifier(MeasuresWindowWidth())
   }
 
   /// The split view and the settings every screen under it reads.
@@ -943,6 +944,8 @@ public struct LedgerAtlasRootView: View {
         try await Task.sleep(for: .milliseconds(2_500))
         let saved = LedgerDemoTour.capture(to: output.appendingPathComponent(name))
         for line in LedgerDemoTour.layoutReport(destination.title) { log(line) }
+        // CI's screen is 1024 pt wide, so this is the toolbar in a narrow window.
+        if destination == .ledger { log(LedgerDemoTour.toolbarReport()) }
         lines.append("\(name)\t\(destination.title)\t\(saved ? "ok" : "failed")")
         log("\(destination.title): \(saved ? "saved" : "capture failed")")
       }

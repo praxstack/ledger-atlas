@@ -365,7 +365,7 @@ private func captureKeyStates(
     let capture = try #require(windowPNG(bankSheet))
     expectUsable(
       capture.png, text: bankText,
-      expecting: ["Import a bank file", BankImport.checkSigns, "Reliance Fresh", "3 new"],
+      expecting: ["Import a bank file", BankImport.checkSigns, "Reliance Fresh", "\u{2212}₹250.00", "3 new"],
       for: "bank-import")
     try capture.png.write(
       to: output.appendingPathComponent("look-bank-import-\(appearance.rawValue).png"))
