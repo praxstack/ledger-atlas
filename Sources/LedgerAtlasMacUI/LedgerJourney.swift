@@ -586,6 +586,12 @@ public final class LedgerJourney {
       "\(message) The disk is full. Free some space, then try again."
     case .ioFailure:
       "\(message) The disk could not be read or written. Check that it is still connected, then try again."
+    case .refundOverLimit:
+      "\(message) That is more than is left to refund."
+    case .refundedMoreThanCost:
+      "\(message) More than that has already been refunded. Change or delete the refund first."
+    case .expenseHasRefund:
+      "\(message) This expense has a refund. Delete the refund first."
     default:
       message
     }
@@ -847,6 +853,14 @@ public final class LedgerJourney {
     return "Not undone, and nothing was changed. The account or category it used may be closed now."
   }
 
+  package static func restoreMessage(for error: any Error) -> String {
+    if case LedgerEntryChangeRefusal.refundNeedsExpense = error {
+      return "The refund was not restored: the expense it pays back is deleted. Restore the expense first, or select both."
+    }
+    return editFailureMessage(
+      for: error, otherwise: "The entries could not be restored. Nothing was changed.")
+  }
+
   /// Lets go of the last bulk change's receipt: the person dismissed the notice.
   public func forgetLastBulkEdit() { lastBulkEdit = nil }
 
@@ -886,6 +900,10 @@ public final class LedgerJourney {
       return count == 1
         ? "1 entry already has \(most) tags, the most an entry can have. Nothing was changed."
         : "\(count) entries already have \(most) tags, the most an entry can have. Nothing was changed."
+    case LedgerBulkEditRefusal.expensesHaveRefunds(let count):
+      return count == 1
+        ? "1 expense has a refund. Delete the refund first, or select it too. Nothing was changed."
+        : "\(count) expenses have refunds. Delete the refunds first, or select them too. Nothing was changed."
     case LedgerStore.Error.revisionConflict:
       return "Some of these entries changed while you were choosing. Nothing was changed; try again."
     default:

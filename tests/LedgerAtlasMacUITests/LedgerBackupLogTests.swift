@@ -13,58 +13,56 @@ private func day(_ month: Int, _ day: Int) throws -> SourceLocalDate {
   try SourceLocalDate(year: 2026, month: month, day: day)
 }
 
-private func entry(writtenAt milliseconds: Int64) throws -> LedgerTransactionSnapshot {
-  let origin = try LedgerOrigin.macNative()
-  let id = try StableLedgerID.transaction(origin: origin, localKey: String(repeating: "2", count: 64))
-  let account = try StableLedgerID.account(origin: origin, localKey: String(repeating: "1", count: 64))
-  let draft = try LedgerTransactionDraft(
-    effects: [
-      LedgerTransactionEffect(
-        accountID: account, direction: .decrease,
-        amount: CurrencyAmount(unitCode: "INR", amount: ExactDecimal("40")))
-    ], categoryID: nil, kind: .expense,
-    occurredAt: SourceTemporal(
-      startOf: day(10, 1), in: SourceTimeZone(ianaIdentifier: "Asia/Kolkata")),
-    note: nil, origin: origin)
-  let revision = try LedgerTransactionRevision(
-    id: StableLedgerID.revision(transactionID: id, revision: 1), transactionID: id, revision: 1,
-    predecessorID: nil, draft: draft, lifecycle: .active,
-    createdAt: UTCInstant(epochMilliseconds: milliseconds))
-  return try LedgerTransactionSnapshot(id: id, currentRevision: revision, links: [])
-}
-
 @Test func aLedgerNeverBackedUpIsSaidSoAfterItsFirstMonth() throws {
-  let entries = [try entry(writtenAt: 1_000)]
   var log = LedgerBackupLog()
-  func check(_ day: SourceLocalDate, _ entries: [LedgerTransactionSnapshot], _ expected: Bool) {
-    #expect(log.isDue(ledger, on: day, transactions: entries) == expected, "\(day)")
+  func check(_ day: SourceLocalDate, hasEntries: Bool = true, _ expected: Bool) {
+    let due = log.isDue(ledger, on: day, hasEntries: hasEntries, writtenAt: Date())
+    #expect(due == expected, "\(day)")
   }
-  try check(day(12, 27), entries, false)
+  try check(day(12, 27), false)
   log.watch(ledger, on: try day(11, 1))
   log.watch(ledger, on: try day(11, 20))  // Seen again: the month still counts from the first.
-  try check(day(11, 30), entries, false)
-  try check(day(12, 1), entries, true)
-  try check(day(12, 1), [], false)
+  try check(day(11, 30), false)
+  try check(day(12, 1), true)
+  try check(day(12, 1), hasEntries: false, false)
 
   log.later(ledger, on: try day(12, 1))
-  try check(day(12, 7), entries, false)
-  try check(day(12, 8), entries, true)
+  try check(day(12, 7), false)
+  try check(day(12, 8), true)
 }
 
-@Test func aBackupIsDueAgainOnlyOnceSomethingChanged() throws {
-  var log = LedgerBackupLog()
-  func check(_ day: SourceLocalDate, _ entries: [LedgerTransactionSnapshot], _ expected: Bool) {
-    #expect(log.isDue(ledger, on: day, transactions: entries) == expected, "\(day)")
+/// Anything written counts, not only entries: a month of setting up budgets and accounts is
+/// worth a backup too. Looking at the ledger, or backing it up, writes nothing.
+@Test func aBackupIsDueAgainOnlyOnceSomethingWasWritten() throws {
+  let folder = URL(fileURLWithPath: NSTemporaryDirectory()).resolvingSymlinksInPath()
+    .appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let file = folder.appendingPathComponent("Home.sqlite")
+  let origin = try LedgerOrigin.macNative()
+  func account(_ digit: String) throws -> LedgerAccount {
+    try LedgerAccount(
+      id: StableLedgerID.account(origin: origin, localKey: String(repeating: digit, count: 64)),
+      name: "Account \(digit)", currencyUnit: "INR", origin: origin)
   }
-  log.watch(ledger, on: try day(10, 1))
-  let november = try day(11, 1)
-  log.saved(ledger, on: try day(11, 1), at: UTCInstant(epochMilliseconds: 5_000))
-  #expect(log.lastBackup(of: ledger) == november)
-  let old = [try entry(writtenAt: 1_000)]
-  let new = [try entry(writtenAt: 9_000)]
-  try check(day(11, 30), new, false)
-  try check(day(12, 1), new, true)
-  try check(day(12, 1), old, false)
+  _ = try LedgerStoreLifecycle.create(at: file)
+  var store: LedgerStore? = try LedgerStore.openForMutation(at: file)
+  try store?.createAccount(account("1"))
+  _ = try store?.backupCanonicalDatabase(to: folder.appendingPathComponent("Backup.sqlite"))
+
+  var log = LedgerBackupLog()
+  log.saved(file, on: try day(11, 1), writtenAt: LedgerBackupLog.writtenAt(file))
+  let december = try day(12, 1)
+  func due(on day: SourceLocalDate) -> Bool {
+    log.isDue(file, on: day, hasEntries: false, writtenAt: LedgerBackupLog.writtenAt(file))
+  }
+  store = nil
+  store = try LedgerStore.openForMutation(at: file)
+  _ = try store?.readSnapshot()
+  #expect(!due(on: december))
+  try store?.createAccount(account("2"))
+  #expect(due(on: december))
+  #expect(!due(on: try day(11, 30)))
 }
 
 @Test func theBackupLogIsKeptBetweenLaunches() throws {
@@ -73,7 +71,7 @@ private func entry(writtenAt milliseconds: Int64) throws -> LedgerTransactionSna
   defer { defaults.removePersistentDomain(forName: name) }
   #expect(LedgerBackupLog.load(from: defaults) == LedgerBackupLog())
   var log = LedgerBackupLog()
-  log.saved(ledger, on: try day(11, 1), at: UTCInstant(epochMilliseconds: 5_000))
+  log.saved(ledger, on: try day(11, 1), writtenAt: Date(timeIntervalSinceReferenceDate: 812_345_678.123456))
   log.save(to: defaults)
   #expect(LedgerBackupLog.load(from: defaults) == log)
 }

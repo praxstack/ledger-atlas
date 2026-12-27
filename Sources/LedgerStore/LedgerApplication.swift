@@ -257,6 +257,14 @@ public struct LedgerApplication: LedgerClient {
         ordered.append(companion)
       }
     }
+    for id in ordered {
+      guard let expenseID = transactions[id]?.currentRevision.draft.refundedTransactionID,
+        let expense = transactions[expenseID]?.currentRevision
+      else { continue }
+      guard expense.lifecycle == .active || seen.contains(expenseID) else {
+        throw LedgerEntryChangeRefusal.refundNeedsExpense
+      }
+    }
     return try store.reopenLinkedTransactions(
       ordered.compactMap { transactions[$0]?.currentRevision }.map {
         .init(

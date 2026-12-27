@@ -118,6 +118,14 @@ public final class LedgerStore {
     /// a wiped container, a lost Keys folder). Nothing is damaged; the key has to come back
     /// first (#182).
     case receiptKeyMissing
+    /// A refund pays back more than is left of the expense it was made from. Nothing was written.
+    case refundOverLimit
+    /// The expense would cost less than has already been refunded of it, or use another
+    /// currency. Nothing was written.
+    case refundedMoreThanCost
+    /// The expense was closed, or stopped being an expense, while a refund made from it is
+    /// open. Nothing was written.
+    case expenseHasRefund
 
     /// The Mac stopped the work (a lock, a full disk, a failed read or write). The ledger
     /// itself was not found to be wrong, so it must never be called damaged.
@@ -813,6 +821,7 @@ public final class LedgerStore {
       let result = try Self.insertNew(
         revision, tags: request.tags, in: snapshot, on: database)
       try mutationTestHook?(.afterInsertingTransaction)
+      try settleRefunds(after: [result], in: snapshot)
       return result
     }
   }
@@ -894,6 +903,7 @@ public final class LedgerStore {
         try Self.insertLink(
           from: parentID, to: revision.transactionID, kind: linkKind, on: database)
       }
+      try settleRefunds(after: results, in: snapshot)
       return results[0]
     }
   }
@@ -959,7 +969,30 @@ public final class LedgerStore {
   }
 
   public func correctTransaction(_ request: CorrectTransactionRequest) throws -> MutationResult {
-    try mutate { snapshot in try applyCorrection(request, in: snapshot) }
+    try mutate { snapshot in
+      let result = try applyCorrection(request, in: snapshot)
+      try settleRefunds(after: [result], in: snapshot)
+      return result
+    }
+  }
+
+  /// Keeps refunds true to the expenses they were made from, in the same database transaction
+  /// as the change: refuses one that pays back too much or loses its expense, and files refunds
+  /// under their expense's new category, even those on an account closed since.
+  private func settleRefunds(after results: [MutationResult], in snapshot: LedgerReadSnapshot)
+    throws
+  {
+    let changed = results.filter { $0.status == .committed }.map(\.revision)
+    for refiling in try LedgerRefundRules.check(changed, before: snapshot.transactions) {
+      _ = try applyCorrection(
+        .init(
+          transactionID: refiling.refund.transactionID,
+          expectedCurrentRevisionID: refiling.refund.id,
+          draft: try LedgerBulkEditPlan.correctedDraft(
+            refiling.refund.draft, categoryID: refiling.categoryID),
+          createdAt: refiling.createdAt),
+        in: snapshot, onClosedAccounts: true)
+    }
   }
 
   /// Corrects several transactions in one database transaction: all are written or none is.
@@ -975,6 +1008,7 @@ public final class LedgerStore {
       // A bulk change (#168) can correct thousands of entries: look revisions and tags up once.
       let lookup = try revisionLookup(in: snapshot)
       results = try requests.map { try applyCorrection($0, in: snapshot, lookup: lookup) }
+      try settleRefunds(after: results, in: snapshot)
       return results[0]
     }
     return results
@@ -1000,7 +1034,7 @@ public final class LedgerStore {
 
   private func applyCorrection(
     _ request: CorrectTransactionRequest, in snapshot: LedgerReadSnapshot,
-    lookup: RevisionLookup? = nil
+    lookup: RevisionLookup? = nil, onClosedAccounts: Bool = false
   ) throws -> MutationResult {
     let predecessor: LedgerTransactionRevision
     if let lookup {
@@ -1043,7 +1077,9 @@ public final class LedgerStore {
       return .init(status: .unchanged, revision: existing)
     }
     guard currentID == predecessor.id else { throw Error.revisionConflict }
-    try Self.validateReferences(revision, correcting: predecessor, in: snapshot, on: database)
+    try Self.validateReferences(
+      revision, correcting: predecessor, onClosedAccounts: onClosedAccounts, in: snapshot,
+      on: database)
     try Self.insert(revision, on: database)
     try Self.writeRevisionTags(
       tags, revisionID: revision.id, previous: previousTags, on: database)
@@ -1098,13 +1134,21 @@ public final class LedgerStore {
     }
     _ = try mutate { snapshot in
       let lookup = try revisionLookup(in: snapshot)
-      return try steps.map { step in
+      let results = try steps.map { step in
         switch step {
-        case .correct(let request): try applyCorrection(request, in: snapshot, lookup: lookup)
+        case .correct(let request):
+          // A refund refiled with its expense goes back with it, on an account closed since too.
+          try applyCorrection(
+            request, in: snapshot, lookup: lookup,
+            onClosedAccounts: request.draft.isRefund
+              && lookup.history[request.expectedCurrentRevisionID]?.draft.effects
+                == request.draft.effects)
         case .close(let request): try applyLifecycle(.tombstoned, to: request, lookup: lookup)
         case .reopen(let request): try applyLifecycle(.active, to: request, lookup: lookup)
         }
-      }[0]
+      }
+      try settleRefunds(after: results, in: snapshot)
+      return results[0]
     }
   }
 
@@ -1118,6 +1162,7 @@ public final class LedgerStore {
     _ = try mutate { snapshot in
       let lookup = try revisionLookup(in: snapshot)
       results = try requests.map { try applyLifecycle(lifecycle, to: $0, lookup: lookup) }
+      try settleRefunds(after: results, in: snapshot)
       return results[0]
     }
     return results
@@ -1389,14 +1434,15 @@ public final class LedgerStore {
       guard Set(payments.map(\.id)).count == payments.count else {
         throw Error.incompatibleCanonicalStore
       }
-      for payment in payments {
-        _ = try applyLifecycle(
+      let results = try payments.map { payment in
+        try applyLifecycle(
           .tombstoned,
           to: .init(
             transactionID: payment.id, expectedCurrentRevisionID: payment.currentRevision.id,
             createdAt: createdAt),
           lookup: lookup)
       }
+      try settleRefunds(after: results, in: snapshot)
       closed = payments.count
       try Self.writeInstallment(plan, on: database)
       return try Self.placeholderResult(origin: plan.origin)
@@ -2957,24 +3003,25 @@ public final class LedgerStore {
 
   /// A new entry needs an open category. A correction may keep the category the entry already has
   /// after that category was closed: otherwise nothing about its old entries could be fixed
-  /// (#271).
+  /// (#271). A refund's category is the one it takes spending back from.
   private static func validateReferences(
     _ revision: LedgerTransactionRevision, correcting predecessor: LedgerTransactionRevision? = nil,
-    newAccount: LedgerAccount? = nil, in snapshot: LedgerReadSnapshot,
-    on database: OpaquePointer
+    newAccount: LedgerAccount? = nil, onClosedAccounts: Bool = false,
+    in snapshot: LedgerReadSnapshot, on database: OpaquePointer
   ) throws {
     let accounts = snapshot.accounts + (newAccount.map { [$0] } ?? [])
     guard
       revision.draft.effects.allSatisfy({ effect in
         accounts.contains {
           $0.id == effect.accountID && $0.currencyUnit == effect.amount.unitCode
-            && $0.lifecycle == .active
+            && ($0.lifecycle == .active || onClosedAccounts)
         }
       })
         && originMatches(revision.draft.origin, on: database)
         && categoryIsUsable(
-          revision.draft.categoryID, for: revision.draft.kind,
-          evenIfClosed: predecessor?.draft.categoryID == revision.draft.categoryID, on: database)
+          revision.draft.reportCategoryID, for: revision.draft.reportKind,
+          evenIfClosed: onClosedAccounts
+            || predecessor?.draft.reportCategoryID == revision.draft.reportCategoryID, on: database)
     else { throw Error.incompatibleCanonicalStore }
   }
 

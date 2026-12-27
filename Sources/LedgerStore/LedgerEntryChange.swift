@@ -72,6 +72,8 @@ public struct LedgerEntryChange: Equatable, Sendable {
 public enum LedgerEntryChangeRefusal: Error, Equatable {
   /// This many entries no longer say what the change left them saying.
   case changedSince(count: Int)
+  /// Restoring a refund while the expense it pays back is still deleted.
+  case refundNeedsExpense
 }
 
 extension LedgerApplication {

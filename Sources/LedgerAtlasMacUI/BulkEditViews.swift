@@ -67,8 +67,8 @@ enum BulkEditWording {
       } else {
         lines.append(
           plan.linkedCount == 1
-            ? "Includes 1 linked entry (an installment payment, a split line or a transfer's fee), so the whole item stays alike."
-            : "Includes \(plan.linkedCount) linked entries (installment payments, split lines or a transfer's fee), so each whole item stays alike.")
+            ? "Includes 1 linked entry (an installment payment, a split line, a transfer's fee or a refund), so the whole item stays alike."
+            : "Includes \(plan.linkedCount) linked entries (installment payments, split lines, a transfer's fee or refunds), so each whole item stays alike.")
       }
     }
     if plan.unchangedCount > 0 {

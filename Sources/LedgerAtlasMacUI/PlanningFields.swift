@@ -187,11 +187,15 @@ struct RecurrenceFields: Equatable {
     if ends, end != original.end || !original.ends, end < day {
       return .problem("The end date is before the next date.")
     }
+    if !sameDates, ends, end < day {
+      return .problem("This rule ended on \(date(end)). Turn off Ends, or choose a later last date.")
+    }
     guard let money = try? CurrencyAmount(unitCode: account.currencyUnit, amount: value),
       let changed = try? LedgerRecurrenceRule(
         id: rule.id, origin: rule.origin, accountID: accountID, categoryID: categoryID,
         kind: kind.kind, amount: money, frequency: frequency, interval: interval,
-        dayOfMonth: sameDates ? rule.dayOfMonth : dayOfMonth, timeZone: rule.timeZone,
+        dayOfMonth: sameDates ? rule.dayOfMonth : dayOfMonth(restarting: rule, from: original),
+        timeZone: rule.timeZone,
         start: sameDates ? rule.start : day, until: ends ? end : nil, paused: rule.paused,
         skippedDates: sameDates ? rule.skippedDates : rule.skippedDates.filter { $0 > day },
         lifecycle: rule.lifecycle)
@@ -200,6 +204,18 @@ struct RecurrenceFields: Equatable {
   }
 
   private var dayOfMonth: Int? { onLastDay && frequency == .monthly ? 31 : nil }
+
+  /// A rule for the 30th whose next date is 28 February starts again on the 28th, and is still
+  /// for the 30th: only a date the person picked gives it another day.
+  private func dayOfMonth(
+    restarting rule: LedgerRecurrenceRule, from original: RecurrenceFields
+  ) -> Int? {
+    guard frequency == original.frequency, [.monthly, .yearly].contains(frequency),
+      day == original.day, onLastDay == original.onLastDay
+    else { return dayOfMonth }
+    let wanted = rule.dayOfMonth ?? rule.start.day
+    return wanted == day.day ? rule.dayOfMonth : wanted
+  }
 
   /// "Every 2 weeks", for the stepper.
   static func cadence(_ frequency: LedgerRecurrenceFrequency, _ interval: Int) -> String {

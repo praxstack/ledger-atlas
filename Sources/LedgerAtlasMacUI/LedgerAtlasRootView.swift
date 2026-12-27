@@ -1239,9 +1239,10 @@ public struct LedgerAtlasRootView: View {
     guard panel.runModal() == .OK, let url = panel.url else { return }
     Task {
       do {
-        let started = UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds())
+        // Read before copying starts, so an entry saved meanwhile counts as not backed up.
+        let writtenAt = journey.ledgerURL.flatMap(LedgerBackupLog.writtenAt)
         guard let digest = try await journey.backUpInBackground(to: url) else { return }
-        noteBackup { $0.saved($1, on: balanceDay, at: started) }
+        noteBackup { $0.saved($1, on: balanceDay, writtenAt: writtenAt) }
         // A backup with imported history opens on another Mac only with its recovery key.
         let needsKey = journey.ledgerURL.map {
           (try? LedgerReceiptTrust.recoveryKeyFile(for: $0)) != nil
@@ -2110,9 +2111,7 @@ public struct LedgerAtlasRootView: View {
                 transactionIDs,
                 createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
             } catch {
-              journey.recordFailure(
-                LedgerJourney.editFailureMessage(
-                  for: error, otherwise: "The entries could not be restored. Nothing was changed."))
+              journey.recordFailure(LedgerJourney.restoreMessage(for: error))
             }
           }
         },
@@ -2476,7 +2475,9 @@ public struct LedgerAtlasRootView: View {
   /// What Overview says when a month has passed without a backup; nil while there is no need.
   private var backupDue: String? {
     guard let snapshot = journey.snapshot, let ledger = journey.ledgerURL,
-      backups.isDue(ledger, on: balanceDay, transactions: snapshot.transactions)
+      backups.isDue(
+        ledger, on: balanceDay, hasEntries: !snapshot.transactions.isEmpty,
+        writtenAt: LedgerBackupLog.writtenAt(ledger))
     else { return nil }
     return lastBackup
   }

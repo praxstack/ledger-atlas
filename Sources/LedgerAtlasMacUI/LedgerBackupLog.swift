@@ -14,7 +14,9 @@ package struct LedgerBackupLog: Equatable, Sendable {
   struct Record: Codable, Equatable, Sendable {
     /// The day the last backup was saved; nil until one was.
     var savedOn: SourceLocalDate?
-    var savedAt: UTCInstant?
+    /// When the ledger's file had last been written, as of that backup. A file written since has
+    /// something new in it, whether that is an entry, an account or a budget.
+    var ledgerWrittenAt: Date?
     /// Nothing is said before this day, counted as `LedgerPeriodRule.days(from:)`.
     var quietUntil: Int
   }
@@ -28,9 +30,9 @@ package struct LedgerBackupLog: Equatable, Sendable {
     records[ledger.lastPathComponent] = Record(quietUntil: Self.day(day, plus: Self.quietDays))
   }
 
-  mutating func saved(_ ledger: URL, on day: SourceLocalDate, at instant: UTCInstant) {
+  mutating func saved(_ ledger: URL, on day: SourceLocalDate, writtenAt: Date?) {
     records[ledger.lastPathComponent] = Record(
-      savedOn: day, savedAt: instant, quietUntil: Self.day(day, plus: Self.quietDays))
+      savedOn: day, ledgerWrittenAt: writtenAt, quietUntil: Self.day(day, plus: Self.quietDays))
   }
 
   mutating func later(_ ledger: URL, on day: SourceLocalDate) {
@@ -39,16 +41,23 @@ package struct LedgerBackupLog: Equatable, Sendable {
 
   func lastBackup(of ledger: URL) -> SourceLocalDate? { records[ledger.lastPathComponent]?.savedOn }
 
-  /// Whether to say a backup is due: the quiet time is over and something was entered or changed
-  /// since the last one.
+  /// When the ledger's file was last written, without opening it. Reopening a ledger or looking
+  /// at it writes nothing.
+  static func writtenAt(_ ledger: URL) -> Date? {
+    let attributes = try? FileManager.default.attributesOfItem(atPath: ledger.path)
+    return attributes?[.modificationDate] as? Date
+  }
+
+  /// Whether to say a backup is due: the quiet time is over and anything in the ledger was
+  /// written since the last one. `hasEntries` keeps an empty ledger from being nagged about.
   func isDue(
-    _ ledger: URL, on day: SourceLocalDate, transactions: [LedgerTransactionSnapshot]
+    _ ledger: URL, on day: SourceLocalDate, hasEntries: Bool, writtenAt: Date?
   ) -> Bool {
     guard let record = records[ledger.lastPathComponent],
       LedgerPeriodRule.days(from: day) >= record.quietUntil
     else { return false }
-    guard let savedAt = record.savedAt else { return !transactions.isEmpty }
-    return transactions.contains { $0.currentRevision.createdAt > savedAt }
+    guard record.savedOn != nil else { return hasEntries }
+    return record.ledgerWrittenAt != writtenAt
   }
 
   /// "Last backed up from this Mac on 1 Dec 2026." or that it never was.

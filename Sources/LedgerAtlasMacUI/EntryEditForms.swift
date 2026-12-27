@@ -50,18 +50,20 @@ struct EditEntryForm: View {
   /// What moves with the entry's date, in words.
   let companion: String?
   /// Nil once saved, or why it wasn't.
-  let onSave: (LedgerEntryEdit) -> String?
+  /// Gets the revision the form was opened on, so a change made meanwhile is never undone.
+  let onSave: (String, LedgerEntryEdit) -> String?
   private let original: LedgerEntryEdit
   private let allowsTypeChange: Bool
   @Environment(\.dismiss) private var dismiss
   @Environment(\.ledgerFormatter) private var formatter
   @State private var fields: EntryEditFields
+  @State private var openedRevisionID: String
   @State private var problem: String?
 
   init(
     entry: LedgerTransactionSnapshot, accounts: [LedgerAccount], categories: [LedgerCategory],
     transactions: [LedgerTransactionSnapshot], hidesAmounts: Bool,
-    onSave: @escaping (LedgerEntryEdit) -> String?
+    onSave: @escaping (String, LedgerEntryEdit) -> String?
   ) {
     self.entry = entry
     self.accounts = accounts
@@ -72,6 +74,7 @@ struct EditEntryForm: View {
     self.original = original
     allowsTypeChange = LedgerEntryEdit.allowsTypeChange(entry)
     _fields = State(initialValue: EntryEditFields(original, hidesAmounts: hidesAmounts))
+    _openedRevisionID = State(initialValue: entry.currentRevision.id)
   }
 
   private var accountChoices: [LedgerAccount] {
@@ -145,7 +148,7 @@ struct EditEntryForm: View {
     {
     case .problem(let text): problem = text
     case .edit(let edit):
-      problem = onSave(edit)
+      problem = onSave(openedRevisionID, edit)
       if problem == nil { dismiss() }
     }
   }
@@ -255,10 +258,9 @@ struct EntrySheets: ViewModifier {
       switch sheet {
       case .edit(let id):
         if let entry = transactions.first(where: { $0.id == id }) {
-          let revisionID = entry.currentRevision.id
           EditEntryForm(
             entry: entry, accounts: accounts, categories: categories, transactions: transactions,
-            hidesAmounts: formatter.hidesAmounts, onSave: { saveEdit(id, revisionID, $0) })
+            hidesAmounts: formatter.hidesAmounts, onSave: { saveEdit(id, $0, $1) })
         }
       case .refund(let id):
         if let entry = transactions.first(where: { $0.id == id }) {

@@ -32,6 +32,8 @@ public enum LedgerBulkEditRefusal: Error, Equatable, Sendable {
   case changedSince(count: Int)
   /// These entries already carry the most tags an entry can have.
   case tooManyTags(count: Int)
+  /// Deleting: refunds made from these expenses would be left paying back nothing.
+  case expensesHaveRefunds(count: Int)
 }
 
 /// What a bulk change will do, worked out before anything is written: the confirm sheet shows
@@ -48,7 +50,8 @@ public struct LedgerBulkEditPlan: Sendable {
   /// Entries the person selected.
   public let selectedCount: Int
   /// Entries added because they are linked to a selected one (the other payments of an
-  /// installment plan, the lines of a split, a transfer's fee).
+  /// installment plan, the lines of a split, a transfer's fee, and refunds of an expense whose
+  /// category changes).
   public let linkedCount: Int
   /// Entries already as asked; they get no new revision.
   public let unchangedCount: Int
@@ -68,7 +71,8 @@ public struct LedgerBulkEditPlan: Sendable {
     let byID = Dictionary(
       snapshot.transactions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     if change == .delete { return try deletion(of: selected, in: byID, snapshot: snapshot) }
-    let group = linkedGroup(of: selected, in: byID)
+    var group = linkedGroup(of: selected, in: byID)
+    if case .category = change { group += refunds(ofAnyIn: group, in: snapshot) }
     var entries = group.compactMap { byID[$0] }
     let closed = entries.filter { $0.currentRevision.lifecycle != .active }.count
     guard closed == 0 else { throw LedgerBulkEditRefusal.closedEntries(count: closed) }
@@ -169,6 +173,12 @@ public struct LedgerBulkEditPlan: Sendable {
     let entries = group.sorted().compactMap { byID[$0] }
     let open = entries.filter { $0.currentRevision.lifecycle == .active }
     guard !open.isEmpty else { throw LedgerBulkEditRefusal.nothingToChange }
+    let refunded = Set(
+      snapshot.transactions.lazy.filter {
+        $0.currentRevision.lifecycle == .active && !group.contains($0.id)
+      }.compactMap(\.currentRevision.draft.refundedTransactionID))
+    let kept = open.filter { refunded.contains($0.id) }.count
+    guard kept == 0 else { throw LedgerBulkEditRefusal.expensesHaveRefunds(count: kept) }
     let targets = open.map { entry in
       let tags = snapshot.tags(forRevision: entry.currentRevision.id)
       return Target(
@@ -220,6 +230,29 @@ public struct LedgerBulkEditPlan: Sendable {
       }
     }
     return ordered.sorted()
+  }
+
+  /// Open refunds filed under the category of the expense in `group` they pay back: they are
+  /// refiled with it. Those on a closed account are refiled too, by the store, but can't be part
+  /// of a plan.
+  private static func refunds(
+    ofAnyIn group: [String], in snapshot: LedgerStore.LedgerReadSnapshot
+  ) -> [String] {
+    let members = Set(group)
+    let categories = Dictionary(
+      snapshot.transactions.filter { members.contains($0.id) }
+        .map { ($0.id, $0.currentRevision.draft.reportCategoryID) },
+      uniquingKeysWith: { first, _ in first })
+    let open = Set(snapshot.accounts.filter { $0.lifecycle == .active }.map(\.id))
+    return snapshot.transactions.filter { entry in
+      let revision = entry.currentRevision
+      guard revision.lifecycle == .active, !members.contains(entry.id),
+        let expenseID = revision.draft.refundedTransactionID,
+        let category = categories[expenseID]
+      else { return false }
+      return category == revision.draft.reportCategoryID
+        && revision.draft.effects.allSatisfy { open.contains($0.accountID) }
+    }.map(\.id).sorted()
   }
 
   /// The draft with another category. Import receipt markers stay on the imported revision, as

@@ -254,3 +254,16 @@ private func temporaryDirectory() throws -> URL {
     LedgerJourney.undoMessage(for: LedgerEntryChangeRefusal.changedSince(count: 1))
       == "Not undone: the entry was changed again since, so nothing was touched.")
 }
+
+@MainActor
+@Test func refusedDeletesAndRestoresOfARefundSayWhatToDoFirst() {
+  #expect(
+    LedgerJourney.bulkEditMessage(for: LedgerBulkEditRefusal.expensesHaveRefunds(count: 1))
+      == "1 expense has a refund. Delete the refund first, or select it too. Nothing was changed.")
+  #expect(
+    LedgerJourney.restoreMessage(for: LedgerEntryChangeRefusal.refundNeedsExpense)
+      == "The refund was not restored: the expense it pays back is deleted. Restore the expense first, or select both.")
+  #expect(
+    LedgerJourney.restoreMessage(for: LedgerStore.Error.refundOverLimit)
+      == "The entries could not be restored. Nothing was changed. That is more than is left to refund.")
+}
