@@ -133,7 +133,7 @@ extension LedgerReimport {
           if let uid = record.text(Vocabulary.uidAliases) { try body(uid) }
         }
       }
-      try each(Vocabulary.recurrenceTables) { uid in
+      each(Vocabulary.recurrenceTables) { uid in
         let id = Vocabulary.recurrenceRuleID(profileID: newProfile, sourceRuleUID: uid)
         ruleIDsByUID[uid] = id
         rules[Vocabulary.recurrenceRuleID(profileID: oldProfile, sourceRuleUID: uid)] = id
@@ -143,7 +143,7 @@ extension LedgerReimport {
         accounts[try StableCanonicalID.account(profileID: oldProfile, sourceAccountID: $0)] =
           try StableCanonicalID.account(profileID: newProfile, sourceAccountID: $0)
       }
-      try each(Vocabulary.assetGroupTables) {
+      each(Vocabulary.assetGroupTables) {
         groups[LedgerImportedSource.accountGroupID(profileID: oldProfile, sourceGroupUID: $0)] =
           LedgerImportedSource.accountGroupID(profileID: newProfile, sourceGroupUID: $0)
       }

@@ -514,6 +514,13 @@ public struct LedgerAtlasRootView: View {
     }
   }
 
+  /// Cancel on the review, while there is one. Kept out of the screen's own body, where the compiler
+  /// could not work out the type.
+  private var cancelReview: (() -> Void)? {
+    guard journey.phase == .reviewing || journey.phase == .blocked else { return nil }
+    return { leaveImport() }
+  }
+
   /// Drops the import under review and goes back to the ledger that was open before it.
   private func leaveImport() {
     journey.closeLedger()
@@ -2061,7 +2068,7 @@ public struct LedgerAtlasRootView: View {
           selection = productSettings.startScreen
         },
         update: journey.pendingUpdate, newImport: journey.pendingImport,
-        cancel: [.reviewing, .blocked].contains(journey.phase) ? leaveImport : nil
+        cancel: cancelReview
       )
       .id(selection)
     } else if selection == .overview {
@@ -2532,7 +2539,7 @@ public struct LedgerAtlasRootView: View {
     lifecycleGeneration &+= 1
     session.close()
     journey.closeLedger()
-    _ = publishWidget(.locked)
+    publishWidget(.locked)
   }
 
   private func consumePendingIntentIfUnlocked() {
