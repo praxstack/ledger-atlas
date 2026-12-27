@@ -141,7 +141,8 @@ struct PlanningInsightsTests {
       id: hidden, name: "Shared card", currencyUnit: "INR", origin: Self.origin,
       includeInTotals: false)
     let transactions = [
-      try Self.spend(1, "600", on: Self.date(2026, 9, 3)),
+      // A phone's binary tail must not round the suggestion up by a whole rupee.
+      try Self.spend(1, "600.00000000000582", on: Self.date(2026, 9, 3)),
       try Self.spend(2, "600", on: Self.date(2026, 10, 3)),
       try Self.spend(3, "150", on: Self.date(2026, 10, 4), category: snacks),
       try Self.spend(4, "100", on: Self.date(2026, 9, 5), account: hidden),
