@@ -15,6 +15,23 @@ public enum LedgerBrowseMode: String, CaseIterable, Sendable {
   }
 }
 
+/// One calendar month, for the Calendar view.
+public struct LedgerBrowseMonth: Equatable, Hashable, Sendable {
+  public let year: Int
+  public let month: Int
+
+  public init(year: Int, month: Int) {
+    self.year = year
+    self.month = month
+  }
+
+  public init(containing date: SourceLocalDate) {
+    self.init(year: date.year, month: date.month)
+  }
+
+  public func contains(_ date: SourceLocalDate) -> Bool { date.year == year && date.month == month }
+}
+
 /// Narrows the ledger. Empty fields mean "no limit".
 public struct LedgerBrowseFilter: Equatable, Sendable {
   public var text: String
@@ -24,13 +41,16 @@ public struct LedgerBrowseFilter: Equatable, Sendable {
   public var includesClosed: Bool
   /// A calendar day picked by the person; only that day's entries match.
   public var day: SourceLocalDate?
+  /// The month the Calendar view shows; only its entries match. It is where the person is
+  /// looking, not a filter they set, so it does not count as active.
+  public var month: LedgerBrowseMonth?
   /// Only entries whose current revision carries this tag match.
   public var tagID: String?
 
   public init(
     text: String = "", accountID: String? = nil, categoryID: String? = nil,
     kinds: Set<LedgerTransactionKind> = [], includesClosed: Bool = true,
-    day: SourceLocalDate? = nil, tagID: String? = nil
+    day: SourceLocalDate? = nil, tagID: String? = nil, month: LedgerBrowseMonth? = nil
   ) {
     self.text = text
     self.accountID = accountID
@@ -39,6 +59,7 @@ public struct LedgerBrowseFilter: Equatable, Sendable {
     self.includesClosed = includesClosed
     self.day = day
     self.tagID = tagID
+    self.month = month
   }
 
   /// True when anything narrows the ledger, so an empty result means "no match", not "empty".
@@ -201,6 +222,7 @@ public struct LedgerBrowser: Sendable {
       if let accountID = filter.accountID, !entry.accountIDs.contains(accountID) { continue }
       if let categoryID = filter.categoryID, entry.categoryID != categoryID { continue }
       if let day = filter.day, entry.occurredAt.date != day { continue }
+      if let month = filter.month, !month.contains(entry.occurredAt.date) { continue }
       if let tagID = filter.tagID, !entry.tagIDs.contains(tagID) { continue }
       if !needles.allSatisfy({ entry.searchText.contains($0) }) { continue }
       result.append(index)
@@ -297,6 +319,7 @@ public struct LedgerBrowser: Sendable {
   {
     var dayFilter = filter
     dayFilter.day = nil
+    dayFilter.month = nil
     var byDay: [SourceLocalDate: (count: Int, totals: TotalsAccumulator)] = [:]
     for position in matches(mode: .calendar, filter: dayFilter) {
       let entry = entries[position]

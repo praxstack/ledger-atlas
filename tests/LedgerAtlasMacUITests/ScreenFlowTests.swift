@@ -1,0 +1,312 @@
+import AppKit
+import LedgerStore
+import SwiftUI
+import Testing
+
+@testable import LedgerAtlasMacUI
+@testable import LedgerCore
+
+// What a person does on a screen, done with the mouse and keyboard in the app's own window.
+// Demo or made-up data only.
+
+extension MountedRoot {
+  /// Everything on screen as VoiceOver names it: label, then value.
+  func spoken(in window: NSWindow? = nil) -> [String] {
+    inProcessAccessibilityTree(of: window ?? self.window).map { "\($0.spokenName) \($0.value)" }
+  }
+
+  fileprivate func shows(_ text: String) -> Bool { spoken().contains { $0.contains(text) } }
+
+  /// Waits for a sheet to open (or to close) after a click or a key.
+  fileprivate func sheet(isOpen: Bool) async throws -> NSWindow? {
+    for _ in 0..<30 where (window.attachedSheet != nil) != isOpen {
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    return window.attachedSheet
+  }
+
+  /// A window over a ledger that was just started: no accounts, no entries.
+  fileprivate static func withNewLedger(showing destination: AppDestination) async throws -> MountedRoot {
+    try await MountedRoot(
+      showing: destination, size: NSSize(width: 1120, height: 740), appWindow: true,
+      readsInProcess: true,
+      prepareLedger: { url in
+        let folder = url.deletingLastPathComponent()
+        for file in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        where file.lastPathComponent.hasPrefix(url.lastPathComponent) {
+          try FileManager.default.removeItem(at: file)
+        }
+        _ = try LedgerStoreLifecycle.create(at: url)
+      })
+  }
+}
+
+/// Sends a key to `window` as the keyboard does: shortcuts first, then the focused field.
+@MainActor
+private func sendKey(_ characters: String, keyCode: UInt16, into window: NSWindow) {
+  guard
+    let event = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, characters: characters, charactersIgnoringModifiers: characters,
+      isARepeat: false, keyCode: keyCode)
+  else { return }
+  if !window.performKeyEquivalent(with: event) { window.sendEvent(event) }
+  pump(0.3)
+}
+
+@MainActor
+private func textField(in window: NSWindow) -> NSTextField? {
+  func find(_ view: NSView) -> NSTextField? {
+    if let field = view as? NSTextField, field.isEditable { return field }
+    return view.subviews.lazy.compactMap(find).first
+  }
+  return window.contentView.flatMap(find)
+}
+
+// MARK: - No ledger, and a new one
+
+/// Picking a screen before a ledger is open used to change only the highlighted row.
+@MainActor
+@Test func aScreenPickedWithoutALedgerSaysWhyItIsEmpty() async throws {
+  let transactions = try await MountedRoot(
+    showing: .ledger, withLedger: false, appWindow: true, readsInProcess: true)
+  defer { transactions.close() }
+  #expect(transactions.shows(LedgerWelcomeView.waitingText("Transactions")), "\(transactions.spoken())")
+
+  let overview = try await MountedRoot(
+    showing: .overview, withLedger: false, appWindow: true, readsInProcess: true)
+  defer { overview.close() }
+  #expect(!overview.shows("has nothing to show until a ledger is open"))
+}
+
+@MainActor
+@Test func aNewLedgerStartsWithTheNextStepNotWithZeros() async throws {
+  let root = try await MountedRoot.withNewLedger(showing: .overview)
+  defer { root.close() }
+  #expect(root.shows("Your ledger is ready"), "\(root.spoken())")
+  #expect(!root.shows("Net worth"))
+  #expect(root.click(named: "Set up accounts"))
+  try await root.settle()
+  #expect(root.shows("No accounts yet"), "\(root.spoken())")
+}
+
+// MARK: - Sidebar
+
+@MainActor
+@Test func aSidebarFolderOpensFromItsHeading() async throws {
+  let root = try await MountedRoot(showing: .overview, appWindow: true, readsInProcess: true)
+  defer { root.close() }
+  let screen = AppDestination.receipts.accessibilityLabel
+  func hasRow() -> Bool {
+    // A sidebar row's words are read as its value, not its name.
+    inProcessAccessibilityTree(of: root.window).contains {
+      $0.spokenName == screen || $0.value == screen
+    }
+  }
+  #expect(!hasRow(), "the folder starts open")
+  #expect(root.click(named: AppDestination.SidebarSection.organise.rawValue))
+  try await root.settle()
+  #expect(hasRow(), "the folder didn't open: \(root.spoken())")
+}
+
+// MARK: - Editing
+
+/// Receipts and Installments aren't here: the demo ledger has none, so they show New instead. A
+/// toolbar button is read by its title, not by the longer label its content has.
+@MainActor
+@Test(arguments: [
+  AppDestination.accounts, .categories, .tags, .budgets, .recurrence, .transfers,
+])
+func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) async throws {
+  let root = try await MountedRoot(showing: destination, appWindow: true, readsInProcess: true)
+  defer { root.close() }
+  #expect(root.click(named: "Edit"), "no Edit button: \(root.spoken())")
+  try await root.settle()
+  #expect(
+    !inProcessAccessibilityTree(of: root.window).contains { $0.spokenName == "Edit" },
+    "still read-only after Edit")
+}
+
+/// The demo ledger has no installment plan, so the screen is empty and read-only: its New button
+/// has to begin editing first and then open the form.
+@MainActor
+@Test func anEmptyScreensNewButtonOpensTheFormFromReadOnly() async throws {
+  let root = try await MountedRoot(showing: .installments, appWindow: true, readsInProcess: true)
+  defer { root.close() }
+  #expect(root.click(named: "New installment plan"), "no New button: \(root.spoken())")
+  let form = try #require(try await root.sheet(isOpen: true), "the form didn't open")
+  sendKey("\u{1b}", keyCode: 53, into: form)
+}
+
+/// Escape leaves a form without saving; Return saves it, and only once it can be saved.
+@MainActor
+@Test func aFormAnswersEscapeAndReturn() async throws {
+  let root = try await MountedRoot(showing: .accounts, appWindow: true, readsInProcess: true)
+  defer { root.close() }
+  #expect(root.click(named: "Edit"))
+  try await root.settle()
+
+  #expect(root.click(named: "New account group"))
+  let first = try #require(try await root.sheet(isOpen: true), "New group opened nothing")
+  sendKey("\r", keyCode: 36, into: first)
+  #expect(root.window.attachedSheet != nil, "Return saved a group without a name")
+  sendKey("\u{1b}", keyCode: 53, into: first)
+  #expect(try await root.sheet(isOpen: false) == nil, "Escape left the form open")
+
+  #expect(root.click(named: "New account group"))
+  let second = try #require(try await root.sheet(isOpen: true), "New group opened nothing")
+  let field = try #require(textField(in: second), "the form has no text field")
+  #expect(second.makeFirstResponder(field))
+  field.currentEditor()?.insertText("Holiday money")
+  pump(0.3)
+  sendKey("\r", keyCode: 36, into: second)
+  #expect(try await root.sheet(isOpen: false) == nil, "Return didn't save the group")
+  try await root.settle()
+  #expect(root.shows("Holiday money"), "the new group isn't listed: \(root.spoken())")
+}
+
+// MARK: - Calendar
+
+@MainActor
+@Test func pickingADayInTheCalendarNarrowsTheListAndPickingItAgainDoesNot() async throws {
+  let root = try await MountedRoot(showing: .ledger, appWindow: true, readsInProcess: true)
+  defer { root.close() }
+  #expect(root.click(named: "Calendar"), "no Calendar view: \(root.spoken())")
+  try await root.settle()
+  let day = try #require(
+    inProcessAccessibilityTree(of: root.window).map(\.spokenName).first {
+      $0.contains(" 2026, ") && $0.contains(" transaction")
+    }, "no day with entries: \(root.spoken())")
+  #expect(!root.shows("Show whole month"))
+  #expect(root.click(named: day))
+  try await root.settle()
+  #expect(root.shows("Show whole month"), "picking \(day) changed nothing")
+  #expect(root.click(named: day))
+  try await root.settle()
+  #expect(!root.shows("Show whole month"))
+}
+
+@MainActor
+@Test func aCalendarDaySaysItsDateItsCountAndItsMoney() throws {
+  let formatter = LedgerDisplayFormatter(locale: Locale(identifier: "en_IN"))
+  let date = try SourceLocalDate(year: 2026, month: 11, day: 3)
+  let browsed = LedgerBrowseDay(
+    date: date, count: 2,
+    totals: [.init(unitCode: "INR", income: try ExactDecimal("0"), expense: try ExactDecimal("450"))])
+  let text = LedgerCalendarMonth.spokenDay(browsed, formatter: formatter, today: date)
+  #expect(text.contains("3 November 2026"))
+  #expect(text.contains(", today, 2 transactions, Out "))
+  #expect(!text.contains("In "), "a day without money in doesn't say zero")
+  let other = LedgerCalendarMonth.spokenDay(
+    browsed, formatter: formatter, today: try SourceLocalDate(year: 2026, month: 11, day: 4))
+  #expect(!other.contains("today"))
+}
+
+// MARK: - Accounts
+
+@Test func theTotalsLeadWithTheCurrencyMostAccountsUse() throws {
+  let zero = try ExactDecimal("0")
+  func summary(_ unit: String, _ count: Int) -> LedgerBalanceSummary {
+    LedgerBalanceSummary(unitCode: unit, assets: zero, liabilities: zero, net: zero, accountCount: count)
+  }
+  let ordered = AccountTotalsSummary.ordered([summary("EUR", 1), summary("USD", 1), summary("INR", 6)])
+  #expect(ordered.map(\.unitCode) == ["INR", "EUR", "USD"])
+}
+
+@MainActor
+@Test func onlyAnUnusualAccountNamesItsKind() throws {
+  let origin = try LedgerOrigin.macNative()
+  func account(_ variant: LedgerAccountVariant) throws -> LedgerAccount {
+    try LedgerAccount(
+      id: try StableLedgerID.account(origin: origin, localKey: String(repeating: "a", count: 64)),
+      name: "Account", currencyUnit: "INR", origin: origin, variant: variant)
+  }
+  #expect(AccountRow.detail(for: try account(.standard)) == "INR")
+  #expect(AccountRow.detail(for: try account(.loan)) == "Loan · INR")
+}
+
+// MARK: - Get Started
+
+@MainActor
+@Test func getStartedMarksOnlyTheStepsTheLedgerAlreadyHas() {
+  let progress = LedgerGetStartedView.Progress(hasAccounts: true, hasBudget: true)
+  let done = LedgerGetStartedView.laterSteps.map(\.id).filter(progress.isDone)
+  #expect(done == ["accounts", "budget"])
+  // Nothing in a ledger says a backup was made, so that step never claims it.
+  let everything = LedgerGetStartedView.Progress(
+    hasAccounts: true, hasEntries: true, hasBudget: true, hasPasscode: true)
+  #expect(!everything.isDone("backup"))
+}
+
+@MainActor
+@Test func getStartedOnlySpeaksOfHistoryWhenItWasImported() {
+  func intro(_ ledger: Bool, _ imported: Bool) -> String {
+    LedgerGetStartedView.intro(hasLedger: ledger, historyImported: imported)
+  }
+  #expect(intro(true, true).hasPrefix("Your history is here."))
+  #expect(intro(true, false).hasPrefix("Your ledger is ready."))
+  #expect(intro(false, false).hasPrefix("Start by bringing over"))
+}
+
+// MARK: - Receipts
+
+/// A receipt's total and prices are in the picture, where nothing can mask them, so with amounts
+/// hidden the file isn't even read.
+@MainActor
+@Test(arguments: [false, true])
+func hidingAmountsHidesTheReceiptItself(hidesAmounts: Bool) async throws {
+  _ = NSApplication.shared
+  final class Reads { var count = 0 }
+  let reads = Reads()
+  let formatter = LedgerDisplayFormatter(locale: Locale(identifier: "en_IN"), hidesAmounts: hidesAmounts)
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 480, height: 320), styleMask: [.titled],
+    backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
+  defer { window.close() }
+  window.contentView = NSHostingView(
+    rootView: ReceiptPreview(receiptID: "receipt", isPDF: false) {
+      reads.count += 1
+      return nil
+    }
+    .environment(\.ledgerFormatter, formatter))
+  window.makeKeyAndOrderFront(nil)
+  for _ in 0..<20 where !hidesAmounts && reads.count == 0 {
+    try await Task.sleep(for: .milliseconds(100))
+  }
+  try await Task.sleep(for: .milliseconds(300))
+  let spoken = inProcessAccessibilityTree(of: window).map { "\($0.spokenName) \($0.value)" }
+  #expect(reads.count == (hidesAmounts ? 0 : 1))
+  #expect(spoken.contains { $0.contains(ReceiptPreview.hiddenText) } == hidesAmounts, "\(spoken)")
+}
+
+@Test func aReceiptPreviewIsScaledDownAndABrokenFileIsNotDrawn() throws {
+  let bitmap = try #require(
+    NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: 3_200, pixelsHigh: 800, bitsPerSample: 8,
+      samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+      bytesPerRow: 0, bitsPerPixel: 0))
+  let photo = try #require(bitmap.representation(using: .png, properties: [:]))
+  let drawn = try #require(ReceiptPreview.draw(photo, isPDF: false))
+  #expect(drawn.image.width == ReceiptPreview.maximumPixels)
+  #expect(drawn.image.height == 400)
+  #expect(drawn.pages == 1)
+
+  let pdf = NSMutableData()
+  var box = CGRect(x: 0, y: 0, width: 300, height: 600)
+  let consumer = try #require(CGDataConsumer(data: pdf))
+  let context = try #require(CGContext(consumer: consumer, mediaBox: &box, nil))
+  for _ in 0..<2 {
+    context.beginPDFPage(nil)
+    context.fill(CGRect(x: 20, y: 20, width: 100, height: 100))
+    context.endPDFPage()
+  }
+  context.closePDF()
+  let page = try #require(ReceiptPreview.draw(pdf as Data, isPDF: true))
+  #expect(page.pages == 2)
+  #expect(page.image.height > page.image.width)
+
+  #expect(ReceiptPreview.draw(Data("not a picture".utf8), isPDF: false) == nil)
+  #expect(ReceiptPreview.draw(Data("not a PDF".utf8), isPDF: true) == nil)
+}

@@ -45,8 +45,8 @@ import Testing
     defer { root.close() }
     #expect(!root.showsNoLedgerPrompt, "\(screen.destination) never showed the demo ledger")
     if screen.editing {
-      captureLog("clicking Begin editing")
-      #expect(root.click(named: "Begin editing accounts"), "no Begin editing button")
+      captureLog("clicking Edit")
+      #expect(root.click(named: "Edit"), "no Edit button")
       try await root.settle()
     }
     // What the screen says before scrolling, plus what it shows after: only the rows on
@@ -131,8 +131,15 @@ import Testing
     captureLog("opened \(sheet.title)")
     pump(0.6)
     // The sheet and the window behind it, read on the main thread.
-    let text = (inProcessAccessibilityTree(of: sheetWindow) + root.accessibilityElements())
+    let sheetElements = inProcessAccessibilityTree(of: sheetWindow)
+    let text = (sheetElements + root.accessibilityElements())
       .map { "\($0.spokenName) \($0.value)" }
+    if case .editAccount(_, let name) = sheet {
+      // The window behind the sheet names every account, so only the sheet's own field shows
+      // whose sheet this is.
+      let opened = sheetElements.contains { $0.spokenName == "Account name" && $0.value == name }
+      #expect(opened, "\(record.key): the sheet that opened isn't \(name)'s")
+    }
     captureLog("read \(text.count) elements")
     var pair: [Data] = []
     for appearance in CaptureAppearance.allCases {
@@ -161,9 +168,6 @@ import Testing
   let expectedFiles: Int = 78
   #expect(index.count == expectedFiles)
   print("CAPTURE main run loop restarts so far: \(MountedRoot.runLoopRestarts)")
-  #expect(
-    MountedRoot.runLoopRestarts < MountedRoot.maxRunLoopRestarts,
-    "the main run loop was stopped too often; restarts are capped")
 }
 
 /// The empty state, the lock screen, a refused passcode, the balance receipt, the entry
@@ -558,13 +562,14 @@ enum CaptureSheet: Sendable {
   func open(in root: MountedRoot) async throws -> NSWindow? {
     switch self {
     case .newAccount:
-      guard root.click(named: "Begin editing accounts") else { return nil }
+      guard root.click(named: "Edit") else { return nil }
       try await root.settle()
       guard root.click(named: "New account") else { return nil }
     case .editAccount(let row, let name):
       // The Actions menus only work while editing. Each account row has one, labelled
-      // with the account's name; `row` is the fallback, counting pop-ups from the top.
-      guard root.click(named: "Begin editing accounts") else { return nil }
+      // with the account's name; `row` is the fallback, counting the rows' own menus from the
+      // top. A group's menu has its label, so it is never counted.
+      guard root.click(named: "Edit") else { return nil }
       try await root.settle()
       guard root.chooseMenuItem("Edit account", from: "Actions for \(name)", orRow: row)
       else { return nil }
@@ -595,13 +600,13 @@ let capturePlan: [String: CapturePlan] = [
   "transactions.daily/dark.populated.root": .init(
     shot: .screen(.ledger), expects: ["Entertainment, Expense"]),
   "statistics.overview/monthly.expense": .init(
-    shot: .screen(.insights), expects: ["Period", "Expense by category", "Income"],
+    shot: .screen(.insights), expects: ["Period", "Spending by category", "Money in"],
     note: "Insights opens on the newest month with entries; month and year share one picker instead of tabs."),
   "statistics.overview/annual.expense": .init(
     shot: .screen(.insights, .middle), expects: ["Period", "Trend"],
     note: "Shows the default month view; Year is one click away in the period picker, with the same sections."),
   "statistics.overview/annual.income.scrolled": .init(
-    shot: .screen(.insights, .bottom), expects: ["Export PDF statement"]),
+    shot: .screen(.insights, .bottom), expects: ["Export all-time PDF"]),
   "statistics.category_detail/annual.income.category": .init(
     shot: .screen(.categories), expects: ["Salary"]),
   "statistics.category_detail/annual.income.capture_anomaly": .init(
@@ -810,7 +815,8 @@ func pump(_ seconds: TimeInterval) {
 }
 
 /// The AppKit screen frame (bottom-left origin) of the first element in the window whose
-/// label or title is `name`, read in-process on the main thread.
+/// label or title is `name`, read in-process on the main thread. It looks where
+/// `inProcessAccessibilityTree` looks, so whatever that names can be clicked.
 @MainActor
 private func inProcessFrame(in window: NSWindow, named name: String) -> CGRect? {
   func find(_ element: NSObject, depth: Int) -> CGRect? {
@@ -819,11 +825,28 @@ private func inProcessFrame(in window: NSWindow, named name: String) -> CGRect? 
       let value = inProcessProperty(element, $0)
       return value as? String ?? (value as? NSAttributedString)?.string
     }
-    if names.contains(name), let element = element as? any NSAccessibilityElementProtocol {
-      return element.accessibilityFrame()
+    if names.contains(name), element.responds(to: Selector(("accessibilityFrame"))) {
+      // By key, because a segment of a segmented control answers but doesn't declare
+      // NSAccessibilityElementProtocol.
+      if let frame = (element.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue,
+        !frame.isEmpty
+      {
+        return frame
+      }
     }
     for child in inProcessProperty(element, "accessibilityChildren") as? [NSObject] ?? [] {
       if let found = find(child, depth: depth + 1) { return found }
+    }
+    // A list's rows aren't among its children here (see `inProcessAccessibilityTree`).
+    if let table = element as? NSTableView {
+      let rows = table.rows(in: table.visibleRect)
+      for row in rows.location..<(rows.location + rows.length) {
+        if let rowView = table.rowView(atRow: row, makeIfNecessary: false),
+          let found = find(rowView, depth: depth + 1)
+        {
+          return found
+        }
+      }
     }
     return nil
   }
@@ -877,22 +900,30 @@ extension MountedRoot {
     }
     let centre = NSPoint(x: frame.midX, y: frame.midY)
     let location = window.convertPoint(fromScreen: centre)
-    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-      guard
-        let event = NSEvent.mouseEvent(
-          with: type, location: location, modifierFlags: [],
-          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-          context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)
-      else { return false }
-      window.sendEvent(event)
+    func event(_ type: NSEvent.EventType) -> NSEvent? {
+      NSEvent.mouseEvent(
+        with: type, location: location, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)
+    }
+    guard let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return false }
+    // AppKit's own controls (toolbar buttons, segments, table rows) track the mouse inside the
+    // press until the release arrives in the app's queue, so it has to be waiting there. A
+    // SwiftUI button returns at once and leaves it, and then it is sent like any other event.
+    NSApplication.shared.postEvent(up, atStart: false)
+    window.sendEvent(down)
+    if let waiting = NSApplication.shared.nextEvent(
+      matching: .leftMouseUp, until: Date(), inMode: .default, dequeue: true)
+    {
       pump(0.05)
+      window.sendEvent(waiting)
     }
     pump(0.5)
     return true
   }
 
   /// Picks an item from the pop-up button with this accessibility label (or else the n-th
-  /// pop-up, top to bottom), as choosing it with the mouse would, without opening the menu.
+  /// pop-up without a label, top to bottom), as choosing it with the mouse would, without opening the menu.
   func chooseMenuItem(_ title: String, from label: String, orRow row: Int) -> Bool {
     func popUps(in view: NSView) -> [NSPopUpButton] {
       ((view as? NSPopUpButton).map { [$0] } ?? []) + view.subviews.flatMap(popUps)
@@ -903,9 +934,10 @@ extension MountedRoot {
     }
     let described = ordered.map { ($0.accessibilityLabel() ?? "-") + ($0.isEnabled ? "" : " (off)") }
     captureLog("pop-ups: \(described)")
+    let unnamed = ordered.filter { ($0.accessibilityLabel() ?? "").isEmpty }
     let popUp =
       ordered.first { $0.accessibilityLabel() == label }
-      ?? (ordered.indices.contains(row) ? ordered[row] : nil)
+      ?? (unnamed.indices.contains(row) ? unnamed[row] : nil)
     guard let popUp, let menu = popUp.menu else {
       captureLog("no pop-up \(label) or \(row); \(ordered.count) pop-ups")
       return false

@@ -52,6 +52,9 @@ struct OverviewModel: Sendable {
   /// True when entries dated after today will still change net worth. They aren't in
   /// `netWorth` or the chart until their day (#264), so the screen says so.
   let hasLaterEntries: Bool
+  /// The currency of each account that counts in totals but not here, because Overview adds up
+  /// `unitCode` only and never converts. The screen says how many there are.
+  let otherUnits: [String]
   /// Twelve month-end closes, oldest first. The month in progress closes today.
   let history: [NetWorthPoint]
   /// This month's statistics and the six-month trend (money in and out).
@@ -88,6 +91,8 @@ struct OverviewModel: Sendable {
     let net = sheet.summaries.first { $0.unitCode == unit }?.net ?? zero
     netWorth = try CurrencyAmount(unitCode: unit, amount: net)
     hasLaterEntries = sheet.laterChanges[unit] != nil
+    otherUnits = snapshot.accounts.filter { $0.countsInTotals && $0.currencyUnit != unit }
+      .map(\.currencyUnit)
     if closes.count >= 2 {
       monthChange = try CurrencyAmount(
         unitCode: unit, amount: try closes[closes.count - 1].subtracting(closes[closes.count - 2]))

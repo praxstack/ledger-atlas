@@ -65,6 +65,10 @@ import Testing
     try record(root, name, note: "\(destination.sidebarTitle) with the demo ledger open.")
 
     if destination == .ledger {
+      #expect(root.click(named: "Calendar"), "no Calendar view: \(root.spoken())")
+      try await root.settle()
+      try record(
+        root, name + "-calendar", note: "Transactions as a month calendar.")
       // The same screen with an entry selected and its inspector open. Sidebar, table and a
       // 320 pt inspector need about 1,270 pt and the runner's display is 1,024 pt wide, so this
       // window starts with the sidebar hidden, as a person on a small screen would have it.
@@ -121,7 +125,7 @@ import Testing
     withJSONObject: ["captures": index, "window": ["width": 1000, "height": 700]],
     options: [.prettyPrinted, .sortedKeys])
   try data.write(to: output.appendingPathComponent("index.json"))
-  #expect(index.count >= 2 * (LedgerDemoTour.destinations.count + 3))
+  #expect(index.count >= 2 * (LedgerDemoTour.destinations.count + 4))
 }
 
 // MARK: - Helpers

@@ -26,6 +26,8 @@ struct CategoriesView: View {
   /// The category being drilled into; nil shows the top level.
   @State private var focusID: String?
   @State private var figures: CategoryMonthFigures?
+  /// New category was pressed on the empty screen: the form opens once editing has begun.
+  @State private var opensFormWhenEditing = false
   @Environment(\.ledgerFormatter) private var formatter
 
   private var tree: CategoryTree { CategoryTree(categories) }
@@ -37,18 +39,20 @@ struct CategoriesView: View {
     VStack(alignment: .leading, spacing: 0) {
       if !categories.isEmpty {
         HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.m) {
-          CategoryBreadcrumbs(path: focus.map { tree.path(to: $0.id) } ?? [], select: { focusID = $0 })
+          // At the top level the window title already says where this is.
+          if let focus {
+            CategoryBreadcrumbs(path: tree.path(to: focus.id), select: { focusID = $0 })
+          }
           let visibleCount = tree.children(of: focus?.id).count
-          Spacer(minLength: LedgerTheme.Space.s)
+          if focus != nil { Spacer(minLength: LedgerTheme.Space.s) }
           if let figures {
             Text(
-              "\(visibleCount == 1 ? "1 category" : "\(visibleCount) categories") · \(formatter.monthTitle(figures.month))")
+              "\(ledgerCount(visibleCount, "category", "categories")) · amounts for \(formatter.monthTitle(figures.month))")
               .font(LedgerTheme.Typeface.caption)
               .foregroundStyle(LedgerTheme.inkTertiary)
               .fixedSize()
-              .accessibilityLabel(
-                "\(visibleCount) categories, figures for \(formatter.monthTitle(figures.month))")
           }
+          if focus == nil { Spacer(minLength: 0) }
         }
         .padding(.horizontal, LedgerTheme.Space.l)
         .padding(.vertical, LedgerTheme.Space.m)
@@ -56,12 +60,12 @@ struct CategoriesView: View {
         if visible.isEmpty {
           LedgerEmptyState(
             "No subcategories", systemImage: "tag",
-            message: isEditing ? "Create one to split this category further." : "This category has no subcategories.")
+            message: "Subcategories split a category further, such as Groceries under Food.")
         } else {
           List(visible, id: \.id) { category in
             CategoryTreeRow(
               category: category, tree: tree, usage: usage[category.id] ?? CategoryUsage(),
-              month: figures?.line(for: category),
+              month: figures?.line(for: category), monthTitle: figures.map { formatter.monthTitle($0.month) },
               isEditing: isEditing, save: saveCategory, edit: { editingCategory = $0 },
               drillIn: { focusID = $0 })
           }
@@ -69,30 +73,44 @@ struct CategoriesView: View {
       } else if !rows.isEmpty {
         LedgerSurfaceRowList(rows: rows)
       } else {
-        LedgerSessionEmptyState(
-          state: state, title: "No categories", systemImage: "tag",
-          message: isEditing ? "Create a category to classify transactions." : "Begin editing to manage categories.",
-          failure: lastFailure, open: open)
-      }
-      LedgerActionBar {
-        if isEditing {
-          // Only an open, visible category can take new subcategories (the store rule).
-          let canAddChild = focus.map { $0.lifecycle == .active && !$0.hidden } ?? true
-          Button(focus == nil ? "New category" : "New subcategory") { showingCategoryForm = true }
+        if case .loaded = state {
+          LedgerEmptyState(
+            "No categories yet", systemImage: "tag",
+            message: "Categories say what money was for, such as Groceries, Rent or Salary."
+          ) {
+            Button("New category") {
+              if isEditing {
+                showingCategoryForm = true
+              } else {
+                opensFormWhenEditing = true
+                beginEditing()
+              }
+            }
             .buttonStyle(LedgerPrimaryButtonStyle())
-            .disabled(!canAddChild)
-            .help(canAddChild ? "" : "Restore or show this category before adding subcategories.")
-            .accessibilityLabel(focus.map { "New subcategory of \($0.name)" } ?? "New category")
-        } else if !categories.isEmpty || !rows.isEmpty {
-          Button("Begin editing", action: beginEditing)
-            .buttonStyle(LedgerSecondaryButtonStyle())
-            .accessibilityLabel("Begin editing categories")
+          }
         } else {
-          Button("Open Ledger…", action: open).buttonStyle(LedgerPrimaryButtonStyle())
+          LedgerSessionEmptyState(
+            state: state, title: "No categories yet", systemImage: "tag", message: "",
+            failure: lastFailure, open: open)
         }
-        if let lastFailure { LedgerStatusLine(failure: lastFailure) }
+      }
+      if showsActionBar {
+        LedgerActionBar {
+          if isEditing, hasContent {
+            // Only an open, visible category can take new subcategories (the store rule).
+            let canAddChild = focus.map { $0.lifecycle == .active && !$0.hidden } ?? true
+            Button(focus == nil ? "New category" : "New subcategory") { showingCategoryForm = true }
+              .buttonStyle(LedgerPrimaryButtonStyle())
+              .disabled(!canAddChild)
+              .help(canAddChild ? "" : "Restore or show this category before adding subcategories.")
+              .accessibilityLabel(focus.map { "New subcategory of \($0.name)" } ?? "New category")
+          }
+          LedgerStatusLine(failure: lastFailure)
+        }
       }
     }
+    .ledgerEditToolbar("categories", isShown: !isEditing && hasContent, begin: beginEditing)
+    .ledgerOpensForm($opensFormWhenEditing, isEditing: isEditing) { showingCategoryForm = true }
     .ledgerCanvas()
     .navigationTitle(focus?.name ?? "Categories")
     .task(id: figuresKey) {
@@ -127,6 +145,15 @@ struct CategoriesView: View {
         }
       }
     }
+  }
+
+  private var hasContent: Bool { !categories.isEmpty || !rows.isEmpty }
+
+  /// The empty screen has its own New category button, and says itself why there is no ledger.
+  private var showsActionBar: Bool {
+    if hasContent { return isEditing || lastFailure != nil }
+    if case .loaded = state { return lastFailure != nil }
+    return false
   }
 
   /// Changes with every new snapshot and when settings move the period.
@@ -228,6 +255,8 @@ struct CategoryTreeRow: View {
   let tree: CategoryTree
   let usage: CategoryUsage
   var month: CategoryMonthFigures.Line? = nil
+  /// The month `month` is for: the newest one with entries, not always this month.
+  var monthTitle: String? = nil
   let isEditing: Bool
   let save: (LedgerCategory) -> Void
   let edit: (LedgerCategory) -> Void
@@ -237,7 +266,7 @@ struct CategoryTreeRow: View {
   private var siblings: [LedgerCategory] { tree.children(of: tree.parent(of: category.id)?.id) }
 
   private var summary: String {
-    var parts = [category.kind.rawValue.capitalized]
+    var parts = [Self.kindLabel(category.kind)]
     if category.lifecycle == .tombstoned { parts.append("closed") }
     parts.append(usage.total == 1 ? "1 transaction" : "\(usage.total) transactions")
     if childCount > 0 {
@@ -276,7 +305,8 @@ struct CategoryTreeRow: View {
           Image(systemName: "chevron.right")
             .font(LedgerTheme.Typeface.captionEmphasis)
             .foregroundStyle(LedgerTheme.inkTertiary)
-            .frame(width: 22, height: 22)
+            .frame(width: 28, height: 28)
+            .contentShape(.rect)
         }
         .buttonStyle(.borderless)
         .accessibilityLabel("Open subcategories of \(category.name)")
@@ -288,7 +318,15 @@ struct CategoryTreeRow: View {
     .accessibilityElement(children: .contain)
     .accessibilityLabel(
       "\(category.name), \(summary)\(category.hidden ? ", hidden" : "")"
-        + (month.map { ", \(formatter.amount($0.amount)) this month" } ?? ""))
+        + (month.map { ", \(formatter.amount($0.amount)) in \(monthTitle ?? "the month shown")" } ?? ""))
+  }
+
+  static func kindLabel(_ kind: LedgerCategoryKind) -> String {
+    switch kind {
+    case .income: "Income"
+    case .expense: "Expense"
+    case .neutral: "Adjustment"
+    }
   }
 
   /// A symbol for what the money was for; unrecognised names fall back to the kind's arrow.
@@ -369,33 +407,25 @@ struct CategoryEditForm: View {
     let tree = self.tree
     let parents = tree.validParents(for: category.kind, movingID: category.id)
     let hideBlocker = category.hidden ? nil : tree.closeBlocker(for: category.id)
-    Form {
+    LedgerFormSheet("Edit category", canConfirm: !trimmedName.isEmpty, save: save) {
       TextField("Category name", text: $name)
-      Picker("Parent", selection: $parentID) {
+      Picker("Inside", selection: $parentID) {
         Text("Top level").tag(String?.none)
         if let current = category.parentID, !parents.contains(where: { $0.id == current }) {
           // Keep the current parent selectable even if it is now hidden or closed.
-          Text(tree.label(for: current) ?? "Current parent").tag(Optional(current))
+          Text(tree.label(for: current) ?? "Current category").tag(Optional(current))
         }
         ForEach(parents, id: \.id) {
           Text(tree.label(for: $0.id) ?? $0.name).tag(Optional($0.id))
         }
       }
-      Toggle("Hidden", isOn: $hidden).disabled(hideBlocker != nil)
-      if let hideBlocker, !hidden {
-        Text(hideBlocker).font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
-      }
-      Text("Past transactions keep this category when you rename or move it.")
-        .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
-      HStack {
-        Button("Cancel", role: .cancel) { dismiss() }
-        Spacer()
-        Button("Save") { save() }
-          .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-      }
+      Toggle("Hide this category", isOn: $hidden).disabled(hideBlocker != nil)
+      if let hideBlocker, !hidden { LedgerFormNote(hideBlocker) }
+      LedgerFormNote("Past transactions keep this category when you rename or move it.")
     }
-    .padding(20).frame(width: 420)
   }
+
+  private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
   private func save() {
     let movedParent = parentID != category.parentID
@@ -404,7 +434,7 @@ struct CategoryEditForm: View {
       ? (tree.children(of: parentID).filter { $0.id != category.id }.map(\.displayOrder).max() ?? -1) + 1
       : category.displayOrder
     guard let revised = try? category.with(
-      name: name.trimmingCharacters(in: .whitespacesAndNewlines), parentID: .some(parentID),
+      name: trimmedName, parentID: .some(parentID),
       displayOrder: order, hidden: hidden)
     else { return }
     onSave(revised)
@@ -437,34 +467,32 @@ struct CategoryForm: View {
 
   var body: some View {
     let tree = self.tree
-    Form {
+    LedgerFormSheet(
+      parentID == nil ? "New category" : "New subcategory", confirm: "Create category",
+      canConfirm: !trimmedName.isEmpty, save: create
+    ) {
       TextField("Category name", text: $name)
-      Picker("Kind", selection: $kind) {
-        ForEach(LedgerCategoryKind.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+      Picker("For", selection: $kind) {
+        ForEach(LedgerCategoryKind.allCases, id: \.self) {
+          Text(CategoryTreeRow.kindLabel($0)).tag($0)
+        }
       }
-      Picker("Parent", selection: $parentID) {
+      Picker("Inside", selection: $parentID) {
         Text("Top level").tag(String?.none)
         ForEach(tree.validParents(for: kind), id: \.id) { category in
           Text(tree.label(for: category.id) ?? category.name).tag(Optional(category.id))
         }
       }
-      HStack {
-        Button("Cancel", role: .cancel) { dismiss() }
-        Spacer()
-        Button("Create") { create() }
-          .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-      }
     }
-    .padding(20)
-    .frame(width: 420)
     .onChange(of: kind) { _, newKind in
       // A subcategory must have its parent's kind.
       if let parentID, tree[parentID]?.kind != newKind { self.parentID = nil }
     }
   }
 
+  private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
   private func create() {
-    let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let origin = try? LedgerOrigin.macNative(),
       let id = try? StableLedgerID.category(origin: origin, localKey: Self.generatedID()),
       let category = try? LedgerCategory(

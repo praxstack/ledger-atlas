@@ -153,14 +153,22 @@ struct InsightsRecapView: View {
     VStack(alignment: .leading, spacing: LedgerTheme.Space.l) {
       LedgerCardHeader(showsUnit ? "Money in \(currency.unitCode)" : "Money") { EmptyView() }
       HStack(alignment: .top, spacing: LedgerTheme.Space.xxl) {
-        figure("Money in", currency.income, currency.previousIncome, currency.unitCode, before)
-        figure("Spending", currency.expense, currency.previousExpense, currency.unitCode, before)
+        let compared = Self.canCompare(currency)
         figure(
-          "Net", currency.net, currency.previousNet, currency.unitCode, before,
+          "Money in", currency.income, compared ? currency.previousIncome : nil, currency.unitCode,
+          before)
+        figure(
+          "Spending", currency.expense, compared ? currency.previousExpense : nil, currency.unitCode,
+          before)
+        figure(
+          "Net", currency.net, compared ? currency.previousNet : nil, currency.unitCode, before,
           negativeIsAlert: true)
         Spacer(minLength: 0)
       }
-      Text("Transfers and adjustments move money between accounts and are not counted.")
+      Text(
+        Self.canCompare(currency)
+          ? "Transfers and adjustments are neither money in nor spending, so they are not counted."
+          : "There was no money in or spending in \(before), so there is nothing to compare with.")
         .font(LedgerTheme.Typeface.caption)
         .foregroundStyle(LedgerTheme.inkTertiary)
     }
@@ -168,16 +176,18 @@ struct InsightsRecapView: View {
   }
 
   @ViewBuilder private func figure(
-    _ title: String, _ value: ExactDecimal, _ previous: ExactDecimal, _ unit: String,
+    _ title: String, _ value: ExactDecimal, _ previous: ExactDecimal?, _ unit: String,
     _ before: String, negativeIsAlert: Bool = false
   ) -> some View {
     VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
       if let amount = try? CurrencyAmount(unitCode: unit, amount: value) {
         LedgerFigure(title, amount: amount, size: .figure, negativeIsAlert: negativeIsAlert)
       }
-      Text(Self.change(value, from: previous, unit: unit, before: before, formatter: formatter))
-        .font(LedgerTheme.Typeface.caption)
-        .foregroundStyle(LedgerTheme.inkSecondary)
+      if let previous {
+        Text(Self.change(value, from: previous, unit: unit, before: before, formatter: formatter))
+          .font(LedgerTheme.Typeface.caption)
+          .foregroundStyle(LedgerTheme.inkSecondary)
+      }
     }
     .accessibilityElement(children: .combine)
   }
@@ -189,42 +199,53 @@ struct InsightsRecapView: View {
       LedgerCardHeader("Top spending") { EmptyView() }
       ForEach(currency.topCategories) { share in
         HStack(spacing: LedgerTheme.Space.m) {
-          Text(share.name)
-            .font(LedgerTheme.Typeface.body)
-            .foregroundStyle(LedgerTheme.ink)
-            .lineLimit(1)
-          Text("\(share.percent)%")
-            .font(LedgerTheme.Typeface.caption.monospacedDigit())
-            .foregroundStyle(LedgerTheme.inkTertiary)
-          Spacer(minLength: LedgerTheme.Space.s)
-          if let previous = share.previousAmount {
-            Text(
-              Self.change(
-                share.amount, from: previous, unit: currency.unitCode, before: before,
-                formatter: formatter)
-            )
-            .font(LedgerTheme.Typeface.caption)
-            .foregroundStyle(LedgerTheme.inkSecondary)
+          LedgerIconTile(
+            .symbol(LedgerCategorySymbol.name(for: share.name, kind: .expense)),
+            swatch: LedgerTheme.swatch(for: share.name))
+          VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
+            Text(share.name)
+              .font(LedgerTheme.Typeface.body)
+              .foregroundStyle(LedgerTheme.ink)
+              .lineLimit(1)
+            Text(shareDetail(share, currency, before: before))
+              .font(LedgerTheme.Typeface.caption)
+              .foregroundStyle(LedgerTheme.inkSecondary)
+              .lineLimit(1)
           }
+          Spacer(minLength: LedgerTheme.Space.s)
           if let amount = try? CurrencyAmount(unitCode: currency.unitCode, amount: share.amount) {
             MoneyText(amount, size: .row, sign: .never, tone: .neutral)
           }
         }
+        .frame(minHeight: LedgerTheme.Metrics.tableRow)
         .accessibilityElement(children: .combine)
       }
     }
     .ledgerCard()
   }
 
+  /// "43% of spending · Up ₹500.00 on September 2026".
+  private func shareDetail(
+    _ share: LedgerPeriodRecap.CategoryShare, _ currency: LedgerPeriodRecap.Currency, before: String
+  ) -> String {
+    let part = "\(share.percent)% of spending"
+    guard let previous = share.previousAmount, Self.canCompare(currency) else { return part }
+    return part + " · "
+      + Self.change(
+        share.amount, from: previous, unit: currency.unitCode, before: before, formatter: formatter)
+  }
+
   private func expensesCard(_ currency: LedgerPeriodRecap.Currency) -> some View {
     VStack(alignment: .leading, spacing: LedgerTheme.Space.s) {
       LedgerCardHeader("Biggest expenses") { EmptyView() }
       ForEach(currency.biggestExpenses) { expense in
+        let category = expense.categoryID.flatMap { categoryNames[$0] }
         HStack(spacing: LedgerTheme.Space.m) {
+          LedgerIconTile(
+            .symbol(LedgerCategorySymbol.name(for: category, kind: .expense)),
+            swatch: LedgerTheme.swatch(for: category ?? expense.note ?? "Expense"))
           VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
-            Text(
-              expense.categoryID.flatMap { categoryNames[$0] } ?? expense.note ?? "Expense"
-            )
+            Text(category ?? expense.note ?? "Expense")
             .font(LedgerTheme.Typeface.body)
             .foregroundStyle(LedgerTheme.ink)
             .lineLimit(1)
@@ -290,10 +311,11 @@ struct InsightsRecapView: View {
     VStack(alignment: .leading, spacing: 0) {
       LedgerCardHeader("Activity") { EmptyView() }
       LedgerKeyValue("Entries", "\(recap.entryCount)")
-      if let busiest = recap.busiestDay {
+      // With one entry a day at most, every day is as busy as the next.
+      if let busiest = recap.busiestDay, recap.busiestDayCount > 1 {
         LedgerKeyValue(
           "Busiest day",
-          "\(formatter.date(busiest)), \(recap.busiestDayCount) \(recap.busiestDayCount == 1 ? "entry" : "entries")"
+          "\(formatter.date(busiest)), \(recap.busiestDayCount) entries"
         )
       }
       LedgerKeyValue("Days with no entries", "\(recap.daysWithoutEntries)")
@@ -321,6 +343,12 @@ struct InsightsRecapView: View {
   static func shortMonth(_ month: Int, formatter: LedgerDisplayFormatter) -> String {
     guard let date = try? SourceLocalDate(year: 2001, month: month, day: 1) else { return "" }
     return formatter.shortMonth(date)
+  }
+
+  /// Whether the period before had any money in or out. Against nothing, every figure would read
+  /// as a rise by all of itself.
+  static func canCompare(_ currency: LedgerPeriodRecap.Currency) -> Bool {
+    [currency.previousIncome, currency.previousExpense].contains { $0.isPositive || $0.isNegative }
   }
 
   /// "Up ₹500.00 on September 2026", "Down …", or "Same as …". With amounts hidden the size

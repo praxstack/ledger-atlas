@@ -232,7 +232,9 @@ public struct LedgerAtlasRootView: View {
       LedgerSidebar(
         selection: $selection, focusedAccountID: $focusedAccountID,
         accounts: appLock.isLocked ? [] : sidebarAccounts,
-        showsImportCard: !appLock.isLocked && session.screen != .loaded,
+        // Every other screen without a ledger offers the import itself, as its main action.
+        showsImportCard: !appLock.isLocked && session.screen != .loaded
+          && (selection == .settings || selection == .about),
         importDisabled: journey.backgroundWork != nil,
         importBackup: chooseImportSource,
         reviewCount: appLock.isLocked ? 0 : journey.waitingReviewIDs.count)
@@ -306,6 +308,8 @@ public struct LedgerAtlasRootView: View {
       LedgerAppearance.apply(productSettings.appearance)
     }
     .environment(\.ledgerFormatter, LedgerDisplayFormatter(settings: productSettings))
+    .environment(\.ledgerToday, balanceDay)
+    .environment(\.ledgerFirstWeekday, productSettings.periodRule.firstWeekday)
     .environment(\.ledgerReduceMotion, effectiveReduceMotion)
     .environment(\.ledgerAttachReceipt, attachReceipt)
     .environment(\.ledgerAmountColors, productSettings.amountColors)
@@ -438,7 +442,7 @@ public struct LedgerAtlasRootView: View {
     }
     let url = LedgerLocations.availableURL(named: "Sample Household", in: directory)
     do {
-      try LedgerDemoTour.makeDemoLedger(at: url, withBalanceReceipt: false)
+      try LedgerDemoTour.makeDemoLedger(at: url, withBalanceReceipt: false, today: balanceDay)
     } catch {
       journey.recordFailure("The sample ledger could not be made.")
       return
@@ -705,7 +709,7 @@ public struct LedgerAtlasRootView: View {
       log("showing 00-welcome.png")
       try await Task.sleep(for: .milliseconds(2_500))
       for line in LedgerDemoTour.layoutReport("Welcome") { log(line) }
-      try LedgerDemoTour.makeDemoLedger(at: url)
+      try LedgerDemoTour.makeDemoLedger(at: url, today: balanceDay)
       log("demo ledger created")
       performLedgerSelection(.open, url: url)
       for _ in 0..<100 where journey.snapshot == nil {
@@ -728,6 +732,14 @@ public struct LedgerAtlasRootView: View {
       var number = LedgerDemoTour.destinations.count
       for appearance in [LedgerProductSettings.Appearance.light, .dark] {
         LedgerAppearance.apply(appearance)
+        if appearance == .dark {
+          // Overview from its top in dark too: the net worth and its chart.
+          number += 1
+          selection = .overview
+          try await Task.sleep(for: .milliseconds(1_000))
+          log("showing \(number)-overview-dark.png")
+          try await Task.sleep(for: .milliseconds(2_500))
+        }
         for destination in LedgerDemoTour.scrolled {
           number += 1
           selection = destination
@@ -758,8 +770,9 @@ public struct LedgerAtlasRootView: View {
   }
 
   /// The shipped app's import path, end to end, on a made-up Money Manager backup: Open Ledger
-  /// must recognise the backup, the import must finish, and the imported ledger must reopen the
-  /// way it does at the next launch. CI reads the "import check:" lines (scripts/ci/demo-tour.sh).
+  /// must recognise the backup, the import must finish, the imported ledger must reopen the way it
+  /// does at the next launch, and an entry and a transfer from the backup, never edited, must
+  /// delete (v1.0.1 called the ledger damaged). CI reads the "import check:" lines (scripts/ci/demo-tour.sh).
   private func runImportCheck(_ log: (String) -> Void, backup given: URL? = nil) async {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
       "LedgerAtlasImportCheck-\(UUID().uuidString)", isDirectory: true)
@@ -806,6 +819,21 @@ public struct LedgerAtlasRootView: View {
       log(
         "import check: reopen \(outcome.kind) failure=\(outcome.failure.map { "\($0)" } ?? "none") after \(seconds()) \(outcome.message ?? "")"
       )
+      try journey.performBeginEditing()
+      let entries = journey.snapshot?.transactions.filter { $0.currentRevision.revision == 1 } ?? []
+      let picked = [
+        entries.first { $0.currentRevision.draft.kind != .transfer },
+        entries.first { $0.currentRevision.draft.kind == .transfer },
+      ].compactMap { $0?.id }
+      for id in picked {
+        try journey.tombstoneTransaction(
+          transactionID: id,
+          createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
+      }
+      let deleted = journey.snapshot?.transactions.filter {
+        picked.contains($0.id) && $0.currentRevision.lifecycle == .tombstoned
+      }
+      log("import check: deleted \(deleted?.count ?? 0) of \(picked.count) imported after \(seconds())")
       log("import check: widget \(widgetProjectionPublisher == nil ? "off in this build" : "on")")
     } catch {
       log("import check: failed \(error)")
@@ -1646,11 +1674,19 @@ public struct LedgerAtlasRootView: View {
         importDisabled: journey.backgroundWork != nil,
         importBackup: chooseImportSource, createLedger: createLedger, openLedger: openLedger,
         trySampleData: openSampleLedger,
+        waitingScreen: selection == .overview ? nil : selection.sidebarTitle,
         savedLedgers: SavedLedgers.shared.ledgers, openSavedLedger: openSavedLedger)
+        // Back to the top for each screen picked, where the reason is.
+        .id(selection)
     } else if selection == .onboarding {
       LedgerGetStartedView(
         hasLedger: session.screen == .loaded,
         historyImported: session.screen == .loaded && journey.hasImportedHistory,
+        progress: .init(
+          hasAccounts: journey.snapshot?.accounts.isEmpty == false,
+          hasEntries: journey.snapshot?.transactions.isEmpty == false,
+          hasBudget: journey.snapshot?.budgets.isEmpty == false,
+          hasPasscode: appLock.hasPasscode),
         importDisabled: journey.backgroundWork != nil,
         importBackup: chooseImportSource,
         show: { selection = $0 })
@@ -1899,7 +1935,7 @@ public struct LedgerAtlasRootView: View {
             try journey.setBalance(
               accountID: account.id, to: balance, on: balanceDay,
               createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
-          } catch { journey.recordFailure("Balance could not be saved. Nothing was changed.") }
+          } catch { journey.recordFailure("Balance could not be saved. Nothing was changed.", for: error) }
         },
         saveGroup: { group in
           do { try journey.updateAccountGroup(group) }
@@ -2029,7 +2065,7 @@ public struct LedgerAtlasRootView: View {
               id: plan.id, after: day,
               createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
           } catch {
-            journey.recordFailure("Installment plan could not be cancelled. Nothing was changed.")
+            journey.recordFailure("Installment plan could not be cancelled. Nothing was changed.", for: error)
           }
         },
         open: openLedger)

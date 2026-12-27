@@ -27,6 +27,8 @@ struct AccountsView: View {
   @State private var showingGroupForm = false
   @State private var editingAccount: LedgerAccount?
   @State private var renamingGroup: LedgerAccountGroup?
+  /// New account was pressed on the empty screen: the form opens once editing has begun.
+  @State private var opensFormWhenEditing = false
   @State private var settingBalance: AccountWithBalance?
   @State private var closing: AccountWithBalance?
 
@@ -55,7 +57,7 @@ struct AccountsView: View {
                 accountRow(account, balance: sheet?.balances[account.id], in: members, at: position)
               }
               if members.isEmpty {
-                Text("No accounts in this group")
+                Text(isEditing ? "No accounts yet. Edit an account to move it here." : "No accounts yet")
                   .font(LedgerTheme.Typeface.secondary)
                   .foregroundStyle(LedgerTheme.inkTertiary)
               }
@@ -70,59 +72,49 @@ struct AccountsView: View {
                 .ledgerPinnedHeader()
             }
           }
-          Section {
-            let ungrouped = Self.sortedAccounts(accounts.filter { $0.groupID == nil })
-            if ungrouped.isEmpty {
-              Text("No ungrouped accounts")
-                .font(LedgerTheme.Typeface.secondary)
-                .foregroundStyle(LedgerTheme.inkTertiary)
-            } else {
+          let ungrouped = Self.sortedAccounts(accounts.filter { $0.groupID == nil })
+          if !ungrouped.isEmpty {
+            Section {
               ForEach(Array(ungrouped.enumerated()), id: \.element.id) { position, account in
                 accountRow(account, balance: sheet?.balances[account.id], in: ungrouped, at: position)
               }
+            } header: {
+              // Without groups there is nothing for these to be outside of.
+              if !orderedGroups.isEmpty {
+                HStack {
+                  Text("Not in a group")
+                  Spacer()
+                  Text(AccountAmountText.subtotal(sheet?.groupTotals[nil] ?? [:], formatter))
+                    .monospacedDigit()
+                }
+                .foregroundStyle(LedgerTheme.inkSecondary)
+                .ledgerPinnedHeader()
+                .accessibilityElement(children: .combine)
+              }
             }
-          } header: {
-            HStack {
-              Text("Ungrouped")
-              Spacer()
-              Text(AccountAmountText.subtotal(sheet?.groupTotals[nil] ?? [:], formatter))
-                .monospacedDigit()
-            }
-            .foregroundStyle(LedgerTheme.inkSecondary)
-            .ledgerPinnedHeader()
-            .accessibilityElement(children: .combine)
           }
         }
       } else if !rows.isEmpty {
-        List(rows) { row in
-          VStack(alignment: .leading, spacing: 4) {
-            Text(row.title)
-            Text(row.detail).font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkTertiary)
-          }
-          .accessibilityElement(children: .combine)
-          .accessibilityLabel("\(row.title), \(row.detail)")
-        }
+        LedgerSurfaceRowList(rows: rows)
       } else {
         emptyContent
       }
-      LedgerStatusLine(failure: lastFailure)
-        .padding(.horizontal, LedgerTheme.Space.xxl)
-      HStack {
-        if isEditing {
-          Button("New account") { showingAccountForm = true }
-            .accessibilityLabel("New account")
-          Button("New group") { showingGroupForm = true }
-            .accessibilityLabel("New account group")
-        } else if !accounts.isEmpty || !rows.isEmpty {
-          Button("Begin editing", action: beginEditing)
-            .accessibilityLabel("Begin editing accounts")
-        } else {
-          Button("Open Ledger…", action: open)
+      if showsActionBar {
+        LedgerActionBar {
+          if isEditing, hasContent {
+            Button("New account") { showingAccountForm = true }
+              .buttonStyle(LedgerPrimaryButtonStyle())
+            Button("New group") { showingGroupForm = true }
+              .buttonStyle(LedgerSecondaryButtonStyle())
+              .accessibilityLabel("New account group")
+          }
+          LedgerStatusLine(failure: lastFailure)
         }
       }
-      .padding(.horizontal, LedgerTheme.Space.xxl)
-      .padding(.bottom, LedgerTheme.Space.m)
     }
+    .ledgerEditToolbar(
+      "accounts", isShown: !isEditing && hasContent, begin: beginEditing)
+    .ledgerOpensForm($opensFormWhenEditing, isEditing: isEditing) { showingAccountForm = true }
     .navigationTitle("Accounts")
     .sheet(isPresented: $showingAccountForm) {
       AccountForm(accounts: accounts, groups: groups, onSave: { account, opening in
@@ -160,20 +152,36 @@ struct AccountsView: View {
     }
   }
 
+  private var hasContent: Bool { !accounts.isEmpty || !rows.isEmpty }
+
+  /// The empty screen has its own New account button, and says itself why there is no ledger.
+  private var showsActionBar: Bool {
+    if hasContent { return isEditing || lastFailure != nil }
+    if case .loaded = state { return lastFailure != nil }
+    return false
+  }
+
   @ViewBuilder
   private var emptyContent: some View {
-    switch state {
-    case .loaded:
-      ContentUnavailableView(
-        "No accounts", systemImage: "rectangle.stack",
-        description: Text(isEditing ? "Create an account or group to start organizing balances." : "Begin editing to manage accounts."))
-    case .unavailable:
-      EmptyLedgerPrompt(title: "Ledger unavailable", description: "Choose a compatible ledger to view its accounts.", guidance: .unavailable, failure: lastFailure, buttonTitle: "Open Ledger…", open: open)
-    case .noLedger:
-      EmptyLedgerPrompt(title: "Open a ledger", description: "Choose a Ledger Atlas ledger to view its accounts.", guidance: .noLedger, failure: lastFailure, buttonTitle: "Open Ledger…", open: open)
-    case .loading:
-      ProgressView("Opening ledger…")
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    if case .loaded = state {
+      LedgerEmptyState(
+        "No accounts yet", systemImage: "building.columns",
+        message: "Add your bank accounts, cards and cash. Each one keeps its own balance."
+      ) {
+        Button("New account") {
+          if isEditing {
+            showingAccountForm = true
+          } else {
+            opensFormWhenEditing = true
+            beginEditing()
+          }
+        }
+        .buttonStyle(LedgerPrimaryButtonStyle())
+      }
+    } else {
+      LedgerSessionEmptyState(
+        state: state, title: "No accounts yet", systemImage: "building.columns", message: "",
+        failure: lastFailure, open: open)
     }
   }
 
@@ -304,22 +312,28 @@ struct AccountTotalsSummary: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: LedgerTheme.Space.s) {
-      ForEach(sheet.summaries, id: \.unitCode) { summary in
-        // Figures of different sizes share one baseline, and so do their labels.
-        HStack(alignment: .lastTextBaseline, spacing: LedgerTheme.Space.xxl) {
-          figure("Net worth", summary.unitCode, summary.net, size: .figure, alert: true)
-          figure("Assets", summary.unitCode, summary.assets, size: .row, alert: false)
-          figure("Liabilities", summary.unitCode, summary.liabilities, size: .row, alert: false)
-          Spacer(minLength: 0)
-          Text(summary.accountCount == 1 ? "1 account" : "\(summary.accountCount) accounts")
-            .font(LedgerTheme.Typeface.caption)
-            .foregroundStyle(LedgerTheme.inkTertiary)
+      // One card however many currencies there are. The one most accounts use leads; the
+      // others are quieter lines under it, never added to it.
+      VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
+        ForEach(Array(Self.ordered(sheet.summaries).enumerated()), id: \.element.unitCode) { index, summary in
+          if index > 0 { LedgerRowDivider() }
+          // Figures of different sizes share one baseline, and so do their labels.
+          HStack(alignment: .lastTextBaseline, spacing: LedgerTheme.Space.xxl) {
+            figure(
+              "Net worth", summary.unitCode, summary.net, size: index == 0 ? .figure : .row, alert: true)
+            figure("Assets", summary.unitCode, summary.assets, size: .row, alert: false)
+            figure("Liabilities", summary.unitCode, summary.liabilities, size: .row, alert: false)
+            Spacer(minLength: 0)
+            Text(ledgerCount(summary.accountCount, "account", "accounts"))
+              .font(LedgerTheme.Typeface.caption)
+              .foregroundStyle(LedgerTheme.inkTertiary)
+          }
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel(
+            "\(summary.unitCode): assets \(text(summary.unitCode, summary.assets)), liabilities \(text(summary.unitCode, summary.liabilities)), net \(text(summary.unitCode, summary.net)), \(ledgerCount(summary.accountCount, "account", "accounts")) counted")
         }
-        .ledgerCard()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-          "\(summary.unitCode): assets \(text(summary.unitCode, summary.assets)), liabilities \(text(summary.unitCode, summary.liabilities)), net \(text(summary.unitCode, summary.net)), \(summary.accountCount) accounts counted")
       }
+      .ledgerCard()
       if sheet.foreignCurrencyEffectCount > 0 {
         Label(
           "\(sheet.foreignCurrencyEffectCount) entries use a currency different from their account and are not in these balances.",
@@ -335,6 +349,14 @@ struct AccountTotalsSummary: View {
       Text("Totals count open, visible accounts that are included in totals.")
         .font(LedgerTheme.Typeface.caption)
         .foregroundStyle(LedgerTheme.inkTertiary)
+    }
+  }
+
+  /// Currencies by how many accounts use them, then by code.
+  nonisolated static func ordered(_ summaries: [LedgerBalanceSummary]) -> [LedgerBalanceSummary] {
+    summaries.sorted {
+      $0.accountCount == $1.accountCount
+        ? $0.unitCode < $1.unitCode : $0.accountCount > $1.accountCount
     }
   }
 
@@ -381,7 +403,7 @@ struct AccountRow: View {
         Text(account.name)
           .font(LedgerTheme.Typeface.body)
           .foregroundStyle(LedgerTheme.ink)
-        Text("\(Self.kindLabel(account.variant)) · \(account.currencyUnit)")
+        Text(Self.detail(for: account))
           .font(LedgerTheme.Typeface.caption)
           .foregroundStyle(LedgerTheme.inkTertiary)
       }
@@ -422,7 +444,8 @@ struct AccountRow: View {
   }
 
   private var accessibilityText: String {
-    var parts = [account.name, account.variant.rawValue, account.lifecycle.rawValue]
+    var parts = [account.name, Self.kindLabel(account.variant)]
+    if account.lifecycle != .active { parts.append("closed") }
     if let balance { parts.insert("balance \(AccountAmountText.amount(balance, formatter))", at: 1) }
     if account.hidden { parts.append("hidden") }
     if !account.includeInTotals { parts.append("excluded from totals") }
@@ -432,11 +455,18 @@ struct AccountRow: View {
   /// What kind of account it is, in words a person uses.
   static func kindLabel(_ variant: LedgerAccountVariant) -> String {
     switch variant {
-    case .standard: "Account"
+    case .standard: "Everyday account"
     case .investment: "Investment"
     case .loan: "Loan"
     case .overdraft: "Credit or overdraft"
     }
+  }
+
+  /// The line under the name. An everyday account is only its currency: saying "account" under
+  /// every account told nobody anything.
+  static func detail(for account: LedgerAccount) -> String {
+    account.variant == .standard
+      ? account.currencyUnit : "\(kindLabel(account.variant)) · \(account.currencyUnit)"
   }
 
   /// A symbol for the account's type: one icon language with the category tiles, instead of
@@ -482,7 +512,6 @@ struct AccountEditForm: View {
   @Environment(\.dismiss) private var dismiss
   @State private var name: String
   @State private var groupID: String?
-  @State private var displayOrder: String
   @State private var hidden: Bool
   @State private var includeInTotals: Bool
   @State private var variant: LedgerAccountVariant
@@ -493,41 +522,38 @@ struct AccountEditForm: View {
     self.onSave = onSave
     _name = State(initialValue: account.name)
     _groupID = State(initialValue: account.groupID)
-    _displayOrder = State(initialValue: String(account.displayOrder))
     _hidden = State(initialValue: account.hidden)
     _includeInTotals = State(initialValue: account.includeInTotals)
     _variant = State(initialValue: account.variant)
   }
 
+  private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
   var body: some View {
-    Form {
+    LedgerFormSheet("Edit account", canConfirm: !trimmedName.isEmpty, save: save) {
       TextField("Account name", text: $name)
-      Text("Currency: \(account.currencyUnit)").font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
+      LabeledContent("Currency", value: account.currencyUnit)
       Picker("Group", selection: $groupID) {
         Text("No group").tag(String?.none)
-        ForEach(groups.filter { $0.lifecycle == .active }, id: \.id) { Text($0.name).tag(Optional($0.id)) }
+        // The group it is in stays in the list even if that group is closed.
+        ForEach(groups.filter { $0.lifecycle == .active || $0.id == account.groupID }, id: \.id) {
+          Text($0.name).tag(Optional($0.id))
+        }
       }
-      TextField("Display order", text: $displayOrder)
       Picker("Account type", selection: $variant) {
-        ForEach(LedgerAccountVariant.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+        ForEach(LedgerAccountVariant.allCases, id: \.self) { Text(AccountRow.kindLabel($0)).tag($0) }
       }
-      Toggle("Hidden", isOn: $hidden)
-      Toggle("Include in totals", isOn: $includeInTotals)
-      HStack {
-        Button("Cancel", role: .cancel) { dismiss() }
-        Spacer()
-        Button("Save") { save() }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || Int(displayOrder) == nil)
-      }
+      Toggle("Count in totals and net worth", isOn: $includeInTotals)
+      Toggle("Hide this account", isOn: $hidden)
+      LedgerFormNote("A hidden account keeps its transactions but leaves the sidebar and your totals.")
     }
-    .padding(20).frame(width: 420)
   }
 
   private func save() {
-    guard let order = Int(displayOrder), order >= 0,
-      let revised = try? LedgerAccount(
-        id: account.id, name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+    guard let revised = try? LedgerAccount(
+        id: account.id, name: trimmedName,
         currencyUnit: account.currencyUnit, origin: account.origin, lifecycle: account.lifecycle,
-        groupID: groupID, displayOrder: order, hidden: hidden,
+        groupID: groupID, displayOrder: account.displayOrder, hidden: hidden,
         includeInTotals: includeInTotals, variant: variant)
     else { return }
     onSave(revised)
@@ -559,34 +585,26 @@ struct AccountGroupHeader: View {
           .accessibilityLabel("Group total \(AccountAmountText.subtotal(subtotal, formatter))")
       }
       if isEditing {
-        if let rename {
-          Button("Rename", action: rename)
-            .buttonStyle(.borderless)
-            .accessibilityLabel("Rename account group \(group.name)")
+        Menu {
+          if let rename { Button("Rename group", action: rename) }
+          if let moveUp { Button("Move up", action: moveUp) }
+          if let moveDown { Button("Move down", action: moveDown) }
+          Button(group.lifecycle == .active ? "Close group" : "Restore group") {
+            guard let revised = try? LedgerAccountGroup(
+              id: group.id, name: group.name, displayOrder: group.displayOrder,
+              lifecycle: group.lifecycle == .active ? .tombstoned : .active)
+            else { return }
+            save(revised)
+          }
+        } label: {
+          LedgerRowActionsLabel()
         }
-        if let moveUp {
-          Button(action: moveUp) { Image(systemName: "chevron.up") }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("Move account group \(group.name) up")
-        }
-        if let moveDown {
-          Button(action: moveDown) { Image(systemName: "chevron.down") }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("Move account group \(group.name) down")
-        }
-        Button(group.lifecycle == .active ? "Close group" : "Restore group") {
-          guard let revised = try? LedgerAccountGroup(
-            id: group.id, name: group.name, displayOrder: group.displayOrder,
-            lifecycle: group.lifecycle == .active ? .tombstoned : .active)
-          else { return }
-          save(revised)
-        }
-        .buttonStyle(.borderless)
-        .accessibilityLabel("\(group.lifecycle == .active ? "Close" : "Restore") account group \(group.name)")
+        .ledgerRowActionsMenu()
+        .accessibilityLabel("Actions for account group \(group.name)")
       }
     }
     .accessibilityElement(children: .contain)
-    .accessibilityLabel("Account group \(group.name), \(group.lifecycle.rawValue)")
+    .accessibilityLabel("Account group \(group.name)\(group.lifecycle == .active ? "" : ", closed")")
   }
 }
 
@@ -597,23 +615,19 @@ struct AccountGroupForm: View {
   @Environment(\.dismiss) private var dismiss
   @State private var name = ""
 
+  private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
   var body: some View {
-    Form {
+    LedgerFormSheet(
+      group == nil ? "New group" : "Rename group", confirm: group == nil ? "Create group" : "Save",
+      canConfirm: !trimmedName.isEmpty, width: 360, save: create
+    ) {
       TextField("Group name", text: $name)
-      HStack {
-        Button("Cancel", role: .cancel) { dismiss() }
-        Spacer()
-        Button(group == nil ? "Create" : "Save") { create() }
-          .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-      }
     }
-    .padding(20)
-    .frame(width: 360)
     .onAppear { if let group, name.isEmpty { name = group.name } }
   }
 
   private func create() {
-    let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
     let saved: LedgerAccountGroup?
     if let group {
       saved = try? LedgerAccountGroup(

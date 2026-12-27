@@ -55,15 +55,10 @@ struct LocalAccessSurface: View {
           .foregroundStyle(LedgerTheme.inkSecondary)
           .fixedSize(horizontal: false, vertical: true)
       }
-      HStack(spacing: LedgerTheme.Space.s) {
-        LedgerIconTile(
-          .symbol("iphone.slash"),
-          swatch: LedgerTheme.Swatch(color: LedgerTheme.inkSecondary, soft: LedgerTheme.fieldFill))
-        Text(Self.stoppedText(portal.lastStopReason))
-          .font(LedgerTheme.Typeface.body)
-          .foregroundStyle(LedgerTheme.inkSecondary)
+      // The card's header already says Stopped; this line is only for a stop nobody asked for.
+      if let reason = portal.lastStopReason, reason != .requested {
+        LedgerStatusLine(status: Self.stoppedText(reason))
       }
-      .accessibilityElement(children: .combine)
       Button(isStarting ? "Starting…" : Self.startTitle) { start() }
         .buttonStyle(LedgerPrimaryButtonStyle())
         .disabled(isStarting || ledgerURL == nil)

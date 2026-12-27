@@ -37,36 +37,50 @@ struct TransferSurface: View {
   let beginEditing: () -> Void
   let createTransfer: (NativeTransferEntry) -> Void
   @State private var showingForm = false
+  /// New transfer was pressed while read-only: the form opens once editing has begun.
+  @State private var opensFormWhenEditing = false
   @Environment(\.ledgerFormatter) private var formatter
 
   var body: some View {
-    let activeCount = accounts.filter { $0.lifecycle == .active }.count
+    let canTransfer = accounts.filter { $0.lifecycle == .active }.count >= 2
+    let isEmpty = rows.isEmpty && transfers.isEmpty
     VStack(alignment: .leading, spacing: 0) {
-      if rows.isEmpty && transfers.isEmpty {
+      if isEmpty {
         LedgerEmptyState(
           "No transfers yet", systemImage: "arrow.left.arrow.right",
-          message: "Transfers, currency conversions, and fees will appear here.")
+          message: canTransfer
+            ? "Record money you move between your own accounts, such as a card payment or a cash withdrawal. It never counts as spending."
+            : "A transfer moves money between two of your own accounts, so add a second account first."
+        ) {
+          Button("New transfer") {
+            if isEditing {
+              showingForm = true
+            } else {
+              opensFormWhenEditing = true
+              beginEditing()
+            }
+          }
+          .buttonStyle(LedgerPrimaryButtonStyle())
+          .disabled(!canTransfer)
+        }
       } else {
         transferList
       }
-      LedgerActionBar {
-        if isEditing {
-          Button("New transfer") { showingForm = true }
-            .buttonStyle(LedgerPrimaryButtonStyle())
-            .accessibilityLabel("New transfer")
-            .disabled(activeCount < 2)
-        } else {
-          Button("Begin editing", action: beginEditing)
-            .buttonStyle(LedgerSecondaryButtonStyle())
-            .accessibilityLabel("Begin editing")
-        }
-        if let lastFailure {
-          LedgerStatusLine(failure: lastFailure)
-        } else if activeCount < 2 {
-          LedgerStatusLine(status: "Create at least two active accounts before recording a transfer.")
+      if lastFailure != nil || (isEditing && !isEmpty) {
+        LedgerActionBar {
+          if isEditing, !isEmpty {
+            Button("New transfer") { showingForm = true }
+              .buttonStyle(LedgerPrimaryButtonStyle())
+              .disabled(!canTransfer)
+          }
+          LedgerStatusLine(
+            failure: lastFailure,
+            status: isEditing && !isEmpty && !canTransfer ? "A transfer needs two open accounts." : nil)
         }
       }
     }
+    .ledgerEditToolbar("transfers", isShown: !isEditing && !isEmpty, begin: beginEditing)
+    .ledgerOpensForm($opensFormWhenEditing, isEditing: isEditing) { showingForm = true }
     .ledgerCanvas()
     .navigationTitle("Transfers")
     .sheet(isPresented: $showingForm) {
@@ -107,7 +121,7 @@ struct TransferSurface: View {
               .font(LedgerTheme.Typeface.captionEmphasis)
               .foregroundStyle(LedgerTheme.inkSecondary)
             Spacer(minLength: LedgerTheme.Space.s)
-            Text(group.transfers.count == 1 ? "1 transfer" : "\(group.transfers.count) transfers")
+            Text(ledgerCount(group.transfers.count, "transfer", "transfers"))
               .font(LedgerTheme.Typeface.caption)
               .foregroundStyle(LedgerTheme.inkTertiary)
           }

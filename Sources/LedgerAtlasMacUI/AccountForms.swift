@@ -2,36 +2,6 @@ import CryptoKit
 import LedgerCore
 import SwiftUI
 
-/// The title every small form starts with, so a sheet says what it is about to do.
-struct LedgerFormTitle: View {
-  let text: String
-  init(_ text: String) { self.text = text }
-
-  var body: some View {
-    Text(text)
-      .font(LedgerTheme.Typeface.cardTitle)
-      .foregroundStyle(LedgerTheme.ink)
-      .accessibilityAddTraits(.isHeader)
-  }
-}
-
-/// A line under a form's fields: what a value means, or why the form can't be saved yet.
-struct LedgerFormNote: View {
-  let text: String
-  let isProblem: Bool
-  init(_ text: String, isProblem: Bool = false) {
-    self.text = text
-    self.isProblem = isProblem
-  }
-
-  var body: some View {
-    Text(text)
-      .font(LedgerTheme.Typeface.caption)
-      .foregroundStyle(isProblem ? LedgerTheme.negative : LedgerTheme.inkSecondary)
-      .fixedSize(horizontal: false, vertical: true)
-  }
-}
-
 /// What an account starts with: the money in it, or owed on it, on a day.
 struct OpeningBalance: Equatable {
   let amount: ExactDecimal
@@ -64,8 +34,11 @@ struct AccountForm: View {
   }
 
   var body: some View {
-    Form {
-      LedgerFormTitle("New account")
+    LedgerFormSheet(
+      "New account", confirm: "Create account",
+      canConfirm: !trimmedName.isEmpty && currencyProblem == nil && balanceProblem == nil,
+      save: create
+    ) {
       TextField("Account name", text: $name)
       TextField("Currency code", text: $currency)
       if let problem = currencyProblem { LedgerFormNote(problem, isProblem: true) }
@@ -81,22 +54,11 @@ struct AccountForm: View {
         }
       }
       balanceFields
-      Toggle("Include in totals", isOn: $includeInTotals)
-      HStack {
-        Button("Cancel", role: .cancel) { dismiss() }
-          .keyboardShortcut(.cancelAction)
-        Spacer()
-        Button("Create") { create() }
-          .keyboardShortcut(.defaultAction)
-          .disabled(trimmedName.isEmpty || currencyProblem != nil || balanceProblem != nil)
-      }
+      Toggle("Count in totals and net worth", isOn: $includeInTotals)
     }
-    .padding(20)
-    .frame(width: 420)
     .onChange(of: variant) { _, new in
       if !sideChosen { side = AccountBalanceSide.usual(for: new) }
     }
-    .accessibilityElement(children: .contain)
   }
 
   @ViewBuilder private var balanceFields: some View {
@@ -187,27 +149,18 @@ struct SetBalanceForm: View {
   }
 
   var body: some View {
-    Form {
-      LedgerFormTitle("Set balance of \(account.name)")
+    LedgerFormSheet(
+      "Set balance of \(account.name)", canConfirm: difference != nil,
+      save: {
+        if let target { onSave(target) }
+        dismiss()
+      }
+    ) {
       LabeledContent("Balance now", value: formatter.parts(current).text)
       TextField("Correct balance", text: $balance)
       BalanceSidePicker(side: $side)
       note
-      HStack {
-        Button("Cancel", role: .cancel) { dismiss() }
-          .keyboardShortcut(.cancelAction)
-        Spacer()
-        Button("Save") {
-          if let target { onSave(target) }
-          dismiss()
-        }
-        .keyboardShortcut(.defaultAction)
-        .disabled(difference == nil)
-      }
     }
-    .padding(20)
-    .frame(width: 420)
-    .accessibilityElement(children: .contain)
   }
 
   private var target: ExactDecimal? { side.balance(balance) }

@@ -25,6 +25,10 @@ import Testing
   #expect(
     Content.state(isLoading: false, entryCount: 5, matchCount: 0, filterActive: false, mode: .note)
       == .noNotes)
+  // A month without entries keeps the calendar and says the month is empty.
+  #expect(
+    Content.state(isLoading: false, entryCount: 5, matchCount: 0, filterActive: false, mode: .calendar)
+      == .emptyMonth)
   // Otherwise the entries show.
   #expect(
     Content.state(isLoading: false, entryCount: 5, matchCount: 3, filterActive: true, mode: .daily)

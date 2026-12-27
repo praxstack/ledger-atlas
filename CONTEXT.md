@@ -1,6 +1,6 @@
 # Ledger Atlas durable context
 
-Updated: 2026-12-26, for v1.0.1
+Updated: 2026-12-26, for v1.0.2
 Status: the Mac app ships as GitHub releases, signed ad hoc and not notarized. v1.0.0, the first
 full release, came out on 2026-12-25; test builds and candidates are pre-releases.
 
