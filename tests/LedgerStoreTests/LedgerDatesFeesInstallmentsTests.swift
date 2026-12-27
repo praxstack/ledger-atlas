@@ -41,6 +41,7 @@ private func day(_ year: Int, _ month: Int, _ day: Int) throws -> SourceLocalDat
 private func at(_ milliseconds: Int64) -> UTCInstant { UTCInstant(epochMilliseconds: milliseconds) }
 
 private struct Fixture {
+  let store: LedgerStore
   let app: LedgerApplication
   let origin: LedgerOrigin
   let cash: LedgerAccount
@@ -51,7 +52,8 @@ private struct Fixture {
   let when: SourceTemporal
 
   init() throws {
-    app = LedgerApplication(store: try makeStore())
+    store = try makeStore()
+    app = LedgerApplication(store: store)
     origin = try LedgerOrigin(id: String(repeating: "9", count: 64), label: "local")
     cash = try LedgerAccount(
       id: StableLedgerID.account(origin: origin, localKey: hex(1)), name: "Cash",
@@ -462,9 +464,21 @@ private func makePlan(_ fixture: Fixture) throws -> LedgerInstallmentPlan {
 @Test func aCancelThatCannotCloseEveryPaymentChangesNothing() throws {
   let fixture = try Fixture()
   let plan = try makePlan(fixture)
-  // Dated before the payments were written, so the store refuses to close them.
+  let payments = LedgerApplication.paymentsToClose(
+    planID: plan.id, after: try day(2026, 3, 10), in: try fixture.app.snapshot().transactions)
+  try #require(payments.count == 3)
+  // The first two can be closed; the last names a version that isn't there, so the store refuses.
   #expect(throws: (any Error).self) {
-    try fixture.app.cancelInstallmentPlan(id: plan.id, after: day(2026, 3, 10), createdAt: at(0))
+    try fixture.store.persistInstallment(
+      LedgerInstallmentPlan(
+        id: plan.id, origin: plan.origin, accountID: plan.accountID, categoryID: plan.categoryID,
+        principal: plan.principal, occurrenceCount: plan.occurrenceCount, lifecycle: .cancelled),
+      closing: payments.enumerated().map { index, payment in
+        .init(
+          transactionID: payment.id,
+          expectedCurrentRevisionID: index == 2 ? hex(77) : payment.currentRevision.id,
+          createdAt: at(2))
+      })
   }
   let snapshot = try fixture.app.snapshot()
   #expect(snapshot.installmentPlans.first?.lifecycle == .active)
