@@ -639,7 +639,7 @@ public struct LedgerAtlasRootView: View {
       ledgerAwaitingKey = nil
       if [.created, .opened, .upgraded].contains(outcome.kind) {
         selection = productSettings.startScreen
-      } else if outcome.failure == .receiptKeyMissing, let url {
+      } else if outcome.needsRecoveryKey, let url {
         ledgerAwaitingKey = url
         await addRecoveryKey(removingCopyIfRefused: removingCopyIfRefused)
       } else if outcome.failure == .recoveryImageExists, let url, clearOldRecoveryCopy(of: url) {
@@ -652,18 +652,46 @@ public struct LedgerAtlasRootView: View {
   /// ledger once the key is added. Cancelling keeps the ledger; the closed screen offers this
   /// again, also when the saved ledger couldn't reopen at launch (#225).
   private func addRecoveryKey(removingCopyIfRefused: Bool = false) async {
-    guard !appLock.isLocked, let url = ledgerAwaitingKey, let key = chooseRecoveryKey() else {
-      return
-    }
+    guard !appLock.isLocked, let url = ledgerAwaitingKey else { return }
+    let mismatch = lifecycleMessage == Self.receiptKeyMismatchExplanation
+    guard let key = chooseRecoveryKey(replacingStoredKey: mismatch) else { return }
     let generation = lifecycleGeneration
     let scoped = scopeStarter(url)
     // Checking the key replays the ledger's import graph, so it runs off the main actor.
-    let installed = await Task.detached(priority: .userInitiated) {
-      Result { try LedgerStore.installRecoveryKey(key, for: url) }
-    }.value
-    if scoped { scopeStopper(url) }
-    guard lifecycleGeneration == generation, recoveryKeyInstalled(installed) else { return }
+    defer { if scoped { scopeStopper(url) } }
+    var installed = await Self.installRecoveryKey(key, for: url, replacing: false)
+    guard lifecycleGeneration == generation else { return }
+    if case .failure(LedgerReceiptTrustError.storedKeyIsWrong) = installed {
+      guard Self.confirmReplacingStoredKey() else { return }
+      installed = await Self.installRecoveryKey(key, for: url, replacing: true)
+      guard lifecycleGeneration == generation else { return }
+    }
+    guard recoveryKeyInstalled(installed) else { return }
     performLedgerSelection(.open, url: url, removingCopyIfRefused: removingCopyIfRefused)
+  }
+
+  /// Other ledgers in app storage may have been made from the same backup and then share the
+  /// stored key, so they are checked before it is replaced (#226).
+  private static func installRecoveryKey(
+    _ key: Data, for url: URL, replacing: Bool
+  ) async -> Result<Void, any Error> {
+    await Task.detached(priority: .userInitiated) {
+      Result {
+        let others = LedgerLocations.ledgers(in: try LedgerLocations.ledgersDirectory()).map(\.url)
+        try LedgerStore.installRecoveryKey(
+          key, for: url, replacing: replacing, keepingKeyFor: others)
+      }
+    }.value
+  }
+
+  private static func confirmReplacingStoredKey() -> Bool {
+    let alert = NSAlert()
+    alert.alertStyle = .warning
+    alert.messageText = "Replace the receipt key stored on this Mac?"
+    alert.informativeText = replaceStoredKeyExplanation
+    alert.addButton(withTitle: "Cancel")
+    alert.addButton(withTitle: "Replace Stored Key")
+    return alert.runModal() == .alertSecondButtonReturn
   }
 
   /// A recovery copy from an earlier upgrade stops the next one (#196). Offers to move it to the
@@ -687,10 +715,14 @@ public struct LedgerAtlasRootView: View {
   /// A ledger with imported history needs its receipt key, which stays on the Mac that made it.
   /// Asks for the recovery key file saved there and returns its contents, or nil when the person
   /// cancels or the file can't be read (#182). The caller checks it against the ledger.
-  private func chooseRecoveryKey() -> Data? {
+  private func chooseRecoveryKey(replacingStoredKey: Bool = false) -> Data? {
     let alert = NSAlert()
-    alert.messageText = "This ledger's receipt key isn't on this Mac"
-    alert.informativeText = Self.receiptKeyMissingExplanation
+    alert.messageText =
+      replacingStoredKey
+      ? "The receipt key on this Mac doesn't match this ledger"
+      : "This ledger's receipt key isn't on this Mac"
+    alert.informativeText =
+      replacingStoredKey ? Self.receiptKeyMismatchExplanation : Self.receiptKeyMissingExplanation
     alert.addButton(withTitle: "Choose Recovery Key…")
     alert.addButton(withTitle: "Cancel")
     guard alert.runModal() == .alertFirstButtonReturn else { return nil }
@@ -795,7 +827,7 @@ public struct LedgerAtlasRootView: View {
       lifecycleRetryOperation = outcome.retryOperation
       openedWithoutUpgrade = outcome.kind == .opened
       ledgerAwaitingKey = nil
-      if outcome.failure == .receiptKeyMissing {
+      if outcome.needsRecoveryKey {
         switch bookmarkStore.reopen(.canonicalLedger) {
         case .resolved(let url), .stale(let url): ledgerAwaitingKey = url
         case .missing, .corrupt: break
@@ -1510,6 +1542,10 @@ public struct LedgerAtlasRootView: View {
     return [.plainText]
   }()
 
+  package static let receiptKeyMismatchExplanation =
+    "This ledger wasn't opened, and nothing was changed. The receipt key kept on this Mac doesn't match the ledger's import record. Usually that means the key belongs to another copy of the ledger. Choose the recovery key you saved for this ledger to check it. If that key doesn't open it either, the import record was changed or damaged: open a backup instead."
+  package static let replaceStoredKeyExplanation =
+    "The recovery key you chose opens this ledger, and the key stored on this Mac doesn't. No other ledger in Ledger Atlas uses the stored key. It is kept as a “Replaced…” file in the Keys folder in Ledger Atlas's app storage, in case you need it for another copy."
   package static let receiptKeyMissingExplanation =
     "Nothing is damaged. This ledger holds imported Money Manager history, which Ledger Atlas checks with a receipt key kept on the Mac that imported it. To open it here, choose the recovery key saved on that Mac (Backup > Save recovery key…)."
   package static let recoveryKeyInstalledMessage =
@@ -1528,7 +1564,7 @@ public struct LedgerAtlasRootView: View {
     case .invalidKey:
       return "This file isn't the recovery key for this ledger. Nothing was changed. Choose the key saved for this ledger."
     case .conflictingKeys:
-      return "This Mac already has a different receipt key for this ledger, so nothing was changed. That key is in the Keys folder in Ledger Atlas's app storage, or in the Keychain when that setting is on. If it is an old copy, move it somewhere safe, then choose the recovery key again."
+      return "This Mac already has a different receipt key for this ledger, so nothing was changed. That key is in the Keys folder in Ledger Atlas's app storage, or in the Keychain when that setting is on. It still opens this ledger, another ledger here made from the same backup, or a ledger that couldn't be checked. If you are sure it is an old copy, move it somewhere safe, then choose the recovery key again."
     case .some:
       return "The recovery key could not be stored on this Mac. Nothing was changed."
     case nil:
@@ -1575,6 +1611,8 @@ public struct LedgerAtlasRootView: View {
       return "Temporary files left beside this ledger by an earlier session were not recognised, so it was not opened. \(retry)"
     case .receiptKeyMissing:
       return receiptKeyMissingExplanation
+    case .receiptKeyMismatch:
+      return receiptKeyMismatchExplanation
     case .recoveryImageExists:
       return "A recovery copy from an earlier upgrade is in the way of this one. Nothing was changed. Choose Open Ledger and pick this ledger to clear the old copy."
     case .insufficientSpace:

@@ -169,9 +169,7 @@ package enum LedgerReceiptTrust {
       let key = try self.key(for: url, create: false), key.count == 32
     else { return nil }
     let account = account(for: identity, namespace: currentNamespace)
-    let text = [recoveryKeyHeader, account, CanonicalReceiptDigest.hex(key), ""]
-      .joined(separator: "\n")
-    return Data(text.utf8)
+    return recoveryKeyText(account: account, key: key)
   }
 
   /// True when the ledger at `url` holds imported history, so it needs a receipt key.
@@ -217,6 +215,39 @@ package enum LedgerReceiptTrust {
     guard try storeNew(key, account: account) == key else {
       throw LedgerReceiptTrustError.conflictingKeys
     }
+  }
+
+  /// Puts `key` in the place of `old` wherever this Mac keeps the ledger's receipt key. The old
+  /// key is first written beside the key files as a recovery key file, so it can still be chosen
+  /// for a ledger it signed. Only `LedgerStore.installRecoveryKey`, which checks that the old key
+  /// is the wrong one, calls this (#226).
+  static func replaceKey(_ old: Data, with key: Data, account: String) throws {
+    guard key.count == 32, old.count == 32 else { throw LedgerReceiptTrustError.invalidKey }
+    let directory = try keyDirectory()
+    try LedgerReceiptKeyFile.keepReplacedKey(
+      recoveryKeyText(account: account, key: old), account: account, in: directory)
+    // Every copy is changed in place, so there is never a moment without a key. If one change
+    // fails, choosing the recovery key again finishes the rest.
+    for synchronizable in [true, false]
+    where try read(account: account, synchronizable: synchronizable) != nil {
+      let query: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: service,
+        kSecAttrAccount as String: account,
+        kSecAttrSynchronizable as String: synchronizable,
+      ]
+      let status = SecItemUpdate(
+        query as CFDictionary, [kSecValueData as String: key] as CFDictionary)
+      guard status == errSecSuccess else { throw LedgerReceiptTrustError.keychain(status) }
+    }
+    if try LedgerReceiptKeyFile.read(account: account, in: directory) != nil {
+      try LedgerReceiptKeyFile.replace(key, account: account, in: directory)
+    }
+  }
+
+  private static func recoveryKeyText(account: String, key: Data) -> Data {
+    Data([recoveryKeyHeader, account, CanonicalReceiptDigest.hex(key), ""]
+      .joined(separator: "\n").utf8)
   }
 
   private static func hexBytes(_ text: String) -> Data? {
@@ -444,6 +475,9 @@ package enum LedgerReceiptTrustError: Error, Equatable, Sendable {
   case invalidKey
   /// Moving keys found a different key already at the destination.
   case conflictingKeys
+  /// The key on this Mac doesn't open the ledger and the recovery key does, so the stored key may
+  /// be replaced once the person agrees.
+  case storedKeyIsWrong
   /// Moving keys couldn't read a key back from its new place, so its old copy was kept.
   case moveNotVerified
   case file(Int32)

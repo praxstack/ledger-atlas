@@ -359,23 +359,67 @@ public final class LedgerStore {
   }
 
   /// Installs the receipt key from a recovery key file made on another Mac, after checking
-  /// that the file was made for the ledger at `url` and that its key opens it (#182). A
-  /// different key already on this Mac is never replaced.
-  package static func installRecoveryKey(_ file: Data, for url: URL) throws {
+  /// that the file was made for the ledger at `url` and that its key opens it (#182).
+  ///
+  /// A different key already on this Mac is replaced only when it opens neither this ledger nor
+  /// any of `others`, the recovery key opens this one, and the person agreed (`replacing`).
+  /// Without that agreement the call throws `storedKeyIsWrong`; a stored key that still opens a
+  /// ledger gives `conflictingKeys` (#226).
+  package static func installRecoveryKey(
+    _ file: Data, for url: URL, replacing: Bool = false, keepingKeyFor others: [URL] = []
+  ) throws {
     let candidate = try LedgerReceiptTrust.recoveryKey(from: file, for: url)
-    // A key already on this Mac, wherever it is kept, is never replaced or shadowed.
     if let existing = try LedgerReceiptTrust.key(for: url, create: false) {
-      guard existing == candidate.key else { throw LedgerReceiptTrustError.conflictingKeys }
+      if existing == candidate.key { return }
+      guard signaturesFail(at: url, trustKey: existing) else {
+        throw LedgerReceiptTrustError.conflictingKeys
+      }
+      _ = try openReadOnly(at: url, trustKey: candidate.key)
+      // Two ledgers made from the same backup share one key account.
+      for other in others where !sameLedgerFile(other, url) {
+        guard (try? LedgerReceiptTrust.recoveryKey(from: file, for: other)) != nil else { continue }
+        guard signaturesFail(at: other, trustKey: existing) else {
+          throw LedgerReceiptTrustError.conflictingKeys
+        }
+      }
+      guard replacing else { throw LedgerReceiptTrustError.storedKeyIsWrong }
+      try LedgerReceiptTrust.replaceKey(
+        existing, with: candidate.key, account: candidate.account)
       return
     }
     _ = try openReadOnly(at: url, trustKey: candidate.key)
     try LedgerReceiptTrust.installRecoveryKey(candidate.key, account: candidate.account)
   }
 
-  /// `suppliedKey` checks the ledger with a key that is not on this Mac yet.
-  private static func openReadOnly(at url: URL, trustKey suppliedKey: Data?) throws
-    -> LedgerStore
-  {
+  /// True when this Mac has a receipt key for the ledger and the receipt signatures it checks are
+  /// the only thing wrong: the key is an old or different one, or the import record was changed.
+  /// Never makes a ledger openable; it only decides what the person is told (#226).
+  package static func receiptKeyDoesNotMatch(at url: URL) -> Bool {
+    guard let key = try? LedgerReceiptTrust.key(for: url, create: false) else { return false }
+    return signaturesFail(at: url, trustKey: key)
+  }
+
+  /// True only when the ledger can be read, `trustKey` doesn't open it, and everything but the
+  /// receipt signatures is sound. A ledger that can't be read says nothing about the key.
+  private static func signaturesFail(at url: URL, trustKey: Data) -> Bool {
+    do {
+      _ = try openReadOnly(at: url, trustKey: trustKey, wrongKeyIsMissing: true)
+      return false
+    } catch { return error as? Error == .receiptKeyMissing }
+  }
+
+  private static func sameLedgerFile(_ left: URL, _ right: URL) -> Bool {
+    var first = stat()
+    var second = stat()
+    return stat(left.path, &first) == 0 && stat(right.path, &second) == 0
+      && first.st_dev == second.st_dev && first.st_ino == second.st_ino
+  }
+
+  /// `suppliedKey` checks the ledger with a key that is not on this Mac yet. `wrongKeyIsMissing`
+  /// reports a ledger that only that key's signatures refuse as `receiptKeyMissing`.
+  private static func openReadOnly(
+    at url: URL, trustKey suppliedKey: Data?, wrongKeyIsMissing: Bool = false
+  ) throws -> LedgerStore {
     try validateNoSQLiteCompanions(at: url)
     // Prefer a read-write description even though SQLite opens this connection read-only. With a
     // read-only one, a save on another connection in this process intermittently failed to take
@@ -423,7 +467,8 @@ public final class LedgerStore {
     } catch {
       let failure = reported(error, on: database)
       let keyMissing =
-        failure == .incompatibleCanonicalStore && keyLookedUp && trustKey == nil
+        failure == .incompatibleCanonicalStore && keyLookedUp
+        && (trustKey == nil || wrongKeyIsMissing)
         && failedOnlyForMissingKey(database)
       sqlite3_close(database)
       throw keyMissing ? Error.receiptKeyMissing : failure

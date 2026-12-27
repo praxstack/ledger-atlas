@@ -54,6 +54,9 @@ public enum LedgerStoreLifecycle {
     /// The ledger holds imported history and its receipt key isn't on this Mac. Nothing is
     /// damaged; installing the key (or the Keys folder) lets it open (#182).
     case receiptKeyMissing
+    /// The receipt key on this Mac isn't the one that signed the ledger's import record, and
+    /// nothing else is wrong. The recovery key saved for the ledger tells which it is (#226).
+    case receiptKeyMismatch
     /// The disk hasn't room for the files an upgrade writes. Nothing was changed (#180).
     case insufficientSpace
     /// The disk filled up while the ledger was being opened.
@@ -2448,6 +2451,9 @@ public enum LedgerStoreLifecycle {
     } catch let error as Error { throw error } catch LedgerStore.Error.receiptKeyMissing {
       throw Error.receiptKeyMissing
     } catch let error as LedgerStore.Error {
+      if error == .incompatibleCanonicalStore, LedgerStore.receiptKeyDoesNotMatch(at: url) {
+        throw Error.receiptKeyMismatch
+      }
       throw storageFailure(error) ?? Error.invalidStore
     } catch { throw Error.invalidStore }
   }

@@ -1197,6 +1197,13 @@ private enum FlowTestError: Error { case sqlite, injected }
     !LedgerAtlasRootView.shouldRemoveRefusedCopy(
       .init(
         kind: .failed, recoveryImageExists: false, message: nil, failure: .receiptKeyMissing)))
+  let mismatch = LedgerAtlasRootView.lifecycleFailureMessage(
+    .open, LedgerStoreLifecycle.Error.receiptKeyMismatch)
+  #expect(mismatch == LedgerAtlasRootView.receiptKeyMismatchExplanation)
+  #expect(
+    LedgerLifecycleOutcome(
+      kind: .failed, recoveryImageExists: false, message: nil, failure: .receiptKeyMismatch
+    ).needsRecoveryKey)
   #expect(
     LedgerAtlasRootView.recoveryKeyFailureMessage(for: LedgerReceiptTrustError.invalidKey)
       .hasPrefix("This file isn't the recovery key for this ledger."))

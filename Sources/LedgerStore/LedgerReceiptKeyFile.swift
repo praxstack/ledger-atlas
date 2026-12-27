@@ -1,4 +1,5 @@
 import Foundation
+import LedgerCore
 
 #if canImport(Darwin)
   import Darwin
@@ -49,6 +50,18 @@ package enum LedgerReceiptKeyFile {
   /// kept. The file appears whole or not at all: it is written to a temporary name, synced, and
   /// then linked into place, which fails rather than replacing an existing key.
   package static func store(_ value: Data, account: String, in directory: URL) throws -> Data {
+    try write(value, account: account, in: directory, replacing: false)
+  }
+
+  /// Puts `value` in the place of the key kept for `account`. Readers see the old key or the new
+  /// one, never a partial file. The caller checks first that the old key is the wrong one (#226).
+  package static func replace(_ value: Data, account: String, in directory: URL) throws {
+    _ = try write(value, account: account, in: directory, replacing: true)
+  }
+
+  private static func write(
+    _ value: Data, account: String, in directory: URL, replacing: Bool
+  ) throws -> Data {
     guard value.count == 32, isSafeName(account) else { throw LedgerReceiptTrustError.invalidKey }
     try FileManager.default.createDirectory(
       at: directory, withIntermediateDirectories: true,
@@ -72,7 +85,9 @@ package enum LedgerReceiptKeyFile {
     if failure == nil, fsync(descriptor) != 0 { failure = errno }
     close(descriptor)
     if let failure { throw LedgerReceiptTrustError.file(failure) }
-    if link(temporary, final) != 0 {
+    if replacing {
+      guard rename(temporary, final) == 0 else { throw LedgerReceiptTrustError.file(errno) }
+    } else if link(temporary, final) != 0 {
       guard errno == EEXIST else { throw LedgerReceiptTrustError.file(errno) }
       guard let existing = try read(account: account, in: directory) else {
         throw LedgerReceiptTrustError.invalidKey
@@ -85,6 +100,34 @@ package enum LedgerReceiptKeyFile {
       close(folder)
     }
     return value
+  }
+
+  /// Keeps the text of a key that is about to be replaced, readable only by this user. The name
+  /// carries the start of the text's digest, so the same key is kept once.
+  package static func keepReplacedKey(_ text: Data, account: String, in directory: URL) throws {
+    guard isSafeName(account) else { throw LedgerReceiptTrustError.invalidKey }
+    try FileManager.default.createDirectory(
+      at: directory, withIntermediateDirectories: true,
+      attributes: [.posixPermissions: NSNumber(value: 0o700)])
+    let name =
+      "Replaced \(account.prefix(8)) \(CanonicalReceiptDigest.sha256(text).prefix(8)).txt"
+    let path = directory.appendingPathComponent(name).path
+    let descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    if descriptor < 0 {
+      let failure = errno
+      guard failure == EEXIST,
+        try Data(contentsOf: URL(fileURLWithPath: path)) == text
+      else { throw LedgerReceiptTrustError.file(failure) }
+      return
+    }
+    let written = text.withUnsafeBytes { Foundation.write(descriptor, $0.baseAddress, text.count) }
+    var failure: Int32? = written == text.count ? nil : (written < 0 ? errno : EIO)
+    if failure == nil, fsync(descriptor) != 0 { failure = errno }
+    close(descriptor)
+    if let failure {
+      unlink(path)
+      throw LedgerReceiptTrustError.file(failure)
+    }
   }
 
   /// Accounts that have a key file in `directory`. None when the folder doesn't exist.
