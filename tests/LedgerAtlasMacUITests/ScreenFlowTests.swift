@@ -213,10 +213,11 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) asy
 }
 
 /// In a narrow window the five views side by side pushed New into the toolbar's overflow menu.
+/// 900 points is the narrowest the app allows; under 612 points of height it isn't a real window.
 @MainActor
 @Test func aNarrowWindowKeepsNewInTheToolbar() async throws {
   let root = try await MountedRoot(
-    showing: .ledger, size: NSSize(width: 900, height: 600), appWindow: true,
+    showing: .ledger, size: NSSize(width: 900, height: 700), appWindow: true,
     readsInProcess: true)
   defer { root.close() }
   #expect(!root.shows("Calendar"), "the views are still side by side: \(root.spoken())")
