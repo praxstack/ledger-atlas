@@ -22,6 +22,22 @@ public final class LedgerAppLock {
     var failedAttempts = 0
     var lockedUntil: Date?
     var locked = false
+    /// Missing in state saved by an earlier version.
+    var wait: Wait?
+  }
+
+  /// The wait after wrong passcodes, on the Mac's running time instead of its clock: setting the
+  /// clock can neither end the wait early nor stretch it.
+  private struct Wait: Codable {
+    let seconds: TimeInterval
+    /// The running time when the wait began.
+    let startedAt: TimeInterval
+
+    func remaining(at uptime: TimeInterval) -> TimeInterval {
+      // Running time restarts with the Mac; then at least `uptime` seconds have passed. This never
+      // counts more time than really passed, so a restart can only make the wait longer.
+      seconds - (uptime >= startedAt ? uptime - startedAt : uptime)
+    }
   }
 
   /// Default PBKDF2-HMAC-SHA256 work factor (OWASP 2023 guidance for SHA-256).
@@ -33,12 +49,14 @@ public final class LedgerAppLock {
   private static let service = "com.praxstack.ledgeratlas.app-lock.v1"
 
   private let now: @MainActor () -> Date
+  private let uptime: @MainActor () -> TimeInterval
   private let authenticate: @MainActor () async -> Bool
   private let write: Writer
   private let kdfIterations: UInt32
   private var digest: Data?
   public private(set) var failedAttempts = 0
   public private(set) var lockedUntil: Date?
+  private var wait: Wait?
   public private(set) var isLocked = false
   public private(set) var storageUnavailable = false
 
@@ -46,12 +64,14 @@ public final class LedgerAppLock {
     reader: Reader? = nil,
     writer: Writer? = nil,
     now: @escaping @MainActor () -> Date = { .now },
+    uptime: @escaping @MainActor () -> TimeInterval = LedgerAppLock.secondsSinceStartup,
     authenticate: (@MainActor () async -> Bool)? = nil,
     kdfIterations: UInt32 = LedgerAppLock.defaultKDFIterations
   ) {
     let reader = reader ?? { try Storage().read($0) }
     write = writer ?? { try Storage().write($0, $1) }
     self.now = now
+    self.uptime = uptime
     self.kdfIterations = max(1, kdfIterations)
     self.authenticate = authenticate ?? Self.authenticateWithBiometrics
     do {
@@ -63,6 +83,8 @@ public final class LedgerAppLock {
       {
         failedAttempts = min(10, max(0, state.failedAttempts))
         lockedUntil = state.lockedUntil
+        wait = state.wait
+        settleWaitAfterRestart()
       }
     } catch {
       isLocked = true
@@ -133,7 +155,7 @@ public final class LedgerAppLock {
     isLocked = true
     guard !storageUnavailable else { return }
     _ = save(PersistedState(
-      failedAttempts: failedAttempts, lockedUntil: lockedUntil, locked: true))
+      failedAttempts: failedAttempts, lockedUntil: lockedUntil, locked: true, wait: wait))
   }
 
   public func unlock(with passcode: String) -> Bool {
@@ -159,14 +181,14 @@ public final class LedgerAppLock {
 
   private func recordFailure(lockApp: Bool) {
     failedAttempts = min(10, failedAttempts + 1)
-    if failedAttempts >= 10 {
-      lockedUntil = now().addingTimeInterval(15 * 60)
-    } else if failedAttempts >= 5 {
-      lockedUntil = now().addingTimeInterval(60)
+    if failedAttempts >= 5 {
+      let seconds: TimeInterval = failedAttempts >= 10 ? 15 * 60 : 60
+      lockedUntil = now().addingTimeInterval(seconds)
+      wait = Wait(seconds: seconds, startedAt: uptime())
     }
     if lockApp { isLocked = true }
     _ = save(PersistedState(
-      failedAttempts: failedAttempts, lockedUntil: lockedUntil, locked: isLocked))
+      failedAttempts: failedAttempts, lockedUntil: lockedUntil, locked: isLocked, wait: wait))
   }
 
   public func unlockWithBiometrics() async -> Bool {
@@ -176,14 +198,34 @@ public final class LedgerAppLock {
   }
 
   public var lockoutMessage: String? {
-    guard let lockedUntil else { return nil }
-    let remaining = max(0, Int(lockedUntil.timeIntervalSince(now()).rounded(.up)))
+    let remaining = Int(lockoutRemaining.rounded(.up))
     guard remaining > 0 else { return nil }
     return "Too many attempts. Try again in \(remaining) seconds."
   }
 
-  private var isLockoutActive: Bool {
-    lockedUntil.map { $0 > now() } ?? false
+  /// A wait saved before the Mac restarted counts on from this start. Left as saved, it would
+  /// come back once the Mac has run for as long as it had when the wait began.
+  private func settleWaitAfterRestart() {
+    let uptime = uptime()
+    guard let saved = wait, uptime < saved.startedAt else { return }
+    let remaining = saved.remaining(at: uptime)
+    wait = remaining > 0 ? Wait(seconds: remaining, startedAt: uptime) : nil
+    if wait == nil { lockedUntil = nil }
+    let state = PersistedState(
+      failedAttempts: failedAttempts, lockedUntil: lockedUntil, locked: isLocked, wait: wait)
+    // If this can't be saved now, the next start settles it again.
+    if let data = try? JSONEncoder().encode(state) { try? write(Self.stateAccount, data) }
+  }
+
+  private var isLockoutActive: Bool { lockoutRemaining > 0 }
+
+  private var lockoutRemaining: TimeInterval {
+    wait?.remaining(at: uptime()) ?? lockedUntil?.timeIntervalSince(now()) ?? 0
+  }
+
+  /// Seconds since the Mac started, sleep included. Nobody can set this clock.
+  nonisolated public static func secondsSinceStartup() -> TimeInterval {
+    TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000
   }
 
   private func save(_ state: PersistedState) -> Bool {
@@ -202,6 +244,7 @@ public final class LedgerAppLock {
     isLocked = state.locked
     failedAttempts = state.failedAttempts
     lockedUntil = state.lockedUntil
+    wait = state.wait
     storageUnavailable = false
   }
 

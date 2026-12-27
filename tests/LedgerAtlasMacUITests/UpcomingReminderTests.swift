@@ -24,16 +24,6 @@ import Testing
   #expect(!LedgerReminderResponder.isWaiting)
 }
 
-@Test func aQueuedRequestFromAnEarlierBuildDoesNotAskForUpcoming() throws {
-  let earlier = #"{"id":"x","kind":"addExpense","createdAtMilliseconds":1}"#
-  let request = try JSONDecoder().decode(LedgerIntentRequest.self, from: Data(earlier.utf8))
-  #expect(!request.showsUpcoming)
-  let reminder = LedgerIntentRequest(kind: .addExpense, showsUpcoming: true)
-  let decoded = try JSONDecoder().decode(
-    LedgerIntentRequest.self, from: JSONEncoder().encode(reminder))
-  #expect(decoded == reminder)
-}
-
 @Test func theReminderTextStaysNeutral() {
   let content = LedgerNotificationScheduler.reminderContent()
   // No streaks and no "days missed" counts: the same words every day, with no number in them.

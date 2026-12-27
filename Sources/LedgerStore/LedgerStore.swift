@@ -93,6 +93,17 @@ public final class LedgerStore {
     case unsupportedReceipt
     /// The receipt was removed. Removed receipts never change again.
     case receiptRemoved
+    /// Another connection or app held the ledger's lock past the busy timeout. Nothing was
+    /// written; the same request can be tried again.
+    case busy
+    /// The disk has no room left for the write. Nothing was written.
+    case storageFull
+    /// Reading or writing the disk failed. The code is SQLite's extended result code, or the
+    /// `errno` of a backup's own file copy.
+    case ioFailure(code: Int32)
+    /// A Ledger Atlas ledger saved with another schema version than this build's.
+    case schemaMismatch
+    /// Any other SQLite failure, by its extended result code.
     case sqliteFailure(code: Int32)
     /// A package with import history needs this Mac to hold the ledger's receipt key, which
     /// iCloud Keychain carries between Macs. Nothing was written.
@@ -108,14 +119,12 @@ public final class LedgerStore {
     /// first (#182).
     case receiptKeyMissing
 
-    fileprivate var preservesMutationError: Bool {
+    /// The Mac stopped the work (a lock, a full disk, a failed read or write). The ledger
+    /// itself was not found to be wrong, so it must never be called damaged.
+    package var isStorageFailure: Bool {
       switch self {
-      case .categoryCycleDetected, .categoryHasActiveChildren, .accountGroupHasActiveAccounts,
-        .revisionConflict, .duplicateTagName, .importPlanNotApplicable, .importGraphKeyMissing,
-        .importGraphSchemaMismatch, .importGraphMismatch, .unsupportedReceipt, .receiptRemoved:
-        true
-      default:
-        false
+      case .busy, .storageFull, .ioFailure: true
+      default: false
       }
     }
   }
@@ -203,7 +212,7 @@ public final class LedgerStore {
     package let revision: LedgerTransactionRevision
   }
 
-  private let database: OpaquePointer
+  let database: OpaquePointer
   private let pinnedIdentity: stat?
   private let url: URL?
   private let isMutable: Bool
@@ -409,9 +418,12 @@ public final class LedgerStore {
       try validateNoSQLiteCompanions(at: url)
       return LedgerStore(database: database, identity: identity, url: url)
     } catch {
-      let keyMissing = keyLookedUp && trustKey == nil && failedOnlyForMissingKey(database)
+      let failure = reported(error, on: database)
+      let keyMissing =
+        failure == .incompatibleCanonicalStore && keyLookedUp && trustKey == nil
+        && failedOnlyForMissingKey(database)
       sqlite3_close(database)
-      throw keyMissing ? Error.receiptKeyMissing : Error.incompatibleCanonicalStore
+      throw keyMissing ? Error.receiptKeyMissing : failure
     }
   }
 
@@ -512,7 +524,12 @@ public final class LedgerStore {
     do {
       try mutationTestHook?(.afterPinnedOpen)
       try execute("PRAGMA foreign_keys=ON", on: database)
-      guard scalarInt("PRAGMA foreign_keys", on: database) == 1 else {
+      // Each commit reaches the disk itself, not just its cache, as the journal's folder
+      // already does (`csqlite_sync_directory`).
+      try execute("PRAGMA fullfsync=ON", on: database)
+      guard scalarInt("PRAGMA foreign_keys", on: database) == 1,
+        scalarInt("PRAGMA fullfsync", on: database) == 1
+      else {
         throw Error.incompatibleCanonicalStore
       }
       try validateCanonicalJournalMode(on: database)
@@ -549,8 +566,9 @@ public final class LedgerStore {
         }
         try execute("COMMIT", on: database)
       } catch {
+        let failure = reported(error, on: database)
         sqlite3_exec(database, "ROLLBACK", nil, nil, nil)
-        throw error
+        throw failure
       }
       let stateBeforeCheck: FileState?
       let checked: CheckedRead
@@ -586,9 +604,12 @@ public final class LedgerStore {
       store.rememberCoreSnapshot(checked.snapshot, readFrom: stateBeforeCheck)
       return store
     } catch {
-      let keyMissing = keyLookedUp && trustKey == nil && failedOnlyForMissingKey(database)
+      let failure = reported(error, on: database)
+      let keyMissing =
+        failure == .incompatibleCanonicalStore && keyLookedUp && trustKey == nil
+        && failedOnlyForMissingKey(database)
       _ = csqlite_close_pinned(database, registration)
-      throw keyMissing ? Error.receiptKeyMissing : Error.incompatibleCanonicalStore
+      throw keyMissing ? Error.receiptKeyMissing : failure
     }
   }
 
@@ -615,8 +636,9 @@ public final class LedgerStore {
       }
       return snapshot
     } catch {
+      let failure = Self.reported(error, on: database)
       _ = try? Self.execute("ROLLBACK", on: database)
-      throw Error.incompatibleCanonicalStore
+      throw failure
     }
   }
 
@@ -669,15 +691,17 @@ public final class LedgerStore {
         hasImportHistory: importReceiptCount > 0, importGraph: importGraph,
         unmaterializedEventCount: unmaterialized, importGraphTooLarge: importGraphTooLarge)
     } catch {
+      let failure = Self.reported(error, on: database)
       _ = try? Self.execute("ROLLBACK", on: database)
-      throw Error.incompatibleCanonicalStore
+      throw failure
     }
   }
 
   /// `reusingPreservedSource` only from a read transaction this store began itself, so the
   /// rows it caches are committed ones.
-  private func readSnapshotContents(
-    forPortableExport: Bool = false, reusingPreservedSource: Bool = false
+  func readSnapshotContents(
+    forPortableExport: Bool = false, reusingPreservedSource: Bool = false,
+    includingPreservedSource: Bool = true
   ) throws -> LedgerReadSnapshot {
     let snapshot: LedgerReadSnapshot
     if reusingPreservedSource, let cached = cachedCoreSnapshot() {
@@ -703,8 +727,9 @@ public final class LedgerStore {
       recurrenceRules: try Self.loadRecurrenceRules(on: database),
       budgets: try Self.loadBudgets(on: database),
       installmentPlans: try Self.loadInstallmentPlans(on: database),
-      preservedSource: reusingPreservedSource
-        ? try cachedPreservedSource() : try Self.loadPreservedSource(on: database),
+      preservedSource: !includingPreservedSource
+        ? [] : reusingPreservedSource
+          ? try cachedPreservedSource() : try Self.loadPreservedSource(on: database),
       tags: try Self.loadTags(on: database),
       transactionTemplates: try Self.loadTransactionTemplates(on: database),
       memos: try Self.loadMemos(on: database),
@@ -896,7 +921,7 @@ public final class LedgerStore {
         transactionID: request.transactionID, revisionID: request.expectedCurrentRevisionID,
         in: snapshot)
     }
-    guard predecessor.lifecycle == .active, request.createdAt >= predecessor.createdAt else {
+    guard predecessor.lifecycle == .active else {
       throw Error.incompatibleCanonicalStore
     }
     guard request.draft.origin == predecessor.draft.origin else {
@@ -905,7 +930,8 @@ public final class LedgerStore {
     let revision = try makeRevision(
       transactionID: request.transactionID, number: predecessor.revision + 1,
       predecessorID: predecessor.id,
-      draft: request.draft, lifecycle: .active, createdAt: request.createdAt)
+      draft: request.draft, lifecycle: .active,
+      createdAt: Self.creationTime(request.createdAt, after: predecessor))
     let storedTags = try lookup?.tags ?? Self.loadRevisionTags(on: database)
     let previousTags = storedTags[predecessor.id] ?? .empty
     let tags = previousTags.carriedForward(replacing: request.tags)
@@ -963,13 +989,14 @@ public final class LedgerStore {
     let predecessor = try Self.predecessor(
       transactionID: request.transactionID, revisionID: request.expectedCurrentRevisionID,
       in: snapshot)
-    guard predecessor.lifecycle == .active, request.createdAt >= predecessor.createdAt else {
+    guard predecessor.lifecycle == .active else {
       throw Error.incompatibleCanonicalStore
     }
     let revision = try makeRevision(
       transactionID: request.transactionID, number: predecessor.revision + 1,
       predecessorID: predecessor.id,
-      draft: predecessor.draft, lifecycle: .tombstoned, createdAt: request.createdAt)
+      draft: Self.withoutImportMarkers(predecessor.draft), lifecycle: .tombstoned,
+      createdAt: Self.creationTime(request.createdAt, after: predecessor))
     let previousTags = try Self.loadRevisionTags(on: database)[predecessor.id] ?? .empty
     if let existing = snapshot.revisionHistory.first(where: { $0.id == revision.id }) {
       guard Self.sameSubmission(existing, revision) else { throw Error.revisionConflict }
@@ -991,6 +1018,30 @@ public final class LedgerStore {
       on: database)
     guard sqlite3_changes(database) == 1 else { throw Error.incompatibleCanonicalStore }
     return .init(status: .committed, revision: revision)
+  }
+
+  /// Versions of an entry never go back in time, which the health check enforces. An imported
+  /// entry's first version carries the entry's own date, so one dated next month, or a Mac clock
+  /// set back, would otherwise refuse every edit until that day.
+  private static func creationTime(
+    _ requested: UTCInstant, after predecessor: LedgerTransactionRevision
+  ) -> UTCInstant {
+    max(requested, predecessor.createdAt)
+  }
+
+  /// The import's own markers prove where an entry came from and stay on its first version
+  /// only; the health check refuses a second copy. Without this, deleting an imported entry
+  /// nobody had edited yet always failed.
+  static func withoutImportMarkers(_ draft: LedgerTransactionDraft) throws -> LedgerTransactionDraft
+  {
+    guard draft.sourceLiterals.contains(where: { $0.field.hasPrefix("import.") }) else {
+      return draft
+    }
+    return try LedgerTransactionDraft(
+      effects: draft.effects, categoryID: draft.categoryID, kind: draft.kind,
+      occurredAt: draft.occurredAt, note: draft.note, roundingPolicy: draft.roundingPolicy,
+      sourceLiterals: draft.sourceLiterals.filter { !$0.field.hasPrefix("import.") },
+      origin: draft.origin)
   }
 
   public func createAccount(_ account: LedgerAccount) throws {
@@ -1224,7 +1275,7 @@ public final class LedgerStore {
     else { throw Error.incompatibleCanonicalStore }
   }
 
-  private static func writeAccountPreferences(_ account: LedgerAccount, on database: OpaquePointer)
+  static func writeAccountPreferences(_ account: LedgerAccount, on database: OpaquePointer)
     throws
   {
     let isDefault = account.groupID == nil && account.displayOrder == 0 && !account.hidden
@@ -1285,7 +1336,7 @@ public final class LedgerStore {
     }
   }
 
-  private static func writeCategoryTree(_ category: LedgerCategory, on database: OpaquePointer)
+  static func writeCategoryTree(_ category: LedgerCategory, on database: OpaquePointer)
     throws
   {
     let isDefault = category.parentID == nil && category.displayOrder == 0 && !category.hidden
@@ -1309,7 +1360,7 @@ public final class LedgerStore {
       ], on: database)
   }
 
-  private static func writeBudget(_ budget: LedgerBudget, on database: OpaquePointer) throws {
+  static func writeBudget(_ budget: LedgerBudget, on database: OpaquePointer) throws {
     try ensureOrigin(budget.origin, on: database)
     try run(
       """
@@ -1331,7 +1382,7 @@ public final class LedgerStore {
       ], on: database)
   }
 
-  private static func writeRecurrence(_ rule: LedgerRecurrenceRule, on database: OpaquePointer)
+  static func writeRecurrence(_ rule: LedgerRecurrenceRule, on database: OpaquePointer)
     throws
   {
     try ensureOrigin(rule.origin, on: database)
@@ -1377,7 +1428,7 @@ public final class LedgerStore {
       ], on: database)
   }
 
-  private static func writeInstallment(_ plan: LedgerInstallmentPlan, on database: OpaquePointer)
+  static func writeInstallment(_ plan: LedgerInstallmentPlan, on database: OpaquePointer)
     throws
   {
     try ensureOrigin(plan.origin, on: database)
@@ -1576,7 +1627,9 @@ public final class LedgerStore {
       for rule in package.recurrenceRules { try Self.writeRecurrence(rule, on: database) }
       for budget in package.budgets { try Self.writeBudget(budget, on: database) }
       for plan in package.installmentPlans { try Self.writeInstallment(plan, on: database) }
-      try Self.writeImportedAnnotations(package, on: database)
+      try Self.writeImportedAnnotations(
+        tags: package.tags, revisionTags: package.revisionTags,
+        templates: package.transactionTemplates, memos: package.memos, on: database)
   }
 
   public func materializeImportedEvents() throws {
@@ -1607,6 +1660,7 @@ public final class LedgerStore {
     }
     let events = try loadEconomicEvents(on: database)
     let pairs = try importedTransferPairs(events: events, on: database)
+    let notes = try importedNotes(on: database)
     func ensureAccount(for event: ImportedEconomicEvent) throws {
       guard !knownAccounts.contains(event.accountID) else { return }
       try run(
@@ -1636,6 +1690,8 @@ public final class LedgerStore {
             try LedgerTransactionEffect(
               accountID: pair.credit.accountID, direction: .increase, amount: pair.credit.amount),
           ], categoryID: nil, kind: .transfer, occurredAt: pair.debit.occurredAt,
+          // The phone writes the same note on both sides of a transfer.
+          note: notes[pair.debit.id] ?? notes[pair.credit.id],
           sourceLiterals: [
             try LedgerSourceLiteral(field: "import.eventID.debit", literal: pair.debit.id),
             try LedgerSourceLiteral(field: "import.eventID.credit", literal: pair.credit.id),
@@ -1665,6 +1721,7 @@ public final class LedgerStore {
             try LedgerTransactionEffect(
               accountID: event.accountID, direction: event.direction, amount: event.amount)
           ], categoryID: categoryID, kind: event.kind, occurredAt: event.occurredAt,
+          note: notes[event.id],
           sourceLiterals: [
             try LedgerSourceLiteral(field: "import.eventID", literal: event.id)
           ], origin: origin),
@@ -1926,7 +1983,7 @@ public final class LedgerStore {
     }
   }
 
-  private static func load<T>(
+  static func load<T>(
     sql: String, on database: OpaquePointer, map: ([String]) throws -> T
   ) throws -> [T] {
     var statement: OpaquePointer?
@@ -1969,8 +2026,9 @@ public final class LedgerStore {
       try Self.execute("COMMIT", on: database)
       return count > 0
     } catch {
+      let failure = Self.reported(error, on: database)
       _ = try? Self.execute("ROLLBACK", on: database)
-      throw Error.incompatibleCanonicalStore
+      throw failure
     }
   }
 
@@ -1981,8 +2039,9 @@ public final class LedgerStore {
       try Self.execute("COMMIT", on: database)
       return result
     } catch {
+      let failure = Self.reported(error, on: database)
       _ = try? Self.execute("ROLLBACK", on: database)
-      throw Error.incompatibleCanonicalStore
+      throw failure
     }
   }
 
@@ -2025,8 +2084,9 @@ public final class LedgerStore {
       try Self.execute("COMMIT", on: database)
       return empty
     } catch {
+      let failure = Self.reported(error, on: database)
       _ = try? Self.execute("ROLLBACK", on: database)
-      throw Error.incompatibleCanonicalStore
+      throw failure
     }
   }
 
@@ -2122,8 +2182,9 @@ public final class LedgerStore {
       try Self.execute("COMMIT", on: database)
       return result
     } catch {
+      let failure = Self.reported(error, on: database)
       _ = try? Self.execute("ROLLBACK", on: database)
-      throw Error.incompatibleCanonicalStore
+      throw failure
     }
   }
 
@@ -2164,8 +2225,9 @@ public final class LedgerStore {
       serialized = bytes
       try Self.execute("COMMIT", on: database)
     } catch {
+      let failure = Self.reported(error, on: database)
       _ = try? Self.execute("ROLLBACK", on: database)
-      throw Error.incompatibleCanonicalStore
+      throw failure
     }
     defer { sqlite3_free(serialized) }
     let digest = SHA256.hash(
@@ -2190,8 +2252,9 @@ public final class LedgerStore {
       stagingDescriptor, temporaryLeaf,
       O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
       mode_t(S_IRUSR | S_IWUSR))
-    guard descriptor >= 0, fchmod(descriptor, mode_t(S_IRUSR | S_IWUSR)) == 0 else {
-      if descriptor >= 0 { Darwin.close(descriptor) }
+    guard descriptor >= 0 else { throw Self.fileFailure(errno) }
+    guard fchmod(descriptor, mode_t(S_IRUSR | S_IWUSR)) == 0 else {
+      Darwin.close(descriptor)
       throw Error.incompatibleCanonicalStore
     }
     var createdIdentity = stat()
@@ -2237,10 +2300,11 @@ public final class LedgerStore {
     let count = Int(byteCount)
     while offset < count {
       let written = Darwin.write(descriptor, serialized.advanced(by: offset), count - offset)
-      guard written > 0 else { throw Error.incompatibleCanonicalStore }
+      guard written > 0 else { throw Self.fileFailure(errno) }
       offset += written
     }
-    guard fsync(descriptor) == 0, fstat(descriptor, &createdIdentity) == 0,
+    guard fsync(descriptor) == 0 else { throw Self.fileFailure(errno) }
+    guard fstat(descriptor, &createdIdentity) == 0,
       createdIdentity.st_size == byteCount, Self.isSafeCanonicalFile(createdIdentity)
     else {
       throw Error.incompatibleCanonicalStore
@@ -2258,8 +2322,9 @@ public final class LedgerStore {
       }
       sqlite3_close(validationDatabase)
     } catch {
+      let failure = Self.reported(error, on: validationDatabase)
       sqlite3_close(validationDatabase)
-      throw Error.incompatibleCanonicalStore
+      throw failure
     }
     try backupTestHook?(.afterTemporaryFileValidated)
     var retainedValidatedIdentity = stat()
@@ -2338,7 +2403,7 @@ public final class LedgerStore {
       parentDescriptor, destinationLeaf,
       O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
       mode_t(S_IRUSR | S_IWUSR))
-    guard destination >= 0 else { throw Error.incompatibleCanonicalStore }
+    guard destination >= 0 else { throw fileFailure(errno) }
     var destinationIdentity = stat()
     guard fstat(destination, &destinationIdentity) == 0,
       isSafeCanonicalFile(destinationIdentity)
@@ -2364,12 +2429,13 @@ public final class LedgerStore {
           let count = buffer.withUnsafeBytes {
             Darwin.write(destination, $0.baseAddress!.advanced(by: written), amount - written)
           }
-          guard count > 0 else { throw Error.incompatibleCanonicalStore }
+          guard count > 0 else { throw fileFailure(errno) }
           written += count
         }
         offset += off_t(amount)
       }
-      guard fsync(destination) == 0,
+      guard fsync(destination) == 0 else { throw fileFailure(errno) }
+      guard
         backupTemporaryIsBound(
           source, createdIdentity: createdIdentity, parentDescriptor: stagingDescriptor,
           temporaryLeaf: temporaryLeaf)
@@ -2503,7 +2569,7 @@ public final class LedgerStore {
     hasher.update(data: data)
   }
 
-  private static func ensureOrigin(_ origin: LedgerOrigin, on database: OpaquePointer) throws {
+  static func ensureOrigin(_ origin: LedgerOrigin, on database: OpaquePointer) throws {
     if originMatches(origin, on: database) { return }
     try run(
       """
@@ -2515,7 +2581,7 @@ public final class LedgerStore {
     guard originMatches(origin, on: database) else { throw Error.incompatibleCanonicalStore }
   }
 
-  private static func placeholderResult(
+  static func placeholderResult(
     origin: LedgerOrigin, status: MutationStatus = .committed
   ) throws -> MutationResult {
     let accountID = String(repeating: "a", count: 64)
@@ -2637,13 +2703,13 @@ public final class LedgerStore {
       rememberCoreSnapshot(checked.snapshot, readFrom: stateAfterWrite)
       return result
     } catch {
+      let failure = Self.reported(error, on: database)
       // A rolled-back save leaves nothing behind, so forget the tables it wrote; otherwise one
       // refused save would send the next save down the full check.
       if (try? Self.execute("ROLLBACK", on: database)) != nil {
         writeWatch?.restore(writtenBefore)
       }
-      if let error = error as? Error, error.preservesMutationError { throw error }
-      throw Error.incompatibleCanonicalStore
+      throw failure
     }
   }
 
@@ -2797,10 +2863,15 @@ public final class LedgerStore {
   ) throws {
     guard
       scalarInt("PRAGMA application_id", on: database) == Int(CanonicalLedgerSchema.applicationID),
-      scalarText("SELECT value FROM ledger_meta WHERE key='schema_version'", on: database)
-        == String(CanonicalLedgerSchema.version),
       scalarText("SELECT value FROM ledger_meta WHERE key='ledger_identity'", on: database)
         == "ledger-atlas-canonical",
+      let version = scalarText(
+        "SELECT value FROM ledger_meta WHERE key='schema_version'", on: database)
+    else { throw Error.incompatibleCanonicalStore }
+    guard version == String(CanonicalLedgerSchema.version) else {
+      throw Int(version) == nil ? Error.incompatibleCanonicalStore : Error.schemaMismatch
+    }
+    guard
       scalarText("SELECT value FROM ledger_meta WHERE key='schema_fingerprint'", on: database)
         == CanonicalLedgerSchema.fingerprint,
       schemaObjects(on: database) == CanonicalLedgerSchema.expectedObjects,
@@ -2852,7 +2923,7 @@ public final class LedgerStore {
     return text(statement, column: 0)
   }
 
-  private static func text(_ statement: OpaquePointer, column: Int32) -> String? {
+  static func text(_ statement: OpaquePointer, column: Int32) -> String? {
     guard let value = sqlite3_column_text(statement, column) else { return nil }
     let byteCount = sqlite3_column_bytes(statement, column)
     guard byteCount >= 0 else { return nil }
@@ -2874,7 +2945,7 @@ public final class LedgerStore {
     return sqlite3_step(statement) == SQLITE_DONE
   }
 
-  private static func execute(_ sql: String, on database: OpaquePointer) throws {
+  static func execute(_ sql: String, on database: OpaquePointer) throws {
     let result = sqlite3_exec(database, sql, nil, nil, nil)
     // The extended code names the failure (for example which I/O step), where the primary code
     // alone says only "I/O error".
@@ -2894,11 +2965,49 @@ public final class LedgerStore {
                 .utf8))
         }
       #endif
-      throw Error.sqliteFailure(code: code)
+      switch code & 0xff {
+      case SQLITE_CORRUPT, SQLITE_NOTADB: throw Error.incompatibleCanonicalStore
+      default: throw storageFailure(code) ?? Error.sqliteFailure(code: code)
+      }
     }
   }
 
-  private enum SQLValue {
+  /// The typed failure for a SQLite code that says the Mac, not the ledger, stopped the work.
+  /// `SQLITE_CANTOPEN` is left out: the pinned VFS returns it for files it refuses (ADR 0010).
+  /// A ledger file moved or replaced while open is a refused file too. macOS's SQLite watches
+  /// for that itself and can stop the write before this store's own check does.
+  static func storageFailure(_ code: Int32) -> Error? {
+    if code == fileReplacedCode { return .incompatibleCanonicalStore }
+    return switch code & 0xff {
+    case SQLITE_BUSY, SQLITE_LOCKED: .busy
+    case SQLITE_FULL: .storageFull
+    case SQLITE_IOERR: .ioFailure(code: code)
+    default: nil
+    }
+  }
+
+  /// `SQLITE_IOERR_VNODE`: the open file was renamed, replaced or deleted. The macro does not
+  /// reach Swift.
+  static let fileReplacedCode = SQLITE_IOERR | (27 << 8)
+
+  /// The same for the `errno` of a file call; any other `errno` is a refused file.
+  static func fileFailure(_ code: Int32) -> Error {
+    switch code {
+    case ENOSPC, EDQUOT: .storageFull
+    case EIO, ENXIO, ENODEV: .ioFailure(code: code)
+    default: .incompatibleCanonicalStore
+    }
+  }
+
+  /// The error to report for work that failed on `database`. The checks only see a query that
+  /// returned nothing, so SQLite's last code tells a locked ledger or a failing disk from a
+  /// ledger that is wrong. Call this before ROLLBACK, which replaces that code.
+  private static func reported(_ error: any Swift.Error, on database: OpaquePointer) -> Error {
+    if let error = error as? Error, error != .incompatibleCanonicalStore { return error }
+    return storageFailure(sqlite3_extended_errcode(database)) ?? .incompatibleCanonicalStore
+  }
+
+  enum SQLValue {
     case text(String)
     case optionalText(String?)
     case int(Int)
@@ -2907,7 +3016,7 @@ public final class LedgerStore {
     case blob(Data)
   }
 
-  private static func run(_ sql: String, values: [SQLValue], on database: OpaquePointer) throws {
+  static func run(_ sql: String, values: [SQLValue], on database: OpaquePointer) throws {
     var statement: OpaquePointer?
     guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
       throw Error.incompatibleCanonicalStore
@@ -2921,7 +3030,7 @@ public final class LedgerStore {
     guard sqlite3_step(statement) == SQLITE_DONE else { throw Error.incompatibleCanonicalStore }
   }
 
-  private static func bind(_ value: SQLValue, to statement: OpaquePointer, at index: Int32) -> Bool
+  static func bind(_ value: SQLValue, to statement: OpaquePointer, at index: Int32) -> Bool
   {
     switch value {
     case .text(let text):
@@ -3430,10 +3539,11 @@ extension LedgerStore {
   /// Restores annotations from a portable package into an empty ledger. Rows are written as
   /// stored, including tombstoned tags that history still points at; foreign keys and the
   /// post-write health check reject dangling links.
-  fileprivate static func writeImportedAnnotations(
-    _ package: LedgerCanonicalPackage, on database: OpaquePointer
+  static func writeImportedAnnotations(
+    tags: [LedgerTag], revisionTags: [String: LedgerTagLinks],
+    templates: [LedgerTransactionTemplate], memos: [LedgerMemo], on database: OpaquePointer
   ) throws {
-    for tag in package.tags {
+    for tag in tags {
       try ensureOrigin(tag.origin, on: database)
       try run(
         "INSERT INTO main.ledger_tag(tag_id, name, origin_id, lifecycle) VALUES (?, ?, ?, ?)",
@@ -3441,14 +3551,14 @@ extension LedgerStore {
           .text(tag.id), .text(tag.name), .text(tag.origin.id), .text(tag.lifecycle.rawValue),
         ], on: database)
     }
-    for (revisionID, links) in package.revisionTags {
+    for (revisionID, links) in revisionTags {
       for tagID in links.tagIDs {
         try run(
           "INSERT INTO main.ledger_revision_tag(revision_id, tag_id) VALUES (?, ?)",
           values: [.text(revisionID), .text(tagID)], on: database)
       }
     }
-    for template in package.transactionTemplates {
+    for template in templates {
       try ensureOrigin(template.origin, on: database)
       try run(
         """
@@ -3470,7 +3580,7 @@ extension LedgerStore {
           values: [.text(template.id), .text(tagID)], on: database)
       }
     }
-    for memo in package.memos {
+    for memo in memos {
       try ensureOrigin(memo.origin, on: database)
       try run(
         """
@@ -3906,7 +4016,7 @@ extension LedgerStore {
       on: database) ?? Int.max
   }
 
-  fileprivate static func loadReceiptAttachments(on database: OpaquePointer) throws
+  static func loadReceiptAttachments(on database: OpaquePointer) throws
     -> [LedgerReceiptAttachment]
   {
     try load(
@@ -4138,7 +4248,7 @@ extension LedgerStore {
           switch step & 0xff {
           case SQLITE_CONSTRAINT, SQLITE_MISMATCH, SQLITE_TOOBIG, SQLITE_RANGE:
             throw Error.importGraphMismatch
-          default: throw Error.sqliteFailure(code: step)
+          default: throw storageFailure(step) ?? Error.sqliteFailure(code: step)
           }
         }
       }

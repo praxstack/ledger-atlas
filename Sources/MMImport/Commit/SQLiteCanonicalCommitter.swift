@@ -329,6 +329,7 @@ public struct SQLiteCanonicalCommitter: Sendable {
           graph: prepared.graph, request: request, database: database)
         try LedgerStore.materializeImportedEvents(
           on: database, categoryIDsByTransactionID: importedCategoryIDs)
+        try LedgerStore.applyImportedAccountGroups(on: database)
       } catch {
         throw CanonicalCommitError.canonicalWriteFailed
       }
@@ -1117,12 +1118,21 @@ public struct SQLiteCanonicalCommitter: Sendable {
 
     var categoryRows: [ImportedCategoryRow] = []
     var siblingOrders: [String: Int] = [:]
-    for record in categoryRecords.sorted(by: { recordID(for: $0, graph: graph) < recordID(for: $1, graph: graph) }) {
+    // The phone's own list order, which stays the same from one backup to the next.
+    let orderedCategories = categoryRecords.map { record -> (position: Int, uid: String, record: StagedRecordTarget) in
+      let sourceFields = fields(for: recordID(for: record, graph: graph))
+      return (
+        literal(sourceFields, aliases: MoneyManagerV19Vocabulary.displayOrderAliases)
+          .flatMap(Int.init) ?? 0,
+        literal(sourceFields, aliases: MoneyManagerV19Vocabulary.uidAliases) ?? "", record
+      )
+    }.sorted { ($0.position, $0.uid) < ($1.position, $1.uid) }
+    for record in orderedCategories.map(\.record) {
       let sourceRecordID = recordID(for: record, graph: graph)
       let sourceFields = fields(for: sourceRecordID)
       guard let uid = nonEmpty(literal(sourceFields, aliases: MoneyManagerV19Vocabulary.uidAliases))
       else { throw CanonicalCommitError.unsafeMapping }
-      let parentUID = normalizedParentUID(
+      let parentUID = Self.normalizedParentUID(
         nonEmpty(literal(sourceFields, aliases: MoneyManagerV19Vocabulary.parentCategoryAliases)))
       guard parentUID != uid, parentUID == nil || categoryRecordIDsByUID[parentUID!] != nil
       else { throw CanonicalCommitError.unsafeMapping }
@@ -1132,7 +1142,14 @@ public struct SQLiteCanonicalCommitter: Sendable {
       switch usageByCategory[uid, default: []] {
       case [LedgerTransactionKind.income.rawValue]: kind = .income
       case [LedgerTransactionKind.expense.rawValue]: kind = .expense
-      default: kind = .neutral
+      default:
+        // Never used, or used both ways: what the phone calls it. A neutral category could not
+        // be picked for any income or expense.
+        switch literal(sourceFields, aliases: MoneyManagerV19Vocabulary.categoryTypeAliases) {
+        case "0": kind = .income
+        case "1": kind = .expense
+        default: kind = .neutral
+        }
       }
       let siblingKey = parentUID ?? ""
       let displayOrder = siblingOrders[siblingKey, default: 0]
@@ -1178,10 +1195,7 @@ public struct SQLiteCanonicalCommitter: Sendable {
     return eventCategoryIDs
   }
 
-  /// Maps REPEATTRANSACTION rows that Ledger Atlas can express exactly into recurring rules.
-  /// A rule starts on its NEXT_DATE, so occurrences Money Manager already generated (imported
-  /// as plain transactions) are never generated twice. A rule that cannot be mapped exactly
-  /// (unknown schedule, transfer, inexact REAL amount, unresolved account) is skipped and
+  /// Writes the repeating rules `importedRecurrences` can express exactly. Every other rule
   /// stays byte-preserved in the receipt; it never blocks the import.
   private func materializeMoneyManagerV19Recurrences(
     graph: StagingGraph, request: CanonicalCommitRequest, origin: LedgerOrigin,
@@ -1199,85 +1213,26 @@ public struct SQLiteCanonicalCommitter: Sendable {
       return
     }
     let fieldsByRecord = Dictionary(grouping: graph.fields.values, by: \.recordID)
-    // A rule on a debit card moves the account that pays it, like the card's entries (#207).
-    var accountLiterals: [[String: String]] = []
-    var groupLiterals: [[String: String]] = []
-    for (recordID, record) in graph.records.sorted(by: { $0.key < $1.key }) {
-      guard let table = graph.tables[record.tableID] else { continue }
-      let isAccount = MoneyManagerV19Vocabulary.accountTables.contains(table.name)
-      guard isAccount || MoneyManagerV19Vocabulary.assetGroupTables.contains(table.name) else {
-        continue
-      }
-      var literals: [String: String] = [:]
-      for field in fieldsByRecord[recordID] ?? [] {
-        if let literal = MoneyManagerV19Vocabulary.mappingLiteral(
-          storageClass: field.storageClass, payload: field.payload)
-        {
-          literals[field.columnName] = literal
-        }
-      }
-      if isAccount { accountLiterals.append(literals) } else { groupLiterals.append(literals) }
-    }
-    let cards = MoneyManagerV19Vocabulary.DebitCards(
-      accounts: accountLiterals, groups: groupLiterals)
-    for (recordID, record) in graph.records.sorted(by: { $0.key < $1.key }) {
-      guard let table = graph.tables[record.tableID],
-        MoneyManagerV19Vocabulary.recurrenceTables.contains(table.name)
-      else { continue }
-      let fields = fieldsByRecord[recordID] ?? []
-      func field(_ aliases: [String]) -> StagedFieldTarget? {
-        for alias in aliases {
-          if let match = fields.first(where: {
-            $0.columnName.caseInsensitiveCompare(alias) == .orderedSame
-          }) { return match }
-        }
+    let tables = MoneyManagerV19Vocabulary.accountTables
+      .union(MoneyManagerV19Vocabulary.assetGroupTables)
+      .union(MoneyManagerV19Vocabulary.recurrenceTables)
+    let records = graph.records.sorted(by: { $0.key < $1.key }).compactMap {
+      recordID, record -> LedgerImportedSource.Record? in
+      guard let table = graph.tables[record.tableID]?.name, tables.contains(table) else {
         return nil
       }
-      func text(_ aliases: [String]) -> String? {
-        guard let match = field(aliases),
-          let value = MoneyManagerV19Vocabulary.mappingLiteral(
-            storageClass: match.storageClass, payload: match.payload),
-          !value.isEmpty, value != "NULL", value != "null"
-        else { return nil }
-        return value
-      }
-      guard let uid = text(MoneyManagerV19Vocabulary.uidAliases),
-        let code = text(MoneyManagerV19Vocabulary.repeatTypeAliases),
-        let schedule = MoneyManagerV19Vocabulary.recurrence(forRepeatType: code),
-        let doType = text(MoneyManagerV19Vocabulary.doTypeAliases),
-        doType == "0" || doType == "1",
-        text(MoneyManagerV19Vocabulary.toAssetAliases) == nil,
-        let accountUID = text(MoneyManagerV19Vocabulary.assetAliases),
-        let account = accountsByUID[cards.movedAccount(accountUID)],
-        let amountField = field(MoneyManagerV19Vocabulary.recurrenceAmountAliases),
-        amountField.storageClass == CanonicalFieldStorageClass.real.rawValue,
-        let amount = MoneyManagerV19Vocabulary.recurrenceAmountLiteral(
-          realPayload: amountField.payload),
-        let nextLiteral = text(MoneyManagerV19Vocabulary.nextDateAliases),
-        let nextMilliseconds = Int64(nextLiteral),
-        let start = MoneyManagerV19Vocabulary.localDate(
-          epochMilliseconds: nextMilliseconds, in: zone)
-      else { continue }
-      let endLiteral = text(MoneyManagerV19Vocabulary.endDateAliases) ?? "0"
-      guard endLiteral == "0" else { continue }
-      let currency: String
-      if let currencyUID = text(MoneyManagerV19Vocabulary.currencyUIDAliases) {
-        guard let iso = currenciesByUID[currencyUID] else { continue }
-        currency = iso
-      } else {
-        currency = account.currency
-      }
-      guard currency == account.currency else { continue }
-      let kind: LedgerTransactionKind = doType == "0" ? .income : .expense
-      let categoryID = text(MoneyManagerV19Vocabulary.categoryAliases)
-        .flatMap { categoriesByUID[$0] }
-        .flatMap { row -> String? in
-          (row.kind == .income && kind == .income) || (row.kind == .expense && kind == .expense)
-            ? row.id : nil
-        }
-      let deleted = (text(MoneyManagerV19Vocabulary.deletedAliases) ?? "0") != "0"
-      let ruleID = MoneyManagerV19Vocabulary.recurrenceRuleID(
-        profileID: request.expectedManifest.profileID, sourceRuleUID: uid)
+      return .init(
+        id: recordID, table: table,
+        fields: (fieldsByRecord[recordID] ?? []).map {
+          .init(column: $0.columnName, storageClass: $0.storageClass, payload: $0.payload)
+        })
+    }
+    let rules = Self.importedRecurrences(
+      records: records, profileID: request.expectedManifest.profileID, zone: zone, origin: origin,
+      accountsByUID: accountsByUID,
+      categoriesByUID: categoriesByUID.mapValues { ($0.id, $0.kind) },
+      currenciesByUID: currenciesByUID)
+    for rule in rules {
       try run(
         database,
         sql: """
@@ -1289,19 +1244,86 @@ public struct SQLiteCanonicalCommitter: Sendable {
           ON CONFLICT(rule_id) DO NOTHING
           """,
         values: [
-          .text(ruleID), .text(origin.id), .text(account.id), .optionalText(categoryID),
-          .text(kind.rawValue), .text(amount), .text(currency),
-          .text(schedule.frequency.rawValue), .int(schedule.interval),
-          .optionalInt(schedule.frequency == .monthly ? start.day : nil),
-          .text(zoneColumns.0), .text(zoneColumns.1),
-          .int(start.year), .int(start.month), .int(start.day),
-          .text(deleted ? LedgerLifecycleState.tombstoned.rawValue
-            : LedgerLifecycleState.active.rawValue),
+          .text(rule.id), .text(origin.id), .text(rule.accountID), .optionalText(rule.categoryID),
+          .text(rule.kind.rawValue), .text(rule.amount.amount.rawLiteral),
+          .text(rule.amount.unitCode), .text(rule.frequency.rawValue), .int(rule.interval),
+          .optionalInt(rule.dayOfMonth), .text(zoneColumns.0), .text(zoneColumns.1),
+          .int(rule.start.year), .int(rule.start.month), .int(rule.start.day),
+          .text(rule.lifecycle.rawValue),
         ])
     }
   }
 
-  private func normalizedParentUID(_ value: String?) -> String? {
+  /// Maps REPEATTRANSACTION rows that Ledger Atlas can express exactly into recurring rules.
+  /// A rule starts on its NEXT_DATE, so occurrences Money Manager already generated (imported
+  /// as plain transactions) are never generated twice. A rule that cannot be mapped exactly
+  /// (unknown schedule, transfer, inexact REAL amount, unresolved account) is left out.
+  static func importedRecurrences(
+    records: [LedgerImportedSource.Record], profileID: String, zone: SourceTimeZone,
+    origin: LedgerOrigin, accountsByUID: [String: (id: String, currency: String)],
+    categoriesByUID: [String: (id: String, kind: LedgerCategoryKind)],
+    currenciesByUID: [String: String]
+  ) -> [LedgerRecurrenceRule] {
+    // A rule on a debit card moves the account that pays it, like the card's entries (#207).
+    func literals(in tables: Set<String>) -> [[String: String]] {
+      records.filter { tables.contains($0.table) }.map { record in
+        record.fields.reduce(into: [:]) { values, field in
+          if let literal = field.literal { values[field.column] = literal }
+        }
+      }
+    }
+    let cards = MoneyManagerV19Vocabulary.DebitCards(
+      accounts: literals(in: MoneyManagerV19Vocabulary.accountTables),
+      groups: literals(in: MoneyManagerV19Vocabulary.assetGroupTables))
+    var rules: [LedgerRecurrenceRule] = []
+    for record in records where MoneyManagerV19Vocabulary.recurrenceTables.contains(record.table) {
+      guard let uid = record.text(MoneyManagerV19Vocabulary.uidAliases),
+        let code = record.text(MoneyManagerV19Vocabulary.repeatTypeAliases),
+        let schedule = MoneyManagerV19Vocabulary.recurrence(forRepeatType: code),
+        let doType = record.text(MoneyManagerV19Vocabulary.doTypeAliases),
+        doType == "0" || doType == "1",
+        record.text(MoneyManagerV19Vocabulary.toAssetAliases) == nil,
+        let accountUID = record.text(MoneyManagerV19Vocabulary.assetAliases),
+        let account = accountsByUID[cards.movedAccount(accountUID)],
+        let amountField = record.field(MoneyManagerV19Vocabulary.recurrenceAmountAliases),
+        amountField.storageClass == CanonicalFieldStorageClass.real.rawValue,
+        let amount = MoneyManagerV19Vocabulary.recurrenceAmountLiteral(
+          realPayload: amountField.payload),
+        let nextLiteral = record.text(MoneyManagerV19Vocabulary.nextDateAliases),
+        let nextMilliseconds = Int64(nextLiteral),
+        let start = MoneyManagerV19Vocabulary.localDate(
+          epochMilliseconds: nextMilliseconds, in: zone)
+      else { continue }
+      let endLiteral = record.text(MoneyManagerV19Vocabulary.endDateAliases) ?? "0"
+      guard endLiteral == "0" else { continue }
+      let currency: String
+      if let currencyUID = record.text(MoneyManagerV19Vocabulary.currencyUIDAliases) {
+        guard let iso = currenciesByUID[currencyUID] else { continue }
+        currency = iso
+      } else {
+        currency = account.currency
+      }
+      guard currency == account.currency else { continue }
+      let kind: LedgerTransactionKind = doType == "0" ? .income : .expense
+      let categoryID = record.text(MoneyManagerV19Vocabulary.categoryAliases)
+        .flatMap { categoriesByUID[$0] }
+        .flatMap { $0.kind.accepts(kind) ? $0.id : nil }
+      let deleted = (record.text(MoneyManagerV19Vocabulary.deletedAliases) ?? "0") != "0"
+      guard
+        let rule = try? LedgerRecurrenceRule(
+          id: MoneyManagerV19Vocabulary.recurrenceRuleID(profileID: profileID, sourceRuleUID: uid),
+          origin: origin, accountID: account.id, categoryID: categoryID, kind: kind,
+          amount: CurrencyAmount(unitCode: currency, amount: ExactDecimal(amount)),
+          frequency: schedule.frequency, interval: schedule.interval,
+          dayOfMonth: schedule.frequency == .monthly ? start.day : nil, timeZone: zone,
+          start: start, lifecycle: deleted ? .tombstoned : .active)
+      else { continue }
+      rules.append(rule)
+    }
+    return rules
+  }
+
+  static func normalizedParentUID(_ value: String?) -> String? {
     guard let value else { return nil }
     switch value.trimmingCharacters(in: .whitespacesAndNewlines) {
     case "", "0", "-1", "NULL", "null": return nil

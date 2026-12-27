@@ -2088,6 +2088,113 @@ private func writeEmptyCanonicalFile(to url: URL) throws {
   #expect(chmod(url.path, mode_t(S_IRUSR | S_IWUSR)) == 0)
 }
 
+/// #190: a full disk, a locked file and another schema version each say so. None of them is a
+/// damaged ledger.
+@Test func aFullDiskIsReportedAsFullAndTheSaveCanBeRetried() throws {
+  var opened: OpaquePointer?
+  #expect(sqlite3_open(":memory:", &opened) == SQLITE_OK)
+  let database = try #require(opened)
+  for statement in CanonicalLedgerSchema.creationStatements {
+    #expect(sqlite3_exec(database, statement, nil, nil, nil) == SQLITE_OK)
+  }
+  #expect(
+    sqlite3_exec(
+      database,
+      "PRAGMA application_id=\(CanonicalLedgerSchema.applicationID); INSERT INTO ledger_meta(key, value) VALUES('schema_version', '\(CanonicalLedgerSchema.version)'), ('ledger_identity', 'ledger-atlas-canonical'), ('schema_fingerprint', '\(CanonicalLedgerSchema.fingerprint)')",
+      nil, nil, nil) == SQLITE_OK)
+  let app = LedgerApplication(
+    store: try LedgerStore(takingOwnershipOfValidatedCanonicalDatabase: database))
+  let origin = try LedgerOrigin(id: String(repeating: "1", count: 64), label: "local")
+  let memo = try LedgerMemo(
+    id: StableLedgerID.memo(origin: origin, localKey: String(repeating: "a", count: 64)),
+    body: String(repeating: "Synthetic note. ", count: 1_000),
+    date: SourceLocalDate(year: 2026, month: 1, day: 2), origin: origin)
+  // SQLite never sets the limit below the pages in use, so this leaves no room to grow.
+  #expect(sqlite3_exec(database, "PRAGMA max_page_count=1", nil, nil, nil) == SQLITE_OK)
+
+  #expect(throws: LedgerStore.Error.storageFull) { try app.saveMemo(memo) }
+  #expect(try app.snapshot().memos.isEmpty)
+
+  #expect(sqlite3_exec(database, "PRAGMA max_page_count=100000", nil, nil, nil) == SQLITE_OK)
+  try app.saveMemo(memo)
+  #expect(try app.snapshot().memos == [memo])
+}
+
+@Test func aLockHeldByAnotherConnectionIsReportedAsBusy() throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let url = directory.appendingPathComponent("ledger.sqlite")
+  try writeEmptyCanonicalFile(to: url)
+  // A connection opened here has no busy timeout, so the test doesn't wait out the real one.
+  var opened: OpaquePointer?
+  #expect(sqlite3_open(url.path, &opened) == SQLITE_OK)
+  let app = LedgerApplication(
+    store: try LedgerStore(takingOwnershipOfValidatedCanonicalDatabase: opened))
+  let origin = try LedgerOrigin(id: String(repeating: "1", count: 64), label: "local")
+  let account = try LedgerAccount(
+    id: StableLedgerID.account(origin: origin, localKey: String(repeating: "a", count: 64)),
+    name: "Cash", currencyUnit: "USD", origin: origin)
+  var other: OpaquePointer?
+  #expect(sqlite3_open(url.path, &other) == SQLITE_OK)
+  defer { sqlite3_close(other) }
+
+  // A reader lets the save write its rows and stops only its COMMIT.
+  #expect(
+    sqlite3_exec(other, "BEGIN; SELECT count(*) FROM ledger_meta", nil, nil, nil) == SQLITE_OK)
+  #expect(throws: LedgerStore.Error.busy) { try app.createAccount(account) }
+  #expect(sqlite3_exec(other, "COMMIT", nil, nil, nil) == SQLITE_OK)
+  try app.createAccount(account)
+  #expect(try app.snapshot().accounts == [account])
+
+  // An exclusive lock stops the checks themselves: their queries return nothing.
+  #expect(sqlite3_exec(other, "BEGIN EXCLUSIVE", nil, nil, nil) == SQLITE_OK)
+  #expect(throws: LedgerStore.Error.busy) { try app.snapshot() }
+  #expect(sqlite3_exec(other, "ROLLBACK", nil, nil, nil) == SQLITE_OK)
+  #expect(try app.snapshot().accounts == [account])
+}
+
+@Test func anotherSchemaVersionIsReportedAsSuch() throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let url = directory.appendingPathComponent("ledger.sqlite")
+  try writeEmptyCanonicalFile(to: url)
+  var database: OpaquePointer?
+  #expect(sqlite3_open(url.path, &database) == SQLITE_OK)
+  func setVersion(_ value: String) {
+    #expect(
+      sqlite3_exec(
+        database, "UPDATE ledger_meta SET value='\(value)' WHERE key='schema_version'", nil, nil,
+        nil) == SQLITE_OK)
+  }
+  defer { sqlite3_close(database) }
+
+  setVersion("\(CanonicalLedgerSchema.version + 1)")
+  #expect(throws: LedgerStore.Error.schemaMismatch) { try LedgerStore.openReadOnly(at: url) }
+  #expect(throws: LedgerStore.Error.schemaMismatch) { try LedgerStore.openForMutation(at: url) }
+  setVersion("not a version")
+  #expect(throws: LedgerStore.Error.incompatibleCanonicalStore) {
+    try LedgerStore.openReadOnly(at: url)
+  }
+}
+
+@Test func storageFailuresAreToldApartFromRefusedFiles() {
+  #expect(LedgerStore.storageFailure(SQLITE_BUSY) == .busy)
+  #expect(LedgerStore.storageFailure(SQLITE_FULL) == .storageFull)
+  let write = SQLITE_IOERR | (3 << 8)
+  #expect(LedgerStore.storageFailure(write) == .ioFailure(code: write))
+  // SQLITE_IOERR_VNODE: the ledger file was swapped while open. That is a refused file, not a
+  // failing disk, whichever check sees it first.
+  #expect(LedgerStore.storageFailure(6922) == .incompatibleCanonicalStore)
+  // The pinned writer answers "can't open" for a file it refuses, which is not a disk fault.
+  #expect(LedgerStore.storageFailure(SQLITE_CANTOPEN) == nil)
+  #expect(LedgerStore.storageFailure(SQLITE_CORRUPT) == nil)
+  #expect(LedgerStore.fileFailure(ENOSPC) == .storageFull)
+  #expect(LedgerStore.fileFailure(EIO) == .ioFailure(code: EIO))
+  #expect(LedgerStore.fileFailure(EEXIST) == .incompatibleCanonicalStore)
+}
+
 @Test func searchFiltersByAccountDateAmountCategoryMemoTagStatusAndCorrectionHistory() throws {
   let store = try makeApplicationStore()
   let app = LedgerApplication(store: store)
@@ -2469,6 +2576,131 @@ func b08RecurrenceGenerationIsBoundedAndAtomic(candidateCount: Int) throws {
   #expect(try row("transfer") == ExactDecimal("25"))
   // Net of all effects: transfer legs cancel; income minus expense.
   #expect(try ExactDecimal(report.totalLiteral) == ExactDecimal("60"))
+}
+
+/// #205: search reads the tags people make, and the words Transactions shows.
+@Test func searchFindsTagsAmountsAccountsAndCategories() throws {
+  let app = LedgerApplication(store: try makeApplicationStore())
+  let origin = try LedgerOrigin(id: String(repeating: "1", count: 64), label: "local")
+  let account = try LedgerAccount(
+    id: StableLedgerID.account(origin: origin, localKey: String(repeating: "a", count: 64)),
+    name: "Cash", currencyUnit: "USD", origin: origin)
+  let food = try LedgerCategory(
+    id: StableLedgerID.category(origin: origin, localKey: String(repeating: "b", count: 64)),
+    name: "Food", kind: .expense, origin: origin)
+  let trip = try LedgerTag(
+    id: StableLedgerID.tag(origin: origin, localKey: String(repeating: "c", count: 64)),
+    name: "Trip", origin: origin)
+  try app.createAccount(account)
+  try app.createCategory(food)
+  try app.createTag(trip)
+  let entry = try app.createTransaction(
+    idempotencyKey: String(repeating: "2", count: 64),
+    draft: expenseDraft(
+      accountID: account.id, categoryID: food.id, origin: origin, amount: "12.75", year: 2026,
+      month: 1, day: 5),
+    createdAt: UTCInstant(epochMilliseconds: 1), tags: LedgerTagLinks([trip.id]))
+
+  #expect(
+    try app.search(LedgerSearchQuery(tagContains: "trip")).map(\.id) == [entry.transactionID])
+  for text in ["trip", "12.75", "cash", "food"] {
+    let found = try app.search(LedgerSearchQuery(textContains: text))
+    #expect(found.map(\.id) == [entry.transactionID], "every shown word finds the entry")
+  }
+  #expect(try app.search(LedgerSearchQuery(textContains: "rent")).isEmpty)
+}
+
+/// #205: refused when saved, so a ledger that already holds one still opens.
+@Test func impossibleRulesAndBudgetsAreRefused() throws {
+  let app = LedgerApplication(store: try makeApplicationStore())
+  let origin = try LedgerOrigin(id: String(repeating: "1", count: 64), label: "local")
+  let account = try LedgerAccount(
+    id: StableLedgerID.account(origin: origin, localKey: String(repeating: "a", count: 64)),
+    name: "Cash", currencyUnit: "USD", origin: origin)
+  let food = try LedgerCategory(
+    id: StableLedgerID.category(origin: origin, localKey: String(repeating: "b", count: 64)),
+    name: "Food", kind: .expense, origin: origin)
+  try app.createAccount(account)
+  try app.createCategory(food)
+  let start = try SourceLocalDate(year: 2026, month: 3, day: 1)
+  func rule(_ amount: String, until: SourceLocalDate? = nil) throws -> LedgerRecurrenceRule {
+    try LedgerRecurrenceRule(
+      id: StableLedgerID.recurrenceRule(origin: origin, localKey: String(repeating: "2", count: 64)),
+      origin: origin, accountID: account.id, categoryID: food.id, kind: .expense,
+      amount: CurrencyAmount(unitCode: "USD", amount: ExactDecimal(amount)), frequency: .monthly,
+      interval: 1, timeZone: SourceTimeZone(fixedOffsetSeconds: 0), start: start, until: until)
+  }
+  func budget(_ amount: String) throws -> LedgerBudget {
+    try LedgerBudget(
+      id: StableLedgerID.budget(origin: origin, localKey: String(repeating: "3", count: 64)),
+      origin: origin, name: "Food", categoryID: food.id,
+      amount: CurrencyAmount(unitCode: "USD", amount: ExactDecimal(amount)), period: .monthly,
+      rollover: false, start: start)
+  }
+  let nothing = try rule("0")
+  let backwards = try rule("5", until: SourceLocalDate(year: 2026, month: 2, day: 28))
+  let negative = try budget("-1")
+  #expect(throws: LedgerCommandError.invalidRecurrence) { try app.createRecurrence(nothing) }
+  #expect(throws: LedgerCommandError.invalidRecurrence) { try app.createRecurrence(backwards) }
+  #expect(throws: LedgerCommandError.invalidBudget) { try app.createBudget(negative) }
+  try app.createRecurrence(rule("5", until: start))
+  try app.createBudget(budget("0"))
+  #expect(throws: LedgerCommandError.invalidRecurrence) {
+    try app.updateRecurrence(nothing, scope: .thisAndFuture)
+  }
+  #expect(throws: LedgerCommandError.invalidBudget) { try app.updateBudget(negative) }
+}
+
+@Test func packagesSayWhenTheyWereMade() throws {
+  let before = UTCInstant.currentEpochMilliseconds()
+  let exported = try LedgerApplication(store: try makeApplicationStore()).exportPackage()
+  #expect(exported.manifest.createdAtMilliseconds >= before)
+  #expect(exported.manifest.createdAtMilliseconds <= UTCInstant.currentEpochMilliseconds())
+}
+
+/// #193: the report's category rows and Insights must agree on the same ledger.
+@Test func activityReportCategoriesMatchInsights() throws {
+  let app = LedgerApplication(store: try makeApplicationStore())
+  let origin = try LedgerOrigin(id: String(repeating: "1", count: 64), label: "local")
+  let account = try LedgerAccount(
+    id: StableLedgerID.account(origin: origin, localKey: String(repeating: "a", count: 64)),
+    name: "Cash", currencyUnit: "USD", origin: origin)
+  try app.createAccount(account)
+  func category(_ local: String, _ name: String, _ kind: LedgerCategoryKind) throws
+    -> LedgerCategory
+  {
+    let category = try LedgerCategory(
+      id: StableLedgerID.category(origin: origin, localKey: String(repeating: local, count: 64)),
+      name: name, kind: kind, origin: origin)
+    try app.createCategory(category)
+    return category
+  }
+  let food = try category("b", "Food", .expense)
+  let corrections = try category("c", "Corrections", .neutral)
+  let when = try SourceTemporal(
+    resolving: SourceLocalDateTime(date: SourceLocalDate(year: 2026, month: 1, day: 5)),
+    in: SourceTimeZone(fixedOffsetSeconds: 0), precision: .day)
+  func post(
+    _ local: String, _ kind: LedgerTransactionKind, _ category: LedgerCategory,
+    _ direction: LedgerEffectDirection, _ amount: String
+  ) throws {
+    _ = try app.createTransaction(
+      idempotencyKey: String(repeating: local, count: 64),
+      draft: LedgerTransactionDraft(
+        effects: [
+          LedgerTransactionEffect(
+            accountID: account.id, direction: direction,
+            amount: CurrencyAmount(unitCode: "USD", amount: ExactDecimal(amount)))
+        ], categoryID: category.id, kind: kind, occurredAt: when, origin: origin),
+      createdAt: UTCInstant(epochMilliseconds: 1))
+  }
+  try post("2", .expense, food, .decrease, "30")
+  try post("4", .adjustment, corrections, .increase, "100")
+  try post("5", .adjustment, corrections, .decrease, "100")
+
+  let rows = try app.report(unitCode: "USD").categoryRows
+  #expect(rows.map(\.label) == ["Food"])
+  #expect(rows.first?.amountLiteral == "30")
 }
 
 @Test func activityReportSignsNegativeAdjustments() throws {

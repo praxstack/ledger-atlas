@@ -56,6 +56,10 @@ public enum LedgerStoreLifecycle {
     case receiptKeyMissing
     /// The disk hasn't room for the files an upgrade writes. Nothing was changed (#180).
     case insufficientSpace
+    /// The disk filled up while the ledger was being opened.
+    case storageFull
+    /// Reading or writing the disk failed. The code is SQLite's extended result code.
+    case ioFailure(code: Int32)
   }
 
   package enum TestPhase: Equatable, Sendable {
@@ -1599,6 +1603,18 @@ public enum LedgerStoreLifecycle {
   ) throws -> Inspection {
     let database = try openReadOnlyDatabase(source.descriptor)
     defer { sqlite3_close(database) }
+    do {
+      return try inspect(database, trustKey: trustKey, checkingCurrent: checkingCurrent)
+    } catch let error as Error where error == .invalidStore {
+      // The checks only see a query that returned nothing, so a locked file or a failing disk
+      // would read as a damaged ledger without SQLite's own code.
+      throw storageFailure(sqlite3_extended_errcode(database)) ?? error
+    }
+  }
+
+  private static func inspect(
+    _ database: OpaquePointer, trustKey: Data?, checkingCurrent: Bool
+  ) throws -> Inspection {
     let version = scalarText(database, "SELECT value FROM ledger_meta WHERE key='schema_version'")
     let fingerprint = scalarText(
       database, "SELECT value FROM ledger_meta WHERE key='schema_fingerprint'")
@@ -2413,7 +2429,23 @@ public enum LedgerStoreLifecycle {
       return store
     } catch let error as Error { throw error } catch LedgerStore.Error.receiptKeyMissing {
       throw Error.receiptKeyMissing
+    } catch let error as LedgerStore.Error {
+      throw storageFailure(error) ?? Error.invalidStore
     } catch { throw Error.invalidStore }
+  }
+
+  private static func storageFailure(_ code: Int32) -> Error? {
+    LedgerStore.storageFailure(code).flatMap(storageFailure)
+  }
+
+  /// The store failures that say the Mac stopped the open, not that the ledger is damaged.
+  static func storageFailure(_ error: LedgerStore.Error) -> Error? {
+    switch error {
+    case .busy: .busy
+    case .storageFull: .storageFull
+    case .ioFailure(let code): .ioFailure(code: code)
+    default: nil
+    }
   }
 
   private static func invoke(_ hook: TestHook?, _ phase: TestPhase) throws {

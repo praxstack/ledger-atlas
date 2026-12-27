@@ -35,7 +35,7 @@ public final class LedgerPortalController {
   @ObservationIgnored private var servedLedger: URL?
   /// Bumped when a start in progress must not go live (the ledger changed under it).
   @ObservationIgnored private var startGeneration = 0
-  @ObservationIgnored private var isStarting = false
+  @ObservationIgnored package private(set) var isStarting = false
 
   public init(portal: LedgerWebPortal = LedgerWebPortal()) {
     self.portal = portal
@@ -62,7 +62,14 @@ public final class LedgerPortalController {
     let generation = startGeneration
     isStarting = true
     defer { isStarting = false }
-    let started = try await portal.start(scope: scope, pages: pages)
+    let started: URL
+    do {
+      started = try await portal.start(scope: scope, pages: pages)
+    } catch {
+      // A lock during the start cancels the listener: say that, not that it failed.
+      if isLocked { throw Error.locked }
+      throw error
+    }
     // The app may have locked, or opened another ledger, while the listener was coming up.
     guard !isLocked else {
       stop(.locked)

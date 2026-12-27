@@ -115,6 +115,9 @@ final class CaptureSnapshots {
       (#"\b(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\b"#, "MONTH"),
       (#"\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b"#, "DAY"),
       (#"\b(Today|Yesterday|Tomorrow|today|yesterday|tomorrow)\b"#, "RELDAY"),
+      // A long fraction with no name beside it is a scroll bar's position, which reads 0 or 1 at
+      // either end. Where a list happens to rest is not what the screen says.
+      (#"^(\s*)\d+\.\d{6,}(\s*)$"#, "$1#$2"),
       (#"\d"#, "#"),
     ]
     return lines.map { line in
@@ -156,4 +159,13 @@ final class CaptureSnapshots {
     guard let x = UInt64(a, radix: 16), let y = UInt64(b, radix: 16) else { return nil }
     return (x ^ y).nonzeroBitCount
   }
+}
+
+/// A list resting a little further down reads the same; a named amount still shows its shape.
+@MainActor
+@Test func aMovedScrollBarIsNotAChangeOfWords() {
+  let top = CaptureSnapshots.normalise(["Import Review ", " 0", " 1"])
+  #expect(CaptureSnapshots.normalise(["Import Review ", " 0.9166666666666666", " 1"]) == top)
+  #expect(CaptureSnapshots.normalise(["Import Review 0.9166666666666666", " 0", " 1"]) != top)
+  #expect(CaptureSnapshots.normalise(["Cash, ₹12.50 ", " 12.50"]) == "Cash, ₹##.## \n ##.##")
 }

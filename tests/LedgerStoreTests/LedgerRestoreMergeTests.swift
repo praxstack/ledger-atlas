@@ -124,6 +124,63 @@ private struct MergeFixture {
   #expect(try twice.checksum() == result.checksum())
 }
 
+/// #200: each Mac gave its "Trip" tag its own random id. They are one tag after a merge.
+@Test func mergingLedgersThatBothMadeTheSameTagKeepsOneTag() throws {
+  let fixture = try MergeFixture()
+  let (open, _) = try fixture.seeded()
+  let backup = try fixture.copy(of: open)
+  func tag(_ local: Character, _ name: String) throws -> LedgerTag {
+    try LedgerTag(
+      id: StableLedgerID.tag(origin: fixture.origin, localKey: key(local)), name: name,
+      origin: fixture.origin)
+  }
+  let mine = try tag("d", "Trip")
+  let theirs = try tag("e", "trip")
+  let onlyTheirs = try tag("f", "Work")
+  try open.createTag(mine)
+  try backup.createTag(theirs)
+  try backup.createTag(onlyTheirs)
+  let tagged = try backup.createTransaction(
+    idempotencyKey: key("2"), draft: fixture.draft("7.50"),
+    createdAt: UTCInstant(epochMilliseconds: 2),
+    tags: LedgerTagLinks([theirs.id, onlyTheirs.id]))
+  let template = try LedgerTransactionTemplate(
+    capturing: fixture.draft("7.50"), tags: LedgerTagLinks([theirs.id]),
+    id: StableLedgerID.transactionTemplate(origin: fixture.origin, localKey: key("3")),
+    name: "Snack", origin: fixture.origin)
+  try backup.saveTransactionTemplate(template)
+
+  let merged = try LedgerApplication.mergedPackage(
+    current: try open.exportPackage(), incoming: try backup.exportPackage())
+  // The Work tag and the template; the second Trip is not a new record.
+  #expect(merged.summary.addedOther == 2)
+  let result = LedgerApplication(store: try makeMergeStore())
+  try result.importPackage(manifest: merged.manifest, payload: merged.payload)
+  let snapshot = try result.snapshot()
+  #expect(Set(snapshot.tags.map(\.name)) == ["Trip", "Work"])
+  #expect(snapshot.tags(forRevision: tagged.id) == (try LedgerTagLinks([mine.id, onlyTheirs.id])))
+  #expect(snapshot.transactionTemplates.map(\.tags) == [try LedgerTagLinks([mine.id])])
+
+  let again = try LedgerApplication.mergedPackage(
+    current: try result.exportPackage(), incoming: try backup.exportPackage())
+  #expect(again.summary.isEmpty)
+
+  // Renaming the kept tag, and even giving another tag its old name, keeps them joined.
+  try result.updateTag(
+    LedgerTag(id: mine.id, name: "Holidays", origin: mine.origin, lifecycle: .active))
+  try result.createTag(try tag("9", "Trip"))
+  let later = try backup.createTransaction(
+    idempotencyKey: key("4"), draft: fixture.draft("8.50"),
+    createdAt: UTCInstant(epochMilliseconds: 3), tags: LedgerTagLinks([theirs.id]))
+  let third = try LedgerApplication.mergedPackage(
+    current: try result.exportPackage(), incoming: try backup.exportPackage())
+  #expect(third.summary.addedTransactions == 1)
+  #expect(third.summary.addedOther == 0)
+  let last = LedgerApplication(store: try makeMergeStore())
+  try last.importPackage(manifest: third.manifest, payload: third.payload)
+  #expect(try last.snapshot().tags(forRevision: later.id) == LedgerTagLinks([mine.id]))
+}
+
 @Test func mergingLedgersThatEditedTheSameHistoryDifferentlyIsRefused() throws {
   let fixture = try MergeFixture()
   let (open, first) = try fixture.seeded()
