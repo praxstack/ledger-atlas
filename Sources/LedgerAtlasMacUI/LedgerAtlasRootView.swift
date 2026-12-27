@@ -241,6 +241,7 @@ public struct LedgerAtlasRootView: View {
       // must lose its foot, not slide its first rows and its title under the toolbar.
       .frame(
         minWidth: 900, maxWidth: .infinity, minHeight: 560, maxHeight: .infinity, alignment: .top)
+      .modifier(MeasuresWindowWidth())
   }
 
   /// The split view and the settings every screen under it reads.

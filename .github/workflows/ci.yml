@@ -139,6 +139,11 @@ jobs:
       - name: swift test
         run: |
           set -o pipefail
+          # A run takes about 23 minutes. If the tests are still going after 27, something hangs:
+          # keep what the test process is doing, because the time limit below ends it silently.
+          ( sleep 1620
+            pid=$(pgrep -f swiftpm-testing-helper | tail -1)
+            [ -n "$pid" ] && sample "$pid" 5 -file "$RUNNER_TEMP/swift-test-hang.txt" ) >/dev/null 2>&1 &
           swift test --no-parallel 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
           grep -qE "Test run with [0-9]+ tests? .*passed" "$RUNNER_TEMP/swift-test.log" || {
             echo "::error::swift test ended without its passing summary; the test process stopped early"
@@ -152,6 +157,11 @@ jobs:
       - name: Show test crash report
         if: failure()
         run: |
+          if [ -s "$RUNNER_TEMP/swift-test-hang.txt" ]; then
+            echo "== the tests were still running after 27 minutes; what they were doing:"
+            head -c 60000 "$RUNNER_TEMP/swift-test-hang.txt"
+            exit 0
+          fi
           # The crash reporter writes the report a few seconds after the process dies.
           for _ in $(seq 1 20); do
             ls ~/Library/Logs/DiagnosticReports/*.ips >/dev/null 2>&1 && break

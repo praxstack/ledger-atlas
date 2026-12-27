@@ -3,6 +3,22 @@ import LedgerCore
 import LedgerStore
 import SwiftUI
 
+extension EnvironmentValues {
+  /// The width of the window's content. 0 until the first layout.
+  @Entry var ledgerWindowWidth: CGFloat = 0
+}
+
+/// Tells the screens inside how wide the window is.
+struct MeasuresWindowWidth: ViewModifier {
+  @State private var width: CGFloat = 0
+
+  func body(content: Content) -> some View {
+    content
+      .environment(\.ledgerWindowWidth, width)
+      .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+  }
+}
+
 /// Daily, Calendar, Monthly, Total and Note views over `LedgerBrowser`, with filters, paging and
 /// a selection that stays on its page after an edit.
 struct LedgerBrowseList: View {
@@ -38,14 +54,13 @@ struct LedgerBrowseList: View {
 
   @Environment(\.ledgerFormatter) private var formatter
   @Environment(\.ledgerToday) private var today
+  @Environment(\.ledgerWindowWidth) private var windowWidth
   /// The inspector as the person last left it, kept across visits and launches: -1 until they
   /// touch it, then 0 hidden or 1 shown. Until then the first settled layout picks a default by
   /// width, so a small display is not left with a cramped table (see `body`).
   @AppStorage(LedgerBrowseList.inspectorDefaultsKey) private var inspectorChoiceRaw = -1
   /// The latest detail width, measured while the inspector is hidden.
   @State private var measuredWidth: CGFloat = 0
-  /// The width under the toolbar, inspector included. 0 until the first layout.
-  @State private var toolbarWidth: CGFloat = 0
   @FocusState private var searchIsFocused: Bool
   @FocusState private var focusedFilter: String?
   @State private var browser = LedgerBrowser(transactions: [])
@@ -77,9 +92,11 @@ struct LedgerBrowseList: View {
   /// The detail width that leaves room for the table beside a 320 pt inspector. Below it the
   /// inspector starts hidden; ⌥⌘I still shows it.
   static let inspectorAutoShowWidth: CGFloat = 780
-  /// Narrower than this, the five views fold into one menu. Side by side they pushed New into
-  /// the toolbar's overflow menu in a window under about 1,100 pt.
-  static let viewTabsMinimumWidth: CGFloat = 840
+  /// In a window narrower than this, the five views fold into one menu. Side by side they pushed
+  /// New into the toolbar's overflow menu. It goes by the window and not by this screen's own
+  /// width: the picker's shape and the inspector change that width, so the two could keep
+  /// changing each other without end.
+  static let viewTabsMinimumWindowWidth: CGFloat = 1_100
   static let inspectorDefaultsKey = "transactions.inspector"
   static let showInspectorTitle = "Show Inspector"
   static let hideInspectorTitle = "Hide Inspector"
@@ -169,7 +186,6 @@ struct LedgerBrowseList: View {
         tagNames: tagNames, edit: editEntry)
         .inspectorColumnWidth(min: 260, ideal: LedgerTheme.Metrics.inspectorWidth, max: 400)
     }
-    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { toolbarWidth = $0 }
     .toolbar {
       // The view switcher sits in the toolbar like any Mac app's (Mail, Finder), which keeps
       // the content for the filters, the totals and the table.
@@ -240,7 +256,7 @@ struct LedgerBrowseList: View {
   }
 
   @ViewBuilder private var modePicker: some View {
-    if toolbarWidth > 0, toolbarWidth < Self.viewTabsMinimumWidth {
+    if windowWidth > 0, windowWidth < Self.viewTabsMinimumWindowWidth {
       modeChoices.pickerStyle(.menu)
     } else {
       modeChoices.pickerStyle(.segmented)
