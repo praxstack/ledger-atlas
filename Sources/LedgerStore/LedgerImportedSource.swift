@@ -26,7 +26,8 @@ package struct LedgerImportedSource: Sendable {
     }
   }
 
-  /// One kept source record other than an entry, such as an account or a repeating rule.
+  /// One kept source record that didn't become an entry, such as an account, a repeating rule or
+  /// a transaction the import left out.
   package struct Record: Sendable {
     package let id: String
     package let table: String
@@ -185,7 +186,7 @@ extension LedgerStore {
     typealias Semantics = MoneyManagerV19Semantics
     let tables = Semantics.accountTables.union(Semantics.assetGroupTables)
       .union(Semantics.categoryTables).union(Semantics.currencyTables)
-      .union(Semantics.recurrenceTables)
+      .union(Semantics.recurrenceTables).union(Semantics.transactionTables)
     var fields: [String: [LedgerImportedSource.Field]] = [:]
     var tableByRecord: [String: String] = [:]
     try eachKeptField(

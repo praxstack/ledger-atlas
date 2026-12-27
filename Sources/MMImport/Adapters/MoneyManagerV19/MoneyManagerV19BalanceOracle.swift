@@ -15,6 +15,46 @@ import LedgerCore
 /// source records in Money Manager's vocabulary, never from the ledger Ledger Atlas writes, so
 /// the receipt that compares the two is an independent check of the import mapping.
 public struct MoneyManagerV19SourceBalances: Codable, Equatable, Sendable {
+  /// Entries left out because a ledger entry's amount has to be above zero.
+  public struct OddAmounts: Codable, Equatable, Sendable {
+    /// Their amount is 0. They move no money.
+    public var zero = Entries()
+    /// Their amount is below zero. Money Manager counts them.
+    public var belowZero = Entries()
+
+    public init() {}
+    public var count: Int { zero.count + belowZero.count }
+
+    public struct Entries: Codable, Equatable, Sendable {
+      public private(set) var count = 0
+      /// The first of them by title and day, so the person can find them on the phone.
+      public private(set) var names: [String] = []
+
+      static let maximumNames = 10
+      static let maximumTitleLength = 40
+
+      mutating func add(title: String, day: String?) {
+        count += 1
+        guard names.count < Self.maximumNames else { return }
+        let words = title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let short = words.count > Self.maximumTitleLength
+          ? words.prefix(Self.maximumTitleLength) + "…" : words[...]
+        let name = short.isEmpty ? "an entry without a title" : "“\(short)”"
+        names.append(day.map { "\(name) on \(Self.words(forDay: $0))" } ?? name)
+      }
+
+      /// "5 Feb 2025" for a padded `YYYY-MM-DD`.
+      private static func words(forDay day: String) -> String {
+        let months = [
+          "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ]
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3, months.indices.contains(parts[1] - 1) else { return day }
+        return "\(parts[2]) \(months[parts[1] - 1]) \(parts[0])"
+      }
+    }
+  }
+
   public struct Account: Codable, Equatable, Sendable {
     public enum Figure: Codable, Equatable, Sendable {
       /// The signed balance as an exact decimal literal.
@@ -42,6 +82,8 @@ public struct MoneyManagerV19SourceBalances: Codable, Equatable, Sendable {
     /// Those of `notImportedRowCount` that are legs of a transfer from this account to itself.
     /// They move no money.
     public let selfTransferRowCount: Int
+    /// Those of `notImportedRowCount` left out because their amount is 0 or below zero.
+    public let oddAmounts: OddAmounts
     /// Rows of linked debit cards that Money Manager counts in this account.
     public let debitCardRowCount: Int
     /// For a debit card: the name of the account its rows move.
@@ -54,7 +96,7 @@ public struct MoneyManagerV19SourceBalances: Codable, Equatable, Sendable {
       figure: Figure, deletedInSource: Bool, hiddenInSource: Bool,
       excludedFromTotalsInSource: Bool, countedRowCount: Int, notImportedRowCount: Int,
       displayOrder: Int, debitCardRowCount: Int = 0, movesAccountName: String? = nil,
-      selfTransferRowCount: Int = 0
+      selfTransferRowCount: Int = 0, oddAmounts: OddAmounts = .init()
     ) {
       self.sourceAccountUID = sourceAccountUID
       self.ledgerAccountID = ledgerAccountID
@@ -70,6 +112,7 @@ public struct MoneyManagerV19SourceBalances: Codable, Equatable, Sendable {
       self.debitCardRowCount = debitCardRowCount
       self.movesAccountName = movesAccountName
       self.selfTransferRowCount = selfTransferRowCount
+      self.oddAmounts = oddAmounts
     }
   }
 
@@ -114,8 +157,10 @@ enum MoneyManagerV19BalanceOracle {
 
   /// `mappedRecordIDs` are the transaction records the import maps to ledger events; every
   /// other counted row is reported as not imported, so a difference explains itself.
+  /// `preservedReasons` say why, by record.
   static func balances(
-    _ input: MoneyManagerV19AdapterInput, mappedRecordIDs: Set<String>
+    _ input: MoneyManagerV19AdapterInput, mappedRecordIDs: Set<String>,
+    preservedReasons: [String: MoneyManagerV19BlockReason] = [:]
   ) throws -> MoneyManagerV19SourceBalances {
     var isoByCurrencyUID: [String: String] = [:]
     for currency in input.currencies {
@@ -142,6 +187,7 @@ enum MoneyManagerV19BalanceOracle {
       var counted = 0
       var notImported = 0
       var selfTransfers = 0
+      var oddAmounts = MoneyManagerV19SourceBalances.OddAmounts()
       var fromDebitCards = 0
       var rowCurrencies: Set<String> = []
     }
@@ -174,6 +220,14 @@ enum MoneyManagerV19BalanceOracle {
           payingAccountByCard[other] ?? other == accountUID
         {
           state.selfTransfers += 1
+        } else {
+          let title = literal(row, MoneyManagerV19Semantics.noteAliases) ?? ""
+          let day = literal(row, MoneyManagerV19Vocabulary.wdateAliases).flatMap(civilDay)
+          switch preservedReasons[row.sourceRecordID] {
+          case .zeroAmount: state.oddAmounts.zero.add(title: title, day: day)
+          case .negativeAmount: state.oddAmounts.belowZero.add(title: title, day: day)
+          default: break
+          }
         }
       }
       // Compared as a padded YYYY-MM-DD, so "2025-2-03" cannot sort after "2025-11-01".
@@ -272,7 +326,8 @@ enum MoneyManagerV19BalanceOracle {
             == excludedFromTotalsFlag,
           countedRowCount: state.counted, notImportedRowCount: state.notImported,
           displayOrder: order, debitCardRowCount: state.fromDebitCards,
-          movesAccountName: payingName, selfTransferRowCount: state.selfTransfers))
+          movesAccountName: payingName, selfTransferRowCount: state.selfTransfers,
+          oddAmounts: state.oddAmounts))
     }
     accounts.sort {
       ($0.displayOrder, $0.name, $0.sourceAccountUID) < ($1.displayOrder, $1.name, $1.sourceAccountUID)

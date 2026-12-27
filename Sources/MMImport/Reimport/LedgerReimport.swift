@@ -31,6 +31,9 @@ public enum LedgerReimport {
     public internal(set) var changedOnPhone = 0
     /// Entries deleted on the phone that nobody touched on the Mac, so they go here too.
     public internal(set) var removedOnPhone = 0
+    /// Entries nobody touched on the Mac that the phone still has, in a state the import leaves
+    /// out, such as an amount of 0. They go here too.
+    public internal(set) var leftOutNow = 0
     /// Phone entries whose edits, deletions or tags from the Mac are kept.
     public internal(set) var editsKept = 0
     /// Entries that were added on the Mac.
@@ -164,31 +167,32 @@ extension LedgerReimport {
 
     private mutating func checkBackup() throws {
       guard !old.source.events.isEmpty else { return }
-      let newByKey = Dictionary(
-        new.source.events.values.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+      let imported = Set(old.source.events.values.map(\.key))
+      let before = LedgerReimport.savedTimes(old.source)
+      let after = LedgerReimport.savedTimes(new.source)
+      let newest = after.values.compactMap { $0 }.max() ?? .min
       var shared = 0
       var lostLatest = false
-      let newest = new.source.latestChange ?? .min
       var changed = false
       var savedEarlier = false
-      for event in old.source.events.values {
-        guard let match = newByKey[event.key] else {
-          if let changedAt = event.changedAt, changedAt > newest { lostLatest = true }
+      for (key, savedBefore) in before {
+        guard let savedAfter = after[key] else {
+          // Deleting an entry this ledger never had is no loss to it.
+          if imported.contains(key), let savedBefore, savedBefore > newest { lostLatest = true }
           continue
         }
         shared += 1
-        if let before = event.changedAt, let after = match.changedAt {
-          if after < before { savedEarlier = true }
-          if after > before { changed = true }
+        if let savedBefore, let savedAfter {
+          if savedAfter < savedBefore { savedEarlier = true }
+          if savedAfter > savedBefore { changed = true }
         }
       }
       guard shared > 0 else { throw Refusal.notTheSamePhone }
       // Either an older backup, or the newest entries were deleted on the phone and nothing
       // else happened there since. Only the person knows which.
-      let lastSeen = old.source.latestChange ?? .max
-      let known = Set(old.source.events.values.map(\.key))
-      let addsNothingNewer = newByKey.values.allSatisfy {
-        known.contains($0.key) || ($0.changedAt ?? .max) <= lastSeen
+      let lastSeen = before.values.compactMap { $0 }.max() ?? .max
+      let addsNothingNewer = after.allSatisfy { key, saved in
+        before.keys.contains(key) || (saved ?? .max) <= lastSeen
       }
       // One phone never saves an entry earlier than it did before. After moving to the other
       // kind of phone a few times may differ, which alone doesn't make the backup an old one.
@@ -574,6 +578,7 @@ extension LedgerReimport {
       plan.summary.repeatsJoined = joined.count
       // First decide where every entry goes, so links and split purchases can follow.
       var kept: [(entry: Entry, phone: Entry?)] = []
+      let leftOut = LedgerReimport.leftOut(new.source)
       for entry in oldEntries {
         if let phone = pairs.phoneEntry[entry.id] {
           plan.transactionIDs[entry.id] = phone.id
@@ -585,7 +590,11 @@ extension LedgerReimport {
         } else {
           let active = entry.current.lifecycle == .active
           guard (entry.history.count > 1 && active) || isLinked(entry) else {
-            if active { plan.summary.removedOnPhone += 1 }
+            if active, let key = entry.key, leftOut.keys.contains(key) {
+              plan.summary.leftOutNow += 1
+            } else if active {
+              plan.summary.removedOnPhone += 1
+            }
             continue
           }
           plan.transactionIDs[entry.id] = entry.id

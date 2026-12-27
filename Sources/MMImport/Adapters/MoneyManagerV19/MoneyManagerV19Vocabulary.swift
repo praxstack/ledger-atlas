@@ -89,7 +89,8 @@ extension MoneyManagerV19Semantics {
       .transferDirectionUnproven
     case .unresolvedCategory:
       .unresolvedCategory
-    case .missingRequiredField, .invalidObservedLiteral, .nonTextField, .severalAmounts:
+    case .missingRequiredField, .invalidObservedLiteral, .nonTextField, .severalAmounts,
+      .negativeAmount:
       .unresolvedSourceBinding
     default:
       .opaqueSidecarPreserved
@@ -156,12 +157,13 @@ extension MoneyManagerV19Semantics {
 
   /// A preserved transaction row that should have become a ledger event. The import still
   /// proceeds (the row is kept as a sidecar), but the result cannot be called lossless, and the
-  /// review counts the row as unresolved. A same-account transfer is excluded on purpose: it moves
-  /// no money, so keeping its legs as source records loses nothing.
+  /// review counts the row as unresolved. A same-account transfer and an amount of 0 are excluded on
+  /// purpose: they move no money, so keeping them as source records loses nothing.
   static func blocksLosslessCertification(_ reason: MoneyManagerV19BlockReason) -> Bool {
     switch reason {
     case .unknownTransactionType, .unsupportedTransactionType, .transferDirectionUnproven,
-      .flaggedDeleted, .missingRequiredField, .unresolvedCategory, .severalAmounts:
+      .flaggedDeleted, .missingRequiredField, .unresolvedCategory, .severalAmounts,
+      .negativeAmount:
       true
     default:
       false
