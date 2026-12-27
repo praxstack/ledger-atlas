@@ -20,9 +20,6 @@ struct OverviewSurface: View {
   /// (a List does), so Tab would land on a link below the fold; this scrolls to it.
   @FocusState private var focusedLink: OverviewLink?
   @Environment(\.ledgerFormatter) private var formatter
-  @Environment(\.ledgerToday) private var rootToday
-
-  private var today: SourceLocalDate { rootToday ?? LedgerPeriodRule.today(in: settings.timeZone) }
 
   /// Nothing to draw: no zeros and flat charts, only what this ledger needs next.
   private var isBlank: Bool {
