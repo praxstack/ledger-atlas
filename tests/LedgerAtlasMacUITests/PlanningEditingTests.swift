@@ -505,6 +505,62 @@ private func withFixture(_ body: (Fixture) throws -> Void) throws {
   }
 }
 
+/// An iPhone can store 420 as 420.00000000000582: the form works with what is shown, and the
+/// ledger keeps what is stored, also when the split is edited later.
+@MainActor
+@Test(arguments: ["420.00000000000582", "419.99999999999418"])
+func anEntryWithABinaryTailIsSplitInTheForm(stored: String) throws {
+  try withFixture { ledger in
+    _ = try ledger.journey.createTransaction(
+      idempotencyKey: String(repeating: "a", count: 64),
+      draft: LedgerTransactionDraft(
+        effects: [
+          LedgerTransactionEffect(
+            accountID: ledger.bank.id, direction: .decrease,
+            amount: CurrencyAmount(unitCode: "INR", amount: ExactDecimal(stored)))
+        ], categoryID: ledger.food.id, kind: .expense,
+        occurredAt: SourceTemporal(
+          startOf: day(3, 4), in: SourceTimeZone(ianaIdentifier: "Asia/Kolkata")),
+        origin: LedgerOrigin.macNative()), createdAt: now)
+    let entry = try #require(ledger.journey.snapshot?.transactions.first?.currentRevision)
+    var fields = SplitFields(splitting: entry)
+    fields[line: 0].amount = "300"
+    fields[line: 1].amount = "120"
+    fields[line: 1].categoryID = ledger.home.id
+    #expect(fields.mismatch(unit: "INR", formatter: plain) == nil)
+    let draft = try saved(fields.reading(accounts: ledger.accounts, formatter: plain))
+    #expect(ledger.journey.saveSplit(of: entry, as: draft, createdAt: now) == nil)
+    let whole = try ExactDecimal(stored)
+    #expect(try ledger.split().parentAmount.amount == whole)
+
+    @MainActor func edit(_ change: (inout SplitFields) -> Void) throws {
+      let purchase = try ledger.split()
+      var fields = SplitFields(purchase, hidesAmounts: false)
+      #expect(!fields.total.contains("0000000") && !fields.total.contains("9999"))
+      #expect(fields.lines.allSatisfy { $0.amount.count < 12 })
+      change(&fields)
+      #expect(fields.mismatch(unit: "INR", formatter: plain) == nil)
+      let draft = try saved(
+        fields.reading(changing: purchase, accounts: ledger.accounts, formatter: plain))
+      #expect(ledger.journey.saveChanged(draft, createdAt: now) == nil)
+    }
+    // Another category, then other amounts with the same total: what was paid stays exact.
+    try edit { $0[line: 1].categoryID = ledger.travel.id }
+    #expect(try ledger.split().parentAmount.amount == whole)
+    try edit {
+      $0[line: 0].amount = "290"
+      $0[line: 1].amount = "130"
+    }
+    #expect(try ledger.split().parentAmount.amount == whole)
+    // Another total is what the person typed.
+    try edit {
+      $0.total = "430"
+      $0[line: 0].amount = "300"
+    }
+    #expect(try ledger.split().parentAmount.amount == (try ExactDecimal("430")))
+  }
+}
+
 /// The merge form says what moves, and why it can't when it can't.
 @MainActor
 @Test func aMergeSaysWhatItMoves() throws {

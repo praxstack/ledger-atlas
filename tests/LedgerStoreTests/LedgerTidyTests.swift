@@ -139,6 +139,21 @@ struct LedgerSplitEntryTests {
     #expect(try f.app.snapshot().revisionHistory.count == snapshot.revisionHistory.count)
   }
 
+  @Test(
+    "an amount an iPhone stored with a binary tail is split by what it shows",
+    arguments: ["420.00000000000582", "419.99999999999418"])
+  func binaryTail(stored: String) throws {
+    let f = try Tidy()
+    defer { f.done() }
+    let paid = try f.spend(20, stored, f.food)
+    let parts = [("300", f.food), ("120", f.home)]
+    let purchase = try f.split(paid, parts)
+    #expect(purchase.parentAmount == (try f.inr(stored)))
+    #expect(purchase.lines[0].amount.amount.withoutBinaryNoise == (try ExactDecimal("300")))
+    #expect(purchase.lines[1].amount == (try f.inr("120")))
+    #expect(try f.split(paid, parts) == purchase)
+  }
+
   @Test("what can't be split is refused, and nothing is written")
   func refusals() throws {
     let f = try Tidy()

@@ -97,6 +97,29 @@ public struct LedgerSplitLine: Equatable, Sendable {
   }
 }
 
+extension LedgerSplitLine {
+  /// Lines that add up to what `total` shows, made to add up to what it is. An iPhone can store
+  /// 420 as 420.00000000000582, which nobody can type; the first line takes that remainder.
+  /// Lines that show another sum come back as they are.
+  package static func settling(_ lines: [LedgerSplitLine], to total: CurrencyAmount) throws
+    -> [LedgerSplitLine]
+  {
+    guard let first = lines.first, lines.allSatisfy({ $0.amount.unitCode == total.unitCode })
+    else { return lines }
+    let sum = try lines.reduce(ExactDecimal("0")) { try $0.adding($1.amount.amount) }
+    guard sum != total.amount, sum.withoutBinaryNoise == total.amount.withoutBinaryNoise
+    else { return lines }
+    let settled = try LedgerSplitLine(
+      id: first.id,
+      amount: CurrencyAmount(
+        unitCode: total.unitCode,
+        amount: first.amount.amount.adding(total.amount.subtracting(sum))),
+      categoryID: first.categoryID, description: first.description,
+      displayOrder: first.displayOrder)
+    return [settled] + lines.dropFirst()
+  }
+}
+
 public struct LedgerSplitDraft: Equatable, Sendable {
   public let id: String
   public let accountID: String

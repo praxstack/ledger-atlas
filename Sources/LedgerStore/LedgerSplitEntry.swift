@@ -14,7 +14,8 @@ public enum LedgerSplitEntryRefusal: Error, Equatable, Sendable {
 
 extension LedgerApplication {
   /// Splits an entry already in the ledger over several categories. The entry itself becomes the
-  /// first line and the other lines are added beside it, in one database transaction. What was
+  /// first line and the other lines are added beside it, in one database transaction. The lines
+  /// add up to what the entry shows; what it is to the last decimal is kept. What was
   /// paid, the account, the date, the note and the tags stay as they are.
   ///
   /// The entry is kept, not replaced, so its history and receipts stay with it and a later edit
@@ -27,7 +28,9 @@ extension LedgerApplication {
     if let done = Self.splitPurchaseListing(from: snapshot).purchases.first(where: {
       $0.id == purchaseID
     }) {
-      guard done.lines == lines.sorted(by: Self.lineOrder) else { throw Error.invalidCommand }
+      let asked = try LedgerSplitLine.settling(
+        lines.sorted(by: Self.lineOrder), to: done.parentAmount)
+      guard done.lines == asked else { throw Error.invalidCommand }
       return done
     }
     guard let entry = snapshot.transactions.first(where: { $0.id == transactionID }),
@@ -39,8 +42,10 @@ extension LedgerApplication {
     guard lines.count >= 2 else { throw LedgerSplitEntryRefusal.tooFewLines }
     let paid = current.draft.effects[0]
     guard
+      let settled = try? LedgerSplitLine.settling(
+        lines.sorted(by: Self.lineOrder), to: paid.amount),
       let draft = try? LedgerSplitDraft(
-        id: purchaseID, accountID: paid.accountID, parentAmount: paid.amount, lines: lines,
+        id: purchaseID, accountID: paid.accountID, parentAmount: paid.amount, lines: settled,
         occurredAt: current.draft.occurredAt, note: current.draft.note,
         origin: current.draft.origin)
     else { throw LedgerSplitEntryRefusal.linesDoNotAddUp }
