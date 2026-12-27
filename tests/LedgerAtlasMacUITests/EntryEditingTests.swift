@@ -1,0 +1,296 @@
+import Foundation
+import LedgerCore
+import LedgerStore
+import Testing
+
+@testable import LedgerAtlasMacUI
+
+private let today = try! SourceLocalDate(year: 2026, month: 3, day: 10)
+private let written = UTCInstant(epochMilliseconds: 1_773_100_800_000)
+private let later = UTCInstant(epochMilliseconds: 1_773_100_900_000)
+
+/// A ledger open for editing with a bank, a card and a dollar account, and one category of each
+/// kind.
+@MainActor
+private struct Fixture {
+  let journey = LedgerJourney()
+  let bank: LedgerAccount
+  let card: LedgerAccount
+  let dollars: LedgerAccount
+  let food: LedgerCategory
+  let travel: LedgerCategory
+  let salary: LedgerCategory
+
+  init(_ url: URL) throws {
+    let origin = try LedgerOrigin.macNative()
+    func account(_ name: String, _ seed: Character, _ unit: String = "INR") throws -> LedgerAccount {
+      try LedgerAccount(
+        id: StableLedgerID.account(origin: origin, localKey: String(repeating: seed, count: 64)),
+        name: name, currencyUnit: unit, origin: origin)
+    }
+    func category(_ name: String, _ seed: Character, _ kind: LedgerCategoryKind) throws
+      -> LedgerCategory
+    {
+      try LedgerCategory(
+        id: StableLedgerID.category(origin: origin, localKey: String(repeating: seed, count: 64)),
+        name: name, kind: kind, origin: origin)
+    }
+    bank = try account("Bank", "1")
+    card = try account("Card", "2")
+    dollars = try account("Dollars", "3", "USD")
+    food = try category("Food", "4", .expense)
+    travel = try category("Travel", "5", .expense)
+    salary = try category("Salary", "6", .income)
+    _ = try LedgerStoreLifecycle.create(at: url)
+    try journey.beginEditing(url)
+    for each in [bank, card, dollars] { try journey.createAccount(each) }
+    for each in [food, travel, salary] { try journey.createCategory(each) }
+  }
+
+  @discardableResult
+  func expense(_ amount: String, note: String? = "Lunch") throws -> LedgerTransactionRevision {
+    try journey.createNativeTransaction(
+      amountLiteral: amount, kind: .expense, accountID: bank.id, categoryID: food.id, note: note,
+      day: today, createdAt: written)
+  }
+
+  func entry(_ id: String) throws -> LedgerTransactionSnapshot {
+    try #require(journey.snapshot?.transactions.first { $0.id == id })
+  }
+
+  func refund(
+    _ id: String, _ amount: String?, into account: LedgerAccount? = nil,
+    submission: String = UUID().uuidString, hidesAmounts: Bool = false
+  ) throws -> String? {
+    journey.saveRefund(
+      EntryRefundRequest(
+        submissionID: submission, transactionID: id, accountID: (account ?? bank).id,
+        amount: try amount.map { try ExactDecimal($0) }, day: today, note: nil),
+      createdAt: later, hidesAmounts: hidesAmounts)
+  }
+}
+
+@MainActor
+private func withFixture(_ body: (Fixture) throws -> Void) throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  try body(Fixture(directory.appendingPathComponent("canonical.sqlite")))
+}
+
+/// #271: account, category, amount, date and note are corrected together, as one edit.
+@MainActor
+@Test func aWholeEntryIsCorrectedInOneEdit() throws {
+  try withFixture { ledger in
+    let id = try ledger.expense("250").transactionID
+    let entry = try ledger.entry(id)
+    var edit = LedgerEntryEdit(entry.currentRevision.draft)
+    edit.amount = try ExactDecimal("275.50")
+    edit.accountID = ledger.card.id
+    edit.categoryID = ledger.travel.id
+    edit.day = try SourceLocalDate(year: 2026, month: 3, day: 8)
+    edit.note = "Train"
+    let message = ledger.journey.saveEdit(
+      edit, transactionID: id, expectedRevisionID: entry.currentRevision.id, createdAt: later)
+    #expect(message == nil)
+    let saved = try ledger.entry(id).currentRevision
+    #expect(saved.revision == 2)
+    #expect(LedgerEntryEdit(saved.draft) == edit)
+  }
+}
+
+/// An edit made on an old version of the entry is refused and changes nothing.
+@MainActor
+@Test func anEditOfAnEntryThatChangedSinceIsRefusedInWords() throws {
+  try withFixture { ledger in
+    let first = try ledger.expense("250")
+    var edit = LedgerEntryEdit(first.draft)
+    edit.note = "Dinner"
+    let saved = ledger.journey.saveEdit(
+      edit, transactionID: first.transactionID, expectedRevisionID: first.id, createdAt: later)
+    #expect(saved == nil)
+    edit.note = "Breakfast"
+    let stale = ledger.journey.saveEdit(
+      edit, transactionID: first.transactionID, expectedRevisionID: first.id, createdAt: later)
+    let conflict = LedgerJourney.entryEditMessage(for: LedgerStore.Error.revisionConflict)
+    #expect(stale == conflict)
+    #expect(try ledger.entry(first.transactionID).currentRevision.draft.note == "Dinner")
+  }
+}
+
+/// #269: a refund lowers spending in the expense's category, and is never income.
+@MainActor
+@Test func aRefundLowersSpendingAndIsNotIncome() throws {
+  try withFixture { ledger in
+    let id = try ledger.expense("1000").transactionID
+    let message = try ledger.refund(id, "400", into: ledger.card)
+    #expect(message == nil)
+    let snapshot = try #require(ledger.journey.snapshot)
+    let month = try LedgerPeriodStatistics(
+      accounts: snapshot.accounts, categories: snapshot.categories,
+      transactions: snapshot.transactions, unitCode: "INR",
+      period: LedgerStatisticsPeriod(
+        start: SourceLocalDate(year: 2026, month: 3, day: 1),
+        end: SourceLocalDate(year: 2026, month: 4, day: 1)))
+    let left = try ExactDecimal("600")
+    let zero = try ExactDecimal("0")
+    #expect(month.expense == left)
+    #expect(month.income == zero)
+    let refund = try #require(
+      snapshot.transactions.map(\.currentRevision.draft).first { $0.isRefund })
+    #expect(refund.reportCategoryID == ledger.food.id)
+    #expect(refund.refundedTransactionID == id)
+  }
+}
+
+/// Refunds of one expense never add up to more than it cost, and a repeated Save is one refund.
+@MainActor
+@Test func refundsStopAtWhatTheExpenseCost() throws {
+  try withFixture { ledger in
+    let id = try ledger.expense("1000").transactionID
+    let form = UUID().uuidString
+    #expect(try ledger.refund(id, "600", submission: form) == nil)
+    let entries = try #require(ledger.journey.snapshot).transactions.count
+    let tooMuch = try ledger.refund(id, "500")
+    #expect(tooMuch?.contains("400") == true)
+    let hidden = try ledger.refund(id, "500", hidesAmounts: true)
+    #expect(hidden == "That is more than is left to refund.")
+    #expect(ledger.journey.snapshot?.transactions.count == entries)
+    // Empty means all that is left.
+    let rest = try ledger.refund(id, nil)
+    #expect(rest == nil)
+    let again = try ledger.refund(id, "1")
+    #expect(again == "This expense is already refunded in full.")
+  }
+}
+
+/// Raising a refund by editing it is held to the same limit, not counting itself.
+@MainActor
+@Test func editingARefundKeepsItWithinTheExpense() throws {
+  try withFixture { ledger in
+    let id = try ledger.expense("1000").transactionID
+    #expect(try ledger.refund(id, "400") == nil)
+    let refund = try #require(
+      ledger.journey.snapshot?.transactions.first { $0.currentRevision.draft.isRefund })
+    var edit = LedgerEntryEdit(refund.currentRevision.draft)
+    #expect(edit.type == .refund)
+    edit.amount = try ExactDecimal("1001")
+    let tooMuch = ledger.journey.saveEdit(
+      edit, transactionID: refund.id, expectedRevisionID: refund.currentRevision.id,
+      createdAt: later)
+    #expect(tooMuch != nil)
+    edit.amount = try ExactDecimal("1000")
+    let whole = ledger.journey.saveEdit(
+      edit, transactionID: refund.id, expectedRevisionID: refund.currentRevision.id,
+      createdAt: later)
+    #expect(whole == nil)
+  }
+}
+
+/// A refund entered on its own, with no expense to pick, and its copy both stay refunds.
+@MainActor
+@Test func aRefundFromTheEntryFormAndItsCopyStayRefunds() throws {
+  try withFixture { ledger in
+    let result = ledger.journey.saveNativeEntry(
+      amountLiteral: "75", kind: .expense, accountID: ledger.bank.id, categoryID: ledger.food.id,
+      note: "Returned shirt", day: today, createdAt: written, submissionID: UUID().uuidString,
+      tags: .empty, isRefund: true)
+    #expect(result == .saved)
+    let refund = try #require(ledger.journey.snapshot?.transactions.first)
+    #expect(refund.currentRevision.draft.isRefund)
+    _ = try ledger.journey.copyTransaction(transactionID: refund.id, createdAt: later)
+    let drafts = try #require(ledger.journey.snapshot).transactions.map(\.currentRevision.draft)
+    #expect(drafts.count == 2)
+    #expect(drafts.allSatisfy { $0.isRefund && $0.reportCategoryID == ledger.food.id })
+  }
+}
+
+/// The account a form starts on is one the person can see.
+@MainActor
+@Test func entryFormsOfferOpenVisibleAccountsAndTheOneTheEntryHas() throws {
+  try withFixture { ledger in
+    let hidden = try #require(ledger.bank.changing(hidden: true))
+    let closed = try #require(ledger.card.changing(lifecycle: .tombstoned))
+    let all = [hidden, closed, ledger.dollars]
+    #expect(EntryAccounts.choices(all).map(\.id) == [ledger.dollars.id])
+    let kept = EntryAccounts.choices(all, keeping: [closed.id]).map(\.id)
+    #expect(kept == [ledger.dollars.id, closed.id])
+    #expect(EntryAccounts.label(closed) == "Card (INR, closed)")
+    // Nothing visible is worse than something hidden.
+    #expect(EntryAccounts.choices([hidden, closed]).map(\.id) == [hidden.id])
+  }
+}
+
+@MainActor
+@Test func theEditFormReadsWhatWasTypedOrSaysWhatIsWrong() throws {
+  try withFixture { ledger in
+    let original = LedgerEntryEdit(try ledger.expense("250").draft)
+    var fields = EntryEditFields(original, hidesAmounts: false)
+    #expect(fields.amount == "250")
+    let same = fields.reading(from: original, needsReceived: false, hidesAmounts: false)
+    #expect(same == .edit(original))
+    for wrong in ["", "0", "-5", "abc"] {
+      fields.amount = wrong
+      let reading = fields.reading(from: original, needsReceived: false, hidesAmounts: false)
+      #expect(reading == .problem(EntryAmount.problem), "\(wrong)")
+    }
+    // With amounts hidden the field starts empty, and empty keeps the amount.
+    fields = EntryEditFields(original, hidesAmounts: true)
+    #expect(fields.amount.isEmpty)
+    fields.note = "  "
+    var withoutNote = original
+    withoutNote.note = nil
+    let hidden = fields.reading(from: original, needsReceived: false, hidesAmounts: true)
+    #expect(hidden == .edit(withoutNote))
+  }
+}
+
+@Test func aCategoryRefundedPastItsCostHasNoShare() throws {
+  let back = try ExactDecimal("-20")
+  let most = try ExactDecimal("120")
+  #expect(OverviewModel.share(back, of: 100) == 0)
+  #expect(OverviewModel.share(most, of: 100) == 1)
+  #expect(OverviewModel.share(most, of: 0) == 0)
+}
+
+/// #282: Search finds an entry by everything a row shows, the same as the box in Transactions.
+@MainActor
+@Test func searchFindsWhatTransactionsFinds() throws {
+  try withFixture { ledger in
+    let lunch = try ledger.expense("1250").transactionID
+    let taxi = try ledger.journey.createNativeTransaction(
+      amountLiteral: "80.50", kind: .expense, accountID: ledger.card.id,
+      categoryID: ledger.travel.id, note: nil, day: today, createdAt: written
+    ).transactionID
+    let origin = try LedgerOrigin.macNative()
+    let goa = try LedgerTag(
+      id: StableLedgerID.tag(origin: origin, localKey: String(repeating: "7", count: 64)),
+      name: "Goa", origin: origin)
+    try ledger.journey.createTag(goa)
+    try ledger.journey.setTags(LedgerTagLinks([goa.id]), onTransaction: taxi, createdAt: later)
+    let snapshot = try #require(ledger.journey.snapshot)
+    let browser = LedgerBrowser(
+      transactions: snapshot.transactions,
+      accountNames: Dictionary(uniqueKeysWithValues: snapshot.accounts.map { ($0.id, $0.name) }),
+      categoryNames: Dictionary(uniqueKeysWithValues: snapshot.categories.map { ($0.id, $0.name) }),
+      revisionTags: snapshot.revisionTags, tagNames: [goa.id: goa.name])
+    for (typed, expected) in [
+      ("travel", [taxi]), ("card", [taxi]), ("goa", [taxi]), ("80.5", [taxi]), ("1,250", [lunch]),
+      ("food bank", [lunch]), ("lunch", [lunch]), ("travel lunch", []),
+    ] {
+      let found = LedgerApplication.search(LedgerSearchQuery(textContains: typed), in: snapshot)
+      #expect(found.map(\.id) == expected, "\(typed)")
+      let listed = browser.matches(mode: .daily, filter: .init(text: typed)).map {
+        browser.entries[$0].id
+      }
+      #expect(listed == expected, "\(typed)")
+    }
+  }
+}
+
+@Test func aFullDiskIsNamedInsteadOfBlamingTheForm() {
+  let full = FormText.notSaved(for: LedgerStore.Error.storageFull)
+  #expect(full.hasPrefix("Not saved; everything you typed is still here. The disk is full."))
+  #expect(LedgerJourney.entryEditMessage(for: LedgerStore.Error.storageFull) == full)
+  #expect(FormText.notSaved(for: LedgerStore.Error.duplicateTagName) == FormText.notSaved)
+}

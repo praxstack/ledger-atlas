@@ -29,22 +29,27 @@ struct LedgerView: View {
   let tombstone: (String) -> Void
   /// Brings deleted entries back (#236).
   var reopen: (([String]) -> Void)?
+  /// Saves an edited entry (transaction ID, the revision it was made on, the edit), or says why
+  /// not. Nil hides the action, as does `saveRefund`.
+  var saveEdit: ((String, String, LedgerEntryEdit) -> String?)? = nil
+  var saveRefund: ((EntryRefundRequest) -> String?)? = nil
   let copy: (String) -> Void
   let addMacTransaction: (String) -> Void
   /// Answers what the entry form's Save did.
   let createTransaction:
     (
-      String, String, LedgerTransactionKind, String, String?, String?, SourceLocalDate,
+      String, String, LedgerEntryType, String, String?, String?, SourceLocalDate,
       LedgerTagLinks
     ) -> NativeEntrySaveResult
-  let createSplit: (LedgerSplitDraft) -> Void
+  /// Saves a split purchase, or says why it can't be saved. So does `editSplit`.
+  let createSplit: (LedgerSplitDraft) -> String?
   var tags: [LedgerTag] = []
   var revisionTags: [String: LedgerTagLinks] = [:]
   /// (transaction ID, new tags).
   var saveTags: ((String, LedgerTagLinks) -> Void)?
   /// (transaction ID, template name).
   var saveAsTemplate: ((String, String) -> Void)?
-  var editSplit: ((LedgerSplitDraft) -> Void)?
+  var editSplit: ((LedgerSplitDraft) -> String?)?
   var closeSplit: ((String) -> Void)?
   /// What is due soon (#171); the entry form shows it beside itself when the request asks.
   var upcoming: LedgerUpcoming? = nil
@@ -67,6 +72,7 @@ struct LedgerView: View {
   @State private var bulkPrompt: BulkEditPrompt?
   @State private var taggingID: String?
   @State private var datingID: String?
+  @State private var entrySheet: EntrySheet?
   @State private var templatingID: String?
   @State private var amountLiteral = ""
   @State private var macAmountLiteral = ""
@@ -113,6 +119,10 @@ struct LedgerView: View {
             selectedIDs: $selectedIDs,
             copy: copy, tombstone: isEditing ? tombstone : nil,
             reopen: isEditing ? reopen : nil, tags: tags, revisionTags: revisionTags,
+            editEntry: isEditing && saveEdit != nil
+              ? { (id: String) in openEdit(id) } : nil,
+            refund: isEditing && saveRefund != nil
+              ? { (id: String) in entrySheet = .refund(id) } : nil,
             changeDate: isEditing ? { (id: String) in datingID = id } : nil,
             editTags: isEditing && saveTags != nil ? { (id: String) in taggingID = id } : nil,
             saveAsTemplate: isEditing && saveAsTemplate != nil
@@ -125,7 +135,9 @@ struct LedgerView: View {
               ? { (change: LedgerBulkChange, ids: [String]) in
                 bulkPrompt = planBulkEdit?(change, ids)
               } : nil,
-            addEntry: review == nil ? { (day: SourceLocalDate) in startEntry(on: day) } : nil)
+            addEntry: review == nil ? { (day: SourceLocalDate) in startEntry(on: day) } : nil,
+            // Everything waiting for review is listed, whatever its date.
+            listsUpToToday: review == nil)
         if let lifecycleMessage {
           Text(lifecycleMessage)
             .font(LedgerTheme.Typeface.caption)
@@ -208,6 +220,11 @@ struct LedgerView: View {
         }
       }
     }
+    .modifier(
+      EntrySheets(
+        sheet: $entrySheet, transactions: transactions, accounts: accounts,
+        categories: categories, saveEdit: { saveEdit?($0, $1, $2) },
+        saveRefund: { saveRefund?($0) }))
     .sheet(item: $entryForm) { request in
       EntryFormWithUpcoming(
         form: NativeTransactionForm(
@@ -229,8 +246,8 @@ struct LedgerView: View {
     ) {
       if let purchase = editingSplit {
         SplitPurchaseForm(
-          accounts: accounts, categories: categories,
-          onSave: { draft in editSplit?(draft) }, existing: purchase)
+          accounts: accounts, categories: categories, existing: purchase,
+          hidesAmounts: formatter.hidesAmounts, onSave: { draft in editSplit?(draft) })
       }
     }
     .sheet(
@@ -444,13 +461,27 @@ struct LedgerView: View {
     _ id: String?, in transactions: [LedgerTransactionSnapshot], hidesAmounts: Bool
   ) -> String {
     guard let id, !hidesAmounts else { return "" }
-    return transactions.first { $0.id == id }?.currentRevision.draft.effects.first?
+    return transactions.first { $0.id == id }?.currentRevision.draft.movement.first?
       .amount.amount.rawLiteral ?? ""
   }
 
-  private var selectionIsDeleted: Bool {
-    guard let selectedID else { return false }
-    return transactions.first { $0.id == selectedID }?.currentRevision.lifecycle == .tombstoned
+  private var selectionIsDeleted: Bool { selectedRevision?.lifecycle == .tombstoned }
+  private var selectedRevision: LedgerTransactionRevision? {
+    transactions.first { $0.id == selectedID }?.currentRevision
+  }
+  /// One line of a split opens the whole split, so its lines still add up.
+  private func openEdit(_ id: String) {
+    let purchaseID = transactions.first { $0.id == id }?.currentRevision.draft.sourceLiterals
+      .first { $0.field == "split.purchaseID" }?.literal
+    if editSplit != nil, let purchase = splitPurchases.first(where: { $0.id == purchaseID }) {
+      editingSplit = purchase
+    } else {
+      entrySheet = .edit(id)
+    }
+  }
+  private var canEditSelected: Bool { selectedRevision?.lifecycle == .active }
+  private var canRefundSelected: Bool {
+    canEditSelected && selectedRevision?.draft.kind == .expense
   }
 
   @ViewBuilder private var selectionActions: some View {
@@ -467,6 +498,14 @@ struct LedgerView: View {
     .disabled(selectedID == nil)
     .accessibilityLabel("Save amount")
     Menu("Selected") {
+      if saveEdit != nil {
+        Button("Edit…") { if let selectedID { openEdit(selectedID) } }
+          .disabled(!canEditSelected)
+      }
+      if saveRefund != nil {
+        Button("Refund…") { entrySheet = selectedID.map(EntrySheet.refund) }
+          .disabled(!canRefundSelected)
+      }
       Button("Copy") {
         guard let selectedID else { return }
         copy(selectedID)

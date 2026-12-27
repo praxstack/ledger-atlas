@@ -9,6 +9,8 @@ struct LedgerTransactionInspector: View {
   let accountNames: [String: String]
   let categoryNames: [String: String]
   let tagNames: [String: String]
+  /// Opens the entry's edit form; nil while the ledger is read-only.
+  var edit: ((String) -> Void)? = nil
   @Environment(\.ledgerFormatter) private var formatter
   @Environment(\.ledgerAttachReceipt) private var attachReceipt
 
@@ -49,15 +51,15 @@ struct LedgerTransactionInspector: View {
         // panel exists for.
         HStack(spacing: LedgerTheme.Space.m) {
           LedgerIconTile(
-            .symbol(LedgerCategorySymbol.name(for: category, kind: entry.kind)),
-            swatch: LedgerTheme.swatch(for: category ?? entry.kind.rawValue.capitalized), size: 36)
+            .symbol(LedgerCategorySymbol.name(for: category, kind: entry.reportKind)),
+            swatch: LedgerTheme.swatch(for: category ?? entry.kindName.capitalized), size: 36)
           VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
-            Text(category ?? entry.kind.rawValue.capitalized)
+            Text(category ?? entry.kindName.capitalized)
               .font(LedgerTheme.Typeface.cardTitle)
               .foregroundStyle(LedgerTheme.ink)
               .strikethrough(entry.lifecycle == .tombstoned)
               .lineLimit(2)
-            Text(entry.kind.rawValue.capitalized)
+            Text(entry.kindName.capitalized)
               .font(LedgerTheme.Typeface.caption)
               .foregroundStyle(LedgerTheme.inkSecondary)
           }
@@ -95,6 +97,12 @@ struct LedgerTransactionInspector: View {
         }
       }
       .ledgerGroupBox()
+
+      if let edit, entry.lifecycle == .active {
+        Button("Edit…") { edit(entry.id) }
+          .buttonStyle(LedgerSecondaryButtonStyle())
+          .accessibilityLabel("Edit this transaction")
+      }
 
       if let note = entry.note, !note.isEmpty {
         VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {

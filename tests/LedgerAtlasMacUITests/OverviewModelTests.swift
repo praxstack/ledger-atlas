@@ -90,9 +90,14 @@ private func entry(
   let transactions = try days.enumerated().map { index, day in
     try entry(String(index, radix: 16), bank, .decrease, "1", kind: .expense, month: 11, day: day)
   }
-  let latest = OverviewModel.latest(4, of: transactions)
+  let monthEnd = try SourceLocalDate(year: 2026, month: 11, day: 30)
+  let latest = OverviewModel.latest(4, of: transactions, through: monthEnd)
   #expect(latest.map { $0.currentRevision.draft.occurredAt.localDateTime.date.day } == [30, 27, 25, 21])
-  #expect(OverviewModel.latest(20, of: transactions).count == days.count)
+  #expect(OverviewModel.latest(20, of: transactions, through: monthEnd).count == days.count)
+  // #284: a payment dated later never takes the place of what has happened.
+  let today = try SourceLocalDate(year: 2026, month: 11, day: 21)
+  let sofar = OverviewModel.latest(3, of: transactions, through: today)
+  #expect(sofar.map { $0.currentRevision.draft.occurredAt.localDateTime.date.day } == [21, 18, 14])
 }
 
 /// A draft keeps its effects sorted by account ID. Whichever account sorts first, a transfer

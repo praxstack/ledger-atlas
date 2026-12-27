@@ -131,6 +131,28 @@ struct TagsView: View {
 
   @State private var section: AnnotationPresentation.Section = .tags
   @State private var showingTagForm = false
+  /// What Delete was pressed on: neither comes back, so it asks first.
+  @State private var deletion: Deletion?
+
+  private enum Deletion {
+    case template(LedgerTransactionTemplate)
+    case memo(LedgerMemo)
+
+    var question: String {
+      switch self {
+      case .template(let template): "Delete the template “\(template.name)”?"
+      case .memo: "Delete this memo?"
+      }
+    }
+
+    var consequence: String {
+      switch self {
+      case .template: "Entries made from it stay. The template can't be brought back."
+      case .memo(let memo):
+        "“\(AnnotationPresentation.firstLine(memo.body))” can't be brought back."
+      }
+    }
+  }
   @State private var renamingTag: LedgerTag?
   @State private var showingTemplateForm = false
   @State private var editingTemplate: LedgerTransactionTemplate?
@@ -244,6 +266,14 @@ struct TagsView: View {
       Text(AnnotationPresentation.templateSummary(
         use.template, accounts: accounts, categories: categories, formatter: formatter))
     }
+    .confirmationDialog(
+      deletion?.question ?? "", isPresented: isPresent($deletion), presenting: deletion
+    ) { item in
+      Button("Delete", role: .destructive) { delete(item) }
+      Button("Cancel", role: .cancel) {}
+    } message: { item in
+      Text(item.consequence)
+    }
   }
 
   /// What the list on screen holds, and whether anything is in it.
@@ -298,6 +328,15 @@ struct TagsView: View {
     }
   }
 
+  private func delete(_ deletion: Deletion) {
+    switch deletion {
+    case .template(let template):
+      if let deleted = try? template.tombstoned() { saveTemplate(deleted) }
+    case .memo(let memo):
+      if let deleted = try? memo.tombstoned() { saveMemo(deleted) }
+    }
+  }
+
   private func isPresent<Item>(_ item: Binding<Item?>) -> Binding<Bool> {
     Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
   }
@@ -340,17 +379,19 @@ struct TagsView: View {
               LedgerProgressTrack(fraction: spent.share, tint: LedgerTheme.paletteColor(for: tag.name))
             }
           }
-          if tag.lifecycle == .active {
-            Menu {
+          Menu {
+            if tag.lifecycle == .active {
               Button("Rename tag") { renamingTag = tag }
               Button("Retire tag") { if let retired = try? tag.tombstoned() { updateTag(retired) } }
-            } label: {
-              LedgerRowActionsLabel()
+            } else {
+              Button("Restore tag") { if let restored = try? tag.restored() { updateTag(restored) } }
             }
-            .ledgerRowActionsMenu()
-            .shownWhileEditing(isEditing)
-            .accessibilityLabel("Actions for \(tag.name)")
+          } label: {
+            LedgerRowActionsLabel()
           }
+          .ledgerRowActionsMenu()
+          .shownWhileEditing(isEditing)
+          .accessibilityLabel("Actions for \(tag.name)")
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(tag.name), \(detail)")
@@ -392,9 +433,7 @@ struct TagsView: View {
             .accessibilityLabel("Record \(template.name) as a transaction today")
           Menu {
             Button("Edit template") { editingTemplate = template }
-            Button("Delete template") {
-              if let retired = try? template.tombstoned() { saveTemplate(retired) }
-            }
+            Button("Delete template…", role: .destructive) { deletion = .template(template) }
           } label: {
             LedgerRowActionsLabel()
           }
@@ -432,7 +471,7 @@ struct TagsView: View {
           Spacer(minLength: LedgerTheme.Space.s)
           Menu {
             Button("Edit memo") { editingMemo = memo }
-            Button("Delete memo") { if let deleted = try? memo.tombstoned() { saveMemo(deleted) } }
+            Button("Delete memo…", role: .destructive) { deletion = .memo(memo) }
           } label: {
             LedgerRowActionsLabel()
           }
@@ -535,6 +574,7 @@ struct TemplateForm: View {
   @State private var amount: String
   @State private var note: String
   @State private var selectedTags: Set<String>
+  @State private var problem: String?
 
   init(
     template: LedgerTransactionTemplate?, accounts: [LedgerAccount], categories: [LedgerCategory],
@@ -569,9 +609,12 @@ struct TemplateForm: View {
 
   var body: some View {
     LedgerFormSheet(
-      template == nil ? "New template" : "Edit template", canConfirm: build() != nil, width: 440,
+      template == nil ? "New template" : "Edit template", width: 440, problem: problem,
       save: {
-        guard let built = build() else { return }
+        guard let built = build() else {
+          problem = missing
+          return
+        }
         onSave(built)
         dismiss()
       }
@@ -620,11 +663,30 @@ struct TemplateForm: View {
     template?.amount.unitCode ?? accounts.first { $0.id == accountID }?.currencyUnit
   }
 
+  /// A template holds one amount, so the two accounts of a transfer share a currency.
+  private var transferUnitsAgree: Bool {
+    template != nil
+      || accounts.first { $0.id == counterAccountID }?.currencyUnit == currencyUnit
+  }
+
+  /// What keeps the template from being saved.
+  private var missing: String {
+    if FormText.trimmed(name) == nil { return "Give the template a name." }
+    if EntryAmount.value(amount) == nil { return EntryAmount.problem }
+    if kind == .transfer {
+      if counterAccountID == nil { return "Choose the account the money goes to." }
+      if !transferUnitsAgree {
+        return "Choose two accounts in the same currency. A template holds one amount."
+      }
+    }
+    return FormText.notSaved
+  }
+
   private func build() -> LedgerTransactionTemplate? {
     let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
     let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedName.isEmpty, let currencyUnit,
-      let value = try? ExactDecimal(amount.trimmingCharacters(in: .whitespaces)),
+      kind != .transfer || transferUnitsAgree, let value = EntryAmount.value(amount),
       let money = try? CurrencyAmount(unitCode: currencyUnit, amount: value),
       let links = try? LedgerTagLinks(Array(selectedTags))
     else { return nil }

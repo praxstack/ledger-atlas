@@ -135,6 +135,15 @@ private struct AnnotationFixture {
       createdAt: UTCInstant(epochMilliseconds: 5)))
   snapshot = try store.readSnapshot()
   #expect(snapshot.tags(forRevision: tombstoned.revision.id).tagIDs == [trip.id])
+
+  // A retired tag comes back once its name is free, and never under another name (#287).
+  #expect(throws: LedgerStore.Error.duplicateTagName) { try store.updateTag(try trip.restored()) }
+  try store.updateTag(try fixture.tag("9", "Trip").renamed("Trip 2"))
+  #expect(throws: LedgerStore.Error.incompatibleCanonicalStore) {
+    try store.updateTag(try trip.renamed("Holiday"))
+  }
+  try store.updateTag(try trip.restored())
+  #expect(try store.readSnapshot().tags.first { $0.id == trip.id }?.lifecycle == .active)
 }
 
 @Test func templatesAndMemosPersistAndRejectInvalidChangesAtomically() throws {

@@ -88,7 +88,7 @@ public struct LedgerBulkEditPlan: Sendable {
         guard transfers == 0 else {
           throw LedgerBulkEditRefusal.transfersHaveNoCategory(count: transfers)
         }
-        let misfits = entries.filter { !category.kind.accepts($0.currentRevision.draft.kind) }
+        let misfits = entries.filter { !category.kind.accepts($0.currentRevision.draft) }
           .count
         guard misfits == 0 else { throw LedgerBulkEditRefusal.categoryDoesNotFit(count: misfits) }
       } else {
@@ -122,7 +122,7 @@ public struct LedgerBulkEditPlan: Sendable {
     for entry in entries {
       let current = entry.currentRevision
       let currentTags = snapshot.tags(forRevision: current.id)
-      var categoryID = current.draft.categoryID
+      var categoryID = current.draft.reportCategoryID
       var tagIDs = currentTags.tagIDs
       switch change {
       case .category(let newCategory): categoryID = newCategory
@@ -131,7 +131,7 @@ public struct LedgerBulkEditPlan: Sendable {
       case .delete: break
       }
       let tags = try LedgerTagLinks(tagIDs)
-      guard categoryID != current.draft.categoryID || tags != currentTags else {
+      guard categoryID != current.draft.reportCategoryID || tags != currentTags else {
         unchanged += 1
         continue
       }
@@ -227,10 +227,12 @@ public struct LedgerBulkEditPlan: Sendable {
   static func correctedDraft(
     _ draft: LedgerTransactionDraft, categoryID: String?
   ) throws -> LedgerTransactionDraft {
-    try LedgerTransactionDraft(
-      effects: draft.effects, categoryID: categoryID, kind: draft.kind,
+    let literals = draft.sourceLiterals.filter { !$0.field.hasPrefix("import.") }
+    return try LedgerTransactionDraft(
+      effects: draft.effects, categoryID: draft.isRefund ? nil : categoryID, kind: draft.kind,
       occurredAt: draft.occurredAt, note: draft.note, roundingPolicy: draft.roundingPolicy,
-      sourceLiterals: draft.sourceLiterals.filter { !$0.field.hasPrefix("import.") },
+      sourceLiterals: draft.isRefund
+        ? try LedgerTransactionDraft.refundLiterals(literals, categoryID: categoryID) : literals,
       origin: draft.origin)
   }
 }

@@ -854,24 +854,58 @@ public final class LedgerStore {
       }
       if let parent = revisions.first, revisions.count > 1 {
         for child in revisions.dropFirst() {
-          let link = try LedgerTransactionLink(
-            id: StableLedgerID.link(
-              fromTransactionID: parent.transactionID, toTransactionID: child.transactionID,
-              kind: linkKind),
-            fromTransactionID: parent.transactionID, toTransactionID: child.transactionID,
-            kind: linkKind)
-          try Self.run(
-            "INSERT INTO main.ledger_transaction_link(link_id, from_transaction_id, to_transaction_id, kind) VALUES (?, ?, ?, ?) ON CONFLICT(link_id) DO NOTHING",
-            values: [
-              .text(link.id), .text(link.fromTransactionID), .text(link.toTransactionID),
-              .text(link.kind.rawValue),
-            ], on: database)
+          try Self.insertLink(
+            from: parent.transactionID, to: child.transactionID, kind: linkKind, on: database)
         }
       }
       guard let first = results.first else { throw Error.incompatibleCanonicalStore }
       return first
     }
     return results
+  }
+
+  /// Changes a linked group in one database transaction: corrects some members, closes others
+  /// and adds new ones linked from `parentID`, so the group never reads as half changed (#275).
+  public func changeLinkedTransactions(
+    correcting corrections: [CorrectTransactionRequest],
+    closing: [TombstoneTransactionRequest], adding additions: [CreateTransactionRequest],
+    linkedFrom parentID: String, linkKind: LedgerTransactionLinkKind
+  ) throws {
+    let touched = corrections.map(\.transactionID) + closing.map(\.transactionID)
+    guard !touched.isEmpty || !additions.isEmpty, Set(touched).count == touched.count else {
+      throw Error.incompatibleCanonicalStore
+    }
+    let revisions = try additions.map { try preparedRevision(for: $0) }
+    _ = try mutate { snapshot in
+      guard snapshot.transactions.contains(where: { $0.id == parentID }) else {
+        throw Error.incompatibleCanonicalStore
+      }
+      let lookup = try revisionLookup(in: snapshot)
+      var results = try corrections.map { try applyCorrection($0, in: snapshot, lookup: lookup) }
+      results += try closing.map { try applyLifecycle(.tombstoned, to: $0, lookup: lookup) }
+      for (revision, request) in zip(revisions, additions) {
+        results.append(
+          try Self.insertNew(revision, tags: request.tags, in: snapshot, on: database))
+        try Self.insertLink(
+          from: parentID, to: revision.transactionID, kind: linkKind, on: database)
+      }
+      return results[0]
+    }
+  }
+
+  private static func insertLink(
+    from parentID: String, to childID: String, kind: LedgerTransactionLinkKind,
+    on database: OpaquePointer
+  ) throws {
+    let link = try LedgerTransactionLink(
+      id: StableLedgerID.link(fromTransactionID: parentID, toTransactionID: childID, kind: kind),
+      fromTransactionID: parentID, toTransactionID: childID, kind: kind)
+    try run(
+      "INSERT INTO main.ledger_transaction_link(link_id, from_transaction_id, to_transaction_id, kind) VALUES (?, ?, ?, ?) ON CONFLICT(link_id) DO NOTHING",
+      values: [
+        .text(link.id), .text(link.fromTransactionID), .text(link.toTransactionID),
+        .text(link.kind.rawValue),
+      ], on: database)
   }
 
   private func preparedRevision(for request: CreateTransactionRequest) throws
@@ -1003,7 +1037,7 @@ public final class LedgerStore {
       return .init(status: .unchanged, revision: existing)
     }
     guard currentID == predecessor.id else { throw Error.revisionConflict }
-    try Self.validateReferences(revision, in: snapshot, on: database)
+    try Self.validateReferences(revision, correcting: predecessor, in: snapshot, on: database)
     try Self.insert(revision, on: database)
     try Self.writeRevisionTags(
       tags, revisionID: revision.id, previous: previousTags, on: database)
@@ -1469,7 +1503,9 @@ public final class LedgerStore {
       ON CONFLICT(budget_id) DO UPDATE SET
         name=excluded.name, category_id=excluded.category_id,
         currency_unit=excluded.currency_unit, amount_literal=excluded.amount_literal,
-        period=excluded.period, rollover=excluded.rollover, lifecycle=excluded.lifecycle
+        period=excluded.period, rollover=excluded.rollover, start_year=excluded.start_year,
+        start_month=excluded.start_month, start_day=excluded.start_day,
+        lifecycle=excluded.lifecycle
       """,
       values: [
         .text(budget.id), .text(budget.origin.id), .text(budget.name), .text(budget.categoryID),
@@ -2879,8 +2915,12 @@ public final class LedgerStore {
       lifecycle: lifecycle, createdAt: createdAt)
   }
 
+  /// A new entry needs an open category. A correction may keep the category the entry already has
+  /// after that category was closed: otherwise nothing about its old entries could be fixed
+  /// (#271).
   private static func validateReferences(
-    _ revision: LedgerTransactionRevision, in snapshot: LedgerReadSnapshot,
+    _ revision: LedgerTransactionRevision, correcting predecessor: LedgerTransactionRevision? = nil,
+    in snapshot: LedgerReadSnapshot,
     on database: OpaquePointer
   ) throws {
     guard
@@ -2891,7 +2931,9 @@ public final class LedgerStore {
         }
       })
         && originMatches(revision.draft.origin, on: database)
-        && categoryIsActive(revision.draft.categoryID, for: revision.draft.kind, on: database)
+        && categoryIsUsable(
+          revision.draft.categoryID, for: revision.draft.kind,
+          evenIfClosed: predecessor?.draft.categoryID == revision.draft.categoryID, on: database)
     else { throw Error.incompatibleCanonicalStore }
   }
 
@@ -2915,6 +2957,12 @@ public final class LedgerStore {
   private static func categoryIsActive(
     _ categoryID: String?, for kind: LedgerTransactionKind, on database: OpaquePointer
   ) -> Bool {
+    categoryIsUsable(categoryID, for: kind, evenIfClosed: false, on: database)
+  }
+
+  private static func categoryIsUsable(
+    _ categoryID: String?, for kind: LedgerTransactionKind, evenIfClosed: Bool, on database: OpaquePointer
+  ) -> Bool {
     guard let categoryID else { return true }
     var statement: OpaquePointer?
     guard
@@ -2928,7 +2976,7 @@ public final class LedgerStore {
       return false
     }
     defer { sqlite3_finalize(statement) }
-    return text(statement, column: 0) == LedgerLifecycleState.active.rawValue
+    return (evenIfClosed || text(statement, column: 0) == LedgerLifecycleState.active.rawValue)
       && text(statement, column: 1).flatMap(LedgerCategoryKind.init(rawValue:))?.accepts(kind)
         == true
   }
@@ -3580,7 +3628,9 @@ extension LedgerStore {
       if existing == tag {
         return try Self.placeholderResult(origin: tag.origin, status: .unchanged)
       }
-      guard existing.lifecycle == .active else { throw Error.incompatibleCanonicalStore }
+      // A retired tag can only come back, as it was.
+      guard existing.lifecycle == .active || (tag.lifecycle == .active && tag.name == existing.name)
+      else { throw Error.incompatibleCanonicalStore }
       try Self.ensureUniqueActiveTagNames(tags.map { $0.id == tag.id ? tag : $0 })
       try Self.run(
         "UPDATE main.ledger_tag SET name=?, lifecycle=? WHERE tag_id=?",

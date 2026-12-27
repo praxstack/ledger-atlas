@@ -39,7 +39,7 @@ public final class LedgerQuickEntry {
   }
 
   func save(
-    submissionID: String, amount: String, kind: LedgerTransactionKind, accountID: String,
+    submissionID: String, amount: String, kind: LedgerEntryType, accountID: String,
     categoryID: String?, note: String?, day: SourceLocalDate, tags: LedgerTagLinks
   ) -> NativeEntrySaveResult {
     guard availability == .ready, let journey = desk?.journey else {
@@ -51,8 +51,8 @@ public final class LedgerQuickEntry {
       }
     }
     return journey.saveNativeEntry(
-      amountLiteral: amount, kind: kind, accountID: accountID, categoryID: categoryID, note: note,
+      amountLiteral: amount, kind: kind.kind, accountID: accountID, categoryID: categoryID, note: note,
       day: day, createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
-      submissionID: submissionID, tags: tags)
+      submissionID: submissionID, tags: tags, isRefund: kind == .refund)
   }
 }
