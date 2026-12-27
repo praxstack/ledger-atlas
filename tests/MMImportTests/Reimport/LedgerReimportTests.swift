@@ -588,6 +588,52 @@ struct LedgerReimportTests {
     }
   }
 
+  @Test("a refund made on the Mac follows its expense into the category the phone gave it")
+  func refundFollowsThePhone() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old")
+      let snapshot = try old.readSnapshot()
+      let expense = try phone.entry("tx-expense", in: snapshot)
+      let snacks = try #require(expense.draft.categoryID)
+      let account = expense.draft.effects[0].accountID
+      _ = try LedgerApplication(store: old).createTransaction(
+        idempotencyKey: phone.key("back"),
+        draft: .refund(
+          phone.usd("1"), into: account, categoryID: snacks, of: expense.transactionID,
+          occurredAt: expense.draft.occurredAt, note: "back", origin: phone.origin),
+        createdAt: UTCInstant(epochMilliseconds: 1_738_800_000_000))
+
+      // The phone moves the purchase from Snacks to Food.
+      let refiled = try phone.importBackup(
+        "refiled",
+        changes: """
+          UPDATE INOUTCOME SET ctgUid='cat-food', UTIME=1738900000000 WHERE uid='tx-expense';
+          """)
+      _ = try LedgerReimport.carryForward(from: old, to: refiled)
+      let result = try refiled.readSnapshot()
+      let moved = try phone.entry("tx-expense", in: result)
+      let refund = try #require(
+        result.transactions.first { $0.currentRevision.draft.note == "back" }?.currentRevision)
+      #expect(moved.draft.categoryID != snacks)
+      #expect(refund.draft.refundedTransactionID == moved.transactionID)
+      #expect(refund.draft.reportCategoryID == moved.draft.categoryID)
+
+      // The phone deletes it: the refund would be money back from nothing, so it stays and asks.
+      let gone = try phone.importBackup(
+        "gone",
+        changes: SyntheticV19Backup.expense(
+          "tx-later", amount: "2.00", day: "2025-02-07", at: 1_738_900_000_000)
+          + "DELETE FROM INOUTCOME WHERE uid='tx-expense';")
+      let outcome = try LedgerReimport.carryForward(from: old, to: gone)
+      let after = try gone.readSnapshot()
+      let back = try #require(
+        after.transactions.first { $0.currentRevision.draft.note == "back" }?.currentRevision)
+      let kept = try #require(back.draft.refundedTransactionID)
+      #expect(after.transactions.contains { $0.id == kept })
+      #expect(outcome.reviewQueue.waitingIDs(in: after.transactions).contains(kept))
+    }
+  }
+
   @Test("a ledger started on the Mac takes in a phone backup and keeps all its own")
   func macLedgerTakesABackup() throws {
     try withPhone { phone in

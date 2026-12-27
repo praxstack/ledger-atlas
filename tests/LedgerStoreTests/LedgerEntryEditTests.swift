@@ -259,6 +259,145 @@ struct LedgerRefundTests {
   }
 }
 
+@Suite("Refunds stay true to their expense, whatever changes it")
+struct LedgerRefundRuleTests {
+  @Test("no path pays back more than the expense cost")
+  func overTheLimit() throws {
+    let f = try Fixture()
+    let bought = try f.spend(10, "3000", f.clothes)
+    let back = try f.refund(12, "2000", f.clothes, of: bought.transactionID)
+    #expect(throws: LedgerStore.Error.refundOverLimit) {
+      try f.refund(13, "1500", f.clothes, of: bought.transactionID)
+    }
+    // The amount field and the edit form end up in the same place.
+    #expect(throws: LedgerStore.Error.refundOverLimit) {
+      try f.edit(back.transactionID) { $0.amount = try ExactDecimal("3001") }
+    }
+    #expect(throws: LedgerStore.Error.refundedMoreThanCost) {
+      try f.edit(bought.transactionID) { $0.amount = try ExactDecimal("1999.99") }
+    }
+    #expect(try f.app.snapshot().revisionHistory.count == 2)
+    try f.edit(bought.transactionID) { $0.amount = try ExactDecimal("2000") }
+    #expect(try f.statistics().expense == (try decimal("0")))
+  }
+
+  @Test("an expense keeps its currency and its kind while a refund of it is open")
+  func expenseTurnedIntoSomethingElse() throws {
+    let f = try Fixture()
+    let bought = try f.spend(10, "3000", f.clothes)
+    let back = try f.refund(12, "1200", f.clothes, of: bought.transactionID)
+    #expect(throws: LedgerStore.Error.refundedMoreThanCost) {
+      try f.edit(bought.transactionID) { $0.accountID = f.euros.id }
+    }
+    #expect(throws: LedgerStore.Error.expenseHasRefund) {
+      try f.edit(bought.transactionID) {
+        $0.type = .income
+        $0.categoryID = f.salary.id
+      }
+    }
+    let current = try f.entry(bought.transactionID).currentRevision
+    #expect(throws: LedgerStore.Error.expenseHasRefund) {
+      try f.app.tombstoneTransaction(
+        transactionID: current.transactionID, expectedCurrentRevisionID: current.id,
+        createdAt: at(20))
+    }
+    // Refund first, then the expense.
+    _ = try f.app.tombstoneTransaction(
+      transactionID: back.transactionID, expectedCurrentRevisionID: back.id, createdAt: at(20))
+    _ = try f.app.tombstoneTransaction(
+      transactionID: current.transactionID, expectedCurrentRevisionID: current.id,
+      createdAt: at(21))
+    #expect(try f.statistics().expense == (try decimal("0")))
+    #expect(throws: LedgerStore.Error.refundOverLimit) {
+      try f.refund(14, "10", f.clothes, of: bought.transactionID)
+    }
+  }
+
+  @Test("a split line with a refund stays until the refund is closed")
+  func splitLine() throws {
+    let f = try Fixture()
+    func split(_ second: LedgerCategory) throws -> LedgerSplitDraft {
+      try LedgerSplitDraft(
+        id: hex(70), accountID: f.bank.id, parentAmount: f.money("300"),
+        lines: [
+          LedgerSplitLine(
+            id: StableLedgerID.splitLine(origin: f.origin, localKey: hex(71)),
+            amount: f.money("100"), categoryID: f.food.id, description: "Lunch", displayOrder: 0),
+          LedgerSplitLine(
+            id: StableLedgerID.splitLine(origin: f.origin, localKey: hex(72)),
+            amount: f.money("200"), categoryID: second.id, description: "Socks", displayOrder: 1),
+        ], occurredAt: f.when(), note: nil, origin: f.origin)
+    }
+    let purchase = try f.app.createSplit(split(f.clothes), createdAt: at(1))
+    let line = try #require(
+      try f.app.snapshot().transactions.first {
+        $0.currentRevision.draft.categoryID == f.clothes.id
+      })
+    let back = try f.refund(12, "150", f.clothes, of: line.id)
+    #expect(throws: LedgerStore.Error.expenseHasRefund) {
+      try f.app.closeSplit(purchaseID: purchase.id, createdAt: at(30))
+    }
+    let open = try f.app.snapshot().transactions.filter { $0.currentRevision.lifecycle == .active }
+    #expect(open.count == 3)
+    // Refiling the line takes its refund along.
+    _ = try f.app.editSplit(split(f.food), createdAt: at(31))
+    #expect(
+      try f.entry(back.transactionID).currentRevision.draft.reportCategoryID == f.food.id)
+  }
+
+  @Test("refunds follow their expense into another category, on closed accounts too")
+  func categoryFollows() throws {
+    let f = try Fixture()
+    let bought = try f.spend(10, "3000", f.clothes, from: f.card)
+    let back = try f.refund(12, "1200", f.clothes, of: bought.transactionID)
+    let elsewhere = try f.refund(13, "300", f.food, of: bought.transactionID)
+    try f.app.tombstoneAccount(f.bank.id)
+    try f.edit(bought.transactionID) { $0.categoryID = f.food.id }
+    let moved = try f.entry(back.transactionID).currentRevision
+    #expect(moved.revision == 2)
+    #expect(moved.draft.reportCategoryID == f.food.id)
+    #expect(moved.draft.refundedTransactionID == bought.transactionID)
+    // One filed elsewhere on purpose stays there.
+    #expect(try f.entry(elsewhere.transactionID).currentRevision.revision == 1)
+    try f.edit(bought.transactionID) { $0.categoryID = nil }
+    let last = try f.entry(back.transactionID).currentRevision.draft
+    #expect(last.isRefund)
+    #expect(last.reportCategoryID == nil)
+  }
+
+  @Test("a bulk category change counts the refunds it takes along, and puts them back")
+  func bulkCategoryTakesRefunds() throws {
+    let f = try Fixture()
+    let bought = try f.spend(10, "3000", f.clothes)
+    let back = try f.refund(12, "1200", f.clothes, of: bought.transactionID)
+    let plan = try LedgerBulkEditPlan.make(
+      .category(f.food.id), transactionIDs: [bought.transactionID], in: f.app.snapshot())
+    #expect(plan.linkedCount == 1)
+    #expect(plan.changeCount == 2)
+    let receipt = try f.app.applyBulkEdit(plan, createdAt: at(20))
+    #expect(try f.entry(back.transactionID).currentRevision.draft.reportCategoryID == f.food.id)
+    try f.app.revertBulkEdit(receipt, createdAt: at(21))
+    #expect(
+      try f.entry(back.transactionID).currentRevision.draft.reportCategoryID == f.clothes.id)
+  }
+
+  @Test("a refund's category has to be an open expense category, unless it already had it")
+  func refundCategory() throws {
+    let f = try Fixture()
+    #expect(throws: LedgerStore.Error.incompatibleCanonicalStore) {
+      try f.refund(12, "10", f.salary)
+    }
+    let back = try f.refund(13, "10", f.clothes)
+    try f.app.tombstoneCategory(f.clothes.id)
+    #expect(throws: LedgerStore.Error.incompatibleCanonicalStore) {
+      try f.refund(14, "10", f.clothes)
+    }
+    try f.edit(back.transactionID) { $0.amount = try ExactDecimal("12") }
+    #expect(
+      try f.entry(back.transactionID).currentRevision.draft.reportCategoryID == f.clothes.id)
+  }
+}
+
 @Suite("Correcting a whole entry at once")
 struct LedgerEntryEditTests {
   @Test("amount, account, category, date and note change together, as one revision")

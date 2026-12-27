@@ -165,6 +165,47 @@ private func withFixture(_ body: (Fixture) throws -> Void) throws {
   }
 }
 
+/// A rule for the 30th is on the 28th in February. Changing how often it repeats there must not
+/// make it a rule for the 28th.
+@MainActor
+@Test func aRuleForTheThirtiethStaysThereWhenItsIntervalChangesInFebruary() throws {
+  try withFixture { ledger in
+    let rule = try ledger.rent(from: day(1, 30))
+    #expect(ledger.journey.addDueEntries(through: day(2, 10), createdAt: now).added == 1)
+    #expect(try ledger.edit(rule.id) { $0.interval = 2 } == nil)
+    #expect(ledger.journey.addDueEntries(through: day(7, 1), createdAt: now).added == 3)
+    #expect(
+      ledger.entries(rule.id) == [
+        "2026-1-30 9000", "2026-2-28 9000", "2026-4-30 9000", "2026-6-30 9000",
+      ])
+    // A date the person picks is the new day.
+    #expect(try ledger.edit(rule.id) { $0.day = day(8, 15) } == nil)
+    #expect(ledger.journey.addDueEntries(through: day(10, 20), createdAt: now).added == 2)
+    #expect(ledger.entries(rule.id).suffix(2) == ["2026-8-15 9000", "2026-10-15 9000"])
+  }
+}
+
+@MainActor
+@Test func aRuleThatEndedSaysSoWhenItsDatesChange() throws {
+  try withFixture { ledger in
+    let rule = try ledger.rent(from: day(1, 5))
+    #expect(
+      try ledger.edit(rule.id) {
+        $0.ends = true
+        $0.end = day(2, 10)
+      } == nil)
+    #expect(ledger.journey.addDueEntries(through: day(3, 10), createdAt: now).added == 2)
+    #expect(
+      try ledger.edit(rule.id) { $0.interval = 2 }
+        == "This rule ended on 2026-2-10. Turn off Ends, or choose a later last date.")
+    #expect(
+      try ledger.edit(rule.id) {
+        $0.interval = 2
+        $0.ends = false
+      } == nil)
+  }
+}
+
 @MainActor
 @Test func anEditedRuleKeepsAHiddenAmountAndRefusesAGuess() throws {
   try withFixture { ledger in

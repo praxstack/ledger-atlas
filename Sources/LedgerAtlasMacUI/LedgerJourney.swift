@@ -494,6 +494,12 @@ public final class LedgerJourney {
       "\(message) The disk is full. Free some space, then try again."
     case .ioFailure:
       "\(message) The disk could not be read or written. Check that it is still connected, then try again."
+    case .refundOverLimit:
+      "\(message) That is more than is left to refund."
+    case .refundedMoreThanCost:
+      "\(message) More than that has already been refunded. Change or close the refund first."
+    case .expenseHasRefund:
+      "\(message) This expense has a refund. Close the refund first."
     default:
       message
     }
