@@ -923,30 +923,17 @@ final class MountedRoot {
   nonisolated(unsafe) private static var loopDepth = 0
   /// How many times the test runner's run of the main loop was stopped and run again.
   nonisolated(unsafe) static var runLoopRestarts = 0
-  /// Each restart nests one more run of the loop on the main thread's stack, for as long as the
-  /// test process lives, so the limit is the stack itself. A fixed count ended the whole suite
-  /// partway through each time it grew: at 20 on 7 Nov 2026 and at 100 on 27 Dec 2026.
-  static let stackToLeaveFree = 2 * 1024 * 1024
-
-  /// Bytes of the main thread's stack still unused. Only meaningful on the main thread.
-  private static func freeStack() -> Int {
-    let thread = pthread_self()
-    let top = UInt(bitPattern: pthread_get_stackaddr_np(thread))
-    let used = withUnsafePointer(to: 0) { top - UInt(bitPattern: $0) }
-    return pthread_get_stacksize_np(thread) - Int(used)
-  }
 
   /// The test process lives inside the test runner's own run of the main run loop, and that
-  /// run should never end: when the tests finish, the runner calls exit() itself. Something in
-  /// AppKit or SwiftUI sometimes stops it after a sheet closes, which ended the whole test
-  /// process with status 0 partway through. This watches the main run loop and, when that
-  /// outermost run ends, logs it and runs the loop again. Nested runs are counted and left
-  /// alone. The outermost run was entered before this observer existed, so it sits at -1;
+  /// run should never end: when the tests finish, the runner calls exit() itself. macOS ends it
+  /// all the same. When the window server sends an event, AppKit's event thread stops the main
+  /// run loop, so that an app waiting for its next event wakes up (HIToolbox `SignalMainThread`,
+  /// traced for #151). An app runs its loop inside `NSApplication.run`, which waits again; the
+  /// test runner calls `CFRunLoopRun` once and then ends the process with status 0.
+  /// So this does what an app does: it watches the main run loop, and once the runner's own run
+  /// ends it takes over and runs the loop again each time it is stopped. Nested runs are counted
+  /// and left alone. The runner's run was entered before this observer existed, so it sits at -1;
   /// that holds because `launchOnce` first runs from a test body, inside the runner's own run.
-  /// Restarts nest on the stack, so once less than `stackToLeaveFree` is left the stop is let
-  /// through and the CI summary check fails the job. Finding the caller is #151.
-  /// Run loop observers aren't called while they are already firing, so each restart hands
-  /// over to a fresh observer before running the loop again.
   private static func keepTestRunLoopAlive() {
     let activities = CFRunLoopActivity.entry.rawValue | CFRunLoopActivity.exit.rawValue
     let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 0) {
@@ -957,18 +944,12 @@ final class MountedRoot {
       }
       loopDepth -= 1
       guard loopDepth < 0 else { return }
-      let free = freeStack()
-      guard free > stackToLeaveFree else {
-        print("CAPTURE the main loop was stopped with \(free / 1024) KB of stack left; ending the run")
-        return
-      }
-      runLoopRestarts += 1
-      print(
-        "CAPTURE the test runner's run of the main loop was stopped (\(runLoopRestarts)); "
-          + "running it again with \(free / 1024) KB of stack left")
       CFRunLoopObserverInvalidate(observer)
-      keepTestRunLoopAlive()
-      CFRunLoopRun()
+      print("CAPTURE the test runner's run of the main loop was stopped; running it from here on")
+      while true {
+        runLoopRestarts += 1
+        CFRunLoopRun()
+      }
     }
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
   }
