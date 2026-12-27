@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Runs some of the tests under LLDB and prints every caller of CFRunLoopStop, to find what ends
-# the test runner's own run of the main loop (#151). Build the tests first.
+# Runs some of the tests under LLDB and prints every caller of CFRunLoopStop, and
+# everyone who queues a block that calls it, to find what ends the test runner's own run of the
+# main loop (#151). Build the tests first.
 #
 #   scripts/ci/trace-run-loop-stops.sh <swift test --filter value>
 #
@@ -35,6 +36,8 @@ command script import "$root/scripts/ci/run_loop_stops.py"
 settings set target.env-vars DYLD_FRAMEWORK_PATH="$platform/Library/Frameworks" DYLD_LIBRARY_PATH="$platform/usr/lib"
 breakpoint set --name CFRunLoopStop
 breakpoint command add --python-function run_loop_stops.called 1
+breakpoint set --name CFRunLoopPerformBlock
+breakpoint command add --python-function run_loop_stops.block_queued 2
 process launch --working-dir "$root" -- --test-bundle-path "$bundle" --no-parallel --filter "$filter" "$bundle" --testing-library swift-testing
 process status
 run-loop-stops
