@@ -54,6 +54,7 @@ public enum LedgerReimport {
     package var transactionIDs: [String: String] = [:]
     /// Entries that wait in To Review afterwards, by their ID in the new ledger.
     package var reviewTransactionIDs: Set<String> = []
+    package var reviewQueue = LedgerReviewQueue()
   }
 
   package static func plan(
@@ -89,6 +90,8 @@ extension LedgerReimport {
     let newEntries: [Entry]
     let linksByTransaction: [String: [LedgerTransactionLink]]
     let transactionsWithReceipts: Set<String>
+    /// The entry an imported event became, by the event's ID.
+    let receiptOwners: [String: String]
 
     init(old: LedgerReimportSide, new: LedgerReimportSide, waitingForReview: Set<String>) throws {
       self.old = old
@@ -104,7 +107,15 @@ extension LedgerReimport {
       var links: [String: [LedgerTransactionLink]] = [:]
       for transaction in old.snapshot.transactions { links[transaction.id] = transaction.links }
       linksByTransaction = links
-      transactionsWithReceipts = Set(old.receipts.compactMap(\.transactionID))
+      // A receipt can name one side of an imported transfer, which is one entry in the ledger.
+      var owners: [String: String] = [:]
+      for entry in oldEntries {
+        for literal in entry.first.draft.sourceLiterals
+        where literal.field.hasPrefix("import.eventID") { owners[literal.literal] = entry.id }
+      }
+      receiptOwners = owners
+      transactionsWithReceipts = Set(
+        old.receipts.compactMap(\.transactionID).map { owners[$0] ?? $0 })
     }
 
     mutating func build() throws -> Plan {
@@ -117,7 +128,25 @@ extension LedgerReimport {
       try carryEntries(pairs)
       try carryRest()
       try keepReferencedRowsConsistent()
+      queueReviews()
       return plan
+    }
+
+    /// What waits in To Review, at the version each entry has after the update. Worked out here
+    /// so that nothing is left to fail once the ledger is written.
+    private mutating func queueReviews() {
+      var current = Dictionary(
+        uniqueKeysWithValues: newEntries.map { ($0.id, $0.current) })
+      for revision in plan.carried.revisions
+      where revision.revision >= current[revision.transactionID]?.revision ?? 0 {
+        current[revision.transactionID] = revision
+      }
+      plan.reviewQueue = LedgerReviewQueue(
+        revisionByTransaction: Dictionary(
+          uniqueKeysWithValues: plan.reviewTransactionIDs.compactMap { id in
+            guard let revision = current[id], revision.lifecycle == .active else { return nil }
+            return (id, revision.id)
+          }))
     }
 
     // MARK: Is it the right backup?
@@ -236,21 +265,23 @@ extension LedgerReimport {
 
     private mutating func carryAccounts() throws {
       let baseGroups = baseGroups()
-      let base = try LedgerReimport.phoneAccounts(old.source, groups: baseGroups)
-      let oldGroups = Dictionary(
-        uniqueKeysWithValues: old.snapshot.accountGroups.map { ($0.id, $0) })
+      let base = try LedgerReimport.phoneAccounts(
+        old.source, groups: baseGroups,
+        orders: Dictionary(
+          uniqueKeysWithValues: old.snapshot.accounts.map { ($0.id, $0.displayOrder) }))
       let referenced = referencedOldAccounts()
       for account in old.snapshot.accounts {
         let id = ids.account(account.id)
         let mappedGroup = account.groupID.map(ids.group)
         guard let phone = accounts[id] else {
-          // Gone from the phone: kept when it is the Mac's own or something still uses it.
-          guard base[account.id] == nil || referenced.contains(account.id) else { continue }
-          if let mappedGroup, groups[mappedGroup] == nil, let group = oldGroups[account.groupID!] {
-            groups[mappedGroup] = try LedgerAccountGroup(
-              id: mappedGroup, name: group.name, displayOrder: group.displayOrder,
-              lifecycle: group.lifecycle)
-          }
+          // Gone from the phone: kept when it is the Mac's own, was changed here or something
+          // still uses it.
+          if let was = base[account.id], !referenced.contains(account.id),
+            account.name == was.name, account.groupID == was.groupID,
+            account.displayOrder == was.displayOrder, account.lifecycle == .active,
+            !account.hidden, account.includeInTotals, account.variant == .standard
+          { continue }
+          try keepGroup(mappedGroup, from: account)
           accounts[id] = try LedgerAccount(
             id: id, name: account.name, currencyUnit: account.currencyUnit,
             origin: account.origin, lifecycle: account.lifecycle, groupID: mappedGroup,
@@ -261,12 +292,13 @@ extension LedgerReimport {
         guard phone.currencyUnit == account.currencyUnit || !referenced.contains(account.id)
         else { throw Refusal.currencyChanged(accountName: account.name) }
         let was = base[account.id]
+        let groupID = merged(base: was?.groupID.map(ids.group), mac: mappedGroup, phone: phone.groupID)
+        if groupID == mappedGroup { try keepGroup(groupID, from: account) }
         accounts[id] = try LedgerAccount(
           id: id, name: merged(base: was?.name ?? phone.name, mac: account.name, phone: phone.name),
           currencyUnit: phone.currencyUnit, origin: phone.origin,
           lifecycle: merged(base: .active, mac: account.lifecycle, phone: phone.lifecycle),
-          groupID: merged(
-            base: was?.groupID.map(ids.group), mac: mappedGroup, phone: phone.groupID),
+          groupID: groupID,
           displayOrder: merged(
             base: was?.displayOrder ?? 0, mac: account.displayOrder, phone: phone.displayOrder),
           hidden: merged(base: false, mac: account.hidden, phone: phone.hidden),
@@ -274,6 +306,15 @@ extension LedgerReimport {
             base: true, mac: account.includeInTotals, phone: phone.includeInTotals),
           variant: merged(base: .standard, mac: account.variant, phone: phone.variant))
       }
+    }
+
+    /// Brings back the group an account stays in when the phone no longer has it.
+    private mutating func keepGroup(_ id: String?, from account: LedgerAccount) throws {
+      guard let id, groups[id] == nil,
+        let group = old.snapshot.accountGroups.first(where: { $0.id == account.groupID })
+      else { return }
+      groups[id] = try LedgerAccountGroup(
+        id: id, name: group.name, displayOrder: group.displayOrder, lifecycle: group.lifecycle)
     }
 
     /// Old accounts that something from the Mac will still point at. Untouched phone entries
@@ -472,11 +513,17 @@ extension LedgerReimport {
         }
         let schedule = LedgerReimport.Schedule(mine) == LedgerReimport.Schedule(was) ? phone : mine
         let money = mine.kind == was.kind && mine.amount == was.amount ? phone : mine
+        var (kind, amount) = (money.kind, money.amount)
+        var accountID = merged(base: was.accountID, mac: mine.accountID, phone: phone.accountID)
+        if accounts[accountID]?.currencyUnit != amount.unitCode {
+          // One side changed the amount, the other moved it to another currency. The Mac's
+          // amount and account belong together.
+          (kind, amount, accountID) = (mine.kind, mine.amount, mine.accountID)
+        }
         rules[id] = try LedgerRecurrenceRule(
-          id: id, origin: phone.origin,
-          accountID: merged(base: was.accountID, mac: mine.accountID, phone: phone.accountID),
+          id: id, origin: phone.origin, accountID: accountID,
           categoryID: merged(base: was.categoryID, mac: mine.categoryID, phone: phone.categoryID),
-          kind: money.kind, amount: money.amount, frequency: schedule.frequency,
+          kind: kind, amount: amount, frequency: schedule.frequency,
           interval: schedule.interval, dayOfMonth: schedule.dayOfMonth,
           timeZone: schedule.timeZone, start: schedule.start,
           until: merged(base: was.until, mac: mine.until, phone: phone.until),
@@ -790,7 +837,10 @@ extension LedgerReimport {
       let present = Set(new.receipts.map(\.id))
       plan.carried.receipts = try old.receipts.filter { !present.contains($0.id) }.map {
         try LedgerReceiptAttachment(
-          id: $0.id, transactionID: $0.transactionID.flatMap { plan.transactionIDs[$0] },
+          id: $0.id,
+          transactionID: $0.transactionID.flatMap {
+            plan.transactionIDs[receiptOwners[$0] ?? $0]
+          },
           sha256: $0.sha256, byteCount: $0.byteCount, mediaType: $0.mediaType, origin: $0.origin,
           createdAt: $0.createdAt, lifecycle: $0.lifecycle)
       }

@@ -2228,6 +2228,30 @@ extension LedgerApplication {
           ? try snapshot.transactionTemplates.map { try $0.reorigined(kept($0.origin)) } : []))
   }
 
+  /// Tags of one ledger that stand for another tag in the other, by what shared revisions say.
+  private static func tagsJoinedEarlier(
+    mine: [String: LedgerTagLinks], theirs: [String: LedgerTagLinks], myTags: Set<String>,
+    theirTags: Set<String>
+  ) -> [String: String] {
+    var joined: [String: String] = [:]
+    var found = true
+    while found {
+      found = false
+      for (revisionID, links) in theirs {
+        guard let kept = mine[revisionID] else { continue }
+        let renamed = Set(links.tagIDs.map { joined[$0] ?? $0 })
+        let extra = renamed.subtracting(kept.tagIDs)
+        let missing = Set(kept.tagIDs).subtracting(renamed)
+        guard extra.count == 1, missing.count == 1, let from = extra.first, let to = missing.first,
+          !myTags.contains(from), !theirTags.contains(to)
+        else { continue }
+        joined[from] = to
+        found = true
+      }
+    }
+    return joined
+  }
+
   /// Adds what `incoming` has and `current` lacks. Transaction history is joined revision by
   /// revision. For accounts, categories, tags and the other editable records, the open ledger's
   /// version wins and only records it lacks are added. If both ledgers hold a different version
@@ -2268,6 +2292,13 @@ extension LedgerApplication {
     for tag in other.tags where tag.lifecycle == .active && !baseTagIDs.contains(tag.id) {
       sameTag[tag.id] = baseTagsByName[tag.nameKey]
     }
+    // An entry both ledgers hold keeps the tags it was written with. Where only a tag's id
+    // differs, an earlier merge joined the two, and that holds after either is renamed.
+    sameTag.merge(
+      tagsJoinedEarlier(
+        mine: base.revisionTags, theirs: other.revisionTags, myTags: baseTagIDs,
+        theirTags: Set(other.tags.map(\.id)))
+    ) { _, earlier in earlier }
     var revisionTags = base.revisionTags
     for (revisionID, theirs) in other.revisionTags {
       let links = try theirs.renaming(sameTag)
