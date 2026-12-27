@@ -461,8 +461,8 @@ struct LedgerView: View {
     _ id: String?, in transactions: [LedgerTransactionSnapshot], hidesAmounts: Bool
   ) -> String {
     guard let id, !hidesAmounts else { return "" }
-    return transactions.first { $0.id == id }?.currentRevision.draft.movement.first?
-      .amount.amount.rawLiteral ?? ""
+    let entry = transactions.first { $0.id == id }?.currentRevision.draft.movement.first
+    return entry.map { EntryAmount.text($0.amount.amount) } ?? ""
   }
 
   private var selectionIsDeleted: Bool { selectedRevision?.lifecycle == .tombstoned }

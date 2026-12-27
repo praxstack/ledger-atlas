@@ -242,6 +242,16 @@ private func withFixture(_ body: (Fixture) throws -> Void) throws {
     withoutNote.note = nil
     let hidden = fields.reading(from: original, needsReceived: false, hidesAmounts: true)
     #expect(hidden == .edit(withoutNote))
+
+    // An amount with a phone's binary tail starts without it, and stays exact until retyped.
+    let noisy = LedgerEntryEdit(try ledger.expense("420.00000000000582").draft)
+    fields = EntryEditFields(noisy, hidesAmounts: false)
+    #expect(try ExactDecimal(fields.amount) == ExactDecimal("420"))
+    #expect(fields.reading(from: noisy, needsReceived: false, hidesAmounts: false) == .edit(noisy))
+    fields.amount = "421"
+    var retyped = noisy
+    retyped.amount = try ExactDecimal("421")
+    #expect(fields.reading(from: noisy, needsReceived: false, hidesAmounts: false) == .edit(retyped))
   }
 }
 
