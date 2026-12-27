@@ -40,10 +40,14 @@ public enum LedgerBankFile: Equatable, Sendable {
     public let category: String?
     /// QIF: the other account of a transfer.
     public let transferAccount: String?
+    /// The file has a column for the direction, but it says nothing known here and the amount has
+    /// no minus, so `amount` counting as money in is only a guess.
+    public let isDirectionUnclear: Bool
 
     public init(
       position: Int, day: SourceLocalDate, amount: ExactDecimal, payee: String, memo: String = "",
-      reference: String? = nil, category: String? = nil, transferAccount: String? = nil
+      reference: String? = nil, category: String? = nil, transferAccount: String? = nil,
+      isDirectionUnclear: Bool = false
     ) {
       self.position = position
       self.day = day
@@ -53,6 +57,7 @@ public enum LedgerBankFile: Equatable, Sendable {
       self.reference = reference
       self.category = category
       self.transferAccount = transferAccount
+      self.isDirectionUnclear = isDirectionUnclear
     }
 
     /// What the entry's note will say.
@@ -367,6 +372,8 @@ extension LedgerBankFile {
         }
         return mapping.spendingIsPositive ? value.opposite : value
       }
+      let usesWords = mapping.amount != nil && mapping.direction != nil
+        && !Self.signsAgree(rows: rows[...], mapping: mapping)
       var result = Statement(rows: [], skipped: 0, currency: nil)
       for (index, row) in rows.enumerated() where row.contains(where: { !$0.isEmpty }) {
         guard let day = LedgerBankFile.day(cell(row, mapping.date), order: mapping.dateOrder),
@@ -381,7 +388,9 @@ extension LedgerBankFile {
             position: firstLine + index, day: day, amount: amount,
             payee: LedgerBankFile.clean(cell(row, mapping.payee)),
             memo: LedgerBankFile.clean(cell(row, mapping.memo)),
-            category: category.isEmpty ? nil : category))
+            category: category.isEmpty ? nil : category,
+            isDirectionUnclear: usesWords && !amount.isNegative
+              && Self.isMoneyIn(cell(row, mapping.direction)) == nil))
       }
       return result
     }

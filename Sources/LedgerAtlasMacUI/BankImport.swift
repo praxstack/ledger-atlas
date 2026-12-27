@@ -183,13 +183,16 @@ struct BankImport: Equatable, Sendable {
   static func summary(_ plan: LedgerBankImportPlan, skipped: Int) -> String {
     let new = plan.count { $0 == .new }
     let before = plan.count { $0 == .alreadyImported }
-    let similar = plan.items.count - new - before
+    let unclear = plan.count { $0 == .directionUnclear }
+    let similar = plan.items.count - new - before - unclear
     return [
       "\(new) new",
       similar > 0
         ? similar == 1
           ? "1 looks like an entry you already have" : "\(similar) look like entries you already have"
         : nil,
+      unclear > 0
+        ? "\(unclear) \(unclear == 1 ? "doesn't" : "don't") say if money came in or went out" : nil,
       before > 0 ? "\(before) imported before" : nil,
       skipped > 0
         ? "\(skipped) \(skipped == 1 ? "line" : "lines") without an entry left out" : nil,
@@ -201,6 +204,7 @@ struct BankImport: Equatable, Sendable {
     case .new: nil
     case .alreadyImported: "Imported before"
     case .looksLike: "Looks like an entry you already have"
+    case .directionUnclear: "The file doesn't say if this is money in or out. Tick it to add it as money in."
     }
   }
 

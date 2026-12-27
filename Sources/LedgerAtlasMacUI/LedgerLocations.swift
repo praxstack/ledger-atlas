@@ -115,53 +115,72 @@ package enum LedgerLocations {
   /// `ledger` always names a complete ledger that opens, even after a crash half way: the old one
   /// is copied under its new name first, and the new one then takes the first name in one step. A
   /// second name for the same file would do without the copy, but no ledger with two names opens.
-  /// What the update keeps beside itself moves first, so the new ledger is never without it. On a
-  /// failure everything is as it was.
+  /// What the update keeps beside itself moves first, so the new ledger is never without it. Its To
+  /// Review list holds what waited in the old one too. On a failure everything is as it was.
   package static func publishUpdate(
     _ inProgress: URL, replacing ledger: URL, keepingItAs name: String
   ) throws -> URL {
+    let exists = { (path: String) in FileManager.default.fileExists(atPath: path) }
+    // A save leaves its journal behind empty. One with content is a write to finish first.
     for url in [inProgress, ledger] {
-      guard !FileManager.default.fileExists(atPath: url.path + "-journal") else {
+      var journal = stat()
+      let isFinished = lstat(url.path + "-journal", &journal) != 0 || journal.st_size == 0
+      guard isFinished, !exists(url.path + "-wal"), !exists(url.path + "-shm") else {
         throw CocoaError(.fileWriteUnknown)
       }
     }
     let directory = ledger.deletingLastPathComponent()
     let kept = availableURL(named: name, in: directory)
+    let sidecars = [ImportBalanceReceipt.sidecarSuffix, LedgerReviewQueue.sidecarSuffix]
     // Instant on APFS, where both files share their bytes. The copy gets its own name only once it
-    // is complete, and a hidden one left by a crash goes with the next copy.
+    // is complete, and a hidden one left by a crash goes with the next copy. The lists beside the
+    // ledger are copied too, so the old ledger has its To Review list until the new one is there.
     let copy = directory.appendingPathComponent(
       "\(copyInProgressPrefix)\(UUID().uuidString).sqlite", isDirectory: false)
+    var named: [String] = []
     do {
-      try FileManager.default.copyItem(at: ledger, to: copy)
-      try synchronizeFile(copy)
+      for suffix in [""] + sidecars where exists(ledger.path + suffix) {
+        let part = URL(fileURLWithPath: copy.path + suffix)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: ledger.path + suffix), to: part)
+        try synchronizeFile(part)
+      }
+      for suffix in sidecars + [""] where exists(copy.path + suffix) {
+        guard renamex_np(copy.path + suffix, kept.path + suffix, UInt32(RENAME_EXCL)) == 0 else {
+          throw CocoaError(.fileWriteUnknown)
+        }
+        named.append(suffix)
+      }
     } catch {
-      unlink(copy.path)
+      for suffix in [""] + sidecars { unlink(copy.path + suffix) }
+      for suffix in named { unlink(kept.path + suffix) }
       throw error
     }
-    guard renamex_np(copy.path, kept.path, UInt32(RENAME_EXCL)) == 0 else {
-      unlink(copy.path)
-      throw CocoaError(.fileWriteUnknown)
-    }
+    // What an upgrade kept belongs to the old ledger alone.
     var moved: [String] = []
-    for suffix in companionSuffixes
-    where renamex_np(ledger.path + suffix, kept.path + suffix, UInt32(RENAME_EXCL)) == 0 {
-      moved.append(suffix)
+    for suffix in [".v10-recovery", ".upgrade-state"] {
+      if renamex_np(ledger.path + suffix, kept.path + suffix, UInt32(RENAME_EXCL)) == 0 {
+        moved.append(suffix)
+      }
     }
     var brought: [String] = []
-    let sidecars = [ImportBalanceReceipt.sidecarSuffix, LedgerReviewQueue.sidecarSuffix].filter {
-      FileManager.default.fileExists(atPath: inProgress.path + $0)
-    }
-    for suffix in sidecars
-    where renamex_np(inProgress.path + suffix, ledger.path + suffix, UInt32(RENAME_EXCL)) == 0 {
+    let new = sidecars.filter { exists(inProgress.path + $0) }
+    for suffix in new where rename(inProgress.path + suffix, ledger.path + suffix) == 0 {
       brought.append(suffix)
     }
-    guard brought == sidecars, rename(inProgress.path, ledger.path) == 0 else {
+    guard brought == new, rename(inProgress.path, ledger.path) == 0 else {
       for suffix in brought { _ = rename(ledger.path + suffix, inProgress.path + suffix) }
-      for suffix in moved { _ = rename(kept.path + suffix, ledger.path + suffix) }
+      for suffix in moved + sidecars { _ = rename(kept.path + suffix, ledger.path + suffix) }
       unlink(kept.path)
       throw CocoaError(.fileWriteUnknown)
     }
-    for suffix in companionSuffixes { unlink(inProgress.path + suffix) }
+    // An update without a receipt must not show the one of the backup before it.
+    for suffix in sidecars where !new.contains(suffix) { unlink(ledger.path + suffix) }
+    // The empty journals name files that are gone or renamed. The binding goes first: opening a
+    // ledger repairs a journal without one, but refuses a binding without its journal.
+    for url in [ledger, inProgress] {
+      unlink(url.path + "-journal.ledger-atlas-binding")
+      unlink(url.path + "-journal")
+    }
     synchronize(directory)
     return kept
   }

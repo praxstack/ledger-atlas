@@ -12,6 +12,8 @@ public struct LedgerBankImportPlan: Equatable, Sendable {
     case alreadyImported
     /// An entry of the same amount, within three days, is already in the account.
     case looksLike(transactionID: String)
+    /// The file doesn't say whether this is money in or money out.
+    case directionUnclear
   }
 
   public struct Item: Equatable, Sendable, Identifiable {
@@ -84,6 +86,7 @@ public struct LedgerBankImportPlan: Equatable, Sendable {
     items = keyed.enumerated().map { index, entry in
       let state: State =
         if imported.contains(entry.transactionID) { .alreadyImported }
+        else if entry.row.isDirectionUnclear { .directionUnclear }
         else if let match = lookalikes[index] { .looksLike(transactionID: match) }
         else { .new }
       let transfer = entry.row.transferAccount.flatMap { otherAccounts[Self.folded($0)] }

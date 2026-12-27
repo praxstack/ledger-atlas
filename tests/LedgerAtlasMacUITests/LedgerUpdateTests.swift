@@ -156,8 +156,14 @@ struct LedgerUpdateTests {
     }
     let ledger = try write("old", "Home.sqlite")
     _ = try write("receipt", "Home.sqlite" + ImportBalanceReceipt.sidecarSuffix)
+    _ = try write("old list", "Home.sqlite" + LedgerReviewQueue.sidecarSuffix)
+    _ = try write("recovery", "Home.sqlite.v10-recovery")
+    // On a Mac every saved ledger keeps an empty journal and the file that binds it.
+    for name in ["Home.sqlite", ".importing-1.sqlite"] {
+      _ = try write("", name + "-journal")
+      _ = try write("binding", name + "-journal.ledger-atlas-binding")
+    }
     let hidden = try write("new", ".importing-1.sqlite")
-    _ = try write("binding", ".importing-1.sqlite-journal.ledger-atlas-binding")
     _ = try write("waiting", ".importing-1.sqlite" + LedgerReviewQueue.sidecarSuffix)
 
     let kept = try LedgerLocations.publishUpdate(
@@ -166,8 +172,11 @@ struct LedgerUpdateTests {
     #expect(try read("Home.sqlite") == "new")
     #expect(try read(kept.lastPathComponent) == "old")
     #expect(try read(kept.lastPathComponent + ImportBalanceReceipt.sidecarSuffix) == "receipt")
+    #expect(try read(kept.lastPathComponent + LedgerReviewQueue.sidecarSuffix) == "old list")
+    #expect(try read(kept.lastPathComponent + ".v10-recovery") == "recovery")
     #expect(try read("Home.sqlite" + LedgerReviewQueue.sidecarSuffix) == "waiting")
-    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 4)
+    // Nothing else is left: no journal, no hidden file, and no receipt of the backup before.
+    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 6)
     // No ledger with a second name opens, so neither file may have one, not even for a moment.
     for url in [ledger, kept] {
       let links = try FileManager.default.attributesOfItem(atPath: url.path)[.referenceCount]
@@ -181,6 +190,18 @@ struct LedgerUpdateTests {
       try LedgerLocations.publishUpdate(next, replacing: ledger, keepingItAs: "Home again")
     }
     #expect(try read("Home.sqlite") == "new")
+    try FileManager.default.removeItem(at: directory.appendingPathComponent("Home.sqlite-journal"))
+
+    // When the new ledger can't take the name, everything is as it was.
+    let names = try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
+    let missing = directory.appendingPathComponent(".importing-3.sqlite")
+    _ = try write("newer list", ".importing-3.sqlite" + LedgerReviewQueue.sidecarSuffix)
+    #expect(throws: CocoaError.self) {
+      try LedgerLocations.publishUpdate(missing, replacing: ledger, keepingItAs: "Home again")
+    }
+    #expect(try read("Home.sqlite" + LedgerReviewQueue.sidecarSuffix) == "waiting")
+    let left = try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
+    #expect(left.filter { !$0.hasPrefix(".importing-3") } == names)
   }
 
   @Test func theReviewNamesOnlyWhatChanges() throws {

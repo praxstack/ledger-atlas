@@ -44,6 +44,21 @@ struct BankImportTests {
       fileName: "statement.csv", file: try file(text), accounts: accounts, categories: categories)
   }
 
+  @Test("A row that doesn't say its direction waits for the person")
+  func unclearDirection() throws {
+    let bank = try make(
+      "Date,Narration,Type,Amount\n14/04/2026,A,DEBIT,10.00\n15/04/2026,B,CREDIT,20.00\n16/04/2026,C,CHECK,40.00\n",
+      accounts: [try account("1", "Current")])
+    let (plan, read) = try bank.plan(transactions: [])
+    let built = try #require(plan)
+    #expect(built.items.map(\.state) == [.new, .new, .directionUnclear])
+    #expect(bank.chosen(in: built) == [0, 1])
+    #expect(
+      BankImport.summary(built, skipped: read.skipped)
+        == "2 new · 1 doesn't say if money came in or went out")
+    #expect(BankImport.note(.directionUnclear)?.contains("money in or out") == true)
+  }
+
   @Test("A direction column read the wrong way can be turned off")
   func directionCanBeTurnedOff() throws {
     var bank = try make(

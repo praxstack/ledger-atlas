@@ -133,6 +133,12 @@ private func table(_ text: String, preferring order: File.DateOrder = .dayMonthY
   var chosen = signed.suggested
   chosen.direction = 2
   #expect(amounts(signed, chosen) == ["-50.00", "-10.00", "25.00", "-40.00"])
+  #expect(signed.statement(chosen).rows.map(\.isDirectionUnclear) == [false, false, false, false])
+
+  // Without a minus, an unknown word leaves the direction open.
+  let unknown = try table(
+    "Date,Narration,Type,Amount\n14/03/2026,A,DEBIT,10.00\n15/03/2026,B,CREDIT,20.00\n16/03/2026,C,CHECK,40.00\n")
+  #expect(unknown.statement(unknown.suggested).rows.map(\.isDirectionUnclear) == [false, false, true])
 
   // Turning it off leaves the file's own signs.
   var off = plain.suggested
