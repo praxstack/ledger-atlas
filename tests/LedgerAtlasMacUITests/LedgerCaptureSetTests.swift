@@ -195,15 +195,17 @@ private func captureExchangeRates(into output: URL) async throws {
   settings.exchangeRates = .daily
   settings.localeIdentifier = "en_IN"
   let lock = LedgerAppLock(reader: { _ in nil }, writer: { _, _ in }, kdfIterations: 1_000)
-  let screens: [(name: String, view: AnyView, size: NSSize, expects: [String])] = [
+  let screens:
+    [(name: String, view: AnyView, size: NSSize, scroll: CaptureScroll, expects: [String])] = [
     (
       "exchange-rates-settings",
       AnyView(
         SettingsSurface(
           lock: lock, settings: .constant(settings), lockNow: {}, reducedMotion: true,
           exportDiagnostics: {}, today: MountedRoot.fixedToday, exchangeRates: updater)),
-      // Tall enough to show the rates' part of the form without scrolling.
-      NSSize(width: 760, height: 1_300), ["Update exchange rates", "Update Now", "Rates of"]
+      // The rates are in the middle of the form. A window taller than the runner's display can't
+      // be captured.
+      NSSize(width: 760, height: 700), .middle, ["Update exchange rates", "Update Now", "Rates of"]
     ),
     (
       "exchange-rates-overview",
@@ -211,7 +213,7 @@ private func captureExchangeRates(into output: URL) async throws {
         OverviewSurface(
           snapshot: ledger, generation: 1, settings: settings, today: MountedRoot.fixedToday,
           rates: updater.rates, show: { _ in })),
-      NSSize(width: 1_100, height: 800), ["with other currencies, at the European Central Bank"]
+      captureSize, .top, ["with other currencies, at the European Central Bank"]
     ),
   ]
   for screen in screens {
@@ -228,6 +230,7 @@ private func captureExchangeRates(into output: URL) async throws {
     var text: [String] = []
     for _ in 0..<40 {
       try await Task.sleep(for: .milliseconds(200))
+      scroll(window, to: screen.scroll)
       text = inProcessAccessibilityTree(of: window).map { "\($0.spokenName) \($0.value)" }
       if text.contains(where: { $0.contains(screen.expects[0]) }) { break }
     }
