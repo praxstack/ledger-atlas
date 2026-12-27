@@ -1663,7 +1663,8 @@ public enum LedgerStoreLifecycle {
     let database = try openReadOnlyDatabase(source.descriptor)
     defer { sqlite3_close(database) }
     do {
-      return try inspect(database, trustKey: trustKey, checkingCurrent: checkingCurrent)
+      return try inspect(
+        database, of: source.descriptor, trustKey: trustKey, checkingCurrent: checkingCurrent)
     } catch let error as Error where error == .invalidStore {
       // The checks only see a query that returned nothing, so a locked file or a failing disk
       // would read as a damaged ledger without SQLite's own code.
@@ -1672,7 +1673,7 @@ public enum LedgerStoreLifecycle {
   }
 
   private static func inspect(
-    _ database: OpaquePointer, trustKey: Data?, checkingCurrent: Bool
+    _ database: OpaquePointer, of descriptor: Int32, trustKey: Data?, checkingCurrent: Bool
   ) throws -> Inspection {
     let version = scalarText(database, "SELECT value FROM ledger_meta WHERE key='schema_version'")
     let fingerprint = scalarText(
@@ -1681,7 +1682,9 @@ public enum LedgerStoreLifecycle {
       fingerprint == CanonicalLedgerSchema.fingerprint
     {
       if checkingCurrent {
-        try validateDatabase(database, as: .current, trustKey: trustKey)
+        try checkingContentsOnce(of: descriptor, as: .current, trustKey: trustKey) {
+          try validateDatabase(database, as: .current, trustKey: trustKey)
+        }
       } else {
         try validateHeader(database, as: CanonicalLedgerSchema.currentRelease)
       }
@@ -1695,7 +1698,9 @@ public enum LedgerStoreLifecycle {
     {
       // Validate only the cheap legacy metadata here. The migration itself runs on disk and
       // checks for room when it starts (#180).
-      try validateDatabase(database, as: .legacy)
+      try checkingContentsOnce(of: descriptor, as: .legacy, trustKey: nil) {
+        try validateDatabase(database, as: .legacy)
+      }
       return .upgradeRequired
     }
     if scalarInt(database, "PRAGMA application_id") == Int(CanonicalLedgerSchema.applicationID),
@@ -1713,9 +1718,29 @@ public enum LedgerStoreLifecycle {
 
   private static func validate(_ descriptor: Int32, as schema: Schema, trustKey: Data? = nil) throws
   {
-    let database = try openReadOnlyDatabase(descriptor)
-    defer { sqlite3_close(database) }
-    try validateDatabase(database, as: schema, trustKey: trustKey)
+    try checkingContentsOnce(of: descriptor, as: schema, trustKey: trustKey) {
+      let database = try openReadOnlyDatabase(descriptor)
+      defer { sqlite3_close(database) }
+      try validateDatabase(database, as: schema, trustKey: trustKey)
+    }
+  }
+
+  /// Contents that already passed the full check, as the schema, the key and the SHA-256 of every
+  /// byte. An upgrade reads the same ledger many times to prove that nothing changed, and a check
+  /// of a large one takes most of a minute. The check reads nothing but the bytes and the key, so
+  /// the same bytes pass it again. Kept in memory only, and only passes are kept.
+  private static let checkedContents = CanonicalLedgerHealth.VerifiedImportGraphs(defaults: nil)
+
+  /// Runs `check` unless these exact bytes passed it before in this run of the app. The bytes are
+  /// digested again afterwards, so a file that changed during its check is never remembered.
+  private static func checkingContentsOnce(
+    of descriptor: Int32, as schema: Schema, trustKey: Data?, _ check: () throws -> Void
+  ) throws {
+    let key = trustKey.map { CanonicalReceiptDigest.hex(SHA256.hash(data: $0)) } ?? "no key"
+    let stamp = "\(schema)/\(key)/\(try digest(descriptor))"
+    if checkedContents.contains(stamp) { return }
+    try check()
+    if stamp == "\(schema)/\(key)/\(try digest(descriptor))" { checkedContents.insert(stamp) }
   }
 
   private static func validateDatabase(
@@ -1931,7 +1956,9 @@ public enum LedgerStoreLifecycle {
   private static func migratedImage(from descriptor: Int32, at url: URL) throws -> MigratedImage {
     let source = try openReadOnlyDatabase(descriptor)
     defer { sqlite3_close(source) }
-    try validateDatabase(source, as: .legacy)
+    try checkingContentsOnce(of: descriptor, as: .legacy, trustKey: nil) {
+      try validateDatabase(source, as: .legacy)
+    }
     guard let release = legacyRelease(of: source),
       let path = CanonicalLedgerSchema.lifecycleUpgradePath(from: release)
     else { throw Error.unsupportedStore }
@@ -2018,10 +2045,6 @@ public enum LedgerStoreLifecycle {
         throw sqlite3_errcode(destination) == SQLITE_FULL
           ? Error.insufficientSpace : Error.invalidStore
       }
-      // The key an imported ledger's receipts were signed with is what proves them; without it the
-      // finished copy of a sound ledger would be refused.
-      try validateDatabase(
-        destination, as: .current, trustKey: try LedgerReceiptTrust.key(for: url, create: false))
     }
 
     let image = Darwin.open(scratch, O_RDWR | O_CLOEXEC | O_NOFOLLOW)
@@ -2031,6 +2054,15 @@ public enum LedgerStoreLifecycle {
     else {
       Darwin.close(image)
       throw Error.invalidStore
+    }
+    do {
+      // The key an imported ledger's receipts were signed with is what proves them; without it the
+      // finished copy of a sound ledger would be refused.
+      try validate(
+        image, as: .current, trustKey: try LedgerReceiptTrust.key(for: url, create: false))
+    } catch {
+      Darwin.close(image)
+      throw error
     }
     built = true
     return MigratedImage(descriptor: image, directory: directory, path: scratch, lock: lock)
