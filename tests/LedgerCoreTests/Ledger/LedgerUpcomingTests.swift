@@ -118,7 +118,8 @@ struct LedgerUpcomingTests {
       "8", .weekly, start: Self.date(2026, 2, 17), skipped: [Self.date(2026, 3, 17)])
     let monthly = try Self.rule("9", .monthly, start: Self.date(2026, 3, 5), kind: .income,
       amount: "5000")
-    // The weekly rule was entered on 24 Feb; 17 Feb was entered then closed, so it is still due.
+    // The weekly rule was entered on 24 Feb; 17 Feb was entered then closed, so it is
+    // answered too: generating never brings it back (#270).
     let transactions = [
       try Self.entry(1, on: Self.date(2026, 2, 24), literals: [("recurrence.ruleID", weekly.id)]),
       try Self.entry(
@@ -131,14 +132,14 @@ struct LedgerUpcomingTests {
     let listed = upcoming.items.map { "\(Self.text($0.date)) \($0.isOverdue ? "overdue" : "due")" }
     #expect(
       listed == [
-        "2026-02-17 overdue", "2026-03-03 overdue", "2026-03-05 overdue", "2026-03-10 due",
+        "2026-03-03 overdue", "2026-03-05 overdue", "2026-03-10 due",
       ])
-    #expect(upcoming.overdueCount == 3)
+    #expect(upcoming.overdueCount == 2)
     let dayCount = upcoming.days.count
-    #expect(dayCount == 4)
+    #expect(dayCount == 3)
     let total = try #require(upcoming.totals.first)
     let income = try ExactDecimal("5000")
-    let expense = try ExactDecimal("30")
+    let expense = try ExactDecimal("20")
     #expect(upcoming.totals.count == 1)
     #expect(total.unitCode == "INR")
     #expect(total.income == income)
