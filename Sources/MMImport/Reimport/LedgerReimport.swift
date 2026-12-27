@@ -66,9 +66,11 @@ public enum LedgerReimport {
   }
 
   package static func plan(
-    old: LedgerReimportSide, new: LedgerReimportSide, waitingForReview: Set<String> = []
+    old: LedgerReimportSide, new: LedgerReimportSide, waitingForReview: Set<String> = [],
+    oldHasPhoneMarks: Bool? = nil
   ) throws -> Plan {
-    var builder = try Builder(old: old, new: new, waitingForReview: waitingForReview)
+    var builder = try Builder(
+      old: old, new: new, waitingForReview: waitingForReview, oldHasPhoneMarks: oldHasPhoneMarks)
     return try builder.build()
   }
 
@@ -85,6 +87,7 @@ extension LedgerReimport {
     let old: LedgerReimportSide
     let new: LedgerReimportSide
     let waitingForReview: Set<String>
+    let oldHasPhoneMarks: Bool?
     let ids: IDMap
     var plan = Plan()
 
@@ -103,10 +106,13 @@ extension LedgerReimport {
     /// The entry an imported event became, by the event's ID.
     let receiptOwners: [String: String]
 
-    init(old: LedgerReimportSide, new: LedgerReimportSide, waitingForReview: Set<String>) throws {
+    init(old: LedgerReimportSide, new: LedgerReimportSide, waitingForReview: Set<String>,
+      oldHasPhoneMarks: Bool?
+    ) throws {
       self.old = old
       self.new = new
       self.waitingForReview = waitingForReview
+      self.oldHasPhoneMarks = oldHasPhoneMarks
       ids = try IDMap(old: old.source, new: new.source)
       accounts = Dictionary(uniqueKeysWithValues: new.snapshot.accounts.map { ($0.id, $0) })
       groups = Dictionary(uniqueKeysWithValues: new.snapshot.accountGroups.map { ($0.id, $0) })
@@ -292,7 +298,8 @@ extension LedgerReimport {
         orders: Dictionary(
           uniqueKeysWithValues: old.snapshot.accounts.map { ($0.id, $0.displayOrder) }),
         marks: Dictionary(
-          uniqueKeysWithValues: old.snapshot.accounts.map { ($0.id, .init($0)) }))
+          uniqueKeysWithValues: old.snapshot.accounts.map { ($0.id, .init($0)) }),
+        marksApplied: oldHasPhoneMarks)
       let referenced = referencedOldAccounts()
       for account in old.snapshot.accounts {
         let id = ids.account(account.id)
