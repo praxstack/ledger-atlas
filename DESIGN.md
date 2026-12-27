@@ -83,7 +83,7 @@ All in `Sources/LedgerAtlasMacUI/Design/`.
 - **ledgerCard()**: solid card, hairline edge, 14 pt corners, 20 pt padding.
 - **ledgerGroupBox()**: key-value box inside cards, sheets and the inspector.
 - **ledgerGlassCapsule() / ledgerGlassPanel()**: floating glass; solid card fill under Reduce Transparency.
-- **LedgerPrimaryButtonStyle**: one per surface. **LedgerSecondaryButtonStyle** for the rest. Destructive actions use the system destructive role. A disabled button fades to 45% (60% with Increase Contrast), so it never looks ready to press.
+- **LedgerPrimaryButtonStyle**: one per surface. **LedgerSecondaryButtonStyle** for the rest. Destructive actions use the system destructive role. A disabled button turns quiet grey (`fieldFill` with an `inkTertiary` label), so it never looks ready to press; no opacity, so it follows Increase Contrast.
 - **LedgerChip**: filter tokens above tables.
 - **LedgerCardHeader**: title left (header trait), quiet detail or link right.
 - **LedgerColorKey**: 8 pt rounded square for categories and accounts.
