@@ -68,9 +68,21 @@ public enum LedgerIntentBridge {
     NotificationCenter.default.post(name: didEnqueueNotification, object: nil)
   }
 
+  /// Earlier versions kept the request, with its amount and note, in the App Group's settings.
+  /// One they never got to is removed, not acted on.
+  package static func removeRequestSavedByEarlierVersions(
+    in defaults: UserDefaults? = UserDefaults(
+      suiteName: RedactedWidgetProjectionStore.appGroupIdentifier)
+  ) {
+    guard defaults?.object(forKey: earlierKey) != nil else { return }
+    defaults?.removeObject(forKey: earlierKey)
+  }
+  package static let earlierKey = "ledger-atlas.pending-intent.v1"
+
   /// Takes the queued request. An expired one is cleared and never returned.
   public static func consume() -> LedgerIntentRequest? {
-    consume(now: nowMilliseconds())
+    removeRequestSavedByEarlierVersions()
+    return consume(now: nowMilliseconds())
   }
 
   package static func consume(now: Int64) -> LedgerIntentRequest? {

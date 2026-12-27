@@ -348,6 +348,138 @@ struct LedgerReimportTests {
     }
   }
 
+  @Test("an unused account renamed on the Mac stays when the phone deletes it")
+  func renamedAccountDeletedOnThePhone() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup(
+        "old",
+        changes: """
+          INSERT INTO ASSETS (uid, NIC_NAME, ZDATA, groupUid, currencyUid, ORDERSEQ)
+            VALUES ('acct-c', 'Card', '0', '1', 'cur-main', 3),
+                   ('acct-d', 'Drawer', '0', '1', 'cur-main', 4);
+          """)
+      let card = try #require(try old.readSnapshot().accounts.first { $0.name == "Card" })
+      try LedgerApplication(store: old).updateAccount(
+        try LedgerReimport.account(card, named: "Savings card", hidden: false))
+      let new = try phone.importBackup("new")
+      _ = try LedgerReimport.carryForward(from: old, to: new)
+      #expect(
+        Set(try new.readSnapshot().accounts.map(\.name)) == ["Wallet", "Bank", "Savings card"])
+    }
+  }
+
+  @Test("a top category the phone moves under another one moves here too")
+  func categoryMovedOnThePhone() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup(
+        "old", changes: "UPDATE ZCATEGORY SET pUid=' -1 ' WHERE uid='cat-snacks';")
+      #expect(try old.readSnapshot().categories.first { $0.name == "Snacks" }?.parentID == nil)
+      let new = try phone.importBackup("new")
+      _ = try LedgerReimport.carryForward(from: old, to: new)
+      let categories = try new.readSnapshot().categories
+      let snacks = try #require(categories.first { $0.name == "Snacks" })
+      #expect(categories.first { $0.id == snacks.parentID }?.name == "Food")
+    }
+  }
+
+  @Test("an account list without groups follows the phone's new order")
+  func accountOrderWithoutGroups() throws {
+    try withPhone { phone in
+      let ungrouped = "DELETE FROM ASSETGROUP;"
+      let old = try phone.importBackup("old", changes: ungrouped)
+      #expect(try old.readSnapshot().accountGroups.isEmpty)
+      let new = try phone.importBackup(
+        "new", changes: ungrouped + "UPDATE ASSETS SET ORDERSEQ=5 WHERE uid='acct-a';")
+      let fresh = try new.readSnapshot().accounts
+      _ = try LedgerReimport.carryForward(from: old, to: new)
+      #expect(try new.readSnapshot().accounts == fresh)
+    }
+  }
+
+  @Test("a repeating rule never pairs one side's amount with the other's currency")
+  func ruleMovedToAnotherCurrency() throws {
+    try withPhone { phone in
+      let euroAccount = """
+        INSERT INTO CURRENCY (uid, NAME, ISO, MAIN_ISO, IS_DEL, RATE, IS_MAIN_CURRENCY, DECIMAL_POINT)
+          VALUES ('cur-eur', 'Euro', 'EUR', 'USD', 0, 1.0, 0, 2);
+        INSERT INTO ASSETS (uid, NIC_NAME, ZDATA, groupUid, currencyUid, ORDERSEQ)
+          VALUES ('acct-eur', 'Euro card', '0', '1', 'cur-eur', 3);
+        """
+      let old = try phone.importBackup("old", changes: euroAccount)
+      let rule = try #require(try old.readSnapshot().recurrenceRules.first)
+      try LedgerApplication(store: old).updateRecurrence(
+        LedgerRecurrenceRule(
+          id: rule.id, origin: rule.origin, accountID: rule.accountID,
+          categoryID: rule.categoryID, kind: rule.kind, amount: phone.usd("20.00"),
+          frequency: rule.frequency, interval: rule.interval, dayOfMonth: rule.dayOfMonth,
+          timeZone: rule.timeZone, start: rule.start, until: rule.until, paused: rule.paused,
+          skippedDates: rule.skippedDates, lifecycle: rule.lifecycle),
+        scope: .thisAndFuture)
+      let new = try phone.importBackup(
+        "new",
+        changes: euroAccount
+          + "UPDATE REPEATTRANSACTION SET assetUid='acct-eur', currencyUid='cur-eur' WHERE uid='rule-1';")
+      let fresh = try #require(try new.readSnapshot().recurrenceRules.first { $0.id == rule.id })
+      #expect(fresh.amount.unitCode == "EUR")
+      _ = try LedgerReimport.carryForward(from: old, to: new)
+      let kept = try #require(try new.readSnapshot().recurrenceRules.first { $0.id == rule.id })
+      #expect(kept.amount == (try phone.usd("20.00")))
+      #expect(kept.accountID == rule.accountID)
+    }
+  }
+
+  @Test("an account moved on the Mac into a group the phone deletes keeps that group")
+  func accountMovedIntoAGroupThePhoneDeletes() throws {
+    try withPhone { phone in
+      let groups = """
+        INSERT INTO ASSETGROUP (uid, IS_DEL, ACC_GROUP_NAME, TYPE, ORDERSEQ)
+          VALUES ('2', 0, 'Cards', 1, 2);
+        INSERT INTO ASSETS (uid, NIC_NAME, ZDATA, groupUid, currencyUid, ORDERSEQ)
+          VALUES ('acct-c', 'Card', '0', '2', 'cur-main', 3);
+        """
+      let old = try phone.importBackup("old", changes: groups)
+      let snapshot = try old.readSnapshot()
+      let cards = try #require(snapshot.accountGroups.first { $0.name == "Cards" })
+      let wallet = try #require(snapshot.accounts.first { $0.name == "Wallet" })
+      try LedgerApplication(store: old).updateAccount(
+        LedgerAccount(
+          id: wallet.id, name: wallet.name, currencyUnit: wallet.currencyUnit,
+          origin: wallet.origin, lifecycle: wallet.lifecycle, groupID: cards.id,
+          displayOrder: wallet.displayOrder, hidden: wallet.hidden,
+          includeInTotals: wallet.includeInTotals, variant: wallet.variant))
+      let new = try phone.importBackup("new")
+      _ = try LedgerReimport.carryForward(from: old, to: new)
+      let result = try new.readSnapshot()
+      let moved = try #require(result.accounts.first { $0.name == "Wallet" })
+      #expect(result.accountGroups.first { $0.id == moved.groupID }?.name == "Cards")
+      #expect(!result.accounts.contains { $0.name == "Card" })
+    }
+  }
+
+  @Test("a receipt on one side of an imported transfer stays with the transfer")
+  func receiptOnATransferSide() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old")
+      let transfer = try #require(
+        try old.readSnapshot().revisionHistory.first {
+          $0.draft.sourceLiterals.contains { $0.field == "import.eventID.credit" }
+        })
+      let side = try #require(
+        transfer.draft.sourceLiterals.first { $0.field == "import.eventID.credit" })
+      _ = try old.addReceipt(
+        phone.png, origin: phone.origin, linkedTo: side.literal,
+        createdAt: UTCInstant(epochMilliseconds: 1_738_800_000_000))
+      let new = try phone.importBackup("new")
+      _ = try LedgerReimport.carryForward(from: old, to: new)
+      let receipt = try #require(try new.receiptAttachments().first)
+      let owner = try #require(
+        try new.readSnapshot().revisionHistory.first {
+          $0.transactionID == receipt.transactionID && $0.revision == 1
+        })
+      #expect(owner.draft.sourceLiterals.contains { $0.field == "import.eventID.credit" })
+    }
+  }
+
   @Test("a repeating rule changed on the Mac keeps its account when the phone deletes both")
   func editedRuleOnADeletedAccount() throws {
     try withPhone { phone in

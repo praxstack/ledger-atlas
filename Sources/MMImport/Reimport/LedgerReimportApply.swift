@@ -21,13 +21,6 @@ extension LedgerReimport {
       old: before, new: try new.reimportSide(),
       waitingForReview: waitingForReview.waitingIDs(in: before.snapshot.transactions))
     try new.carryForward(plan.carried, receiptsFrom: old)
-    var queue = LedgerReviewQueue()
-    if !plan.reviewTransactionIDs.isEmpty {
-      queue.add(
-        try new.readSnapshot().transactions.filter {
-          plan.reviewTransactionIDs.contains($0.id) && $0.currentRevision.lifecycle == .active
-        })
-    }
-    return Outcome(summary: plan.summary, reviewQueue: queue)
+    return Outcome(summary: plan.summary, reviewQueue: plan.reviewQueue)
   }
 }
