@@ -305,7 +305,9 @@ reported, never dropped.
 - `PERIOD_TYPE` values other than 6 (the budget period picker was not captured).
 - `ASSETS.ZDATA = 3`.
 - A transfer with a fee (no transfer was made in the test session).
-- Multi-currency rows, tag links, memos, and iOS backups (no fixture yet).
+- Multi-currency rows, tag links and memos.
+
+Backups from an iPhone have their own contract: `money-manager-ios-schema-contract.md`.
 
 ## Checking a backup
 

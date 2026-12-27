@@ -1,7 +1,7 @@
 # Ledger Atlas
 
 Ledger Atlas is a local-first personal-finance app for macOS. It imports
-Money Manager (Realbyte) Android v19 backups losslessly into a canonical
+Money Manager (Realbyte) backups from an Android phone or an iPhone losslessly into a canonical
 ledger: every row is mapped, kept with its source, or blocks the import. Data stays on your
 Mac, inside the app's sandbox.
 
