@@ -71,6 +71,11 @@ for _ in $(seq 1 900); do
   fi
   sleep 0.2
 done
+# Still running when the time is up means it hangs: say where before stopping it.
+if kill -0 "$PID" 2>/dev/null; then
+  sample "$PID" 3 -file "$OUT/hang.txt" >/dev/null 2>&1 || true
+  sed -n '1,120p' "$OUT/hang.txt" 2>/dev/null || true
+fi
 kill "$PID" 2>/dev/null || true
 PID=
 sleep 1

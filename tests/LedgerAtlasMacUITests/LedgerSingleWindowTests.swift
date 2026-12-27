@@ -14,10 +14,7 @@ import Testing
     .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
     .joined(separator: "\n")
   #expect(code.contains("Window(\"Ledger Atlas\", id: \"main\")"))
-  // The menu bar item brings that one window back; a `Window` scene never makes a second.
-  let opened = code.components(separatedBy: "openWindow(").dropFirst()
-  #expect(opened.allSatisfy { $0.hasPrefix("id: \"main\")") })
-  for multiWindowScene in ["WindowGroup", "DocumentGroup", "newDocument"] {
+  for multiWindowScene in ["WindowGroup", "DocumentGroup", "openWindow", "newDocument"] {
     #expect(!code.contains(multiWindowScene), "\(multiWindowScene) would allow a second window")
   }
 }

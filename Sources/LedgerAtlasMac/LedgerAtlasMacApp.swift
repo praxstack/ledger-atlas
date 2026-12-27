@@ -5,7 +5,6 @@ import SwiftUI
 @main
 struct LedgerAtlasMacApp: App {
   @NSApplicationDelegateAdaptor(LedgerAtlasAppDelegate.self) private var appDelegate
-  @AppStorage(LedgerQuickEntry.shownKey) private var showsQuickEntry = false
 
   var body: some Scene {
     // One window only. Each root view owns its own lock, session and save queue, so a second
@@ -44,22 +43,6 @@ struct LedgerAtlasMacApp: App {
       LedgerHideAmountsCommands()
       LedgerViewExportCommands()
     }
-
-    MenuBarExtra("New transaction", systemImage: "plus.forwardslash.minus", isInserted: $showsQuickEntry) {
-      QuickEntryPanel()
-    }
-    .menuBarExtraStyle(.window)
-  }
-}
-
-private struct QuickEntryPanel: View {
-  @Environment(\.openWindow) private var openWindow
-
-  var body: some View {
-    LedgerQuickEntryPanel {
-      openWindow(id: "main")
-      NSApplication.shared.activate(ignoringOtherApps: true)
-    }
   }
 }
 
@@ -74,6 +57,7 @@ private final class LedgerAtlasAppDelegate: NSObject, NSApplicationDelegate {
     NSApplication.shared.activate(ignoringOtherApps: true)
     // Opening the daily reminder opens the entry form with Upcoming beside it (#171).
     LedgerReminderResponder.shared.install()
+    LedgerMenuBarItem.shared.install()
     // The widget's first status. A build without a usable App Group (the ad-hoc DMG) skips it.
     guard LedgerWidgetAvailability.signingTeamIdentifier() != nil,
       let containerURL = FileManager.default.containerURL(

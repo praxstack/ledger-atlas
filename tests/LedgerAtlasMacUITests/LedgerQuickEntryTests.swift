@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import LedgerCore
 import LedgerStore
@@ -53,4 +54,27 @@ import Testing
   #expect(journey.lastEntryChange?.change.name == "Add Entry")
   quick.use(nil)
   #expect(quick.availability == .noLedger)
+}
+
+/// The menu bar item is there only while the setting is on, and opens the entry panel.
+@MainActor
+@Test func theMenuBarItemFollowsItsSetting() throws {
+  let suite = "LedgerMenuBarItemTests.\(UUID().uuidString)"
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let menuBar = LedgerMenuBarItem(defaults: defaults)
+  menuBar.update()
+  #expect(menuBar.item == nil)
+
+  defaults.set(true, forKey: LedgerQuickEntry.shownKey)
+  menuBar.update()
+  let item = try #require(menuBar.item)
+  #expect(item.button?.accessibilityLabel() == "New transaction")
+  #expect(item.button?.image != nil)
+  menuBar.update()
+  #expect(menuBar.item === item)
+
+  defaults.set(false, forKey: LedgerQuickEntry.shownKey)
+  menuBar.update()
+  #expect(menuBar.item == nil && menuBar.popover == nil)
 }
