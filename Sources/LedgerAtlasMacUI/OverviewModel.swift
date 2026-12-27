@@ -114,7 +114,7 @@ struct OverviewModel: Sendable {
       snapshot.categories.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
     let accountNames = Dictionary(
       snapshot.accounts.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-    recent = Self.latest(8, of: snapshot.transactions).compactMap { transaction in
+    recent = Self.latest(8, of: snapshot.transactions, through: today).compactMap { transaction in
       Self.recentLine(transaction, categories: categoryNames, accounts: accountNames)
     }
   }
@@ -144,16 +144,18 @@ struct OverviewModel: Sendable {
       .sorted { $0.fraction > $1.fraction }
   }
 
-  /// The `count` latest active transactions, newest first, in one pass (no full sort).
-  static func latest(_ count: Int, of transactions: [LedgerTransactionSnapshot])
-    -> [LedgerTransactionSnapshot]
-  {
+  /// The `count` latest active transactions up to `today`, newest first, in one pass (no full
+  /// sort). What is dated later hasn't happened: a two-year plan would fill the list (#284).
+  static func latest(
+    _ count: Int, of transactions: [LedgerTransactionSnapshot], through today: SourceLocalDate
+  ) -> [LedgerTransactionSnapshot] {
     func when(_ t: LedgerTransactionSnapshot) -> SourceLocalDateTime {
       t.currentRevision.draft.occurredAt.localDateTime
     }
     var kept: [LedgerTransactionSnapshot] = []
     kept.reserveCapacity(count + 1)
     for transaction in transactions where transaction.currentRevision.lifecycle == .active {
+      if when(transaction).date > today { continue }
       if kept.count == count, let last = kept.last, when(transaction) <= when(last) { continue }
       let index = kept.firstIndex { when(transaction) > when($0) } ?? kept.endIndex
       kept.insert(transaction, at: index)

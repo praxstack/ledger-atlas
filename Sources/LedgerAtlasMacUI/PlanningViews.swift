@@ -601,6 +601,8 @@ struct BudgetsView: View {
   let transactions: [LedgerTransactionSnapshot]
   /// Today in the person's time zone; budgets are evaluated for the period containing it.
   let today: SourceLocalDate?
+  /// When a month starts, by Settings; a new budget starts with it.
+  var periodRule = LedgerPeriodRule()
   let isEditing: Bool
   let lastFailure: String?
   let beginEditing: () -> Void
@@ -706,7 +708,7 @@ struct BudgetsView: View {
     .sheet(item: $form) { request in
       BudgetForm(
         accounts: accounts, categories: categories, suggestion: request.suggestion,
-        budget: request.budget, today: today ?? EntryDateField.today(),
+        budget: request.budget, today: today ?? EntryDateField.today(), rule: periodRule,
         hidesAmounts: formatter.hidesAmounts,
         onSave: { request.budget == nil ? onCreate($0) : onUpdate($0) })
     }
@@ -1245,7 +1247,7 @@ private struct BudgetForm: View {
   init(
     accounts: [LedgerAccount], categories: [LedgerCategory],
     suggestion: PlanningInsights.BudgetSuggestion?, budget: LedgerBudget?, today: SourceLocalDate,
-    hidesAmounts: Bool, onSave: @escaping (LedgerBudget) -> String?
+    rule: LedgerPeriodRule, hidesAmounts: Bool, onSave: @escaping (LedgerBudget) -> String?
   ) {
     self.categories = categories
     self.budget = budget
@@ -1253,7 +1255,8 @@ private struct BudgetForm: View {
     self.onSave = onSave
     var fields =
       budget.map { BudgetFields($0, hidesAmounts: hidesAmounts) }
-      ?? BudgetFields(unit: NewAccountDefaults.currency(accounts: accounts), today: today)
+      ?? BudgetFields(
+        unit: NewAccountDefaults.currency(accounts: accounts), today: today, rule: rule)
     if let suggestion {
       fields.name = suggestion.categoryName
       fields.categoryID = suggestion.categoryID
@@ -1290,11 +1293,13 @@ private struct BudgetForm: View {
         ForEach(LedgerBudget.Period.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
       }
       Toggle("Roll unused amount forward", isOn: $fields.rollover)
-      if budget == nil {
-        EntryDateField("Starts", day: $fields.start)
-      } else if fields.rollover {
-        LedgerFormNote(
-          "What rolls over is worked out again with the new limit, back to when the budget started.")
+      EntryDateField("Starts", day: $fields.start)
+      LedgerFormNote(
+        fields.period == .monthly
+          ? "Counts spending from this day. Each month begins on the same day."
+          : "Counts spending from this day. Each year begins on the same day.")
+      if budget != nil, fields.rollover {
+        LedgerFormNote("What rolls over is worked out again, from the start and with this limit.")
       }
       LedgerFormButtons(problem: problem, title: budget == nil ? "Create" : "Save", save: save)
     }

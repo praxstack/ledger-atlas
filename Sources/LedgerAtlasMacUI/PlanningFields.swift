@@ -219,11 +219,32 @@ struct BudgetFields: Equatable {
   var amount = ""
   var period: LedgerBudget.Period = .monthly
   var rollover = false
-  var start: SourceLocalDate
+  private let today: SourceLocalDate
+  private let rule: LedgerPeriodRule
+  /// The start the person picked, or the one a saved budget has.
+  private var pickedStart: SourceLocalDate?
 
-  init(unit: String, today: SourceLocalDate) {
+  /// The first day the budget counts, which is also the day each period begins on. Until one is
+  /// picked it is the start of the month or year in progress: from today, a budget made on the
+  /// 26th would leave out everything already spent this month (#283).
+  var start: SourceLocalDate {
+    get { pickedStart ?? Self.start(of: period, containing: today, rule: rule) }
+    set { if newValue != start { pickedStart = newValue } }
+  }
+
+  static func start(
+    of period: LedgerBudget.Period, containing today: SourceLocalDate, rule: LedgerPeriodRule
+  ) -> SourceLocalDate {
+    switch period {
+    case .monthly: rule.monthPeriod(containing: today).start
+    case .yearly: (try? SourceLocalDate(year: today.year, month: 1, day: 1)) ?? today
+    }
+  }
+
+  init(unit: String, today: SourceLocalDate, rule: LedgerPeriodRule = .init()) {
     self.unit = unit
-    start = today
+    self.today = today
+    self.rule = rule
   }
 
   init(_ budget: LedgerBudget, hidesAmounts: Bool) {
@@ -233,11 +254,12 @@ struct BudgetFields: Equatable {
     amount = hidesAmounts ? "" : budget.amount.amount.rawLiteral
     period = budget.period
     rollover = budget.rollover
-    start = budget.start
+    today = budget.start
+    rule = .init()
+    pickedStart = budget.start
   }
 
-  /// A new budget, or `existing` with what was typed. A budget's start can't move: what it
-  /// carried over counts from there.
+  /// A new budget, or `existing` with what was typed.
   func reading(
     changing existing: LedgerBudget? = nil, categories: [LedgerCategory], hidesAmounts: Bool = false
   ) -> FormReading<LedgerBudget> {
@@ -258,7 +280,7 @@ struct BudgetFields: Equatable {
       let budget = try? LedgerBudget(
         id: id, origin: origin, name: FormText.trimmed(name) ?? category.name,
         categoryID: categoryID, amount: money, period: period, rollover: rollover,
-        start: existing?.start ?? start, lifecycle: existing?.lifecycle ?? .active)
+        start: start, lifecycle: existing?.lifecycle ?? .active)
     else { return .problem(FormText.notSaved) }
     return .value(budget)
   }

@@ -26,11 +26,14 @@ public struct LedgerBrowseFilter: Equatable, Sendable {
   public var day: SourceLocalDate?
   /// Only entries whose current revision carries this tag match.
   public var tagID: String?
+  /// The last day shown, for leaving out what is dated after today. It isn't a filter the person
+  /// picked, so it doesn't count in `isActive`.
+  public var through: SourceLocalDate?
 
   public init(
     text: String = "", accountID: String? = nil, categoryID: String? = nil,
     kinds: Set<LedgerTransactionKind> = [], includesClosed: Bool = true,
-    day: SourceLocalDate? = nil, tagID: String? = nil
+    day: SourceLocalDate? = nil, tagID: String? = nil, through: SourceLocalDate? = nil
   ) {
     self.text = text
     self.accountID = accountID
@@ -39,6 +42,7 @@ public struct LedgerBrowseFilter: Equatable, Sendable {
     self.includesClosed = includesClosed
     self.day = day
     self.tagID = tagID
+    self.through = through
   }
 
   /// True when anything narrows the ledger, so an empty result means "no match", not "empty".
@@ -203,6 +207,7 @@ public struct LedgerBrowser: Sendable {
       if let accountID = filter.accountID, !entry.accountIDs.contains(accountID) { continue }
       if let categoryID = filter.categoryID, entry.categoryID != categoryID { continue }
       if let day = filter.day, entry.occurredAt.date != day { continue }
+      if let last = filter.through, entry.occurredAt.date > last { continue }
       if let tagID = filter.tagID, !entry.tagIDs.contains(tagID) { continue }
       if !words.isEmpty, !words.matches(entry.searchText, amounts: [entry.amount.amount]) {
         continue

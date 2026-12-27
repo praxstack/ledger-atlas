@@ -1360,7 +1360,9 @@ public final class LedgerStore {
       ON CONFLICT(budget_id) DO UPDATE SET
         name=excluded.name, category_id=excluded.category_id,
         currency_unit=excluded.currency_unit, amount_literal=excluded.amount_literal,
-        period=excluded.period, rollover=excluded.rollover, lifecycle=excluded.lifecycle
+        period=excluded.period, rollover=excluded.rollover, start_year=excluded.start_year,
+        start_month=excluded.start_month, start_day=excluded.start_day,
+        lifecycle=excluded.lifecycle
       """,
       values: [
         .text(budget.id), .text(budget.origin.id), .text(budget.name), .text(budget.categoryID),

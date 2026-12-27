@@ -61,6 +61,8 @@ struct LedgerView: View {
   var bulkWork: String? = nil
   /// To Review (#238): only the waiting entries show, under a bar that marks them reviewed.
   var review: LedgerReviewMode? = nil
+  /// The list opens here, not at entries dated later (#285). Nil lists everything.
+  var today: SourceLocalDate? = nil
 
   /// The one selected entry; nil when none or several are selected.
   private var selectedID: String? { selectedIDs.count == 1 ? selectedIDs.first : nil }
@@ -129,7 +131,9 @@ struct LedgerView: View {
             bulkEdit: isEditing && planBulkEdit != nil
               ? { (change: LedgerBulkChange, ids: [String]) in
                 bulkPrompt = planBulkEdit?(change, ids)
-              } : nil)
+              } : nil,
+            // Everything waiting for review is listed, whatever its date.
+            today: review == nil ? today : nil)
         if let lifecycleMessage {
           Text(lifecycleMessage)
             .font(LedgerTheme.Typeface.caption)

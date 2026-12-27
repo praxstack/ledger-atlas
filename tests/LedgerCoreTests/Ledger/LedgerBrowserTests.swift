@@ -230,6 +230,18 @@ struct LedgerBrowserTests {
     #expect(none.pageCount == 1)
   }
 
+  /// #285: a long installment plan must not push today's entries down the list.
+  @Test("the list can stop at a day, and says nothing is filtered")
+  func stopsAtADay() throws {
+    let browser = LedgerBrowser(transactions: try Self.sample())
+    let shown = LedgerBrowseFilter(through: try SourceLocalDate(year: 2026, month: 2, day: 3))
+    #expect(!shown.isActive)
+    let matches = browser.matches(mode: .daily, filter: shown).map { browser.entries[$0] }
+    #expect(matches.count == 5)
+    #expect(matches.first?.occurredAt.date == (try SourceLocalDate(year: 2026, month: 2, day: 3)))
+    #expect(browser.totals(mode: .daily, filter: shown).map(\.unitCode) == ["USD"])
+  }
+
   @Test("an edited entry is found again on its page")
   func editReturnsToTheSamePosition() throws {
     var transactions = try (0..<250).map {

@@ -21,6 +21,9 @@ struct ReceiptSurface: View {
   @State private var amount = ""
   @State private var accountID = ""
   @State private var categoryID: String?
+  @State private var note = ""
+  /// The day on the receipt; today until the person changes it (#286).
+  @State private var day = EntryDateField.today()
   @State private var submissionID = UUID().uuidString
   @State private var status: String?
   @State private var isWorking = false
@@ -297,10 +300,7 @@ struct ReceiptSurface: View {
   }
 
   private func expenseForm(for receipt: LedgerReceiptAttachment) -> some View {
-    let accounts = (journey.snapshot?.accounts ?? []).filter { $0.lifecycle == .active }
-    let categories = (journey.snapshot?.categories ?? [])
-      .filter { $0.lifecycle == .active && !$0.hidden && $0.kind.accepts(.expense) }
-      .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    let accounts = EntryAccounts.choices(journey.snapshot?.accounts ?? [])
     return VStack(alignment: .leading, spacing: LedgerTheme.Space.s) {
       Text("Record as an expense")
         .font(LedgerTheme.Typeface.cardTitle)
@@ -308,13 +308,13 @@ struct ReceiptSurface: View {
         .accessibilityAddTraits(.isHeader)
       Picker("Account", selection: $accountID) {
         Text("Choose account…").tag("")
-        ForEach(accounts, id: \.id) { Text($0.name).tag($0.id) }
+        ForEach(accounts, id: \.id) { Text(EntryAccounts.label($0)).tag($0.id) }
       }
-      Picker("Category", selection: $categoryID) {
-        Text("No category").tag(String?.none)
-        ForEach(categories, id: \.id) { Text($0.name).tag(Optional($0.id)) }
-      }
+      EntryCategoryPicker(
+        categories: journey.snapshot?.categories ?? [], kind: .expense, selection: $categoryID)
+      EntryDateField(day: $day)
       TextField("Amount", text: $amount)
+      TextField("Note (optional)", text: $note)
       Button("Confirm and record expense") { recordExpense(from: receipt) }
         .buttonStyle(LedgerPrimaryButtonStyle())
         .disabled(isWorking || accountID.isEmpty || amount.isEmpty)
@@ -355,6 +355,8 @@ struct ReceiptSurface: View {
     draft = nil
     amount = ""
     categoryID = nil
+    note = ""
+    day = EntryDateField.today()
     submissionID = UUID().uuidString
     linkSearch = ""
     linkTarget = selected?.transactionID
@@ -454,10 +456,15 @@ struct ReceiptSurface: View {
   }
 
   private func recordExpense(from receipt: LedgerReceiptAttachment) {
+    guard EntryAmount.value(amount) != nil else {
+      status = EntryAmount.problem
+      return
+    }
     do {
       _ = try journey.createExpense(
         fromReceipt: receipt.id, amountLiteral: amount, accountID: accountID,
-        categoryID: categoryID, createdAt: Self.now, submissionID: submissionID)
+        categoryID: categoryID, note: FormText.trimmed(note), day: day, createdAt: Self.now,
+        submissionID: submissionID)
       reload()
       resetForm()
       status = "Expense recorded and the receipt linked to it."
@@ -466,7 +473,7 @@ struct ReceiptSurface: View {
         "The expense was recorded, but the receipt couldn't be linked to it. Confirm again to retry the link; no second expense is recorded."
     } catch {
       status = LedgerJourney.editFailureMessage(
-        for: error, otherwise: "The expense could not be recorded. Check the amount.")
+        for: error, otherwise: "The expense could not be recorded. Nothing was changed.")
     }
   }
 

@@ -283,7 +283,25 @@ private func withFixture(_ body: (Fixture) throws -> Void) throws {
 
 // MARK: - Budgets
 
-/// #272: the limit changes, and the budget keeps its identity, start and history.
+/// #283: a budget made on the 26th counts the whole month, and one that began on the wrong day can
+/// be put right.
+@MainActor
+@Test func aBudgetStartsWithTheMonthInProgress() throws {
+  var fields = BudgetFields(unit: "INR", today: day(12, 26))
+  #expect(fields.start == day(12, 1))
+  fields.period = .yearly
+  #expect(fields.start == day(1, 1))
+  // A picked day stays, whatever else changes.
+  fields.start = day(12, 5)
+  fields.period = .monthly
+  #expect(fields.start == day(12, 5))
+
+  let salary = LedgerPeriodRule(monthStartDay: 25)
+  #expect(BudgetFields(unit: "INR", today: day(12, 24), rule: salary).start == day(11, 25))
+  #expect(BudgetFields(unit: "INR", today: day(12, 26), rule: salary).start == day(12, 25))
+}
+
+/// #272: the limit and start change, and the budget keeps its identity and history.
 @MainActor
 @Test func aBudgetIsEditedAndClosedInPlace() throws {
   try withFixture { ledger in
@@ -304,7 +322,7 @@ private func withFixture(_ body: (Fixture) throws -> Void) throws {
     #expect(ledger.journey.saveChanged(changed) == nil)
     let stored = try #require(ledger.journey.snapshot?.budgets.first)
     #expect(ledger.journey.snapshot?.budgets.count == 1)
-    #expect(stored.id == budget.id && stored.start == day(1, 1) && stored.name == "Eating out")
+    #expect(stored.id == budget.id && stored.start == day(3, 1) && stored.name == "Eating out")
     #expect(stored.amount.amount == (try ExactDecimal("125000")))
 
     // Hidden amounts: an empty field keeps the limit.

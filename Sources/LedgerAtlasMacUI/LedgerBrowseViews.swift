@@ -27,6 +27,9 @@ struct LedgerBrowseList: View {
   var closeSplit: ((LedgerSplitPurchase) -> Void)?
   /// A bulk change on the given entries (#168). Nil while the ledger is read-only.
   var bulkEdit: ((LedgerBulkChange, [String]) -> Void)?
+  /// The list opens at this day and says how many entries are dated after it (#285). Nil lists
+  /// everything.
+  var today: SourceLocalDate?
 
   @Environment(\.ledgerFormatter) private var formatter
   /// The inspector as the person last left it, kept across visits and launches: -1 until they
@@ -41,6 +44,12 @@ struct LedgerBrowseList: View {
   @State private var mode: LedgerBrowseMode = .daily
   @State private var filter = LedgerBrowseFilter()
   @State private var pageIndex = 0
+  /// The person asked for the entries dated after today.
+  @State private var showsLater = false
+  /// How many entries this view matches that are dated after today.
+  @State private var laterCount = 0
+  /// Entries dated after today are left out. Never so when there is nothing else to show.
+  @State private var hidesLater = false
   @State private var page: LedgerBrowsePage?
   @State private var totals: [LedgerBrowseTotal] = []
   /// The floating totals' measured height; the list leaves that much room under its last row.
@@ -97,6 +106,8 @@ struct LedgerBrowseList: View {
     // handle in reasonable time.
     browseBody
       .onChange(of: selectedIDs) { _, _ in refreshSelectionTotals() }
+      .onChange(of: showsLater) { _, _ in refresh(keepingSelection: true) }
+      .onChange(of: today) { _, _ in refresh(keepingSelection: true) }
   }
 
   private var browseBody: some View {
@@ -111,6 +122,7 @@ struct LedgerBrowseList: View {
           .padding(.bottom, LedgerTheme.Space.s)
       }
       bulkBar
+      laterBar
       Divider().overlay(LedgerTheme.hairline)
       content
       pager
@@ -176,6 +188,7 @@ struct LedgerBrowseList: View {
   }
 
   /// File > Export > CSV: every row this view matches (all pages), in the order shown (#170).
+  /// Entries dated after today are in it, shown or not: a file has no line saying some are left out.
   private var csvExport: LedgerViewCSV {
     let browser = browser
     let mode = mode
@@ -954,9 +967,49 @@ struct LedgerBrowseList: View {
       .sorted { CategoryPresentation.label($0, in: categories) < CategoryPresentation.label($1, in: categories) }
   }
 
-  /// Every entry this view matches, on every page (⌘A selects the rows on this page).
+  /// What the list shows: the filters, without the entries dated after today while those are left
+  /// out.
+  private var shownFilter: LedgerBrowseFilter {
+    var shown = filter
+    shown.through = hidesLater ? today : nil
+    return shown
+  }
+
+  /// Says that entries dated after today exist, and shows or hides them.
+  @ViewBuilder private var laterBar: some View {
+    if laterCount > 0, hidesLater || showsLater {
+      HStack(spacing: LedgerTheme.Space.s) {
+        Text(Self.laterText(laterCount))
+          .font(LedgerTheme.Typeface.caption)
+          .foregroundStyle(LedgerTheme.inkSecondary)
+        Spacer(minLength: LedgerTheme.Space.s)
+        Button(hidesLater ? "Show" : "Hide", action: toggleLater)
+          .buttonStyle(LedgerLinkButtonStyle())
+          .accessibilityLabel(
+            hidesLater ? "Show entries dated after today" : "Hide entries dated after today")
+      }
+      .padding(.horizontal, LedgerTheme.Space.l)
+      .padding(.bottom, LedgerTheme.Space.s)
+    }
+  }
+
+  static func laterText(_ count: Int) -> String {
+    count == 1 ? "1 entry is dated after today." : "\(count) entries are dated after today."
+  }
+
+  private func toggleLater() {
+    // A selected entry is always shown, so hiding the later ones lets go of them first.
+    if showsLater, let today {
+      selectedIDs = selectedIDs.filter { id in
+        browser.entry(id: id).map { $0.occurredAt.date <= today } ?? false
+      }
+    }
+    showsLater.toggle()
+  }
+
+  /// Every entry this view shows, on every page (⌘A selects the rows on this page).
   private func selectAllMatching() {
-    selectedIDs = Set(browser.matches(mode: mode, filter: filter).map { browser.entries[$0].id })
+    selectedIDs = Set(browser.matches(mode: mode, filter: shownFilter).map { browser.entries[$0].id })
   }
 
   // MARK: State
@@ -995,13 +1048,26 @@ struct LedgerBrowseList: View {
     browser = built
     isLoading = false
     if calendarMonth == nil, let newest = browser.entries.first?.occurredAt.date {
-      calendarMonth = (newest.year, newest.month)
+      let opening = today.map { min($0, newest) } ?? newest
+      calendarMonth = (opening.year, opening.month)
     }
     refresh(keepingSelection: true)
   }
 
   private func refresh(keepingSelection: Bool) {
-    let matches = browser.matches(mode: mode, filter: filter)
+    var matches = browser.matches(mode: mode, filter: filter)
+    if let today, mode != .calendar {
+      if let selectedID, let entry = browser.entry(id: selectedID), entry.occurredAt.date > today {
+        showsLater = true
+      }
+      // Newest first, so the later ones are all at the front.
+      laterCount = matches.prefix { browser.entries[$0].occurredAt.date > today }.count
+      hidesLater = !showsLater && laterCount > 0 && laterCount < matches.count
+      if hidesLater { matches.removeFirst(laterCount) }
+    } else {
+      laterCount = 0
+      hidesLater = false
+    }
     matchCount = matches.count
     // Several selected: keep only what this view still shows, so the bulk bar never counts
     // entries a filter has hidden.
@@ -1010,13 +1076,13 @@ struct LedgerBrowseList: View {
       selectedIDs.formIntersection(shown)
     }
     if keepingSelection, let selectedID,
-      let index = browser.pageIndex(of: selectedID, mode: mode, filter: filter)
+      let index = browser.pageIndex(of: selectedID, mode: mode, filter: shownFilter)
     {
       pageIndex = index
     } else {
       pageIndex = 0
     }
-    totals = browser.totals(mode: mode, filter: filter)
+    totals = browser.totals(mode: mode, filter: shownFilter)
     refreshSelectionTotals()
     refreshPage()
     refreshCalendar()
@@ -1027,7 +1093,7 @@ struct LedgerBrowseList: View {
   }
 
   private func refreshPage() {
-    page = browser.page(mode: mode, filter: filter, pageIndex: pageIndex)
+    page = browser.page(mode: mode, filter: shownFilter, pageIndex: pageIndex)
   }
 
   private func refreshCalendar() {

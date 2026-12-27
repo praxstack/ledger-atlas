@@ -127,6 +127,14 @@ private func withDirectory(
     #expect(journey.snapshot?.transactions.count == before + 1)
     #expect(try journey.receiptAttachments().first?.transactionID == expense.transactionID)
 
+    // #286: last week's receipt lands on its own day, with its note.
+    let day = try SourceLocalDate(year: 2026, month: 8, day: 31)
+    let dated = try journey.createExpense(
+      fromReceipt: receipt.id, amountLiteral: "1,250", accountID: wallet.id, categoryID: nil,
+      note: "Shoes", day: day, createdAt: now, submissionID: UUID().uuidString)
+    #expect(dated.draft.occurredAt.localDay == day && dated.draft.note == "Shoes")
+    #expect(dated.draft.effects.first?.amount.amount == (try ExactDecimal("1250")))
+
     // Unlink, then remove: a removed receipt can't record anything.
     try journey.linkReceipt(receipt.id, to: nil)
     #expect(try journey.receiptAttachments().first?.transactionID == nil)
@@ -137,7 +145,7 @@ private func withDirectory(
         fromReceipt: receipt.id, amountLiteral: "5", accountID: wallet.id, categoryID: nil,
         createdAt: now, submissionID: UUID().uuidString)
     }
-    #expect(journey.snapshot?.transactions.count == before + 1)
+    #expect(journey.snapshot?.transactions.count == before + 2)
   }
 }
 

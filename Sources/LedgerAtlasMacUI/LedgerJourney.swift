@@ -1594,10 +1594,11 @@ public final class LedgerJourney {
   /// The only path from a receipt to ledger data. The person reviews the amount, account and
   /// category (text recognition may have suggested the amount) and confirms. This records one
   /// expense and links the receipt to it. The submission ID keys the write, so confirming
-  /// twice records one expense.
+  /// twice records one expense. Without a `day` it is dated today.
   public func createExpense(
     fromReceipt receiptID: String, amountLiteral: String, accountID: String,
-    categoryID: String?, createdAt: UTCInstant, submissionID: String
+    categoryID: String?, note: String? = nil, day: SourceLocalDate? = nil, createdAt: UTCInstant,
+    submissionID: String
   ) throws -> LedgerTransactionRevision {
     guard application != nil, let store = mutableStore,
       try store.receiptAttachments().contains(where: {
@@ -1606,7 +1607,7 @@ public final class LedgerJourney {
     else { throw LedgerApplication.Error.invalidCommand }
     let revision = try createNativeTransaction(
       amountLiteral: AmountInput.literal(amountLiteral) ?? amountLiteral,
-      kind: .expense, accountID: accountID, categoryID: categoryID, note: nil,
+      kind: .expense, accountID: accountID, categoryID: categoryID, note: note, day: day,
       createdAt: createdAt, submissionID: "receipt:\(submissionID)")
     do {
       try store.linkReceipt(receiptID, to: revision.transactionID)

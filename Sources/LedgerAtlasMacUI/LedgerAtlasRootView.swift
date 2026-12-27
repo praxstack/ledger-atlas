@@ -28,12 +28,6 @@ public struct LedgerAtlasRootView: View {
   @State private var journey = LedgerJourney()
   @State private var portal = LedgerPortalController()
   @State private var productSettings: LedgerProductSettings
-  /// Today for the planning screens, in the Mac's time zone; captures set their own.
-  private var planningToday: SourceLocalDate? {
-    todayOverride?()
-      ?? (try? LedgerJourney.localDate(
-        for: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()), in: .current))
-  }
   /// The day balances are as of (#264), in the time zone Settings names. It moves at midnight
   /// with `dayChanges`, so an entry dated tomorrow counts tomorrow without a restart.
   private var balanceDay: SourceLocalDate {
@@ -1792,7 +1786,8 @@ public struct LedgerAtlasRootView: View {
             waitingIDs: journey.waitingReviewIDs,
             markReviewed: { journey.markReviewed($0) },
             markAllReviewed: { journey.markAllReviewed() })
-          : nil
+          : nil,
+        today: balanceDay
       )
       .id(selection)
     } else if selection == .receipts {
@@ -1973,7 +1968,7 @@ public struct LedgerAtlasRootView: View {
         state: session.state,
         plans: journey.snapshot?.installmentPlans ?? [], accounts: journey.snapshot?.accounts ?? [],
         categories: journey.snapshot?.categories ?? [],
-        transactions: journey.snapshot?.transactions ?? [], today: planningToday,
+        transactions: journey.snapshot?.transactions ?? [], today: balanceDay,
         isEditing: journey.isEditing,
         lastFailure: lifecycleMessage ?? journey.lastFailure,
         beginEditing: { try? journey.performBeginEditing() },
@@ -2002,7 +1997,7 @@ public struct LedgerAtlasRootView: View {
         state: session.state, budgets: journey.snapshot?.budgets ?? [],
         categories: journey.snapshot?.categories ?? [], accounts: journey.snapshot?.accounts ?? [],
         transactions: journey.snapshot?.transactions ?? [],
-        today: planningToday,
+        today: balanceDay, periodRule: productSettings.periodRule,
         isEditing: journey.isEditing, lastFailure: lifecycleMessage ?? journey.lastFailure,
         beginEditing: { try? journey.performBeginEditing() },
         onCreate: { budget in journey.saveNew(budget) },
@@ -2060,7 +2055,8 @@ public struct LedgerAtlasRootView: View {
 
   /// Answers questions typed into Search, from the ledger that is open.
   private var asker: LedgerAsker? {
-    guard let snapshot = journey.snapshot, let today = planningToday else { return nil }
+    guard let snapshot = journey.snapshot else { return nil }
+    let today = balanceDay
     return LedgerAsker(
       accounts: snapshot.accounts, categories: snapshot.categories, tags: snapshot.tags,
       transactions: snapshot.transactions, revisionTags: snapshot.revisionTags, today: today,
