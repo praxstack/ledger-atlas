@@ -138,6 +138,27 @@ private func fresh(in directory: URL) throws -> LedgerApplication {
   #expect(try plans.app.checksum() == before)
 }
 
+@Test func goalsOnAClosedAccountCanStillBeOrderedButNotBroughtBack() throws {
+  let plans = try Plans()
+  defer { plans.remove() }
+  let goal = try plans.goal("e", "Trip")
+  try plans.app.createGoal(goal)
+  let account = try #require(plans.app.snapshot().accounts.first { $0.id == goal.accountID })
+  try plans.app.updateAccount(
+    LedgerAccount(
+      id: account.id, name: account.name, currencyUnit: account.currencyUnit,
+      origin: account.origin, lifecycle: .tombstoned))
+  func changed(order: Int, _ lifecycle: LedgerLifecycleState = .active) throws -> LedgerGoal {
+    try LedgerGoal(
+      id: goal.id, origin: goal.origin, name: goal.name, accountID: goal.accountID,
+      amount: goal.amount, target: goal.target, displayOrder: order, lifecycle: lifecycle)
+  }
+  try plans.app.updateGoals([changed(order: 3)])
+  #expect(try plans.app.snapshot().goals.map(\.displayOrder) == [3])
+  try plans.app.updateGoal(changed(order: 3, .tombstoned))
+  #expect(throws: LedgerCommandError.invalidGoal) { try plans.app.updateGoal(changed(order: 3)) }
+}
+
 @Test func aPackageCarriesPlansAndVersion4StillImports() throws {
   let plans = try Plans()
   defer { plans.remove() }

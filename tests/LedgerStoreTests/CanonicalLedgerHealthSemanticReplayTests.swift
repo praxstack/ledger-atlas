@@ -356,6 +356,53 @@ func anUpgradeStoppedHalfwayLosesNothing() throws {
   }
 }
 
+@Test("a ledger with a leftover journal is asked about too, and never upgraded without a yes")
+func aLeftoverJournalDoesNotHideTheUpgrade() throws {
+  let fixture = try V19Fixture(
+    artifactSHA256: CanonicalReceiptDigest.sha256(Data(UUID().uuidString.utf8)))
+  // An empty journal alone, or with another file's binding: a Time Machine restore leaves both.
+  for binding in [nil, "ledger-atlas-journal-v1:1:2:3:4"] {
+    try withPersistedV19Ledger(version: 13, fixture: fixture) { url, _ in
+      let journal = url.path + "-journal"
+      let mark = journal + ".ledger-atlas-binding"
+      for path in [journal, mark] { try? FileManager.default.removeItem(atPath: path) }
+      try Data().write(to: URL(fileURLWithPath: journal))
+      try binding.map { try Data($0.utf8).write(to: URL(fileURLWithPath: mark)) }
+      for path in [journal, mark] where FileManager.default.fileExists(atPath: path) {
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+      }
+      let before = try Data(contentsOf: url)
+      #expect(LedgerStoreLifecycle.sizeIfUpgradeNeeded(at: url) == UInt64(before.count))
+      #expect(throws: LedgerStoreLifecycle.Error.upgradeNotAllowed) {
+        _ = try LedgerStoreLifecycle.open(at: url, allowingUpgrade: false)
+      }
+      #expect(try Data(contentsOf: url) == before)
+      let copy = LedgerStoreLifecycle.recoveryImageURL(for: url)
+      #expect(!FileManager.default.fileExists(atPath: copy.path))
+      #expect(try LedgerStoreLifecycle.open(at: url).disposition == .upgraded)
+      #expect(try LedgerStoreLifecycle.open(at: url, allowingUpgrade: false).disposition == .opened)
+    }
+  }
+}
+
+@Test("a full disk just before the swap says so, and leaves the ledger as it was")
+func aFullDiskLateInTheUpgradeSaysSo() throws {
+  let fixture = try V19Fixture(
+    artifactSHA256: CanonicalReceiptDigest.sha256(Data(UUID().uuidString.utf8)))
+  try withPersistedV19Ledger(version: 13, fixture: fixture) { url, _ in
+    let before = try Data(contentsOf: url)
+    #expect(throws: LedgerStoreLifecycle.Error.insufficientSpace) {
+      _ = try LedgerStoreLifecycle.open(at: url) { reached in
+        if reached == .afterReplacementMigrated {
+          throw LedgerStoreLifecycle.Error.insufficientSpace
+        }
+      }
+    }
+    #expect(try Data(contentsOf: url) == before)
+    #expect(try LedgerStoreLifecycle.open(at: url).disposition == .upgraded)
+  }
+}
+
 @Test("a replaced receipt key file is swapped whole and the old key is kept readable")
 func replacedReceiptKeyFileKeepsTheOldKey() throws {
   let directory = FileManager.default.temporaryDirectory

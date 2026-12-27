@@ -2316,13 +2316,14 @@ private func simulateSaveCutOffByACrash(at url: URL) throws -> Int {
       ledgerBytes: UInt64.max / 2, copies: 3, availableBytes: UInt64.max)
   }
   // The ledger's volume holds the replacement, the recovery image unless it exists, and the
-  // scratch migration only when the temporary folder is on the same volume.
+  // scratch migration, written twice, only when the temporary folder is on the same volume.
   #expect(
     LedgerStoreLifecycle.migrationCopiesOnLedgerVolume(
-      recoveryExists: false, scratchSharesVolume: true) == 3)
+      recoveryExists: false, scratchSharesVolume: true) == 4)
   #expect(
     LedgerStoreLifecycle.migrationCopiesOnLedgerVolume(
-      recoveryExists: true, scratchSharesVolume: true) == 2)
+      recoveryExists: true, scratchSharesVolume: true) == 3)
+  #expect(LedgerStoreLifecycle.upgradeSpace(ledgerBytes: gib) == 4 * gib)
   #expect(
     LedgerStoreLifecycle.migrationCopiesOnLedgerVolume(
       recoveryExists: false, scratchSharesVolume: false) == 2)

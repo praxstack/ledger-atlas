@@ -62,6 +62,9 @@ public struct LedgerAtlasRootView: View {
   @State private var ledgerAwaitingKey: URL?
   @State private var lifecycleGeneration = 0
   @State private var lifecycleTask: Task<Void, Never>?
+  /// An upgrade that was running when the app was locked. It goes on, and the next opening waits
+  /// for it: stopping it would throw minutes of work away.
+  @State private var upgradeWhileLocked: Task<Void, Never>?
   /// Starts as this Mac's zone, which is where a phone backup was usually made; the import
   /// screen shows it and it can be changed before the backup is read.
   @State private var sourceTimeZoneIdentifier = TimeZone.current.identifier
@@ -641,6 +644,16 @@ public struct LedgerAtlasRootView: View {
     "“\(name)” is a Money Manager backup, not a Ledger Atlas ledger. Import it to make a new ledger from it. You review everything before it is saved, and the backup itself is never changed."
   }
 
+  /// Waits for the upgrade the lock left running, showing that it still is.
+  private func finishUpgradeWhileLocked(generation: Int) async {
+    guard let running = upgradeWhileLocked else { return }
+    session.beginOpening(upgrading: true)
+    await running.value
+    guard lifecycleGeneration == generation else { return }
+    upgradeWhileLocked = nil
+    session.close()
+  }
+
   private func performLedgerSelection(
     _ operation: LedgerLifecycleOperation, url: URL?, removingCopyIfRefused: Bool = false
   ) {
@@ -649,6 +662,7 @@ public struct LedgerAtlasRootView: View {
     lifecycleGeneration &+= 1
     let generation = lifecycleGeneration
     lifecycleTask = Task {
+      await finishUpgradeWhileLocked(generation: generation)
       let outcome = await Self.performLedgerSelection(
         operation, url: url, bookmarkStore: bookmarkStore,
         widgetPublisher: widgetProjectionPublisher, journey: journey, session: session,
@@ -845,6 +859,7 @@ public struct LedgerAtlasRootView: View {
     lifecycleGeneration &+= 1
     let generation = lifecycleGeneration
     lifecycleTask = Task {
+      await finishUpgradeWhileLocked(generation: generation)
       let outcome = await Self.reopenSavedLedger(
         bookmarkStore: bookmarkStore, widgetPublisher: widgetProjectionPublisher,
         journey: journey, session: session,
@@ -1713,7 +1728,9 @@ public struct LedgerAtlasRootView: View {
     case .recoveryImageExists:
       return "A recovery copy from an earlier upgrade is in the way of this one. Nothing was changed. Choose Open Ledger and pick this ledger to clear the old copy."
     case .insufficientSpace:
-      return "There isn't enough free space on this Mac to upgrade this ledger. For a short while the upgrade needs about three times the ledger's size. Free some space, then open it again. Nothing was changed."
+      return "There isn't enough free space on this Mac to upgrade this ledger. For a short while the upgrade needs about four times the ledger's size. Free some space, then open it again. Nothing was changed."
+    case .upgradeNotAllowed:
+      return "This ledger needs an upgrade before it can open, and you hadn't been asked about it yet. It was not upgraded. Choose Open Ledger and pick it again."
     case .storageFull:
       return "The disk is full. Free some space on this Mac. \(retry)"
     case .ioFailure:
@@ -1783,8 +1800,7 @@ public struct LedgerAtlasRootView: View {
     widgetPublisher: RedactedWidgetProjectionPublisher?, journey: LedgerJourney,
     session: LedgerSession, scopeStarter: (URL) -> Bool,
     scopeStopper: (URL) -> Void,
-    lifecycle: @escaping LedgerLifecycleRunner =
-      runLedgerLifecycle,
+    lifecycle: LedgerLifecycleRunner? = nil,
     snapshotReader: @escaping LedgerSnapshotReader = { try $0.readSnapshot() },
     confirmUpgrade: @MainActor (URL, UInt64) -> Bool = { _, _ in true },
     isCurrent: @escaping @MainActor () -> Bool = { true }
@@ -1806,8 +1822,7 @@ public struct LedgerAtlasRootView: View {
     widgetPublisher: RedactedWidgetProjectionPublisher?, journey: LedgerJourney,
     session: LedgerSession, scopeStarter: (URL) -> Bool,
     scopeStopper: (URL) -> Void,
-    lifecycle: @escaping LedgerLifecycleRunner =
-      runLedgerLifecycle,
+    lifecycle: LedgerLifecycleRunner? = nil,
     snapshotReader: @escaping LedgerSnapshotReader = { try $0.readSnapshot() },
     confirmUpgrade: @MainActor (URL, UInt64) -> Bool = { _, _ in true },
     isCurrent: @escaping @MainActor () -> Bool = { true }
@@ -1858,8 +1873,14 @@ public struct LedgerAtlasRootView: View {
       // Opening can upgrade or swap the ledger file, so Quit waits for it (#178).
       let work = LedgerQuitGuard.shared.begin("Opening a ledger")
       defer { work.end() }
+      // Upgrades only what the person agreed to upgrade above.
+      let allowingUpgrade = upgrading
+      let run =
+        lifecycle ?? {
+          try await runLedgerLifecycle($0, at: $1, allowingUpgrade: allowingUpgrade)
+        }
       let lifecycleTask = Task.detached {
-        let result = try await lifecycle(operation, url)
+        let result = try await run(operation, url)
         return LedgerLifecyclePreparation(result, snapshotReader: snapshotReader)
       }
       let preparation = try await withTaskCancellationHandler {
@@ -1970,8 +1991,7 @@ public struct LedgerAtlasRootView: View {
     widgetPublisher: RedactedWidgetProjectionPublisher?, journey: LedgerJourney,
     session: LedgerSession, scopeStarter: (URL) -> Bool,
     scopeStopper: (URL) -> Void,
-    lifecycle: @escaping LedgerLifecycleRunner =
-      runLedgerLifecycle,
+    lifecycle: LedgerLifecycleRunner? = nil,
     confirmUpgrade: @MainActor (URL, UInt64) -> Bool = { _, _ in true },
     isCurrent: @escaping @MainActor () -> Bool = { true }
   ) async -> LedgerLifecycleOutcome {
@@ -2604,7 +2624,8 @@ public struct LedgerAtlasRootView: View {
   }
 
   private func closeLockedLedger() {
-    lifecycleTask?.cancel()
+    if session.isUpgrading { upgradeWhileLocked = lifecycleTask } else { lifecycleTask?.cancel() }
+    lifecycleTask = nil
     lifecycleGeneration &+= 1
     session.close()
     journey.closeLedger()

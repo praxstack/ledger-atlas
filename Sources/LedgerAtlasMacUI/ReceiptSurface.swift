@@ -274,7 +274,7 @@ struct ReceiptSurface: View {
         }
       }
       if receipt.lifecycle == .tombstoned {
-        LedgerStatusLine(status: "Removed. Add the same file again to bring it back.")
+        LedgerStatusLine(status: "Removed. Add the file again if you need it.")
       } else if journey.isEditing {
         linkChooser
         Button("Save link") { saveLink(receipt) }

@@ -979,22 +979,26 @@ public struct LedgerApplication: LedgerClient {
   /// Several goals at once, all of them or none: what a new order changes.
   public func updateGoals(_ goals: [LedgerGoal]) throws {
     let snapshot = try snapshot()
-    let known = Set(snapshot.goals.map(\.id))
+    let known = Dictionary(snapshot.goals.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
     for goal in goals {
-      guard known.contains(goal.id) else { throw Error.invalidCommand }
-      try Self.requireAccount(of: goal, in: snapshot)
+      guard let current = known[goal.id] else { throw Error.invalidCommand }
+      // A goal whose account was closed later can still move in the list or change its name.
+      try Self.requireAccount(
+        of: goal, in: snapshot,
+        open: goal.accountID != current.accountID
+          || (current.lifecycle == .tombstoned && goal.lifecycle == .active))
     }
     try store.persistGoals(goals)
   }
 
   /// A goal reads its account's balance, so it is in the account's currency.
   private static func requireAccount(
-    of goal: LedgerGoal, in snapshot: LedgerStore.LedgerReadSnapshot
+    of goal: LedgerGoal, in snapshot: LedgerStore.LedgerReadSnapshot, open: Bool = true
   ) throws {
     guard
       let account = snapshot.accounts.first(where: { $0.id == goal.accountID }),
       account.currencyUnit == goal.amount.unitCode,
-      goal.lifecycle == .tombstoned || account.lifecycle == .active
+      !open || goal.lifecycle == .tombstoned || account.lifecycle == .active
     else { throw LedgerCommandError.invalidGoal }
   }
 
@@ -1351,7 +1355,7 @@ public struct LedgerApplication: LedgerClient {
       receipts: export.receipts)
     let payload = try encode(package)
     guard payload.count <= maximumPortablePackageBytes else {
-      throw export.hasImportHistory ? Error.packageTooLarge : Error.invalidCommand
+      throw Error.packageTooLarge
     }
     let digest = CanonicalReceiptDigest.hex(SHA256.hash(data: payload))
     let manifest = LedgerExportManifest(
@@ -2118,16 +2122,18 @@ private func decodePackageShape(
         }
         return data
       }
-      return try LedgerPackagedReceipt(
-        attachment: LedgerReceiptAttachment(
-          id: string(row, "id"), transactionID: optionalString(row, "transactionID"),
-          sha256: string(row, "sha256"), byteCount: jsonInt(row, "byteCount"),
-          mediaType: try requiredEnum(
-            string(row, "mediaType"), as: LedgerReceiptAttachment.MediaType.self),
-          origin: origin(row),
-          createdAt: UTCInstant(epochMilliseconds: try jsonInt64(row, "createdAt")),
-          lifecycle: try requiredEnum(string(row, "lifecycle"), as: LedgerLifecycleState.self)),
-        bytes: bytes)
+      let attachment = try LedgerReceiptAttachment(
+        id: string(row, "id"), transactionID: optionalString(row, "transactionID"),
+        sha256: string(row, "sha256"), byteCount: jsonInt(row, "byteCount"),
+        mediaType: try requiredEnum(
+          string(row, "mediaType"), as: LedgerReceiptAttachment.MediaType.self),
+        origin: origin(row),
+        createdAt: UTCInstant(epochMilliseconds: try jsonInt64(row, "createdAt")),
+        lifecycle: try requiredEnum(string(row, "lifecycle"), as: LedgerLifecycleState.self))
+      guard bytes.map(attachment.matches) ?? (attachment.lifecycle == .tombstoned) else {
+        throw LedgerApplication.Error.invalidCommand
+      }
+      return LedgerPackagedReceipt(attachment: attachment, bytes: bytes)
     }
   }
   let installmentPlans = try maps("installmentPlans").map { row in

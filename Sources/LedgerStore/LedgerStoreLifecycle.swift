@@ -59,6 +59,9 @@ public enum LedgerStoreLifecycle {
     case receiptKeyMismatch
     /// The disk hasn't room for the files an upgrade writes. Nothing was changed (#180).
     case insufficientSpace
+    /// The ledger was made by an earlier version, and the caller didn't allow an upgrade. Nothing
+    /// was upgraded.
+    case upgradeNotAllowed
     /// The disk filled up while the ledger was being opened.
     case storageFull
     /// Reading or writing the disk failed. The code is SQLite's extended result code.
@@ -125,17 +128,30 @@ public enum LedgerStoreLifecycle {
 
   /// The size in bytes of a ledger that `open` would upgrade, or nil when it wouldn't or the file
   /// can't be read. Only the file's own version is looked at, so this is quick for a ledger of
-  /// any size, and `open` still makes every check: it is for telling the person beforehand.
+  /// any size. The files beside it are not judged: `open` repairs a leftover journal and then
+  /// upgrades, so that ledger counts too. It is for telling the person beforehand; `open` makes
+  /// every check, and `allowingUpgrade` holds it to the answer.
   public static func sizeIfUpgradeNeeded(at url: URL) -> UInt64? {
-    guard let source = try? openPinned(at: url) else { return nil }
-    defer { Darwin.close(source.descriptor) }
-    guard let database = try? openReadOnlyDatabase(source.descriptor) else { return nil }
+    let descriptor = Darwin.open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+    guard descriptor >= 0 else { return nil }
+    defer { Darwin.close(descriptor) }
+    guard let value = try? identity(of: descriptor), safeFile(value),
+      let database = try? openReadOnlyDatabase(descriptor)
+    else { return nil }
     defer { sqlite3_close(database) }
     guard let release = legacyRelease(of: database),
-      CanonicalLedgerSchema.lifecycleUpgradePath(from: release) != nil,
-      let size = try? identity(of: source.descriptor).st_size
+      CanonicalLedgerSchema.lifecycleUpgradePath(from: release) != nil
     else { return nil }
-    return UInt64(max(size, 0))
+    return UInt64(max(value.st_size, 0))
+  }
+
+  /// The free space an upgrade of a ledger this size asks for at most: the recovery copy, the
+  /// finished replacement, and the scratch copy that is packed and compared with it before the
+  /// swap. Packing writes the scratch copy out twice.
+  public static func upgradeSpace(ledgerBytes: UInt64) -> UInt64 {
+    ledgerBytes.multipliedReportingOverflow(
+      by: migrationCopiesOnLedgerVolume(recoveryExists: false, scratchSharesVolume: true)
+    ).partialValue
   }
 
   public static func create(at url: URL) throws -> Result {
@@ -147,17 +163,20 @@ public enum LedgerStoreLifecycle {
     { throw Error.interrupted }
   }
 
-  public static func open(at url: URL) throws -> Result {
-    try open(at: url, testing: nil)
+  /// With `allowingUpgrade` false, a ledger that needs one is refused with `upgradeNotAllowed`,
+  /// so nobody's ledger is upgraded without being asked, whatever `sizeIfUpgradeNeeded` saw.
+  public static func open(at url: URL, allowingUpgrade: Bool = true) throws -> Result {
+    try open(at: url, testing: nil, allowingUpgrade: allowingUpgrade)
   }
 
   /// `verifiedFiles` lets a test use its own stamps instead of the process-wide ones.
   package static func open(
-    at url: URL, testing hook: TestHook?,
+    at url: URL, testing hook: TestHook?, allowingUpgrade: Bool = true,
     verifiedFiles: CanonicalLedgerHealth.VerifiedImportGraphs = CanonicalLedgerHealth.verifiedFiles
   ) throws -> Result {
     do {
-      return try openImpl(at: url, hook: hook, verifiedFiles: verifiedFiles)
+      return try openImpl(
+        at: url, hook: hook, allowingUpgrade: allowingUpgrade, verifiedFiles: verifiedFiles)
     } catch let error as Error { throw error } catch { throw Error.interrupted }
   }
 
@@ -320,7 +339,8 @@ public enum LedgerStoreLifecycle {
   }
 
   private static func openImpl(
-    at url: URL, hook: TestHook?, verifiedFiles: CanonicalLedgerHealth.VerifiedImportGraphs
+    at url: URL, hook: TestHook?, allowingUpgrade: Bool,
+    verifiedFiles: CanonicalLedgerHealth.VerifiedImportGraphs
   ) throws -> Result {
     let destination = try Destination(url)
     defer { Darwin.close(destination.parentDescriptor) }
@@ -383,6 +403,7 @@ public enum LedgerStoreLifecycle {
         store: store, disposition: .opened, recoveryImageURL: recovered?.url,
         createdIdentity: nil, rolledBackInterruptedSave: repair == .rolledBackInterruptedSave)
     case .upgradeRequired:
+      guard allowingUpgrade else { throw Error.upgradeNotAllowed }
       try invoke(hook, .afterSourceAuthenticated)
       try requirePath(url, matches: source.identity)
       try requireSourceCompanionsStillSafe(source, at: url)
@@ -402,8 +423,9 @@ public enum LedgerStoreLifecycle {
     defer { Darwin.close(destination.parentDescriptor) }
     let recoveryURL = recoveryImageURL(for: url)
     let recoveryLeaf = recoveryURL.lastPathComponent
-    // The recovery image, the scratch migration and the replacement: three copies at most. An
-    // upgrade resumed after its recovery image was published reuses that image (it is
+    // The recovery image, the replacement and the scratch migration, which packing writes twice:
+    // four copies at most, just before the swap, when the scratch is made again to check the
+    // replacement. An upgrade resumed after its recovery image was published reuses that image (it is
     // validated below). The scratch copy counts here only when the temporary folder is on the
     // ledger's volume; otherwise its own volume is checked when it is made. Scratch copies a
     // killed upgrade left behind go first, so their space counts.
@@ -1775,11 +1797,12 @@ public enum LedgerStoreLifecycle {
   /// many files the size of the ledger the step writes.
   /// Ledger-sized copies an upgrade writes to the ledger's own volume: the replacement, the
   /// recovery image unless it already exists, and the scratch migration when the temporary
-  /// folder shares the volume.
+  /// folder shares the volume. The scratch counts twice, for the packing at its end: every
+  /// upgrade to this version passes through a step that packs.
   package static func migrationCopiesOnLedgerVolume(
     recoveryExists: Bool, scratchSharesVolume: Bool
   ) -> UInt64 {
-    1 + (recoveryExists ? 0 : 1) + (scratchSharesVolume ? 1 : 0)
+    1 + (recoveryExists ? 0 : 1) + (scratchSharesVolume ? 2 : 0)
   }
 
   /// Whether the folder at `path` is on the volume of the file open at `descriptor`. When
@@ -2521,7 +2544,9 @@ public enum LedgerStoreLifecycle {
   }
 
   private static func invoke(_ hook: TestHook?, _ phase: TestPhase) throws {
-    do { try hook?(phase) } catch { throw Error.interrupted }
+    do { try hook?(phase) } catch let error as Error { throw error } catch {
+      throw Error.interrupted
+    }
   }
 
   private static func requireNoCompanions(at url: URL) throws {
@@ -2785,6 +2810,8 @@ public enum LedgerStoreLifecycle {
       return try operation()
     } catch let error as Error {
       if case .publicationCompleted = error { throw error }
+      // The ledger is still as it was, and only this reason says what to do about it.
+      if phase == .recoveryPublished, error == .insufficientSpace { throw error }
       throw Error.publicationCompleted(
         phase: phase, recoveryImageExists: recoveryImageExists())
     } catch {

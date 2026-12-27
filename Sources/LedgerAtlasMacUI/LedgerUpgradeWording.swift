@@ -1,4 +1,5 @@
 import Foundation
+import LedgerStore
 
 /// What the app says before and while it upgrades a ledger made by an earlier version.
 package enum LedgerUpgradeWording {
@@ -11,7 +12,7 @@ package enum LedgerUpgradeWording {
   /// Said before anything is written. The room needed is what `LedgerStoreLifecycle` asks for.
   package static func explanation(size: UInt64) -> String {
     let bytes = ByteCountFormatter.string(
-      fromByteCount: Int64(clamping: size.multipliedReportingOverflow(by: 3).partialValue),
+      fromByteCount: Int64(clamping: LedgerStoreLifecycle.upgradeSpace(ledgerBytes: size)),
       countStyle: .file)
     return """
       It was saved by an earlier version of Ledger Atlas, and this version keeps ledgers in a newer format.

@@ -214,6 +214,43 @@ private func expense(_ app: LedgerApplication) throws -> LedgerTransactionRevisi
   #expect(CanonicalLedgerHealth.isHealthy(database))
 }
 
+/// The import used to accept it, and the ledger then never opened again.
+@Test func aPackageWithAReceiptThatIsNotWhatItSaysIsRefused() throws {
+  let (store, _) = try memoryStore()
+  let app = LedgerApplication(store: store)
+  _ = try expense(app)
+  _ = try store.addReceipt(png, origin: origin, createdAt: at)
+  let package = try app.exportPackage()
+  func importing(_ change: (inout [String: Any]) -> Void) throws {
+    var object = try #require(
+      JSONSerialization.jsonObject(with: package.payload) as? [String: Any])
+    var receipts = try #require(object["receipts"] as? [[String: Any]])
+    change(&receipts[0])
+    object["receipts"] = receipts
+    let payload = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    let (copy, _) = try memoryStore()
+    let before = try copy.semanticChecksum()
+    defer { #expect((try? copy.semanticChecksum() == before) == true) }
+    try LedgerApplication(store: copy).importPackage(
+      manifest: LedgerExportManifest(
+        formatVersion: package.manifest.formatVersion,
+        formatFingerprint: package.manifest.formatFingerprint,
+        payloadSHA256: LedgerReceiptAttachment.digest(payload), createdAtMilliseconds: 0),
+      payload: payload)
+  }
+  var other = png
+  other[other.count - 1] ^= 1
+  #expect(throws: LedgerApplication.Error.invalidCommand) {
+    try importing { $0["bytes"] = other.base64EncodedString() }
+  }
+  #expect(throws: LedgerApplication.Error.invalidCommand) {
+    try importing { $0["mediaType"] = "image/jpeg" }
+  }
+  #expect(throws: LedgerApplication.Error.invalidCommand) {
+    try importing { $0["bytes"] = NSNull() }
+  }
+}
+
 @Test func addingTheSameImageWithANewLinkRelinksIt() throws {
   let (store, _) = try memoryStore()
   let app = LedgerApplication(store: store)

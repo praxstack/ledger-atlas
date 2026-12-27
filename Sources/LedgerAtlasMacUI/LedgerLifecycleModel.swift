@@ -105,11 +105,11 @@ enum LedgerLifecycleFlowError: Error {
   case snapshotValidationFailed
 }
 
-func runLedgerLifecycle(_ operation: LedgerLifecycleOperation, at url: URL) async throws
-  -> LedgerStoreLifecycle.Result
-{
+func runLedgerLifecycle(
+  _ operation: LedgerLifecycleOperation, at url: URL, allowingUpgrade: Bool
+) async throws -> LedgerStoreLifecycle.Result {
   switch operation {
   case .create: try LedgerStoreLifecycle.create(at: url)
-  case .open: try LedgerStoreLifecycle.open(at: url)
+  case .open: try LedgerStoreLifecycle.open(at: url, allowingUpgrade: allowingUpgrade)
   }
 }
