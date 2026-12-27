@@ -159,6 +159,22 @@ struct OddAmountImportTests {
     }
   }
 
+  @Test("a newest entry that became 0 or below doesn't make the backup look older")
+  func newestEntryBecameOdd() throws {
+    try withDirectory { directory in
+      let newest = SyntheticV19Backup.expense(
+        "tx-newest", amount: "9.00", day: "2025-02-07", at: 1_738_900_000_000)
+      let old = try importBackup(in: directory, "old", phone: .android, changes: newest)
+      let new = try importBackup(
+        in: directory, "new", phone: .android,
+        changes: newest
+          + "UPDATE INOUTCOME SET ZMONEY='0', UTIME=UTIME+1 WHERE uid='tx-newest';")
+      let outcome = try LedgerReimport.carryForward(from: old.store, to: new.store)
+      #expect(outcome.summary.leftOutNow == 1)
+      #expect(!outcome.summary.mayBeOlder)
+    }
+  }
+
   // MARK: Helpers
 
   private struct Imported {

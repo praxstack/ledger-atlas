@@ -171,11 +171,17 @@ extension LedgerReimport {
         new.source.events.values.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
       var shared = 0
       var lostLatest = false
+      let leftOutKeys = LedgerReimport.leftOutKeys(new.source)
       let newest = new.source.latestChange ?? .min
       var changed = false
       var savedEarlier = false
       for event in old.source.events.values {
         guard let match = newByKey[event.key] else {
+          // Still on the phone, only not in a form that can be imported: not a lost entry.
+          if leftOutKeys.contains(event.key) {
+            shared += 1
+            continue
+          }
           if let changedAt = event.changedAt, changedAt > newest { lostLatest = true }
           continue
         }
