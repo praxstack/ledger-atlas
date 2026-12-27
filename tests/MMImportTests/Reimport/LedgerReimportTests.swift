@@ -45,7 +45,15 @@ struct LedgerReimportTests {
       #expect(result.transactions.count == (try old.readSnapshot().transactions.count) + 1)
       #expect(result.transactions.count == imported.transactions.count + 1)
       let kept = try #require(result.transactions.first { $0.id == added.transactionID })
-      #expect(kept.currentRevision == added)
+      // The other kind of phone gives an account another id, so the entry moves to that one.
+      let account = try #require(added.draft.effects.first).accountID
+      let name = try old.readSnapshot().accounts.first { $0.id == account }?.name
+      let moved = try #require(result.accounts.first { $0.name == name })
+      #expect(kept.currentRevision.id == added.id && kept.currentRevision.revision == 1)
+      #expect(kept.currentRevision.draft.effects.map(\.accountID) == [moved.id])
+      #expect(kept.currentRevision.draft.effects.map(\.amount) == added.draft.effects.map(\.amount))
+      #expect(kept.currentRevision.draft.occurredAt == added.draft.occurredAt)
+      #expect(kept.currentRevision.draft.note == added.draft.note)
       #expect(try phone.entry("tx-new", in: result).draft.note == "lunch")
       // The updated ledger opens and passes its checks again.
       _ = try LedgerStore.openForMutation(at: phone.url("new"))
