@@ -44,6 +44,19 @@ leave it and nothing is kept.
 **Open Ledger…** is for Ledger Atlas ledgers. If you pick a Money Manager backup there, the
 app offers to import it instead.
 
+### A newer backup from the phone
+
+Import it the same way while the ledger is open and choose **Update This Ledger**. The review shows
+what the phone added, changed and removed, and what this Mac keeps, before anything is written. Where
+the same entry changed on both, the Mac's version stays and waits in **To Review**. The ledger from
+before the update is kept under its own name, listed in **Backup › Ledgers on this Mac**.
+
+### A statement from your bank or card
+
+Choose **File › Import Bank File…**, or **Import bank file…** on the Backup screen, for a CSV, QIF, OFX
+or QFX file. You see every entry first, and those the ledger already has are left out until you tick
+them. Importing the same file twice adds nothing the second time.
+
 ## The widget
 
 The free (ad-hoc signed) build can't share data with its widget: macOS only allows that for apps
@@ -107,7 +120,8 @@ lost, the ledger itself is fine, but Ledger Atlas can't check it without the key
   could alter that history without it showing.
 - On the other Mac, open or restore the ledger, or import its portable package. When Ledger Atlas says the receipt key isn't
   on this Mac, choose **Choose Recovery Key…** and pick that file. The key is checked against
-  the ledger before it is added, and never replaces a different key. If you cancel, the same
+  the ledger before it is added. If a stored key opens no ledger on this Mac, the app asks before
+  replacing it, and keeps the old one. If you cancel, the same
   button is on the screen that says the ledger couldn't open.
 - A ledger you made in Ledger Atlas without importing needs no key.
 - No recovery key saved? If the keys were kept as files (the default) and the old Mac is in a
