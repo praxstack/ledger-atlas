@@ -256,6 +256,47 @@ private func table(_ text: String, preferring order: File.DateOrder = .dayMonthY
   #expect(statement.rows.first?.note == "Corner shop · Weekly")
 }
 
+/// The total alone would be one expense, and the part moved to Savings would be gone.
+@Test func aQIFEntryDividedOverCategoriesIsLeftOutAndCounted() throws {
+  let qif = """
+    !Type:Bank
+    D14/03/2026
+    T-100.00
+    PShop
+    LFood
+    SFood
+    $-60.00
+    S[Savings]
+    $-40.00
+    ^
+    D15/03/2026
+    T-5.00
+    PCafe
+    LFood
+    ^
+    """
+  guard case .qif(let records) = try File(data: Data(qif.utf8)) else {
+    Issue.record("not read as QIF")
+    return
+  }
+  let statement = File.statement(ofQIF: records, order: .dayMonthYear)
+  #expect(statement.rows.map(\.payee) == ["Cafe"])
+  #expect(statement.splitEntries == 1)
+  #expect(statement.skipped == 0)
+}
+
+@Test func whatDecidesAmountsAndDaysMayComeLateInAFile() throws {
+  var lines = ["Date,Payee,Amount"]
+  lines += (0..<600).map { "0\($0 % 9 + 1)/03/2026,Shop,\($0 + 1).00" }
+  let salary = try table((lines + ["14/03/2026,Rent,-900.00"]).joined(separator: "\n"))
+  #expect(!salary.suggested.spendingIsPositive)
+  #expect(salary.suggested.dateOrder == .dayMonthYear)
+  let rows = salary.statement(salary.suggested).rows
+  #expect(rows.count == 601)
+  #expect(rows.first?.amount.rawLiteral == "1.00")
+  #expect(rows.last?.amount.rawLiteral == "-900.00")
+}
+
 @Test func ofxIsReadAsSGMLAndAsXML() throws {
   let sgml = """
     OFXHEADER:100
