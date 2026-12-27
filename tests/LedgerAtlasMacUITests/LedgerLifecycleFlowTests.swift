@@ -1330,6 +1330,10 @@ private enum FlowTestError: Error { case sqlite, injected }
     .open, LedgerStoreLifecycle.Error.insufficientSpace)
   #expect(message.hasPrefix("There isn't enough free space on this Mac to upgrade this ledger."))
   #expect(message.hasSuffix("Nothing was changed."))
+  // Making a new ledger has nothing to upgrade.
+  #expect(
+    LedgerAtlasRootView.lifecycleFailureMessage(
+      .create, LedgerStoreLifecycle.Error.insufficientSpace).hasPrefix("The disk is full."))
   #expect(
     !LedgerAtlasRootView.shouldRemoveRefusedCopy(
       .init(

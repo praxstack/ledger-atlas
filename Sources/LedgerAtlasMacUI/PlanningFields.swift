@@ -16,6 +16,12 @@ enum FormText {
     return trimmed.isEmpty ? nil : trimmed
   }
 
+  /// The place after the last one, for something new. A ledger from an edited package can already
+  /// use the largest number there is.
+  static func nextOrder(_ orders: [Int]) -> Int {
+    min(orders.max() ?? -1, Int.max - 1) + 1
+  }
+
   static let chooseAccount = "Choose an account."
   static let notSaved = "Not saved. Check the form and try again; everything you typed is still here."
 
@@ -426,7 +432,7 @@ struct GoalFields: Equatable {
       let goal = try? LedgerGoal(
         id: id, origin: origin, name: name, accountID: accountID, amount: money,
         target: hasTarget ? target : nil,
-        displayOrder: existing?.displayOrder ?? (goals.map(\.displayOrder).max() ?? -1) + 1,
+        displayOrder: existing?.displayOrder ?? FormText.nextOrder(goals.map(\.displayOrder)),
         lifecycle: existing?.lifecycle ?? .active)
     else { return .problem(FormText.notSaved) }
     return .value(goal)

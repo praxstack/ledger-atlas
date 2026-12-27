@@ -411,9 +411,10 @@ public enum LedgerStoreLifecycle {
       guard allowingUpgrade else { throw Error.upgradeNotAllowed }
       try invoke(hook, .afterSourceAuthenticated)
       try requirePath(url, matches: source.identity)
-      try requireSourceCompanionsStillSafe(source, at: url)
       try requireLegacyMigrationSupported(source.descriptor)
       try requireReceiptKey(trustKey, for: source.descriptor)
+      // Before the journal is checked: right after the swap it still names the older ledger, which
+      // finishing that upgrade puts right.
       if allowsUpgradeTransitionCompanions, try isPublishedReplacement(source, at: url) {
         // An earlier version of the app put this ledger in place and was stopped before it had
         // tidied up. Do that first, then open it again: only this upgrade is left then.
@@ -423,6 +424,7 @@ public enum LedgerStoreLifecycle {
         return try openImpl(
           at: url, hook: hook, allowingUpgrade: allowingUpgrade, verifiedFiles: verifiedFiles)
       }
+      try requireSourceCompanionsStillSafe(source, at: url)
       try clearUnpublishedUpgradeState(source, at: url, lease: lease, hook: hook)
       var upgraded = try upgrade(source, at: url, lease: lease, hook: hook)
       upgraded.rolledBackInterruptedSave = repair == .rolledBackInterruptedSave

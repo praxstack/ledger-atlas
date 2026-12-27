@@ -379,10 +379,31 @@ private func writeEarlierUpgradeRecord(
   guard chmod(state.path, 0o600) == 0 else { throw ReplayError.sqlite }
 }
 
+/// What every save leaves beside a ledger: an empty journal and a file that says which ledger it
+/// belongs to. Right after a swap that is still the older ledger, which has another name by then.
+private func writeInactiveJournal(beside url: URL, naming database: URL) throws {
+  let journal = URL(fileURLWithPath: url.path + "-journal")
+  let binding = URL(fileURLWithPath: journal.path + ".ledger-atlas-binding")
+  try Data().write(to: journal)
+  guard chmod(journal.path, 0o600) == 0 else { throw ReplayError.sqlite }
+  var lines = ["ledger-atlas-journal-v3"]
+  for file in [database, journal] {
+    var value = stat()
+    guard lstat(file.path, &value) == 0 else { throw ReplayError.sqlite }
+    lines.append("\(UInt64(bitPattern: Int64(value.st_dev)))")
+    lines.append("\(value.st_ino)")
+    lines.append("\(value.st_birthtimespec.tv_sec)")
+    lines.append("\(value.st_birthtimespec.tv_nsec)")
+  }
+  try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: binding)
+  guard chmod(binding.path, 0o600) == 0 else { throw ReplayError.sqlite }
+}
+
 @Test("an upgrade that an earlier version left unfinished is finished, then upgraded", arguments: [
-  true, false,
+  "before the swap", "after the swap", "after the swap of an edited ledger",
 ])
-func anUpgradeLeftByAnEarlierVersionIsFinished(swapped: Bool) throws {
+func anUpgradeLeftByAnEarlierVersionIsFinished(stopped: String) throws {
+  let swapped = stopped != "before the swap"
   let fixture = try V19Fixture(
     artifactSHA256: CanonicalReceiptDigest.sha256(Data(UUID().uuidString.utf8)))
   try withPersistedV19Ledger(version: 10, fixture: fixture) { old, _ in
@@ -407,6 +428,9 @@ func anUpgradeLeftByAnEarlierVersionIsFinished(swapped: Bool) throws {
       try writeEarlierUpgradeRecord(
         ledger: url, replacementLeaf: leaf, replacement: swapped ? url : temporary,
         displaced: swapped ? temporary : url)
+      if stopped == "after the swap of an edited ledger" {
+        try writeInactiveJournal(beside: url, naming: temporary)
+      }
 
       if swapped {
         // The copy from the earlier upgrade is the person's to clear, as for any later upgrade.

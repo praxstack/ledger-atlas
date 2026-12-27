@@ -26,6 +26,11 @@ package enum LedgerUpgradeWording {
   package static let importMustWait =
     "Import the backup once the ledger has opened. Nothing was imported."
 
+  /// A file picked while the app was busy with something else that changed what is on screen.
+  package static func pickAgain(_ url: URL) -> String {
+    "“\(url.lastPathComponent)” was not opened, because Ledger Atlas was busy with something else. Choose Open Ledger to pick it again."
+  }
+
   package static func declined(name: String) -> String {
     "“\(name)” was not upgraded, so it wasn't opened. Nothing was changed. Open it again when you want to upgrade it."
   }

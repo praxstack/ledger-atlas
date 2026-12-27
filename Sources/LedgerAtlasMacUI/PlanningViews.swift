@@ -838,8 +838,9 @@ struct BudgetsView: View {
   /// "77%"; nil when the budget allows nothing, where a share means nothing.
   static func percent(_ status: LedgerBudgetStatus) -> String? {
     guard status.available.isPositive else { return nil }
-    // A tiny limit can make the share larger than any whole number the app can hold.
-    return "\(Int(min(fraction(status) * 100, 999_999).rounded()))%"
+    // A tiny limit can make the share of spending, or of a refund, larger than any whole number
+    // the app can hold.
+    return "\(Int(min(max(fraction(status) * 100, -999_999), 999_999).rounded()))%"
   }
 
   /// "Spent ₹4,200.00 of ₹6,000.00 · ₹1,800.00 left · ends 30 Nov 2026", in the display style.
@@ -883,6 +884,15 @@ struct BudgetsView: View {
     let periodLength: Int?
     /// Running budgets in other currencies, which are listed but never added in.
     let otherCurrencies: Int
+    /// Budgets over their limit while the headline says that money is left. Nil when the headline
+    /// is over too, or when no budget is.
+    let overLimit: Int?
+
+    var overLimitLine: String? {
+      overLimit.map {
+        "\($0) \($0 == 1 ? "budget below is over its limit" : "budgets below are over their limits")"
+      }
+    }
 
     /// How much of the period has passed, 0...1.
     var elapsed: Double? {
@@ -896,14 +906,17 @@ struct BudgetsView: View {
     before rhs: (budget: LedgerBudget, status: LedgerBudgetStatus)
   ) -> Bool {
     let days = (lhs.status.periodLength, rhs.status.periodLength)
-    return days.0 != days.1 ? days.0 > days.1 : lhs.budget.id < rhs.budget.id
+    if days.0 != days.1 { return days.0 > days.1 }
+    let limits = (lhs.status.available, rhs.status.available)
+    return limits.0 != limits.1 ? limits.0 < limits.1 : lhs.budget.id < rhs.budget.id
   }
 
   /// The totals for the currency most budgets use; amounts in different currencies are never
   /// added together. Nil when no budget is running today. A budget on a subcategory of another
   /// budget's category is part of that budget, so it is listed but not added in again. Of
   /// several budgets on one category, such as one a week and one a month, only the one with the
-  /// longest period is added, because they all count the same spending.
+  /// longest period is added, because they all count the same spending. Between two as long, the
+  /// smaller limit counts.
   static func summary(
     of standing: [(budget: LedgerBudget, status: LedgerBudgetStatus)],
     categories: [LedgerCategory], today: SourceLocalDate?
@@ -942,6 +955,7 @@ struct BudgetsView: View {
       let availableAmount = try? CurrencyAmount(unitCode: lead.key, amount: available)
     else { return nil }
 
+    let over = standing.count { $0.status.isOverBudget }
     let limit = Double(available.description) ?? 0
     let segments = counted.map { item in
       Summary.Segment(
@@ -966,7 +980,8 @@ struct BudgetsView: View {
       segments: segments, categoryIDs: watched.reduce(into: []) { $0.formUnion($1) },
       period: onePeriod ? (first.status.periodStart, first.status.periodEnd) : nil,
       day: day, periodLength: length,
-      otherCurrencies: standing.count - lead.value.count)
+      otherCurrencies: standing.count - lead.value.count,
+      overLimit: isOver || over == 0 ? nil : over)
   }
 
   /// Whole days from `start` to `end` (negative when `end` is earlier).
@@ -1027,6 +1042,11 @@ private struct BudgetsHero: View {
         }
       }
       BudgetPaceBar(segments: summary.segments, elapsed: summary.elapsed)
+      if let overLimit = summary.overLimitLine {
+        Text(overLimit)
+          .font(LedgerTheme.Typeface.captionEmphasis)
+          .foregroundStyle(LedgerTheme.negative)
+      }
       if summary.otherCurrencies > 0 {
         Text("Budgets in other currencies are listed below and are not added in.")
           .font(LedgerTheme.Typeface.caption)

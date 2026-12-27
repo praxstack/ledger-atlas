@@ -620,7 +620,11 @@ public struct LedgerAtlasRootView: View {
       guard
         let isBackup = try? await journey.workOnFile(
           "Checking the file…", { LedgerJourney.isMoneyManagerBackup(picked) })
-      else { return }
+      else {
+        // Something else finished or was still running, such as a ledger that opened.
+        if !appLock.isLocked { journey.recordFailure(LedgerUpgradeWording.pickAgain(picked)) }
+        return
+      }
       if isBackup {
         if Self.confirmImportInsteadOfOpen(picked) {
           selection = .importReview
@@ -1739,11 +1743,11 @@ public struct LedgerAtlasRootView: View {
       return receiptKeyMismatchExplanation
     case .recoveryImageExists:
       return "A recovery copy from an earlier upgrade is in the way of this one. Nothing was changed. Choose Open Ledger and pick this ledger to clear the old copy."
-    case .insufficientSpace:
+    case .insufficientSpace where operation == .open:
       return "There isn't enough free space on this Mac to upgrade this ledger. For a short while the upgrade needs about four times the ledger's size, and 64 MB more. Free some space, then open it again. Nothing was changed."
     case .upgradeNotAllowed:
       return "This ledger needs an upgrade before it can open, and you hadn't been asked about it yet. It was not upgraded. Choose Open Ledger and pick it again."
-    case .storageFull:
+    case .storageFull, .insufficientSpace:
       return "The disk is full. Free some space on this Mac. \(retry)"
     case .ioFailure:
       return "The disk could not be read or written. Check that it is still connected. \(retry)"
@@ -2157,7 +2161,7 @@ public struct LedgerAtlasRootView: View {
         timeZoneLocked: journey.isSourceTimeZoneSelectionLocked || journey.backgroundWork != nil,
         backgroundWork: journey.backgroundWork,
         canApprove: journey.phase == .reviewing,
-        chooseBackup: { isChoosingImportSource = true },
+        chooseBackup: chooseImportSource,
         approve: { Task { await approveImport() } },
         balanceReceipt: shownBalanceReceipt, saveReceipt: exportBalanceReceipt,
         continueTitle: justImported ? "Continue to \(productSettings.startScreen.sidebarTitle)" : nil,

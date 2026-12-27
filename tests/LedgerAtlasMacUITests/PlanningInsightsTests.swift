@@ -27,19 +27,27 @@ struct PlanningInsightsTests {
   private static func spend(
     _ n: Int, _ amount: String, on day: SourceLocalDate, category: String? = food,
     unit: String = "INR", kind: LedgerTransactionKind = .expense,
-    lifecycle: LedgerLifecycleState = .active, plan: String? = nil, account: String = account
+    lifecycle: LedgerLifecycleState = .active, plan: String? = nil, account: String = account,
+    refund: Bool = false
   ) throws -> LedgerTransactionSnapshot {
     let transactionID = try StableLedgerID.transaction(
       origin: origin, localKey: String(format: "%064x", n))
-    let draft = try LedgerTransactionDraft(
-      effects: [
-        try .init(
-          accountID: account, direction: kind == .income ? .increase : .decrease,
-          amount: money(amount, unit))
-      ], categoryID: category, kind: kind,
-      occurredAt: SourceTemporal(startOf: day, in: SourceTimeZone(fixedOffsetSeconds: 0)),
-      sourceLiterals: plan.map { [try! LedgerSourceLiteral(field: "installment.planID", literal: $0)] } ?? [],
-      origin: origin)
+    let when = try SourceTemporal(startOf: day, in: SourceTimeZone(fixedOffsetSeconds: 0))
+    let draft: LedgerTransactionDraft
+    if refund {
+      draft = try .refund(
+        money(amount, unit), into: account, categoryID: category, occurredAt: when, origin: origin)
+    } else {
+      draft = try LedgerTransactionDraft(
+        effects: [
+          try .init(
+            accountID: account, direction: kind == .income ? .increase : .decrease,
+            amount: money(amount, unit))
+        ], categoryID: category, kind: kind, occurredAt: when,
+        sourceLiterals: plan.map {
+          [try! LedgerSourceLiteral(field: "installment.planID", literal: $0)]
+        } ?? [], origin: origin)
+    }
     return try LedgerTransactionSnapshot(
       id: transactionID,
       currentRevision: LedgerTransactionRevision(
@@ -304,6 +312,53 @@ struct PlanningInsightsTests {
     let available = try Self.money("400")
     #expect(summary.spent == spent)
     #expect(summary.available == available)
+    #expect(summary.overLimitLine == nil)
+  }
+
+  @Test("the headline says when a budget it leaves out is over its limit")
+  func summaryNamesOverspentBudgets() throws {
+    let today = try Self.date(2026, 10, 10)
+    let transactions = [try Self.spend(1, "120", on: Self.date(2026, 10, 9))]
+    let categories = [try Self.category(Self.food, "Food")]
+    func summary(_ budgets: [(seed: String, days: Int?, limit: String)]) throws
+      -> BudgetsView.Summary
+    {
+      let all = try budgets.map { item in
+        let budget = try LedgerBudget(
+          id: String(repeating: item.seed, count: 64), origin: Self.origin, name: item.seed,
+          categoryID: Self.food, amount: Self.money(item.limit), period: .monthly,
+          cycleDays: item.days, rollover: false, start: Self.date(2026, 10, 1))
+        return (
+          budget: budget,
+          status: try #require(
+            try budget.status(
+              on: today, transactions: transactions, accounts: [Self.cash],
+              categories: categories))
+        )
+      }
+      return try #require(BudgetsView.summary(of: all, categories: categories, today: today))
+    }
+    let weekly = try summary([("1", 7, "100"), ("2", nil, "400")])
+    let left = try Self.money("280")
+    #expect(weekly.headline == left)
+    #expect(!weekly.isOver)
+    #expect(weekly.overLimitLine == "1 budget below is over its limit")
+
+    // Two as long: the smaller limit counts, whichever was made first.
+    let over = try Self.money("20")
+    for limits in [("100", "400"), ("400", "100")] {
+      let equal = try summary([("1", nil, limits.0), ("2", nil, limits.1)])
+      #expect(equal.headline == over)
+      #expect(equal.isOver)
+      #expect(equal.overLimitLine == nil)
+    }
+  }
+
+  @Test("a new goal or category goes last, also after the largest order there is")
+  func nextOrder() {
+    #expect(FormText.nextOrder([]) == 0)
+    #expect(FormText.nextOrder([4, 2]) == 5)
+    #expect(FormText.nextOrder([Int.max, 2]) == Int.max)
   }
 
   @Test("a budget with a tiny limit shows a share instead of stopping the app")
@@ -312,12 +367,14 @@ struct PlanningInsightsTests {
       id: String(repeating: "1", count: 64), origin: Self.origin, name: "Food",
       categoryID: Self.food, amount: Self.money("0.000000000000000001"), period: .monthly,
       rollover: false, start: Self.date(2026, 10, 1))
-    let status = try #require(
-      try budget.status(
-        on: Self.date(2026, 10, 10),
-        transactions: [Self.spend(1, "60", on: Self.date(2026, 10, 9))], accounts: [Self.cash],
-        categories: [Self.category(Self.food, "Food")]))
-    #expect(BudgetsView.percent(status) == "999999%")
+    for (refund, share) in [(false, "999999%"), (true, "-999999%")] {
+      let entry = try Self.spend(1, "60", on: Self.date(2026, 10, 9), refund: refund)
+      let status = try #require(
+        try budget.status(
+          on: Self.date(2026, 10, 10), transactions: [entry], accounts: [Self.cash],
+          categories: [Self.category(Self.food, "Food")]))
+      #expect(BudgetsView.percent(status) == share)
+    }
   }
 
   @Test("a goal's share is exact and only reaches 100% when the goal does")
