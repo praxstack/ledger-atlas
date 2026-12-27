@@ -21,7 +21,8 @@ entry and still uses the old category.
   waits in To Review and does not move one line away from the others. An amount changed there waits too.
 - **Undoing a split marks the entry as whole.** Links are never removed, so the entry itself says, with
   the field `split.undone`, that it no longer belongs to one. It can be edited and split again. The lines
-  that were added stay deleted and can't be restored alone, because their money is back in the entry.
+  that were added stay deleted and can't be restored, also once the entry is split again, because their
+  money is back in the entry.
 - **Merging files everything under the other category and closes the first inside it**: entries, also
   those on closed accounts, and repeats, templates, budgets and installment plans, in one transaction.
   It is refused between income and spending, while open subcategories are left, and when both
@@ -36,5 +37,5 @@ entry and still uses the old category.
 - The database layout does not change.
 - Undo takes back changes to entries only, so it does not offer to take a merge back. The merge form
   says so before confirming.
-- v1.1.0 and earlier open such a ledger, but show an entry whose split was undone as a line of a split
+- v1.1.1 and earlier open such a ledger, but show an entry whose split was undone as a line of a split
   they can't read, and an update there opens a merged category again.

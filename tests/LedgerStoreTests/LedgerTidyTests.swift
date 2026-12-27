@@ -234,6 +234,23 @@ struct LedgerSplitEntryTests {
       transactionID: id, expectedCurrentRevisionID: edited.id, purchaseID: hex(92),
       lines: f.lines([("1000", f.food), ("200", f.snacks)], seed: 300), createdAt: at(52))
     #expect(try f.app.splitPurchases() == [again])
+
+    // The line of the first split stays gone: its money is in the new one.
+    let spent = try f.spent()
+    #expect(throws: LedgerEntryChangeRefusal.splitWasUndone) {
+      try f.app.reopenTransactions([line.id], createdAt: at(53))
+    }
+    // Deleting and restoring the new split, or tagging it, leaves that line out.
+    _ = try f.app.applyBulkEdit(
+      LedgerBulkEditPlan.make(.removeTag(f.trip.id), transactionIDs: [id], in: f.app.snapshot()),
+      createdAt: at(54))
+    _ = try f.app.applyBulkEdit(
+      LedgerBulkEditPlan.make(.delete, transactionIDs: [id], in: f.app.snapshot()),
+      createdAt: at(55))
+    try f.app.reopenTransactions([id], createdAt: at(56))
+    #expect(try f.app.splitPurchases() == [again])
+    #expect(try f.spent() == spent)
+    #expect(try f.current(line.id).currentRevision.lifecycle == .tombstoned)
   }
 
   private static func canRefile(

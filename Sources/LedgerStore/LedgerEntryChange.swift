@@ -78,7 +78,7 @@ public enum LedgerEntryChangeRefusal: Error, Equatable {
   case changedSince(count: Int)
   /// Restoring a refund while the expense it pays back is still deleted.
   case refundNeedsExpense
-  /// Restoring one line of a split that was undone: the entry it came from is whole again.
+  /// Restoring one line of a split that was undone: its money is back in the entry it came from.
   case splitWasUndone
 }
 

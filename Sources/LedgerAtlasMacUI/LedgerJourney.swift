@@ -880,7 +880,7 @@ public final class LedgerJourney {
       return "The refund was not restored: the expense it pays back is deleted. Restore the expense first, or select both."
     }
     if case LedgerEntryChangeRefusal.splitWasUndone = error {
-      return "Not restored: this is a line of a split that was undone, and its money is back in the whole entry. Split the entry again instead."
+      return "Not restored: this line belongs to a split that was undone, so its money is already in the entry it came from."
     }
     return editFailureMessage(
       for: error, otherwise: "The entries could not be restored. Nothing was changed.")

@@ -259,8 +259,7 @@ public struct LedgerApplication: LedgerClient {
     }
     let lineOfUndoneSplit = ordered.contains { id in
       transactions[id]?.links.contains {
-        $0.kind == .split && $0.toTransactionID == id
-          && transactions[$0.fromTransactionID]?.currentRevision.draft.isWholeAgain == true
+        $0.toTransactionID == id && LedgerBulkEditPlan.isLeftOver($0, in: transactions)
       } == true
     }
     guard !lineOfUndoneSplit else { throw LedgerEntryChangeRefusal.splitWasUndone }
