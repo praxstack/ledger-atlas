@@ -202,7 +202,8 @@ public struct SQLiteCanonicalCommitter: Sendable {
       try validateNoSQLiteCompanions(at: request.canonicalDatabaseURL)
     }
     guard execute(database, "BEGIN IMMEDIATE") else {
-      throw CanonicalCommitError.canonicalWriteFailed
+      throw LedgerStore.storageFailure(sqlite3_extended_errcode(database)) as (any Error)?
+        ?? CanonicalCommitError.canonicalWriteFailed
     }
     testingAfterCanonicalOpen?()
     try validateOpenCanonicalIdentity(
@@ -379,10 +380,13 @@ public struct SQLiteCanonicalCommitter: Sendable {
         canonicalChecksum: committedChecksum,
         reconciliationHash: report.reportHash,
         proofs: proofs)
-    } catch let error as CanonicalCommitError {
-      throw error
     } catch {
-      throw CanonicalCommitError.canonicalWriteFailed
+      // A full or failing disk is something the person can act on (#190). SQLite's last code
+      // tells it apart from a refused import; the ROLLBACK that replaces that code runs after this.
+      if let failure = LedgerStore.storageFailure(sqlite3_extended_errcode(database)) {
+        throw failure
+      }
+      throw error as? CanonicalCommitError ?? .canonicalWriteFailed
     }
   }
 

@@ -55,30 +55,21 @@ extension LedgerAccount {
 extension LedgerJourney {
   nonisolated static let openingBalanceNote = "Opening balance"
   nonisolated static let balanceCorrectionNote = "Balance correction"
-  nonisolated static let openingBalanceFailureMessage =
-    "The account was created, but its opening balance could not be saved. Use Set Balance on the account to add it."
 
-  /// Creates an account that already holds `balance` (negative is money owed) on `day`.
+  /// Creates an account that already holds `balance` (negative is money owed) on `day`. The
+  /// account and its balance are saved together, or not at all.
   package func createAccount(
     _ account: LedgerAccount, openingBalance balance: ExactDecimal, on day: SourceLocalDate,
     createdAt: UTCInstant
   ) throws {
-    // Built before the account is written, so a balance that can't be stored creates nothing.
-    let draft = try Self.balanceDraft(
-      account: account, change: balance, on: day, note: Self.openingBalanceNote)
-    try createAccount(account)
-    guard let draft else { return }
-    do {
-      _ = try createTransaction(
-        idempotencyKey: Self.balanceKey("opening:\(account.id)"), draft: draft,
-        createdAt: createdAt)
-    } catch {
-      throw OpeningBalanceNotSaved()
-    }
+    guard
+      let draft = try Self.balanceDraft(
+        account: account, change: balance, on: day, note: Self.openingBalanceNote)
+    else { return try createAccount(account) }
+    try createAccount(
+      account, openingKey: Self.balanceKey("opening:\(account.id)"), opening: draft,
+      createdAt: createdAt)
   }
-
-  /// The account exists; only its opening balance is missing.
-  struct OpeningBalanceNotSaved: Error {}
 
   /// Brings an account to `balance` at the end of `day` by recording the difference. Entries
   /// already there stay as they are. Answers nil when the balance is right already. The difference

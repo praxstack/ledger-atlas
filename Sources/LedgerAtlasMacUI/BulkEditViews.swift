@@ -24,7 +24,11 @@ enum BulkEditWording {
       return count == 1 ? "Changing 1 entry…" : "Changing \(count) entries…"
     case .revertingBulkEdit(let count):
       return count == 1 ? "Reverting 1 entry…" : "Reverting \(count) entries…"
-    case .preparingImport, .importing:
+    case .deleting(let count):
+      return "Deleting \(entries(count))…"
+    case .restoring(let count):
+      return "Restoring \(entries(count))…"
+    case .preparingImport, .importing, .preparingUpdate, .updating, .workingOnFile:
       return nil
     }
   }
@@ -39,7 +43,46 @@ enum BulkEditWording {
       return "Set the category to \(name ?? "the chosen category")"
     case .addTag(let id): return "Add the tag \(tagName(id, tags))"
     case .removeTag(let id): return "Remove the tag \(tagName(id, tags))"
+    case .delete: return "Delete"
     }
+  }
+
+  /// The confirm sheet's question.
+  static func question(
+    _ plan: LedgerBulkEditPlan, categories: [LedgerCategory], tags: [LedgerTag]
+  ) -> String {
+    plan.change == .delete
+      ? "Delete \(entries(plan.changeCount))?"
+      : "\(action(plan.change, categories: categories, tags: tags)) on \(entries(plan.changeCount))?"
+  }
+
+  /// What the confirm sheet says under its question.
+  static func details(_ plan: LedgerBulkEditPlan) -> [String] {
+    let deletes = plan.change == .delete
+    var lines: [String] = []
+    if plan.linkedCount > 0 {
+      if deletes {
+        lines.append(
+          "Includes \(plan.linkedCount == 1 ? "1 entry" : "\(plan.linkedCount) entries") you didn't select: the other lines of a split, or a transfer's fee. They go together.")
+      } else {
+        lines.append(
+          plan.linkedCount == 1
+            ? "Includes 1 linked entry (an installment payment, a split line, a transfer's fee or a refund), so the whole item stays alike."
+            : "Includes \(plan.linkedCount) linked entries (installment payments, split lines, a transfer's fee or refunds), so each whole item stays alike.")
+      }
+    }
+    if plan.unchangedCount > 0 {
+      let state = deletes ? "deleted" : "like that"
+      lines.append(
+        plan.unchangedCount == 1
+          ? "1 entry is already \(state) and stays as it is."
+          : "\(plan.unchangedCount) entries are already \(state) and stay as they are.")
+    }
+    lines.append(
+      deletes
+        ? "They leave every balance, total and budget. Nothing is erased: Edit › Undo brings them all back in one step, and a deleted entry can be restored at any time."
+        : "Amounts, dates, accounts and notes don't change. Each entry keeps its earlier version in its history, and Edit › Undo takes all of it back in one step.")
+    return lines
   }
 
   static func entries(_ count: Int) -> String { count == 1 ? "1 entry" : "\(count) entries" }
@@ -57,6 +100,7 @@ enum BulkEditWording {
       return "Category set to \(name ?? "the chosen category") on \(count)."
     case .addTag(let id): return "Tag \(tagName(id, tags)) added to \(count)."
     case .removeTag(let id): return "Tag \(tagName(id, tags)) removed from \(count)."
+    case .delete: return "\(count.prefix(1).uppercased() + count.dropFirst()) deleted."
     }
   }
 
@@ -73,38 +117,15 @@ struct BulkEditConfirmSheet: View {
   let confirm: () -> Void
   @Environment(\.dismiss) private var dismiss
 
-  private var title: String {
-    "\(BulkEditWording.action(plan.change, categories: categories, tags: tags)) on \(BulkEditWording.entries(plan.changeCount))?"
-  }
-
-  private var details: [String] {
-    var lines: [String] = []
-    if plan.linkedCount > 0 {
-      lines.append(
-        plan.linkedCount == 1
-          ? "Includes 1 linked entry (an installment payment, a split line, a transfer's fee or a refund), so the whole item stays alike."
-          : "Includes \(plan.linkedCount) linked entries (installment payments, split lines, a transfer's fee or refunds), so each whole item stays alike.")
-    }
-    if plan.unchangedCount > 0 {
-      lines.append(
-        plan.unchangedCount == 1
-          ? "1 entry is already like that and stays as it is."
-          : "\(plan.unchangedCount) entries are already like that and stay as they are.")
-    }
-    lines.append(
-      "Amounts, dates, accounts and notes don't change. Each entry keeps its earlier version in its history, and Edit › Revert Bulk Change undoes all of it in one step.")
-    return lines
-  }
-
   var body: some View {
     VStack(alignment: .leading, spacing: LedgerTheme.Space.l) {
-      Text(title)
+      Text(BulkEditWording.question(plan, categories: categories, tags: tags))
         .font(LedgerTheme.Typeface.cardTitle)
         .foregroundStyle(LedgerTheme.ink)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityAddTraits(.isHeader)
       VStack(alignment: .leading, spacing: LedgerTheme.Space.s) {
-        ForEach(details, id: \.self) { line in
+        ForEach(BulkEditWording.details(plan), id: \.self) { line in
           Text(line)
             .font(LedgerTheme.Typeface.secondary)
             .foregroundStyle(LedgerTheme.inkSecondary)
@@ -116,16 +137,25 @@ struct BulkEditConfirmSheet: View {
         Button("Cancel", role: .cancel) { dismiss() }
           .keyboardShortcut(.cancelAction)
           .buttonStyle(LedgerSecondaryButtonStyle())
-        Button("Change \(BulkEditWording.entries(plan.changeCount))") {
-          confirm()
-          dismiss()
+        let count = BulkEditWording.entries(plan.changeCount)
+        if plan.change == .delete {
+          // Red, and not what Return does: a delete is meant, not confirmed by habit.
+          Button("Delete \(count)", role: .destructive, action: confirmAndClose)
+            .buttonStyle(LedgerDestructiveButtonStyle())
+        } else {
+          Button("Change \(count)", action: confirmAndClose)
+            .keyboardShortcut(.defaultAction)
+            .buttonStyle(LedgerPrimaryButtonStyle())
         }
-        .keyboardShortcut(.defaultAction)
-        .buttonStyle(LedgerPrimaryButtonStyle())
       }
     }
     .padding(LedgerTheme.Space.xl)
     .frame(width: 440)
+  }
+
+  private func confirmAndClose() {
+    confirm()
+    dismiss()
   }
 }
 
@@ -183,6 +213,7 @@ struct BulkEditProgress: View {
 
 struct BulkEditNotice: View {
   let text: String
+  var isDelete = false
   let revert: () -> Void
   let dismiss: () -> Void
 
@@ -196,9 +227,12 @@ struct BulkEditNotice: View {
         .foregroundStyle(LedgerTheme.ink)
         .lineLimit(2)
       Spacer(minLength: LedgerTheme.Space.s)
-      Button("Revert This Bulk Change", action: revert)
+      Button("Undo", action: revert)
         .buttonStyle(LedgerSecondaryButtonStyle())
-        .help("Give every entry back the category and tags it had (Edit › Revert Bulk Change)")
+        .help(
+          isDelete
+            ? "Bring back everything just deleted"
+            : "Give every entry back the category and tags it had")
       Button {
         dismiss()
       } label: {
@@ -206,34 +240,13 @@ struct BulkEditNotice: View {
       }
       .buttonStyle(.borderless)
       .accessibilityLabel("Dismiss")
-      .help("Dismiss. The change stays.")
+      .help(
+        isDelete ? "Dismiss. The entries stay deleted." : "Dismiss. The change stays.")
     }
     .padding(.horizontal, LedgerTheme.Space.l)
     .padding(.vertical, LedgerTheme.Space.s)
     .background(LedgerTheme.recessed)
     .overlay(alignment: .top) { Divider().overlay(LedgerTheme.hairline) }
     .accessibilityElement(children: .contain)
-  }
-}
-
-/// Edit › Revert Bulk Change, while a ledger view with a bulk change to revert is in front.
-struct RevertBulkEditAction {
-  let perform: @MainActor () -> Void
-}
-
-extension FocusedValues {
-  @Entry var revertBulkEdit: RevertBulkEditAction?
-}
-
-public struct BulkEditCommands: Commands {
-  @FocusedValue(\.revertBulkEdit) private var revert
-
-  public init() {}
-
-  public var body: some Commands {
-    CommandGroup(after: .undoRedo) {
-      Button("Revert Bulk Change") { revert?.perform() }
-        .disabled(revert == nil)
-    }
   }
 }

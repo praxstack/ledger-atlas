@@ -4,7 +4,7 @@ import SwiftUI
 
 struct LockedSurface: View {
   let lock: LedgerAppLock
-  let unlock: (String) -> Bool
+  let unlock: (String) async -> Bool
   let biometricUnlock: () async -> Bool
   @State private var passcode = ""
   @State private var invalidAttempt = false
@@ -57,9 +57,12 @@ struct LockedSurface: View {
       }
       HStack(spacing: LedgerTheme.Space.s) {
         Button("Unlock") {
-          invalidAttempt = !unlock(passcode)
-          if !invalidAttempt { passcode = "" }
+          Task {
+            invalidAttempt = !(await unlock(passcode))
+            if !invalidAttempt { passcode = "" }
+          }
         }
+        .disabled(lock.isCheckingPasscode)
         .buttonStyle(LedgerPrimaryButtonStyle(large: true))
         .keyboardShortcut(.defaultAction)
         if !biometricAttempted {
@@ -95,6 +98,7 @@ struct SettingsSurface: View {
   /// A fixed "today" for the example and the current-month line, so screen captures in tests
   /// don't change with the calendar. Nil in the app: today in the chosen time zone.
   var today: SourceLocalDate? = nil
+  @AppStorage(LedgerQuickEntry.shownKey) private var showsQuickEntry = false
   @State private var passcodeForm: PasscodeForm.Mode?
   @State private var message: String?
   @State private var secretStorage = LedgerSecretStorage.current
@@ -306,6 +310,11 @@ struct SettingsSurface: View {
         Text("macOS asks for your permission the first time. Reminders never include amounts or names.")
           .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
       }
+      Section("Menu bar") {
+        Toggle("Quick entry in the menu bar", isOn: $showsQuickEntry)
+        Text("Adds income or an expense from any app while Ledger Atlas is open. It is empty while the app is locked.")
+          .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
+      }
       Section("Support") {
         Button("Export diagnostics…", action: exportDiagnostics)
         Text("For reporting a problem. The file holds version numbers and counts only: no amounts, names, notes or file paths.")
@@ -342,13 +351,13 @@ struct SettingsSurface: View {
         do {
           switch mode {
           case .set:
-            try lock.setPasscode(passcode)
+            try await lock.applyInBackground(.set(passcode))
             message = "App lock is on."
           case .change:
-            try lock.changePasscode(current: current, to: passcode)
+            try await lock.applyInBackground(.change(current: current, to: passcode))
             message = "Passcode changed."
           case .remove:
-            try lock.removePasscode(current: current)
+            try await lock.applyInBackground(.remove(current: current))
             message = "App lock is off."
           }
           return nil
@@ -385,17 +394,18 @@ struct PasscodeForm: View {
 
   let mode: Mode
   /// Returns an error message, or nil when the change succeeded.
-  let save: (_ current: String, _ passcode: String) -> String?
+  let save: (_ current: String, _ passcode: String) async -> String?
   @Environment(\.dismiss) private var dismiss
   @State private var current = ""
   @State private var passcode = ""
   @State private var confirmation = ""
   @State private var error: String?
+  @State private var isSaving = false
 
   var body: some View {
     LedgerFormSheet(
       mode.title, confirm: mode.title,
-      canConfirm: canSubmit, width: 380, save: submit
+      canConfirm: canSubmit && !isSaving, width: 380, save: submit
     ) {
       if mode.needsCurrent {
         SecureField("Current passcode", text: $current).textContentType(.password)
@@ -414,10 +424,14 @@ struct PasscodeForm: View {
       error = "The two new passcodes are different."
       return
     }
-    if let message = save(current, passcode) {
-      error = message
-    } else {
-      dismiss()
+    isSaving = true
+    Task {
+      if let message = await save(current, passcode) {
+        error = message
+      } else {
+        dismiss()
+      }
+      isSaving = false
     }
   }
 

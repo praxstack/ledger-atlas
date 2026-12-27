@@ -93,7 +93,7 @@ package final class LedgerSession {
         return Transaction(
           id: $0.id,
           title: tombstone
-            ? "Tombstoned \($0.currentRevision.draft.kindName.capitalized)"
+            ? "Deleted \($0.currentRevision.draft.kindName.capitalized)"
             : $0.currentRevision.draft.kindName.capitalized,
           day: String(format: "%04d-%02d-%02d", date.year, date.month, date.day),
           amount: effect.amount

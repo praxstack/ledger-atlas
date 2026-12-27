@@ -61,6 +61,17 @@ public struct LedgerPeriodRule: Equatable, Hashable, Sendable {
     return try! SourceLocalDate(year: parts.year!, month: parts.month!, day: parts.day!)
   }
 
+  /// Seconds until the next day begins in `timeZone`.
+  static func secondsUntilTomorrow(in timeZone: TimeZone, now instant: Date = Date())
+    -> TimeInterval
+  {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = timeZone
+    let end = calendar.dateInterval(of: .day, for: instant)?.end
+    // Never zero, so a wait that ends a moment early is followed by a short one, not a spin.
+    return max(1, end?.timeIntervalSince(instant) ?? 3_600)
+  }
+
   /// 1 = Sunday … 7 = Saturday.
   public static func weekday(of date: SourceLocalDate) -> Int { weekday(ofDays: days(from: date)) }
 

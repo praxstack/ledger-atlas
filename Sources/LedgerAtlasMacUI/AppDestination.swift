@@ -112,13 +112,13 @@ public enum AppDestination: String, CaseIterable, Hashable, Identifiable, Sendab
     case .overview:
       "Show net worth, cash flow, spending and budgets at a glance."
     case .onboarding:
-      "Start a local Ledger Atlas workspace."
+      "Import a backup, open a ledger or start a new one."
     case .importReview:
-      "Review a Money Manager backup before commit."
+      "Check a Money Manager backup before it becomes a ledger."
     case .accounts:
-      "Show canonical accounts."
+      "Show your accounts and their balances."
     case .ledger:
-      "Show the canonical ledger."
+      "Show every transaction."
     case .toReview:
       "Check the entries the app added for you: recurring dates, installments and imports."
     case .receipts:
@@ -126,7 +126,7 @@ public enum AppDestination: String, CaseIterable, Hashable, Identifiable, Sendab
     case .localAccess:
       "Read your ledger on a phone or iPad on your home Wi-Fi: balances, entries and insights, read-only."
     case .categories:
-      "Show canonical categories."
+      "Show categories and what each one adds up to."
     case .tags:
       "Manage tags, transaction templates and day memos."
     case .transfers:
@@ -140,7 +140,7 @@ public enum AppDestination: String, CaseIterable, Hashable, Identifiable, Sendab
     case .insights:
       "Show reports and accessible tables."
     case .search:
-      "Search canonical transactions."
+      "Search your transactions."
     case .backupRestore:
       "Back up or restore a ledger package."
     case .settings:
@@ -196,15 +196,15 @@ public enum AppDestination: String, CaseIterable, Hashable, Identifiable, Sendab
   var emptyStateMessage: String {
     switch self {
     case .overview:
-      "Net worth, cash flow and budgets appear after a successful import or ledger open."
+      "Net worth, cash flow and budgets appear here once a ledger is open."
     case .onboarding:
       "Choose a Money Manager backup or an existing ledger to begin."
     case .importReview:
-      "Import Review shows profile, counts, and blocking reasons without private values."
+      "Choose a Money Manager backup and check it here before it becomes a ledger."
     case .accounts:
-      "Canonical accounts appear after a successful import or ledger open."
+      "Accounts appear here once a ledger is open."
     case .ledger:
-      "Canonical transactions appear after a successful import or ledger open."
+      "Transactions appear here once a ledger is open."
     case .toReview:
       "Entries the app adds for you wait here after a ledger is open."
     case .receipts:
@@ -212,7 +212,7 @@ public enum AppDestination: String, CaseIterable, Hashable, Identifiable, Sendab
     case .localAccess:
       "The view is read-only, opens only with a pairing link, and stops when the Mac locks or sleeps."
     case .categories:
-      "Canonical categories are listed from the opened ledger."
+      "Categories appear here once a ledger is open."
     case .tags:
       "Tags, templates and memos are listed from the opened ledger."
     case .transfers:
@@ -224,11 +224,11 @@ public enum AppDestination: String, CaseIterable, Hashable, Identifiable, Sendab
     case .budgets:
       "Budgets are listed from the opened ledger."
     case .insights:
-      "Reports reconcile to canonical events and include an accessible table."
+      "Reports appear here once a ledger is open, each with a table that adds up to it."
     case .search:
-      "Search filters the opened canonical ledger."
+      "Search looks through the ledger that is open."
     case .backupRestore:
-      "Save an exact canonical SQLite backup. Portable packages are limited to Mac-native ledgers."
+      "Save an exact copy of your ledger, or bring one back."
     case .settings:
       "Reduced motion and privacy redaction stay enabled."
     case .about:

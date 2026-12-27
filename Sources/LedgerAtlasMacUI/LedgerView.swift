@@ -27,6 +27,8 @@ struct LedgerView: View {
   /// (transaction ID, new day).
   let saveDate: (String, SourceLocalDate) -> Void
   let tombstone: (String) -> Void
+  /// Brings deleted entries back (#236).
+  var reopen: (([String]) -> Void)?
   /// Saves an edited entry (transaction ID, the revision it was made on, the edit), or says why
   /// not. Nil hides the action, as does `saveRefund`.
   var saveEdit: ((String, String, LedgerEntryEdit) -> String?)? = nil
@@ -79,6 +81,8 @@ struct LedgerView: View {
   @State private var showingSplitForm = false
   /// + New was pressed while read-only: the form opens once editing has begun.
   @State private var opensFormWhenEditing = false
+  /// The day that form starts on, when it was asked for on an empty day of the calendar.
+  @State private var formDay: SourceLocalDate?
 
   /// In To Review, every entry that isn't waiting is hidden too.
   private var hiddenIDs: Set<String> {
@@ -113,7 +117,8 @@ struct LedgerView: View {
             transactions: transactions, hiddenIDs: hiddenIDs, accounts: accounts,
             categories: categories, splitPurchases: review == nil ? splitPurchases : [],
             selectedIDs: $selectedIDs,
-            copy: copy, tombstone: tombstone, tags: tags, revisionTags: revisionTags,
+            copy: copy, tombstone: isEditing ? tombstone : nil,
+            reopen: isEditing ? reopen : nil, tags: tags, revisionTags: revisionTags,
             editEntry: isEditing && saveEdit != nil
               ? { (id: String) in openEdit(id) } : nil,
             refund: isEditing && saveRefund != nil
@@ -130,6 +135,7 @@ struct LedgerView: View {
               ? { (change: LedgerBulkChange, ids: [String]) in
                 bulkPrompt = planBulkEdit?(change, ids)
               } : nil,
+            addEntry: review == nil ? { (day: SourceLocalDate) in startEntry(on: day) } : nil,
             // Everything waiting for review is listed, whatever its date.
             listsUpToToday: review == nil)
         if let lifecycleMessage {
@@ -223,7 +229,7 @@ struct LedgerView: View {
       EntryFormWithUpcoming(
         form: NativeTransactionForm(
           accounts: accounts, categories: categories, intent: intentRequest, tags: tags,
-          entries: transactions,
+          entries: transactions, day: request.day,
           onSave: { submissionID, amount, kind, accountID, categoryID, note, day, links in
             let result = createTransaction(
               submissionID, amount, kind, accountID, categoryID, note, day, links)
@@ -286,16 +292,12 @@ struct LedgerView: View {
         BulkEditRefusedSheet(message: message)
       }
     }
-    .focusedSceneValue(
-      \.revertBulkEdit,
-      lastBulkEdit != nil && revertBulkEdit != nil && bulkWork == nil
-        ? RevertBulkEditAction(perform: { revertBulkEdit?() }) : nil)
     .onChange(of: selectedID) { startAmountEdit() }
     .onChange(of: formatter.hidesAmounts) { startAmountEdit() }
     .onChange(of: isEditing) { _, editing in
       guard editing, opensFormWhenEditing else { return }
       opensFormWhenEditing = false
-      entryForm = EntryFormRequest()
+      entryForm = EntryFormRequest(day: formDay)
     }
     .onDisappear { opensFormWhenEditing = false }
     .onAppear { presentIntentIfNeeded() }
@@ -331,11 +333,14 @@ struct LedgerView: View {
   }
 
   /// Opens the entry form. Read-only, it begins editing first.
-  private func startEntry() {
+  private func startEntry() { startEntry(on: nil) }
+
+  private func startEntry(on day: SourceLocalDate?) {
     if isEditing {
-      entryForm = EntryFormRequest()
+      entryForm = EntryFormRequest(day: day)
       return
     }
+    formDay = day
     opensFormWhenEditing = true
     beginEditing()
     // If editing can't begin (ledger busy or locked), forget the request, so a later Edit
@@ -353,7 +358,7 @@ struct LedgerView: View {
     } else if let lastBulkEdit, let revertBulkEdit {
       BulkEditNotice(
         text: BulkEditWording.done(lastBulkEdit, categories: categories, tags: tags),
-        revert: revertBulkEdit, dismiss: { forgetBulkEdit?() })
+        isDelete: lastBulkEdit.change == .delete, revert: revertBulkEdit, dismiss: { forgetBulkEdit?() })
     }
   }
 
@@ -460,6 +465,7 @@ struct LedgerView: View {
       .amount.amount.rawLiteral ?? ""
   }
 
+  private var selectionIsDeleted: Bool { selectedRevision?.lifecycle == .tombstoned }
   private var selectedRevision: LedgerTransactionRevision? {
     transactions.first { $0.id == selectedID }?.currentRevision
   }
@@ -505,8 +511,7 @@ struct LedgerView: View {
         copy(selectedID)
       }
       Button("Change Date…") { datingID = selectedID }
-        .disabled(
-          transactions.first(where: { $0.id == selectedID })?.currentRevision.lifecycle != .active)
+        .disabled(selectionIsDeleted)
       if saveTags != nil {
         Button("Edit Tags…") { taggingID = selectedID }
       }
@@ -514,9 +519,16 @@ struct LedgerView: View {
         Button("Save as Template…") { templatingID = selectedID }
       }
       Divider()
-      Button("Close Transaction", role: .destructive) {
-        guard let selectedID else { return }
-        tombstone(selectedID)
+      if selectionIsDeleted, let reopen {
+        Button("Restore Transaction") {
+          guard let selectedID else { return }
+          reopen([selectedID])
+        }
+      } else {
+        Button("Delete Transaction", role: .destructive) {
+          guard let selectedID else { return }
+          tombstone(selectedID)
+        }
       }
     }
     .fixedSize()
@@ -553,6 +565,8 @@ struct LedgerView: View {
 struct EntryFormRequest: Identifiable {
   let id = UUID()
   var upcoming: LedgerUpcoming? = nil
+  /// The day the entry happened, when the calendar asked for one.
+  var day: SourceLocalDate? = nil
 }
 
 /// The entry form, with Upcoming beside it when the daily reminder opened it (#171).

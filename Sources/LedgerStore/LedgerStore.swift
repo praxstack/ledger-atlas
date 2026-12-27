@@ -215,6 +215,9 @@ public final class LedgerStore {
     }
   }
 
+  /// Reopening names the closed revision it goes on top of, as closing names the open one.
+  public typealias ReopenTransactionRequest = TombstoneTransactionRequest
+
   public struct MutationResult: Sendable {
     package let status: MutationStatus
     package let revision: LedgerTransactionRevision
@@ -364,23 +367,72 @@ public final class LedgerStore {
   }
 
   /// Installs the receipt key from a recovery key file made on another Mac, after checking
-  /// that the file was made for the ledger at `url` and that its key opens it (#182). A
-  /// different key already on this Mac is never replaced.
-  package static func installRecoveryKey(_ file: Data, for url: URL) throws {
+  /// that the file was made for the ledger at `url` and that its key opens it (#182).
+  ///
+  /// A different key already on this Mac is replaced only when it opens neither this ledger nor
+  /// any of `others`, the recovery key opens this one, and the person agreed (`replacing`).
+  /// Without that agreement the call throws `storedKeyIsWrong`; a stored key that still opens a
+  /// ledger gives `conflictingKeys` (#226).
+  ///
+  /// A replacement cut short leaves the right key in one place and the old one in another.
+  /// Choosing the recovery key again finds the old copy and finishes it.
+  package static func installRecoveryKey(
+    _ file: Data, for url: URL, replacing: Bool = false, keepingKeyFor others: [URL] = []
+  ) throws {
     let candidate = try LedgerReceiptTrust.recoveryKey(from: file, for: url)
-    // A key already on this Mac, wherever it is kept, is never replaced or shadowed.
     if let existing = try LedgerReceiptTrust.key(for: url, create: false) {
-      guard existing == candidate.key else { throw LedgerReceiptTrustError.conflictingKeys }
+      let wrong = Set([existing] + (try LedgerReceiptTrust.storedKeys(account: candidate.account)))
+        .subtracting([candidate.key])
+      if wrong.isEmpty { return }
+      guard wrong.allSatisfy({ signaturesFail(at: url, trustKey: $0) }) else {
+        throw LedgerReceiptTrustError.conflictingKeys
+      }
+      _ = try openReadOnly(at: url, trustKey: candidate.key)
+      // Two ledgers made from the same backup share one key account.
+      for other in others where !sameLedgerFile(other, url) {
+        guard (try? LedgerReceiptTrust.recoveryKey(from: file, for: other)) != nil else { continue }
+        guard wrong.allSatisfy({ signaturesFail(at: other, trustKey: $0) }) else {
+          throw LedgerReceiptTrustError.conflictingKeys
+        }
+      }
+      guard replacing else { throw LedgerReceiptTrustError.storedKeyIsWrong }
+      try LedgerReceiptTrust.replaceKeys(
+        wrong, with: candidate.key, account: candidate.account)
       return
     }
     _ = try openReadOnly(at: url, trustKey: candidate.key)
     try LedgerReceiptTrust.installRecoveryKey(candidate.key, account: candidate.account)
   }
 
-  /// `suppliedKey` checks the ledger with a key that is not on this Mac yet.
-  private static func openReadOnly(at url: URL, trustKey suppliedKey: Data?) throws
-    -> LedgerStore
-  {
+  /// True when this Mac has a receipt key for the ledger and the receipt signatures it checks are
+  /// the only thing wrong: the key is an old or different one, or the import record was changed.
+  /// Never makes a ledger openable; it only decides what the person is told (#226).
+  package static func receiptKeyDoesNotMatch(at url: URL) -> Bool {
+    guard let key = try? LedgerReceiptTrust.key(for: url, create: false) else { return false }
+    return signaturesFail(at: url, trustKey: key)
+  }
+
+  /// True only when the ledger can be read, `trustKey` doesn't open it, and everything but the
+  /// receipt signatures is sound. A ledger that can't be read says nothing about the key.
+  private static func signaturesFail(at url: URL, trustKey: Data) -> Bool {
+    do {
+      _ = try openReadOnly(at: url, trustKey: trustKey, wrongKeyIsMissing: true)
+      return false
+    } catch { return error as? Error == .receiptKeyMissing }
+  }
+
+  private static func sameLedgerFile(_ left: URL, _ right: URL) -> Bool {
+    var first = stat()
+    var second = stat()
+    return stat(left.path, &first) == 0 && stat(right.path, &second) == 0
+      && first.st_dev == second.st_dev && first.st_ino == second.st_ino
+  }
+
+  /// `suppliedKey` checks the ledger with a key that is not on this Mac yet. `wrongKeyIsMissing`
+  /// reports a ledger that only that key's signatures refuse as `receiptKeyMissing`.
+  private static func openReadOnly(
+    at url: URL, trustKey suppliedKey: Data?, wrongKeyIsMissing: Bool = false
+  ) throws -> LedgerStore {
     try validateNoSQLiteCompanions(at: url)
     // Prefer a read-write description even though SQLite opens this connection read-only. With a
     // read-only one, a save on another connection in this process intermittently failed to take
@@ -428,7 +480,8 @@ public final class LedgerStore {
     } catch {
       let failure = reported(error, on: database)
       let keyMissing =
-        failure == .incompatibleCanonicalStore && keyLookedUp && trustKey == nil
+        failure == .incompatibleCanonicalStore && keyLookedUp
+        && (trustKey == nil || wrongKeyIsMissing)
         && failedOnlyForMissingKey(database)
       sqlite3_close(database)
       throw keyMissing ? Error.receiptKeyMissing : failure
@@ -841,15 +894,9 @@ public final class LedgerStore {
       guard snapshot.transactions.contains(where: { $0.id == parentID }) else {
         throw Error.incompatibleCanonicalStore
       }
-      let lookup = CorrectionLookup(
-        history: Dictionary(
-          snapshot.revisionHistory.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
-        current: Dictionary(
-          snapshot.transactions.map { ($0.id, $0.currentRevision.id) },
-          uniquingKeysWith: { first, _ in first }),
-        tags: try Self.loadRevisionTags(on: database))
+      let lookup = try revisionLookup(in: snapshot)
       var results = try corrections.map { try applyCorrection($0, in: snapshot, lookup: lookup) }
-      results += try closing.map { try applyTombstone($0, in: snapshot) }
+      results += try closing.map { try applyLifecycle(.tombstoned, to: $0, lookup: lookup) }
       for (revision, request) in zip(revisions, additions) {
         results.append(
           try Self.insertNew(revision, tags: request.tags, in: snapshot, on: database))
@@ -888,7 +935,8 @@ public final class LedgerStore {
 
   private static func insertNew(
     _ revision: LedgerTransactionRevision, tags: LedgerTagLinks = .empty,
-    in snapshot: LedgerReadSnapshot, on database: OpaquePointer
+    newAccount: LedgerAccount? = nil, in snapshot: LedgerReadSnapshot,
+    on database: OpaquePointer
   ) throws -> MutationResult {
     // A repeated submission (same idempotency key and content) returns what is stored, even
     // when it arrives later with a newer timestamp. Its tags must match too.
@@ -902,7 +950,7 @@ public final class LedgerStore {
       throw Error.incompatibleCanonicalStore
     }
     try Self.ensureOrigin(revision.draft.origin, on: database)
-    try validateReferences(revision, in: snapshot, on: database)
+    try validateReferences(revision, newAccount: newAccount, in: snapshot, on: database)
     try run(
       "INSERT INTO main.ledger_transaction(transaction_id, current_revision_id) VALUES (?, ?)",
       values: [.text(revision.transactionID), .text(revision.id)], on: database)
@@ -958,13 +1006,7 @@ public final class LedgerStore {
     var results: [MutationResult] = []
     _ = try mutate { snapshot in
       // A bulk change (#168) can correct thousands of entries: look revisions and tags up once.
-      let lookup = CorrectionLookup(
-        history: Dictionary(
-          snapshot.revisionHistory.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
-        current: Dictionary(
-          snapshot.transactions.map { ($0.id, $0.currentRevision.id) },
-          uniquingKeysWith: { first, _ in first }),
-        tags: try Self.loadRevisionTags(on: database))
+      let lookup = try revisionLookup(in: snapshot)
       results = try requests.map { try applyCorrection($0, in: snapshot, lookup: lookup) }
       try settleRefunds(after: results, in: snapshot)
       return results[0]
@@ -972,17 +1014,27 @@ public final class LedgerStore {
     return results
   }
 
-  /// Lookups that a batch of corrections shares. Each correction in a batch is for another
+  /// Lookups that a batch of changes shares. Each change in a batch is for another
   /// transaction, so what one writes never changes what another reads here.
-  private struct CorrectionLookup {
+  private struct RevisionLookup {
     let history: [String: LedgerTransactionRevision]
     let current: [String: String]
     let tags: [String: LedgerTagLinks]
   }
 
+  private func revisionLookup(in snapshot: LedgerReadSnapshot) throws -> RevisionLookup {
+    RevisionLookup(
+      history: Dictionary(
+        snapshot.revisionHistory.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+      current: Dictionary(
+        snapshot.transactions.map { ($0.id, $0.currentRevision.id) },
+        uniquingKeysWith: { first, _ in first }),
+      tags: try Self.loadRevisionTags(on: database))
+  }
+
   private func applyCorrection(
     _ request: CorrectTransactionRequest, in snapshot: LedgerReadSnapshot,
-    lookup: CorrectionLookup? = nil, onClosedAccounts: Bool = false
+    lookup: RevisionLookup? = nil, onClosedAccounts: Bool = false
   ) throws -> MutationResult {
     let predecessor: LedgerTransactionRevision
     if let lookup {
@@ -1041,56 +1093,103 @@ public final class LedgerStore {
 
   public func tombstoneTransaction(_ request: TombstoneTransactionRequest) throws -> MutationResult
   {
-    try mutate { snapshot in
-      let result = try applyTombstone(request, in: snapshot)
-      try settleRefunds(after: [result], in: snapshot)
-      return result
-    }
+    try tombstoneLinkedTransactions([request])[0]
   }
 
   /// Closes several transactions in one database transaction: all are closed or none is.
   public func tombstoneLinkedTransactions(_ requests: [TombstoneTransactionRequest]) throws
     -> [MutationResult]
   {
+    try setLifecycle(.tombstoned, of: requests)
+  }
+
+  /// Reopens closed transactions in one database transaction: all are reopened or none is. Each
+  /// gets a new revision on top of its closing one, with the draft and tags it was closed with,
+  /// so history keeps both steps (#236). An entry on an account or category closed since is
+  /// reopened too: it was valid there before, and closing it never asked for them to be open.
+  public func reopenLinkedTransactions(_ requests: [ReopenTransactionRequest]) throws
+    -> [MutationResult]
+  {
+    try setLifecycle(.active, of: requests)
+  }
+
+  /// One entry's part in a change that corrects, closes and reopens entries together.
+  enum EntryStep {
+    case correct(CorrectTransactionRequest)
+    case close(TombstoneTransactionRequest)
+    case reopen(ReopenTransactionRequest)
+
+    var transactionID: String {
+      switch self {
+      case .correct(let request): request.transactionID
+      case .close(let request), .reopen(let request): request.transactionID
+      }
+    }
+  }
+
+  /// Writes every step in one database transaction, or none of them.
+  func changeEntries(_ steps: [EntryStep]) throws {
+    guard !steps.isEmpty, Set(steps.map(\.transactionID)).count == steps.count else {
+      throw Error.incompatibleCanonicalStore
+    }
+    _ = try mutate { snapshot in
+      let lookup = try revisionLookup(in: snapshot)
+      let results = try steps.map { step in
+        switch step {
+        case .correct(let request):
+          // A refund refiled with its expense goes back with it, on an account closed since too.
+          try applyCorrection(
+            request, in: snapshot, lookup: lookup,
+            onClosedAccounts: request.draft.isRefund
+              && lookup.history[request.expectedCurrentRevisionID]?.draft.effects
+                == request.draft.effects)
+        case .close(let request): try applyLifecycle(.tombstoned, to: request, lookup: lookup)
+        case .reopen(let request): try applyLifecycle(.active, to: request, lookup: lookup)
+        }
+      }
+      try settleRefunds(after: results, in: snapshot)
+      return results[0]
+    }
+  }
+
+  private func setLifecycle(
+    _ lifecycle: LedgerLifecycleState, of requests: [TombstoneTransactionRequest]
+  ) throws -> [MutationResult] {
     guard !requests.isEmpty,
       Set(requests.map(\.transactionID)).count == requests.count
     else { throw Error.incompatibleCanonicalStore }
     var results: [MutationResult] = []
     _ = try mutate { snapshot in
-      results = try requests.map { try applyTombstone($0, in: snapshot) }
+      let lookup = try revisionLookup(in: snapshot)
+      results = try requests.map { try applyLifecycle(lifecycle, to: $0, lookup: lookup) }
       try settleRefunds(after: results, in: snapshot)
       return results[0]
     }
     return results
   }
 
-  private func applyTombstone(
-    _ request: TombstoneTransactionRequest, in snapshot: LedgerReadSnapshot
+  private func applyLifecycle(
+    _ lifecycle: LedgerLifecycleState, to request: TombstoneTransactionRequest,
+    lookup: RevisionLookup
   ) throws -> MutationResult {
-    let predecessor = try Self.predecessor(
-      transactionID: request.transactionID, revisionID: request.expectedCurrentRevisionID,
-      in: snapshot)
-    guard predecessor.lifecycle == .active else {
-      throw Error.incompatibleCanonicalStore
-    }
+    guard let predecessor = lookup.history[request.expectedCurrentRevisionID],
+      predecessor.transactionID == request.transactionID, predecessor.lifecycle != lifecycle
+    else { throw Error.incompatibleCanonicalStore }
     let revision = try makeRevision(
       transactionID: request.transactionID, number: predecessor.revision + 1,
       predecessorID: predecessor.id,
-      draft: Self.withoutImportMarkers(predecessor.draft), lifecycle: .tombstoned,
+      draft: Self.withoutImportMarkers(predecessor.draft), lifecycle: lifecycle,
       createdAt: Self.creationTime(request.createdAt, after: predecessor))
-    let previousTags = try Self.loadRevisionTags(on: database)[predecessor.id] ?? .empty
-    if let existing = snapshot.revisionHistory.first(where: { $0.id == revision.id }) {
+    if let existing = lookup.history[revision.id] {
       guard Self.sameSubmission(existing, revision) else { throw Error.revisionConflict }
       return .init(status: .unchanged, revision: existing)
     }
-    guard
-      snapshot.transactions.first(where: { $0.id == request.transactionID })?.currentRevision.id
-        == predecessor.id
-    else {
+    guard lookup.current[request.transactionID] == predecessor.id else {
       throw Error.revisionConflict
     }
     try Self.insert(revision, on: database)
-    // A tombstone keeps the labels it had, so history reads the same either way.
+    // The new revision keeps the labels it had, so history reads the same either way.
+    let previousTags = lookup.tags[predecessor.id] ?? .empty
     try Self.writeRevisionTags(
       previousTags, revisionID: revision.id, previous: previousTags, on: database)
     try Self.run(
@@ -1127,23 +1226,44 @@ public final class LedgerStore {
 
   public func createAccount(_ account: LedgerAccount) throws {
     _ = try mutate { snapshot in
-      if snapshot.accounts.contains(where: { $0.id == account.id }) {
-        guard snapshot.accounts.contains(where: { $0 == account }) else {
-          throw Error.incompatibleCanonicalStore
-        }
-        return try Self.placeholderResult(origin: account.origin, status: .unchanged)
-      }
-      try Self.ensureAccountGroup(account.groupID, in: snapshot)
-      try Self.ensureOrigin(account.origin, on: database)
-      try Self.run(
-        "INSERT INTO main.ledger_account(account_id, name, currency_unit, origin_id, lifecycle) VALUES (?, ?, ?, ?, ?)",
-        values: [
-            .text(account.id), .text(account.name), .text(account.currencyUnit),
-            .text(account.origin.id), .text(account.lifecycle.rawValue),
-          ], on: database)
-      try Self.writeAccountPreferences(account, on: database)
-      return try Self.placeholderResult(origin: account.origin)
+      try Self.placeholderResult(
+        origin: account.origin,
+        status: try Self.insertNew(account, in: snapshot, on: database) ? .committed : .unchanged)
     }
+  }
+
+  /// Creates an account together with the entry that gives it its opening balance: both are
+  /// written, or neither.
+  public func createAccount(
+    _ account: LedgerAccount, opening: CreateTransactionRequest
+  ) throws -> MutationResult {
+    let revision = try preparedRevision(for: opening)
+    return try mutate { snapshot in
+      let added = try Self.insertNew(account, in: snapshot, on: database)
+      return try Self.insertNew(
+        revision, tags: opening.tags, newAccount: added ? account : nil, in: snapshot,
+        on: database)
+    }
+  }
+
+  /// Answers false when the ledger already holds this exact account.
+  private static func insertNew(
+    _ account: LedgerAccount, in snapshot: LedgerReadSnapshot, on database: OpaquePointer
+  ) throws -> Bool {
+    if let existing = snapshot.accounts.first(where: { $0.id == account.id }) {
+      guard existing == account else { throw Error.incompatibleCanonicalStore }
+      return false
+    }
+    try ensureAccountGroup(account.groupID, in: snapshot)
+    try ensureOrigin(account.origin, on: database)
+    try run(
+      "INSERT INTO main.ledger_account(account_id, name, currency_unit, origin_id, lifecycle) VALUES (?, ?, ?, ?, ?)",
+      values: [
+        .text(account.id), .text(account.name), .text(account.currencyUnit),
+        .text(account.origin.id), .text(account.lifecycle.rawValue),
+      ], on: database)
+    try writeAccountPreferences(account, on: database)
+    return true
   }
 
   public func createAccountGroup(_ group: LedgerAccountGroup) throws {
@@ -1300,18 +1420,34 @@ public final class LedgerStore {
 
   /// Saves a plan and closes the payments it no longer makes, in one database transaction: the
   /// plan never reads as cancelled while its payments still count, or the other way round (#266).
+  ///
+  /// `payments` is asked under the write lock, so an entry another program moved meanwhile is
+  /// seen where it is now. Answers how many it closed.
   public func persistInstallment(
-    _ plan: LedgerInstallmentPlan, closing payments: [TombstoneTransactionRequest]
-  ) throws {
-    guard Set(payments.map(\.transactionID)).count == payments.count else {
-      throw Error.incompatibleCanonicalStore
-    }
+    _ plan: LedgerInstallmentPlan,
+    closing payments: (LedgerReadSnapshot) -> [LedgerTransactionSnapshot], createdAt: UTCInstant
+  ) throws -> Int {
+    var closed = 0
     _ = try mutate { snapshot in
-      let closed = try payments.map { try applyTombstone($0, in: snapshot) }
-      try settleRefunds(after: closed, in: snapshot)
+      let lookup = try revisionLookup(in: snapshot)
+      let payments = payments(snapshot)
+      guard Set(payments.map(\.id)).count == payments.count else {
+        throw Error.incompatibleCanonicalStore
+      }
+      let results = try payments.map { payment in
+        try applyLifecycle(
+          .tombstoned,
+          to: .init(
+            transactionID: payment.id, expectedCurrentRevisionID: payment.currentRevision.id,
+            createdAt: createdAt),
+          lookup: lookup)
+      }
+      try settleRefunds(after: results, in: snapshot)
+      closed = payments.count
       try Self.writeInstallment(plan, on: database)
       return try Self.placeholderResult(origin: plan.origin)
     }
+    return closed
   }
 
   public func createInstallment(
@@ -2297,27 +2433,6 @@ public final class LedgerStore {
       throw Error.incompatibleCanonicalStore
     }
     try validateBoundPath()
-    try Self.execute("BEGIN", on: database)
-    var byteCount: sqlite3_int64 = 0
-    let serialized: UnsafeMutablePointer<UInt8>
-    let expectedChecksum: String
-    do {
-      expectedChecksum = try Self.canonicalChecksum(database)
-      guard let bytes = sqlite3_serialize(database, "main", &byteCount, 0), byteCount > 0,
-        byteCount <= sqlite3_int64(Int.max)
-      else { throw Error.incompatibleCanonicalStore }
-      serialized = bytes
-      try Self.execute("COMMIT", on: database)
-    } catch {
-      let failure = Self.reported(error, on: database)
-      _ = try? Self.execute("ROLLBACK", on: database)
-      throw failure
-    }
-    defer { sqlite3_free(serialized) }
-    let digest = SHA256.hash(
-      data: UnsafeRawBufferPointer(start: serialized, count: Int(byteCount))
-    ).map { String(format: "%02x", $0) }.joined()
-
     let parentURL = destination.deletingLastPathComponent()
     let leaf = destination.lastPathComponent
     let parentDescriptor = Darwin.open(
@@ -2347,13 +2462,15 @@ public final class LedgerStore {
       throw Error.incompatibleCanonicalStore
     }
     var published = false
+    // What this backup has written to the temporary file so far. Anything else found there is
+    // someone else's and is never deleted.
+    var copied = BackupContent()
     defer {
       if !published,
         Self.backupTemporaryIsBound(
           descriptor, createdIdentity: createdIdentity, parentDescriptor: stagingDescriptor,
           temporaryLeaf: temporaryLeaf),
-        Self.matchesSerializedPrefix(
-          descriptor, serialized: serialized, serializedCount: Int(byteCount)),
+        Self.matches(descriptor, copied),
         Self.backupTemporaryIsBound(
           descriptor, createdIdentity: createdIdentity, parentDescriptor: stagingDescriptor,
           temporaryLeaf: temporaryLeaf)
@@ -2380,16 +2497,21 @@ public final class LedgerStore {
       Self.isSafeCanonicalFile(retainedEmptyIdentity)
     else { throw Error.incompatibleCanonicalStore }
 
-    var offset = 0
-    let count = Int(byteCount)
-    while offset < count {
-      let written = Darwin.write(descriptor, serialized.advanced(by: offset), count - offset)
-      guard written > 0 else { throw Self.fileFailure(errno) }
-      offset += written
+    // One read transaction covers the checksum and the copy, so both see the same ledger.
+    let expectedChecksum: String
+    try Self.execute("BEGIN", on: database)
+    do {
+      expectedChecksum = try Self.canonicalChecksum(database)
+      try Self.copyDatabase(database, to: descriptor, copied: &copied)
+      try Self.execute("COMMIT", on: database)
+    } catch {
+      let failure = Self.reported(error, on: database)
+      _ = try? Self.execute("ROLLBACK", on: database)
+      throw failure
     }
     guard fsync(descriptor) == 0 else { throw Self.fileFailure(errno) }
     guard fstat(descriptor, &createdIdentity) == 0,
-      createdIdentity.st_size == byteCount, Self.isSafeCanonicalFile(createdIdentity)
+      createdIdentity.st_size == copied.byteCount, Self.isSafeCanonicalFile(createdIdentity)
     else {
       throw Error.incompatibleCanonicalStore
     }
@@ -2415,17 +2537,16 @@ public final class LedgerStore {
     var validatedAtPath = stat()
     guard fstat(descriptor, &retainedValidatedIdentity) == 0,
       Self.sameFile(createdIdentity, retainedValidatedIdentity),
-      retainedValidatedIdentity.st_size == byteCount,
+      retainedValidatedIdentity.st_size == copied.byteCount,
       fstatat(stagingDescriptor, temporaryLeaf, &validatedAtPath, AT_SYMLINK_NOFOLLOW) == 0,
       Self.sameFile(retainedValidatedIdentity, validatedAtPath),
-      Self.matchesSerializedPrefix(
-        descriptor, serialized: serialized, serializedCount: Int(byteCount))
+      Self.matches(descriptor, copied)
     else { throw Error.incompatibleCanonicalStore }
     try backupTestHook?(.beforeDestinationPublication)
     let publishedIdentity = try Self.publishBackupCopy(
       descriptor, createdIdentity: createdIdentity, stagingDescriptor: stagingDescriptor,
       parentDescriptor: parentDescriptor, temporaryLeaf: temporaryLeaf, destinationLeaf: leaf,
-      serialized: serialized, serializedCount: Int(byteCount), testing: backupTestHook)
+      content: copied, testing: backupTestHook)
     guard
       Self.backupTemporaryIsBound(
         descriptor, createdIdentity: createdIdentity, parentDescriptor: stagingDescriptor,
@@ -2447,7 +2568,72 @@ public final class LedgerStore {
     } catch {
       throw Error.backupPublicationCompleted
     }
-    return digest
+    return copied.digest
+  }
+
+  /// The bytes a backup has written: how many, and their SHA-256.
+  private struct BackupContent {
+    private(set) var byteCount: Int64 = 0
+    private var hasher = SHA256()
+
+    var digest: String {
+      hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    mutating func append(_ bytes: UnsafeRawBufferPointer) {
+      hasher.update(bufferPointer: bytes)
+      byteCount += Int64(bytes.count)
+    }
+  }
+
+  /// Copies the open database to `descriptor` a megabyte at a time, so backing up a ledger of
+  /// a gigabyte doesn't need a gigabyte of memory (#189). It reads through SQLite's own open
+  /// file: opening the ledger a second time, and closing it, would drop SQLite's locks on it.
+  /// The caller holds a read transaction, under which the file is exactly the committed ledger.
+  private static func copyDatabase(
+    _ database: OpaquePointer, to descriptor: Int32, copied: inout BackupContent
+  ) throws {
+    func write(_ bytes: UnsafeRawBufferPointer) throws {
+      var offset = 0
+      while offset < bytes.count {
+        let written = Darwin.write(
+          descriptor, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
+        guard written > 0 else { throw fileFailure(errno) }
+        copied.append(UnsafeRawBufferPointer(rebasing: bytes[offset..<(offset + written)]))
+        offset += written
+      }
+    }
+    var file: UnsafeMutablePointer<sqlite3_file>?
+    guard
+      sqlite3_file_control(database, "main", SQLITE_FCNTL_FILE_POINTER, &file) == SQLITE_OK,
+      let file, let methods = file.pointee.pMethods, let read = methods.pointee.xRead,
+      let fileSize = methods.pointee.xFileSize
+    else {
+      // A ledger in memory has no file; tests use one.
+      var count: sqlite3_int64 = 0
+      guard let bytes = sqlite3_serialize(database, "main", &count, 0), count > 0 else {
+        throw Error.incompatibleCanonicalStore
+      }
+      defer { sqlite3_free(bytes) }
+      return try write(UnsafeRawBufferPointer(start: bytes, count: Int(count)))
+    }
+    var size: sqlite3_int64 = 0
+    guard fileSize(file, &size) == SQLITE_OK, size > 0 else {
+      throw Error.incompatibleCanonicalStore
+    }
+    let chunk = 1 << 20
+    let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: chunk, alignment: 16)
+    defer { buffer.deallocate() }
+    var offset: sqlite3_int64 = 0
+    while offset < size {
+      let amount = Int(min(sqlite3_int64(chunk), size - offset))
+      let status = read(file, buffer.baseAddress, Int32(amount), offset)
+      guard status == SQLITE_OK else {
+        throw storageFailure(status) ?? .incompatibleCanonicalStore
+      }
+      try write(UnsafeRawBufferPointer(rebasing: buffer[..<amount]))
+      offset += sqlite3_int64(amount)
+    }
   }
 
   private static func backupTemporaryIsBound(
@@ -2475,8 +2661,8 @@ public final class LedgerStore {
   /// destination never consumes a replacement that appeared at the temporary pathname.
   private static func publishBackupCopy(
     _ source: Int32, createdIdentity: stat, stagingDescriptor: Int32, parentDescriptor: Int32,
-    temporaryLeaf: String, destinationLeaf: String, serialized: UnsafePointer<UInt8>,
-    serializedCount: Int, testing backupTestHook: BackupTestHook?
+    temporaryLeaf: String, destinationLeaf: String, content: BackupContent,
+    testing backupTestHook: BackupTestHook?
   ) throws -> stat {
     guard
       backupTemporaryIsBound(
@@ -2500,7 +2686,7 @@ public final class LedgerStore {
     do {
       var sourceIdentity = stat()
       guard fstat(source, &sourceIdentity) == 0, isSafeCanonicalFile(sourceIdentity),
-        sourceIdentity.st_size == off_t(serializedCount)
+        sourceIdentity.st_size == off_t(content.byteCount)
       else { throw Error.incompatibleCanonicalStore }
       var offset: off_t = 0
       var buffer = [UInt8](repeating: 0, count: 64 * 1_024)
@@ -2525,10 +2711,7 @@ public final class LedgerStore {
           temporaryLeaf: temporaryLeaf)
       else { throw Error.incompatibleCanonicalStore }
       try backupTestHook?(.afterDestinationCopyBeforeValidation)
-      guard
-        matchesSerializedPrefix(
-          destination, serialized: serialized, serializedCount: serializedCount)
-      else { throw Error.incompatibleCanonicalStore }
+      guard matches(destination, content) else { throw Error.incompatibleCanonicalStore }
       destinationIdentity = try destinationIdentityOf(destination)
       guard isSafeCanonicalFile(destinationIdentity),
         backupDestinationIsBound(
@@ -2556,29 +2739,25 @@ public final class LedgerStore {
     return value
   }
 
-  private static func matchesSerializedPrefix(
-    _ descriptor: Int32, serialized: UnsafePointer<UInt8>, serializedCount: Int
-  ) -> Bool {
+  /// Whether the file holds exactly `content`, and did not change while it was read.
+  private static func matches(_ descriptor: Int32, _ content: BackupContent) -> Bool {
     var before = stat()
-    guard fstat(descriptor, &before) == 0, isSafeCanonicalFile(before), before.st_size >= 0,
-      before.st_size == off_t(serializedCount)
+    guard fstat(descriptor, &before) == 0, isSafeCanonicalFile(before),
+      before.st_size == off_t(content.byteCount)
     else { return false }
-    var offset = 0
-    var buffer = [UInt8](repeating: 0, count: 64 * 1_024)
-    while offset < Int(before.st_size) {
-      let amount = min(buffer.count, Int(before.st_size) - offset)
-      let readCount = buffer.withUnsafeMutableBytes {
-        pread(descriptor, $0.baseAddress, amount, off_t(offset))
+    var found = BackupContent()
+    let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: 1 << 20, alignment: 16)
+    defer { buffer.deallocate() }
+    while found.byteCount < content.byteCount {
+      let amount = min(buffer.count, Int(content.byteCount - found.byteCount))
+      guard pread(descriptor, buffer.baseAddress, amount, off_t(found.byteCount)) == amount else {
+        return false
       }
-      guard readCount == amount,
-        buffer.withUnsafeBytes({
-          memcmp($0.baseAddress, serialized.advanced(by: offset), amount) == 0
-        })
-      else { return false }
-      offset += amount
+      found.append(UnsafeRawBufferPointer(rebasing: buffer[..<amount]))
     }
     var after = stat()
-    return fstat(descriptor, &after) == 0 && sameFile(before, after)
+    return found.digest == content.digest && fstat(descriptor, &after) == 0
+      && sameFile(before, after)
   }
 
   private func validateBoundPath() throws {
@@ -2827,11 +3006,13 @@ public final class LedgerStore {
   /// (#271). A refund's category is the one it takes spending back from.
   private static func validateReferences(
     _ revision: LedgerTransactionRevision, correcting predecessor: LedgerTransactionRevision? = nil,
-    onClosedAccounts: Bool = false, in snapshot: LedgerReadSnapshot, on database: OpaquePointer
+    newAccount: LedgerAccount? = nil, onClosedAccounts: Bool = false,
+    in snapshot: LedgerReadSnapshot, on database: OpaquePointer
   ) throws {
+    let accounts = snapshot.accounts + (newAccount.map { [$0] } ?? [])
     guard
       revision.draft.effects.allSatisfy({ effect in
-        snapshot.accounts.contains {
+        accounts.contains {
           $0.id == effect.accountID && $0.currencyUnit == effect.amount.unitCode
             && ($0.lifecycle == .active || onClosedAccounts)
         }
@@ -3072,7 +3253,7 @@ public final class LedgerStore {
   /// `SQLITE_CANTOPEN` is left out: the pinned VFS returns it for files it refuses (ADR 0010).
   /// A ledger file moved or replaced while open is a refused file too. macOS's SQLite watches
   /// for that itself and can stop the write before this store's own check does.
-  static func storageFailure(_ code: Int32) -> Error? {
+  package static func storageFailure(_ code: Int32) -> Error? {
     if code == fileReplacedCode { return .incompatibleCanonicalStore }
     return switch code & 0xff {
     case SQLITE_BUSY, SQLITE_LOCKED: .busy

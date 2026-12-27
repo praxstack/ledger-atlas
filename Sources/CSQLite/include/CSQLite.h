@@ -18,6 +18,12 @@ uint32_t csqlite_crc32(const uint8_t *source, size_t source_length);
 /// Linux, whose change times come from a coarse clock tick.
 int csqlite_has_fine_timestamps(int descriptor);
 
+/// Turns on SQLite's defensive mode and stops trusting functions named in the file's schema, for
+/// a connection to a file that came from elsewhere. A damaged or hostile file then can't change
+/// its own schema or shadow tables through ordinary SQL. Returns an SQLite result code. Swift
+/// can't call sqlite3_db_config itself, because it is variadic.
+int csqlite_set_defensive(sqlite3 *database);
+
 int csqlite_open_pinned_rw(
     const char *canonical_path,
     int authenticated_fd,

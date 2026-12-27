@@ -44,16 +44,27 @@ struct LocalAccessSurface: View {
 
   private var stopped: some View {
     VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
-      Picker("Who can open it", selection: $scope) {
-        ForEach(LedgerWebPortalScope.allCases) { Text($0.title).tag($0) }
+      // The label is drawn here, as on every other screen; the picker only speaks it (#256).
+      HStack(spacing: LedgerTheme.Space.s) {
+        Text("Who can open it")
+          .font(LedgerTheme.Typeface.body)
+          .foregroundStyle(LedgerTheme.ink)
+          .accessibilityHidden(true)
+        Picker("Who can open it", selection: $scope) {
+          ForEach(LedgerWebPortalScope.allCases) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
       }
-      .pickerStyle(.segmented)
-      .frame(maxWidth: 420)
       if scope == .homeNetwork {
-        Label(Self.homeNetworkCaution, systemImage: "wifi.exclamationmark")
-          .font(LedgerTheme.Typeface.caption)
-          .foregroundStyle(LedgerTheme.inkSecondary)
-          .fixedSize(horizontal: false, vertical: true)
+        // Not a `Label`: a list lines its labels' icons up across rows, which a wrapped one fights.
+        HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.s) {
+          Image(systemName: "wifi.exclamationmark").accessibilityHidden(true)
+          Text(Self.homeNetworkCaution).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(LedgerTheme.Typeface.caption)
+        .foregroundStyle(LedgerTheme.inkSecondary)
       }
       // The card's header already says Stopped; this line is only for a stop nobody asked for.
       if let reason = portal.lastStopReason, reason != .requested {

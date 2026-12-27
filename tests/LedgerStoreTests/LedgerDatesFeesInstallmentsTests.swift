@@ -467,20 +467,53 @@ private func makePlan(_ fixture: Fixture) throws -> LedgerInstallmentPlan {
   let payments = LedgerApplication.paymentsToClose(
     planID: plan.id, after: try day(2026, 3, 10), in: try fixture.app.snapshot().transactions)
   try #require(payments.count == 3)
-  // The first two can be closed; the last names a version that isn't there, so the store refuses.
+  // The first two can be closed; the last has a newer version since, so the store refuses.
+  let last = try #require(payments.last)
+  let old = last.currentRevision.draft
+  _ = try fixture.app.correctTransaction(
+    transactionID: last.id, expectedCurrentRevisionID: last.currentRevision.id,
+    draft: LedgerTransactionDraft(
+      effects: old.effects, categoryID: old.categoryID, kind: old.kind, occurredAt: old.occurredAt,
+      note: "Paid early", sourceLiterals: old.sourceLiterals, origin: old.origin),
+    createdAt: at(1))
   #expect(throws: (any Error).self) {
-    try fixture.store.persistInstallment(
+    _ = try fixture.store.persistInstallment(
       LedgerInstallmentPlan(
         id: plan.id, origin: plan.origin, accountID: plan.accountID, categoryID: plan.categoryID,
         principal: plan.principal, occurrenceCount: plan.occurrenceCount, lifecycle: .cancelled),
-      closing: payments.enumerated().map { index, payment in
-        .init(
-          transactionID: payment.id,
-          expectedCurrentRevisionID: index == 2 ? hex(77) : payment.currentRevision.id,
-          createdAt: at(2))
-      })
+      closing: { _ in payments }, createdAt: at(2))
   }
   let snapshot = try fixture.app.snapshot()
   #expect(snapshot.installmentPlans.first?.lifecycle == .active)
   #expect(snapshot.transactions.allSatisfy { $0.currentRevision.lifecycle == .active })
+}
+
+/// #265: an account and the balance it starts with are saved together, or not at all.
+@Test func anOpeningBalanceThatCannotBeSavedLeavesNoAccount() throws {
+  let fixture = try Fixture()
+  let account = try LedgerAccount(
+    id: StableLedgerID.account(origin: fixture.origin, localKey: hex(900)), name: "Savings",
+    currencyUnit: "INR", origin: fixture.origin)
+  func opening(of accountID: String) throws -> LedgerTransactionDraft {
+    try LedgerTransactionDraft(
+      effects: [
+        LedgerTransactionEffect(
+          accountID: accountID, direction: .increase,
+          amount: CurrencyAmount(unitCode: "INR", amount: ExactDecimal("250")))
+      ], categoryID: nil, kind: .adjustment, occurredAt: fixture.when, origin: fixture.origin)
+  }
+  let unknown = try StableLedgerID.account(origin: fixture.origin, localKey: hex(901))
+  #expect(throws: (any Error).self) {
+    try fixture.app.createAccount(
+      account, openingKey: hex(902), opening: opening(of: unknown), createdAt: at(1))
+  }
+  #expect(try !fixture.app.snapshot().accounts.contains { $0.id == account.id })
+
+  for _ in 0..<2 {  // The same request again changes nothing.
+    try fixture.app.createAccount(
+      account, openingKey: hex(902), opening: opening(of: account.id), createdAt: at(1))
+    let snapshot = try fixture.app.snapshot()
+    #expect(snapshot.accounts.contains(account))
+    #expect(snapshot.transactions.count == 1)
+  }
 }

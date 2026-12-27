@@ -25,7 +25,7 @@ public struct LedgerApplication: LedgerClient {
     case packageTooLarge
   }
 
-  private let store: LedgerStore
+  let store: LedgerStore
 
   public init(store: LedgerStore) {
     self.store = store
@@ -41,6 +41,15 @@ public struct LedgerApplication: LedgerClient {
 
   public func createAccount(_ account: LedgerAccount) throws {
     try store.createAccount(account)
+  }
+
+  /// Creates an account and the entry that gives it its opening balance, in one step.
+  public func createAccount(
+    _ account: LedgerAccount, openingKey: String, opening: LedgerTransactionDraft,
+    createdAt: UTCInstant
+  ) throws {
+    _ = try store.createAccount(
+      account, opening: .init(idempotencyKey: openingKey, draft: opening, createdAt: createdAt))
   }
 
   public func createAccountGroup(_ group: LedgerAccountGroup) throws {
@@ -145,13 +154,23 @@ public struct LedgerApplication: LedgerClient {
   public func applyBulkEdit(_ plan: LedgerBulkEditPlan, createdAt: UTCInstant) throws
     -> LedgerBulkEditReceipt
   {
-    let requests = plan.targets.map { target in
-      LedgerStore.CorrectTransactionRequest(
-        transactionID: target.current.transactionID,
-        expectedCurrentRevisionID: target.current.id, draft: target.draft, createdAt: createdAt,
-        tags: target.tags)
+    let results: [LedgerStore.MutationResult]
+    if plan.change == .delete {
+      results = try store.tombstoneLinkedTransactions(
+        plan.targets.map {
+          .init(
+            transactionID: $0.current.transactionID, expectedCurrentRevisionID: $0.current.id,
+            createdAt: createdAt)
+        })
+    } else {
+      results = try store.correctLinkedTransactions(
+        plan.targets.map { target in
+          .init(
+            transactionID: target.current.transactionID,
+            expectedCurrentRevisionID: target.current.id, draft: target.draft,
+            createdAt: createdAt, tags: target.tags)
+        })
     }
-    let results = try store.correctLinkedTransactions(requests)
     return LedgerBulkEditReceipt(
       change: plan.change,
       entries: zip(plan.targets, results).map { target, result in
@@ -162,18 +181,28 @@ public struct LedgerApplication: LedgerClient {
   }
 
   /// Reverts a bulk change as one step: every entry it touched gets a new revision with the
-  /// category and tags it had before, all or none. Refused when any of them was changed again
+  /// category and tags it had before, or is reopened after a bulk delete, all or none. Refused when any of them was changed again
   /// since, so a later edit is never undone by accident.
   public func revertBulkEdit(_ receipt: LedgerBulkEditReceipt, createdAt: UTCInstant) throws {
+    let written: LedgerLifecycleState = receipt.change == .delete ? .tombstoned : .active
     let current = Dictionary(
       try snapshot().transactions.map { ($0.id, $0.currentRevision) },
       uniquingKeysWith: { first, _ in first })
     let moved = receipt.entries.filter { entry in
       guard let revision = current[entry.transactionID] else { return true }
-      return revision.id != entry.afterRevisionID || revision.lifecycle != .active
+      return revision.id != entry.afterRevisionID || revision.lifecycle != written
     }.count
     guard moved == 0 else { throw LedgerBulkEditRefusal.changedSince(count: moved) }
     guard !receipt.entries.isEmpty else { return }
+    if receipt.change == .delete {
+      _ = try store.reopenLinkedTransactions(
+        receipt.entries.map {
+          .init(
+            transactionID: $0.transactionID, expectedCurrentRevisionID: $0.afterRevisionID,
+            createdAt: createdAt)
+        })
+      return
+    }
     let requests = try receipt.entries.map { entry in
       LedgerStore.CorrectTransactionRequest(
         transactionID: entry.transactionID, expectedCurrentRevisionID: entry.afterRevisionID,
@@ -192,6 +221,70 @@ public struct LedgerApplication: LedgerClient {
         transactionID: transactionID, expectedCurrentRevisionID: expectedCurrentRevisionID,
         createdAt: createdAt)
     ).revision
+  }
+
+  /// Reopens closed entries in one step (#236), each with the details and tags it was closed
+  /// with. A split's lines and a transfer's fee come back with it when they were closed in the same
+  /// step; a line or fee deleted before that was meant to go.
+  /// Returns the new revisions, those asked for first.
+  @discardableResult
+  public func reopenTransactions(_ transactionIDs: [String], createdAt: UTCInstant) throws
+    -> [LedgerTransactionRevision]
+  {
+    let snapshot = try snapshot()
+    let transactions = Dictionary(
+      snapshot.transactions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let history = Dictionary(
+      snapshot.revisionHistory.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    var ordered: [String] = []
+    var seen = Set<String>()
+    for id in transactionIDs where seen.insert(id).inserted {
+      guard transactions[id]?.currentRevision.lifecycle == .tombstoned else {
+        throw Error.invalidCommand
+      }
+      ordered.append(id)
+    }
+    guard !ordered.isEmpty else { throw Error.invalidCommand }
+    for id in ordered {
+      guard let entry = transactions[id] else { continue }
+      let companions = LedgerBulkEditPlan.companions(of: entry, in: transactions).sorted()
+      for companion in companions where !seen.contains(companion) {
+        guard let revision = transactions[companion]?.currentRevision,
+          revision.lifecycle == .tombstoned,
+          Self.closedTogether(revision, entry.currentRevision, in: history)
+        else { continue }
+        seen.insert(companion)
+        ordered.append(companion)
+      }
+    }
+    for id in ordered {
+      guard let expenseID = transactions[id]?.currentRevision.draft.refundedTransactionID,
+        let expense = transactions[expenseID]?.currentRevision
+      else { continue }
+      guard expense.lifecycle == .active || seen.contains(expenseID) else {
+        throw LedgerEntryChangeRefusal.refundNeedsExpense
+      }
+    }
+    return try store.reopenLinkedTransactions(
+      ordered.compactMap { transactions[$0]?.currentRevision }.map {
+        .init(
+          transactionID: $0.transactionID, expectedCurrentRevisionID: $0.id, createdAt: createdAt)
+      }
+    ).map(\.revision)
+  }
+
+  /// Whether two closing revisions can come from one step. Everything a step writes has the step's
+  /// time, except on an entry whose version before it is later, after the Mac's clock was set
+  /// back: that one keeps the later time, which only says the step was no later.
+  private static func closedTogether(
+    _ first: LedgerTransactionRevision, _ second: LedgerTransactionRevision,
+    in history: [String: LedgerTransactionRevision]
+  ) -> Bool {
+    func isLate(_ revision: LedgerTransactionRevision) -> Bool {
+      revision.predecessorID.flatMap { history[$0] }?.createdAt == revision.createdAt
+    }
+    if first.createdAt == second.createdAt { return true }
+    return first.createdAt < second.createdAt ? isLate(second) : isLate(first)
   }
 
   /// Closes a transfer and its fee in one step. A fee closed earlier is left as it is.
@@ -889,18 +982,13 @@ public struct LedgerApplication: LedgerClient {
     guard let plan = current.installmentPlans.first(where: { $0.id == id }),
       plan.lifecycle != .completed
     else { throw Error.invalidCommand }
-    let payments = Self.paymentsToClose(planID: id, after: today, in: current.transactions)
-    try store.persistInstallment(
+    return try store.persistInstallment(
       LedgerInstallmentPlan(
         id: plan.id, origin: plan.origin, accountID: plan.accountID, categoryID: plan.categoryID,
         principal: plan.principal, occurrenceCount: plan.occurrenceCount,
         completedCount: plan.completedCount, lifecycle: .cancelled),
-      closing: payments.map {
-        .init(
-          transactionID: $0.id, expectedCurrentRevisionID: $0.currentRevision.id,
-          createdAt: createdAt)
-      })
-    return payments.count
+      closing: { Self.paymentsToClose(planID: id, after: today, in: $0.transactions) },
+      createdAt: createdAt)
   }
 
   public func search(_ query: LedgerSearchQuery) throws -> [LedgerTransactionSnapshot] {
@@ -1171,7 +1259,7 @@ public struct LedgerApplication: LedgerClient {
         id: "corrections", label: "Corrections", amountLiteral: "0", unitCode: "",
         count: correctionCount),
       LedgerReportRow(
-        id: "tombstones", label: "Tombstones", amountLiteral: "0", unitCode: "",
+        id: "tombstones", label: "Deleted", amountLiteral: "0", unitCode: "",
         count: tombstoneCount),
     ]
   }

@@ -169,7 +169,8 @@ public struct SourceClassifier: Sendable {
     invokeTestingHook: Bool = true
   ) -> ClassificationResult {
     if sqlite3_db_readonly(database, "main") != 1 {
-      guard execute(database, "PRAGMA query_only=ON") else {
+      guard csqlite_set_defensive(database) == SQLITE_OK,
+        execute(database, "PRAGMA query_only=ON") else {
         return finalized(
           source: source,
           container: outerContainer,
@@ -181,7 +182,8 @@ public struct SourceClassifier: Sendable {
         )
       }
     }
-    guard execute(database, "PRAGMA query_only=ON"),
+    guard csqlite_set_defensive(database) == SQLITE_OK,
+      execute(database, "PRAGMA query_only=ON"),
       execute(database, "PRAGMA trusted_schema=OFF")
     else {
       return finalized(

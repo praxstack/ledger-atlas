@@ -14,6 +14,8 @@ struct NativeTransactionForm: View {
   let tags: [LedgerTag]
   /// The open ledger's entries, searched for an earlier entry with the memo typed (#169).
   let entries: [LedgerTransactionSnapshot]
+  /// False in the menu bar, where clicking away closes it.
+  var showsCancel = true
   /// (submission ID, amount literal, type, account ID, category ID, note, day, tags), answering what
   /// the Save did. The submission ID is fixed for one entry, so a repeated Save is the same
   /// submission, not a new entry.
@@ -43,7 +45,8 @@ struct NativeTransactionForm: View {
 
   init(
     accounts: [LedgerAccount], categories: [LedgerCategory], intent: LedgerIntentRequest? = nil,
-    tags: [LedgerTag] = [], entries: [LedgerTransactionSnapshot] = [],
+    tags: [LedgerTag] = [], entries: [LedgerTransactionSnapshot] = [], day: SourceLocalDate? = nil,
+    showsCancel: Bool = true,
     onSave: @escaping (
       String, String, LedgerEntryType, String, String?, String?, SourceLocalDate,
       LedgerTagLinks
@@ -54,12 +57,17 @@ struct NativeTransactionForm: View {
     self.intent = intent
     self.tags = tags
     self.entries = entries
+    self.showsCancel = showsCancel
     self.onSave = onSave
     var entry = NativeEntryFields()
     entry.amount = intent?.amountLiteral ?? ""
     entry.note = intent?.note ?? ""
     _entry = State(initialValue: entry)
     _kind = State(initialValue: intent?.kind == .addIncome ? .income : .expense)
+    if let day {
+      _day = State(initialValue: day)
+      _dayChosen = State(initialValue: true)
+    }
   }
 
   private var availableCategories: [LedgerCategory] {
@@ -103,8 +111,9 @@ struct NativeTransactionForm: View {
       } else {
         // Escape closes; Return saves and starts the next entry with the account kept.
         LedgerFormSheet(
-          "New transaction", cancel: entry.savedCount == 0 ? "Cancel" : "Done", canConfirm: canSave,
-          width: 460, problem: entry.saveError, save: save
+          "New transaction",
+          cancel: showsCancel ? (entry.savedCount == 0 ? "Cancel" : "Done") : nil,
+          canConfirm: canSave, width: 460, problem: entry.saveError, save: save
         ) {
           entryFields
         }

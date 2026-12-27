@@ -790,7 +790,11 @@ import Testing
 
       #expect(outcome.kind == .failed)
       #expect(!outcome.recoveryImageExists)
-      #expect(outcome.message == "Ledger could not be opened. Choose Open Ledger to retry.")
+      #expect(outcome.failure == .recoveryImageExists)
+      #expect(
+        outcome.message
+          == "A recovery copy from an earlier upgrade is in the way of this one. Nothing was changed. Choose Open Ledger and pick this ledger to clear the old copy."
+      )
       #expect(bookmarks.reopen(.canonicalLedger) == .resolved(prior))
       #expect(try Data(contentsOf: prior) == priorBytes)
       #expect(try Data(contentsOf: selected) == selectedBytes)
@@ -1197,6 +1201,13 @@ private enum FlowTestError: Error { case sqlite, injected }
     !LedgerAtlasRootView.shouldRemoveRefusedCopy(
       .init(
         kind: .failed, recoveryImageExists: false, message: nil, failure: .receiptKeyMissing)))
+  let mismatch = LedgerAtlasRootView.lifecycleFailureMessage(
+    .open, LedgerStoreLifecycle.Error.receiptKeyMismatch)
+  #expect(mismatch == LedgerAtlasRootView.receiptKeyMismatchExplanation)
+  #expect(
+    LedgerLifecycleOutcome(
+      kind: .failed, recoveryImageExists: false, message: nil, failure: .receiptKeyMismatch
+    ).needsRecoveryKey)
   #expect(
     LedgerAtlasRootView.recoveryKeyFailureMessage(for: LedgerReceiptTrustError.invalidKey)
       .hasPrefix("This file isn't the recovery key for this ledger."))
@@ -1242,6 +1253,14 @@ private enum FlowTestError: Error { case sqlite, injected }
       !LedgerAtlasRootView.shouldRemoveRefusedCopy(
         .init(kind: .failed, recoveryImageExists: false, message: nil, failure: failure)))
   }
+}
+
+/// An old recovery copy stops an upgrade; the words say how to clear it (#196).
+@MainActor
+@Test func anOldRecoveryCopyInTheWayIsNamed() {
+  let message = LedgerAtlasRootView.lifecycleFailureMessage(
+    .open, LedgerStoreLifecycle.Error.recoveryImageExists)
+  #expect(message.hasPrefix("A recovery copy from an earlier upgrade is in the way"))
 }
 
 @MainActor

@@ -7,7 +7,8 @@ import SwiftUI
 struct LedgerFormSheet<Fields: View>: View {
   let title: String
   let confirm: String
-  let cancel: String
+  /// Nil in a panel that closes by clicking away.
+  let cancel: String?
   let canConfirm: Bool
   let width: CGFloat
   let problem: String?
@@ -16,7 +17,7 @@ struct LedgerFormSheet<Fields: View>: View {
   @Environment(\.dismiss) private var dismiss
 
   init(
-    _ title: String, confirm: String = "Save", cancel: String = "Cancel",
+    _ title: String, confirm: String = "Save", cancel: String? = "Cancel",
     canConfirm: Bool = true, width: CGFloat = 420, problem: String? = nil,
     save: @escaping () -> Void, @ViewBuilder fields: () -> Fields
   ) {
@@ -40,9 +41,11 @@ struct LedgerFormSheet<Fields: View>: View {
       if let problem { LedgerFormNote(problem, isProblem: true) }
       HStack(spacing: LedgerTheme.Space.s) {
         Spacer()
-        Button(cancel, role: .cancel) { dismiss() }
-          .keyboardShortcut(.cancelAction)
-          .buttonStyle(LedgerSecondaryButtonStyle())
+        if let cancel {
+          Button(cancel, role: .cancel) { dismiss() }
+            .keyboardShortcut(.cancelAction)
+            .buttonStyle(LedgerSecondaryButtonStyle())
+        }
         Button(confirm, action: save)
           .keyboardShortcut(.defaultAction)
           .buttonStyle(LedgerPrimaryButtonStyle())

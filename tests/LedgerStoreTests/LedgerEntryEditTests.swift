@@ -381,6 +381,47 @@ struct LedgerRefundRuleTests {
       try f.entry(back.transactionID).currentRevision.draft.reportCategoryID == f.clothes.id)
   }
 
+  @Test("undo refiles a refund with its expense, on an account closed since too")
+  func undoTakesRefundsBack() throws {
+    let f = try Fixture()
+    let bought = try f.spend(10, "3000", f.clothes, from: f.card)
+    let back = try f.refund(12, "1200", f.clothes, of: bought.transactionID)
+    try f.app.tombstoneAccount(f.bank.id)
+    let old = try f.app.snapshot()
+    try f.edit(bought.transactionID) { $0.categoryID = f.food.id }
+    let change = try #require(try LedgerEntryChange.between(old, f.app.snapshot()))
+    #expect(change.entries.count == 2)
+    try f.app.undo(change, createdAt: at(60))
+    for id in [bought.transactionID, back.transactionID] {
+      #expect(try f.entry(id).currentRevision.draft.reportCategoryID == f.clothes.id)
+    }
+  }
+
+  @Test("an expense and its refund are deleted together or refund first, and restored in reverse")
+  func deletingAndRestoring() throws {
+    let f = try Fixture()
+    let bought = try f.spend(10, "3000", f.clothes).transactionID
+    let back = try f.refund(12, "1200", f.clothes, of: bought).transactionID
+    func plan(_ ids: [String]) throws -> LedgerBulkEditPlan {
+      try .make(.delete, transactionIDs: ids, in: f.app.snapshot())
+    }
+    #expect(throws: LedgerBulkEditRefusal.expensesHaveRefunds(count: 1)) { try plan([bought]) }
+    let receipt = try f.app.applyBulkEdit(plan([bought, back]), createdAt: at(20))
+    #expect(throws: LedgerEntryChangeRefusal.refundNeedsExpense) {
+      try f.app.reopenTransactions([back], createdAt: at(21))
+    }
+    try f.app.revertBulkEdit(receipt, createdAt: at(22))
+    #expect(try f.statistics().expense == (try decimal("1800")))
+
+    // Restoring a refund never pays back more than its expense cost.
+    _ = try f.app.applyBulkEdit(plan([back]), createdAt: at(23))
+    _ = try f.refund(13, "2500", f.clothes, of: bought)
+    #expect(throws: LedgerStore.Error.refundOverLimit) {
+      try f.app.reopenTransactions([back], createdAt: at(24))
+    }
+    #expect(try f.entry(back).currentRevision.lifecycle == .tombstoned)
+  }
+
   @Test("a refund's category has to be an open expense category, unless it already had it")
   func refundCategory() throws {
     let f = try Fixture()

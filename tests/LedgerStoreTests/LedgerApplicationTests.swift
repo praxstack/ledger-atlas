@@ -2389,7 +2389,7 @@ private func writeEmptyCanonicalFile(to url: URL) throws {
     #expect(actual.label == row.label)
   }
   #expect(report.accessibleTable.contains("Transfers"))
-  #expect(report.accessibleTable.contains("Tombstones"))
+  #expect(report.accessibleTable.contains("Deleted"))
   let usdTransfer = try #require(report.rows.first { $0.id == "transfer" })
   let usdTransferTotal = try ExactDecimal(usdTransfer.amountLiteral)
   let expectedUSDTransfer = try ExactDecimal("10.00")
@@ -2463,7 +2463,7 @@ private func expectedInventory(from snapshot: LedgerStore.LedgerReadSnapshot) ->
       id: "corrections", label: "Corrections", amountLiteral: "0", unitCode: "",
       count: correctionCount),
     LedgerReportRow(
-      id: "tombstones", label: "Tombstones", amountLiteral: "0", unitCode: "", count: tombstoneCount
+      id: "tombstones", label: "Deleted", amountLiteral: "0", unitCode: "", count: tombstoneCount
     ),
   ]
 }

@@ -262,10 +262,10 @@ import Testing
   #expect(found[0].detail.contains("find-me-note"))
 
   let insights = journey.rows(for: .insights)
-  #expect(insights.contains { $0.title == "Tombstones" })
+  #expect(insights.contains { $0.title == "Deleted" })
   #expect(insights.contains { $0.title == "Transfers" })
   #expect(insights.contains { $0.title == "Corrections" })
-  #expect(journey.insightTable.contains("Tombstones"))
+  #expect(journey.insightTable.contains("Deleted"))
   #expect(journey.insightTable.contains("Activity by kind"))
 }
 
@@ -835,6 +835,19 @@ import Testing
   #expect(editedLocal.effects.map(\.direction) == directions)
   #expect(try editedLocal.effects.allSatisfy { $0.amount == (try money("12.00", unit)) })
 
+  // A copy keeps the tags, but not the old text form of them or the plan it belongs to.
+  let holiday = try LedgerTag(
+    id: StableLedgerID.tag(origin: macOrigin, localKey: String(repeating: "b", count: 64)),
+    name: "Holiday", origin: macOrigin)
+  try journey.createTag(holiday)
+  try journey.setTags(
+    LedgerTagLinks([holiday.id]), onTransaction: tagged.transactionID,
+    createdAt: UTCInstant(epochMilliseconds: 3_500))
+  let copy = try journey.copyTransaction(
+    transactionID: tagged.transactionID, createdAt: UTCInstant(epochMilliseconds: 3_501))
+  #expect(journey.snapshot?.tags(forRevision: copy.id).tagIDs == [holiday.id])
+  #expect(copy.draft.sourceLiterals.isEmpty)
+
   // A cross-currency transfer edit is refused and leaves the ledger unchanged.
   let ten = try money("10.00", unit)
   let nine = try money("9.00", otherUnit)
@@ -847,6 +860,12 @@ import Testing
     fee: nil, feeAccountID: nil, feeCategoryID: nil,
     occurredAt: when, origin: macOrigin,
     createdAt: UTCInstant(epochMilliseconds: 4_000))
+  let copiedExchange = try journey.copyTransaction(
+    transactionID: fx.transfer.transactionID, createdAt: UTCInstant(epochMilliseconds: 4_000))
+  #expect(
+    copiedExchange.draft.sourceLiterals.contains {
+      $0.field == "conversion.rate" && $0.literal == "1.1111"
+    })
   let before = try journey.checksum()
   #expect(throws: LedgerApplication.Error.invalidCommand) {
     try journey.correctAmount(
@@ -1059,7 +1078,8 @@ import Testing
       == kept.currentRevision)
 }
 
-private func writeSyntheticV19(to url: URL) throws {
+/// `changes` is SQL run last, such as what happened on the phone before a newer backup.
+func writeSyntheticV19(to url: URL, changes: String = "") throws {
   var database: OpaquePointer?
   guard sqlite3_open(url.path, &database) == SQLITE_OK, let database else {
     throw LedgerStore.Error.incompatibleCanonicalStore
@@ -1073,6 +1093,7 @@ private func writeSyntheticV19(to url: URL) throws {
     INSERT INTO ASSETS VALUES ('asset'); INSERT INTO ZCATEGORY VALUES ('category');
     INSERT INTO CURRENCY VALUES ('currency', 'USD');
     INSERT INTO INOUTCOME VALUES ('transaction', 'asset', 'currency', '1', 'category', '12.30', '2025-02-03', '1738547200000', 'synthetic');
+    \(changes)
     """
   guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else {
     throw LedgerStore.Error.incompatibleCanonicalStore
@@ -1506,7 +1527,19 @@ private func nativeJourney(in directory: URL) throws
   #expect(journey.phase == .reviewing)
   #expect(journey.summary.decision == .reviewable)
 
+  // The review already has the finished ledger under a hidden name, so it can show what the
+  // person gets and every balance before they approve (#204).
+  let review = try #require(journey.pendingImport)
+  #expect(review.contents.entryCount == 1)
+  #expect(review.contents.accountCount == 1)
+  #expect(review.contents.firstDay == review.contents.lastDay)
+  #expect(review.receipt?.allMatch == true)
+  #expect(FileManager.default.fileExists(atPath: review.hidden.path))
+  #expect(!FileManager.default.fileExists(atPath: review.destination.path))
+
   await journey.approveInBackground(into: session)
+  #expect(journey.pendingImport == nil)
+  #expect(journey.balanceReceipt == review.receipt)
   #expect(journey.backgroundWork == nil)
   #expect(journey.lastFailure == nil)
   #expect(journey.phase == .imported)
@@ -1522,6 +1555,77 @@ private func nativeJourney(in directory: URL) throws
   // Approving again without a new preparation fails visibly instead of importing twice.
   await journey.approveInBackground(into: session)
   #expect(journey.lastFailure == "Import could not be approved.")
+}
+
+/// Leaving the review writes nothing: the hidden ledger goes too.
+@MainActor
+@Test func leavingTheImportReviewRemovesTheUnapprovedLedger() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let source = directory.appendingPathComponent("synthetic.sqlite")
+  try writeSyntheticV19(to: source)
+  let journey = LedgerJourney()
+  await journey.selectSourceInBackground(
+    source, stagingDatabaseURL: directory.appendingPathComponent("stage.sqlite"),
+    canonicalDatabaseURL: directory.appendingPathComponent("canonical.sqlite"),
+    sourceTimeZone: try SourceTimeZone(fixedOffsetSeconds: 0))
+  let hidden = try #require(journey.pendingImport?.hidden)
+  #expect(FileManager.default.fileExists(atPath: hidden.path))
+  journey.closeLedger()
+  #expect(journey.pendingImport == nil)
+  let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+  #expect(!names.contains { $0.hasPrefix(LedgerLocations.importInProgressPrefix) })
+  #expect(!names.contains("canonical.sqlite"))
+}
+
+/// A zone the phone was never in would move entries to other days. The person is told that, and
+/// which zones fit, instead of only that the import failed.
+@MainActor
+@Test func aWrongTimeZoneIsExplainedAndTheRightOneNamed() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let source = directory.appendingPathComponent("synthetic.sqlite")
+  try writeSyntheticV19(to: source)
+  let journey = LedgerJourney()
+  await journey.selectSourceInBackground(
+    source, stagingDatabaseURL: directory.appendingPathComponent("stage.sqlite"),
+    canonicalDatabaseURL: directory.appendingPathComponent("canonical.sqlite"),
+    sourceTimeZone: try SourceTimeZone(ianaIdentifier: "Pacific/Honolulu"))
+  #expect(journey.phase == .failed)
+  #expect(!journey.isSourceTimeZoneSelectionLocked)
+  let failure = try #require(journey.lastFailure)
+  #expect(failure.hasPrefix("In this time zone 1 of 1 entries would move to another day"))
+  #expect(failure.contains("This backup fits "))
+  #expect(!failure.contains("Honolulu"))
+}
+
+@Test func importReviewSaysWhatTheLedgerHoldsAndWhatItLeavesOut() throws {
+  let first = try SourceLocalDate(year: 2024, month: 1, day: 2)
+  let last = try SourceLocalDate(year: 2026, month: 12, day: 20)
+  func rows(left: Int) -> [ImportReviewWording.Row] {
+    ImportReviewWording.rows(
+      .init(
+        entryCount: 6995, accountCount: 12, categoryCount: 40, firstDay: first, lastDay: last,
+        repeatCount: 3, leftOutRepeatCount: left), timeZone: "Asia/Kolkata",
+      day: { "\($0.year)-\($0.month)-\($0.day)" })
+  }
+  let complete = rows(left: 0)
+  #expect(complete.first?.value == 6995.formatted())
+  #expect(complete.contains { $0.value == "2024-1-2 to 2026-12-20" })
+  let repeats = try #require(complete.first { $0.label == "Repeating entries" })
+  #expect(repeats.value == "3" && repeats.detail == nil)
+  let leftOut = try #require(rows(left: 1).first { $0.label == "Repeating entries" }?.detail)
+  #expect(leftOut.hasPrefix("1 more repeats in a way Ledger Atlas can't."))
+  #expect(
+    ImportReviewWording.timeZoneMismatch(days: 5, of: 9, fitting: []).contains(
+      "No single time zone fits every entry"))
+  let tooLarge = LedgerJourney.failureMessage(
+    for: StagingError.totalLimitExceeded, otherwise: "The backup could not be read.")
+  #expect(tooLarge.contains("up to 512 MB of records"))
+  #expect(
+    LedgerJourney.failureMessage(for: StagingError.invalidRequest, otherwise: "Kept.") == "Kept.")
 }
 
 /// #172: approving an import leaves a balance-match receipt beside the ledger; reopening the

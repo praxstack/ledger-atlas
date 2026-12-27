@@ -49,6 +49,11 @@ package struct LedgerLifecycleOutcome: Equatable, Sendable {
   /// that turned out not to be a ledger.
   package let failure: LedgerStoreLifecycle.Error?
 
+  /// The ledger's own recovery key may open it: this Mac has no receipt key for it, or a wrong one.
+  package var needsRecoveryKey: Bool {
+    failure == .receiptKeyMissing || failure == .receiptKeyMismatch
+  }
+
   package init(
     kind: Kind, recoveryImageExists: Bool, message: String?,
     retryOperation: LedgerLifecycleOperation? = nil, failure: LedgerStoreLifecycle.Error? = nil

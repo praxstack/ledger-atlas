@@ -41,14 +41,23 @@ package enum LedgerLocations {
     return stem.isEmpty ? "Ledger" : stem
   }
 
-  /// The first free `<stem>.sqlite`, `<stem> 2.sqlite`, … in `directory`.
+  /// What the app and SQLite keep beside a ledger, by suffix. The recovery image of an upgrade
+  /// and its state file are the ledger before that upgrade and belong with it.
+  package static let companionSuffixes = [
+    "-journal", "-journal.ledger-atlas-binding", "-wal", "-shm",
+    ImportBalanceReceipt.sidecarSuffix, LedgerReviewQueue.sidecarSuffix, ".v10-recovery",
+    ".upgrade-state",
+  ]
+
+  /// The first free `<stem>.sqlite`, `<stem> 2.sqlite`, … in `directory`. A name with anything
+  /// left beside it from a ledger that is gone isn't free: a new ledger must not inherit it.
   package static func availableURL(named name: String, in directory: URL) -> URL {
     let stem = fileStem(for: name)
     var candidate = directory.appendingPathComponent("\(stem).sqlite", isDirectory: false)
     var number = 2
-    while FileManager.default.fileExists(atPath: candidate.path)
-      || FileManager.default.fileExists(atPath: candidate.path + "-journal")
-    {
+    while ([""] + companionSuffixes).contains(where: {
+      FileManager.default.fileExists(atPath: candidate.path + $0)
+    }) {
       candidate = directory.appendingPathComponent("\(stem) \(number).sqlite", isDirectory: false)
       number += 1
     }
@@ -90,11 +99,7 @@ package enum LedgerLocations {
         for suffix in ["-journal.ledger-atlas-binding", "-wal", "-shm"] {
           unlink(inProgress.path + suffix)
         }
-        let parent = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-        if parent >= 0 {
-          _ = fsync(parent)
-          Darwin.close(parent)
-        }
+        synchronize(directory)
         return candidate
       }
       guard errno == EEXIST else { throw CocoaError(.fileWriteUnknown) }
@@ -102,6 +107,97 @@ package enum LedgerLocations {
         named: destination.deletingPathExtension().lastPathComponent, in: directory)
     }
     throw CocoaError(.fileWriteFileExists)
+  }
+
+  /// Puts a complete update from its hidden name under `ledger`'s name, and keeps the ledger it
+  /// replaces under `name`, with everything kept beside it. Returns where that is.
+  ///
+  /// `ledger` always names a complete ledger that opens, even after a crash half way: the old one
+  /// is copied under its new name first, and the new one then takes the first name in one step. A
+  /// second name for the same file would do without the copy, but no ledger with two names opens.
+  /// What the update keeps beside itself moves first, so the new ledger is never without it. Its To
+  /// Review list holds what waited in the old one too. On a failure everything is as it was.
+  package static func publishUpdate(
+    _ inProgress: URL, replacing ledger: URL, keepingItAs name: String
+  ) throws -> URL {
+    let exists = { (path: String) in FileManager.default.fileExists(atPath: path) }
+    // A save leaves its journal behind empty. One with content is a write to finish first.
+    for url in [inProgress, ledger] {
+      var journal = stat()
+      let isFinished = lstat(url.path + "-journal", &journal) != 0 || journal.st_size == 0
+      guard isFinished, !exists(url.path + "-wal"), !exists(url.path + "-shm") else {
+        throw CocoaError(.fileWriteUnknown)
+      }
+    }
+    let directory = ledger.deletingLastPathComponent()
+    let kept = availableURL(named: name, in: directory)
+    let sidecars = [ImportBalanceReceipt.sidecarSuffix, LedgerReviewQueue.sidecarSuffix]
+    // Instant on APFS, where both files share their bytes. The copy gets its own name only once it
+    // is complete, and a hidden one left by a crash goes with the next copy. The lists beside the
+    // ledger are copied too, so the old ledger has its To Review list until the new one is there.
+    let copy = directory.appendingPathComponent(
+      "\(copyInProgressPrefix)\(UUID().uuidString).sqlite", isDirectory: false)
+    var named: [String] = []
+    do {
+      for suffix in [""] + sidecars where exists(ledger.path + suffix) {
+        let part = URL(fileURLWithPath: copy.path + suffix)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: ledger.path + suffix), to: part)
+        try synchronizeFile(part)
+      }
+      for suffix in sidecars + [""] where exists(copy.path + suffix) {
+        guard renamex_np(copy.path + suffix, kept.path + suffix, UInt32(RENAME_EXCL)) == 0 else {
+          throw CocoaError(.fileWriteUnknown)
+        }
+        named.append(suffix)
+      }
+    } catch {
+      for suffix in [""] + sidecars { unlink(copy.path + suffix) }
+      for suffix in named { unlink(kept.path + suffix) }
+      throw error
+    }
+    // What an upgrade kept belongs to the old ledger alone.
+    var moved: [String] = []
+    for suffix in [".v10-recovery", ".upgrade-state"] {
+      if renamex_np(ledger.path + suffix, kept.path + suffix, UInt32(RENAME_EXCL)) == 0 {
+        moved.append(suffix)
+      }
+    }
+    var brought: [String] = []
+    let new = sidecars.filter { exists(inProgress.path + $0) }
+    for suffix in new where rename(inProgress.path + suffix, ledger.path + suffix) == 0 {
+      brought.append(suffix)
+    }
+    guard brought == new, rename(inProgress.path, ledger.path) == 0 else {
+      for suffix in brought { _ = rename(ledger.path + suffix, inProgress.path + suffix) }
+      for suffix in moved + sidecars { _ = rename(kept.path + suffix, ledger.path + suffix) }
+      unlink(kept.path)
+      throw CocoaError(.fileWriteUnknown)
+    }
+    // An update without a receipt must not show the one of the backup before it.
+    for suffix in sidecars where !new.contains(suffix) { unlink(ledger.path + suffix) }
+    // The empty journals name files that are gone or renamed. The binding goes first: opening a
+    // ledger repairs a journal without one, but refuses a binding without its journal.
+    for url in [ledger, inProgress] {
+      unlink(url.path + "-journal.ledger-atlas-binding")
+      unlink(url.path + "-journal")
+    }
+    synchronize(directory)
+    return kept
+  }
+
+  private static func synchronizeFile(_ url: URL) throws {
+    let descriptor = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+    guard descriptor >= 0 else { throw CocoaError(.fileWriteUnknown) }
+    defer { Darwin.close(descriptor) }
+    guard fsync(descriptor) == 0 else { throw CocoaError(.fileWriteUnknown) }
+  }
+
+  /// Makes the names in `directory` as lasting as the files behind them.
+  private static func synchronize(_ directory: URL) {
+    let descriptor = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+    guard descriptor >= 0 else { return }
+    _ = fsync(descriptor)
+    Darwin.close(descriptor)
   }
 
   /// Starts access to a ledger URL. Files in app storage need no security scope.
@@ -135,15 +231,33 @@ package enum LedgerLocations {
     }
   }
 
+  /// A copy being made of a picked ledger has a hidden name until it is complete (#196).
+  package static let copyInProgressPrefix = ".copying-"
+
   /// Copies a ledger the person picked into app storage and returns the copy. The original is
   /// only read. The caller opens (and if needed upgrades) the copy through the normal lifecycle,
   /// which validates it.
+  ///
+  /// The copy gets its own name only once it is complete. One cut short by a full disk or an
+  /// unplugged drive is removed; one cut short by a crash is removed by the next copy.
   package static func importCopy(of source: URL, into directory: URL) throws -> URL {
-    let destination = availableURL(
-      named: source.deletingPathExtension().lastPathComponent, in: directory)
-    try FileManager.default.copyItem(at: source, to: destination)
-    try FileManager.default.setAttributes(
-      [.posixPermissions: NSNumber(value: 0o600)], ofItemAtPath: destination.path)
-    return destination
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+    for name in names where name.hasPrefix(copyInProgressPrefix) {
+      try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+    }
+    let copy = directory.appendingPathComponent(
+      "\(copyInProgressPrefix)\(UUID().uuidString).sqlite", isDirectory: false)
+    do {
+      try FileManager.default.copyItem(at: source, to: copy)
+      try FileManager.default.setAttributes(
+        [.posixPermissions: NSNumber(value: 0o600)], ofItemAtPath: copy.path)
+      return try publishImport(
+        copy,
+        as: availableURL(
+          named: source.deletingPathExtension().lastPathComponent, in: directory))
+    } catch {
+      try? FileManager.default.removeItem(at: copy)
+      throw error
+    }
   }
 }

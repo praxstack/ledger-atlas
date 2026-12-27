@@ -46,7 +46,9 @@ private func answers(_ url: URL) async -> Bool {
   let controller = LedgerPortalController(portal: LedgerWebPortal(idleTimeout: 60))
   defer { controller.stop() }
   let start = Task { try await controller.start(scope: .thisMac, ledger: ledger("a"), pages: pages) }
-  while !controller.isStarting { await Task.yield() }
+  // A start that failed at once is never seen starting; the check below then shows its own error
+  // instead of this waiting forever.
+  for _ in 0..<10_000 where !controller.isStarting { await Task.yield() }
   controller.lockDidChange(isLocked: true)
   await #expect(throws: LedgerPortalController.Error.locked) { _ = try await start.value }
   #expect(!controller.isRunning)

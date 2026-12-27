@@ -524,8 +524,10 @@ package enum CanonicalLedgerHealth {
       for (index, revision) in ordered.enumerated() {
         guard revision.revision == index + 1,
           revision.predecessorID == (index == 0 ? nil : ordered[index - 1].id),
+          // On top of a closing revision comes only a reopening one (#236): a closed entry is
+          // never edited, and never closed twice.
           index == 0
-            || (ordered[index - 1].lifecycle == .active
+            || ((ordered[index - 1].lifecycle == .active || revision.lifecycle == .active)
               && revision.createdAt >= ordered[index - 1].createdAt)
         else { throw HealthError.invalid }
       }

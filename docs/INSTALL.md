@@ -37,11 +37,25 @@ You only do this once per version. (Right-click › Open no longer skips this on
 
 ## Bring in your Money Manager data
 
-Click **Import** in the toolbar of any screen but Transactions (or **File › Import Money Manager Backup…**, ⇧⌘I). Pick the backup's time zone, choose the `.mmbak` file, check the review, then
-approve it. The new ledger opens by itself.
+Click **Import** in the toolbar of any screen but Transactions (or **File › Import Money Manager Backup…**, ⇧⌘I). Pick the backup's time zone and choose the `.mmbak` file. The review shows what the new ledger
+will hold and every account's balance next to Money Manager's own. Approve it and the ledger opens;
+leave it and nothing is kept.
 
 **Open Ledger…** is for Ledger Atlas ledgers. If you pick a Money Manager backup there, the
 app offers to import it instead.
+
+### A newer backup from the phone
+
+Import it the same way while the ledger is open and choose **Update This Ledger**. The review shows
+what the phone added, changed and removed, and what this Mac keeps, before anything is written. Where
+the same entry changed on both, the Mac's version stays and waits in **To Review**. The ledger from
+before the update is kept under its own name, listed in **Backup › Ledgers on this Mac**.
+
+### A statement from your bank or card
+
+Choose **File › Import Bank File…**, or **Import bank file…** on the Backup screen, for a CSV, QIF, OFX
+or QFX file. You see every entry first, and those the ledger already has are left out until you tick
+them. Importing the same file twice adds nothing the second time.
 
 ## The widget
 
@@ -62,6 +76,12 @@ Ledgers live **inside the app's own storage**, not in a folder you pick:
 - **Opening a ledger from somewhere else copies it in.** The original file is left untouched.
 - **Importing a Money Manager backup** builds a new ledger here. The backup file itself is only read.
 - **Don't move, rename or edit files in that folder by hand.** Use the app's **Backup** screen.
+- **Backup › Ledgers on this Mac** lists every ledger kept here with its size. Restoring, merging,
+  resetting and importing each keep the ledger from before, so this is where to clear old ones:
+  **Move to Trash…** takes a ledger with everything kept beside it, and **Show in Finder** opens
+  its folder. The open ledger can't be moved; open another one first.
+- An upgrade keeps a **recovery copy** of the ledger from before it. Once the upgraded ledger
+  has opened again without trouble, **Delete recovery copy…** in the same list frees that space.
 - Time Machine backs this folder up along with the rest of your home folder.
 
 ## Passcode and receipt keys
@@ -98,9 +118,11 @@ lost, the ledger itself is fine, but Ledger Atlas can't check it without the key
   `.ledgerkey` file **separate from your backups**, ideally in a password manager: the key is
   what shows that imported history wasn't changed, so anyone holding both a backup and its key
   could alter that history without it showing.
-- On the other Mac, open or restore the ledger. When Ledger Atlas says the receipt key isn't
+- On the other Mac, open or restore the ledger, or import its portable package. When Ledger Atlas says the receipt key isn't
   on this Mac, choose **Choose Recovery Key…** and pick that file. The key is checked against
-  the ledger before it is added, and never replaces a different key.
+  the ledger before it is added. If a stored key opens no ledger on this Mac, the app asks before
+  replacing it, and keeps the old one. If you cancel, the same
+  button is on the screen that says the ledger couldn't open.
 - A ledger you made in Ledger Atlas without importing needs no key.
 - No recovery key saved? If the keys were kept as files (the default) and the old Mac is in a
   Time Machine backup, restoring that Mac's `…/Application Support/Ledger Atlas/Keys` folder

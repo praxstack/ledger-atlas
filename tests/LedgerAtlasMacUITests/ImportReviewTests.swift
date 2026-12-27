@@ -59,7 +59,7 @@ private let stagingDigest = String(repeating: "d", count: 64)
       .init(label: "Classification status", value: "Supported")))
   #expect(
     summary.rows.contains(
-      .init(label: "Commit", value: "Approve writes the local canonical ledger")))
+      .init(label: "Commit", value: "Approve keeps the new ledger")))
 }
 
 @Test func preparedFamilyWorkspaceReviewIsNotLabeledSupported() {

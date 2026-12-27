@@ -164,8 +164,8 @@ import Testing
   try data.write(to: output.appendingPathComponent("index.json"))
   print("CAPTURES \(index.count) files in \(output.path)")
   try snapshots.verify(writingTo: output)
-  // 25 records and 14 key states, each in light and dark.
-  let expectedFiles: Int = 78
+  // 25 records and 15 key states, each in light and dark.
+  let expectedFiles: Int = 80
   #expect(index.count == expectedFiles)
   print("CAPTURE main run loop restarts so far: \(MountedRoot.runLoopRestarts)")
 }
@@ -226,7 +226,8 @@ private func captureKeyStates(
   // An error: Unlock with no passcode is refused.
   captureLog("clicking Unlock with no passcode")
   #expect(locked.click(named: "Unlock"), "no Unlock button")
-  pump(0.6)
+  // The passcode is checked off the main thread, so its answer needs the test to step aside.
+  try await Task.sleep(for: .milliseconds(600))
   for appearance in CaptureAppearance.allCases {
     locked.window.appearance = NSAppearance(named: appearance.name)
     pump(0.6)
@@ -338,6 +339,7 @@ private func captureKeyStates(
       $0.currentRevision.draft.kind == .expense && $0.links.isEmpty
         && $0.currentRevision.lifecycle == .active && $0.currentRevision.draft.categoryID != rent.id
     }.prefix(3).map(\.id))
+  let deletePlan = try LedgerBulkEditPlan.make(.delete, transactionIDs: picked, in: ledger)
   let bulkPlan = try LedgerBulkEditPlan.make(.category(rent.id), transactionIDs: picked, in: ledger)
   let bulkStates: [(name: String, view: AnyView, size: NSSize, expects: [String], note: String)] = [
     (
@@ -352,19 +354,28 @@ private func captureKeyStates(
         }),
       // Wide enough for the full bar beside the inspector; a narrower window folds the three
       // changes into one Change menu.
-      NSSize(width: 1240, height: 600), [
-        "3 selected", "Selection total: Spending", "Set Category", "Add Tag", "Remove Tag",
+      NSSize(width: 1340, height: 600), [
+        "3 selected", "Selection total: Spending", "Set category", "Add tag", "Remove tag",
+        "Delete selected entries",
       ],
       "Several entries selected: the bulk bar says how many, what they add up to (#237), and"
-        + " offers category and tag changes."
+        + " offers category and tag changes, and Delete (#236)."
     ),
     (
       "bulk-confirm",
       AnyView(
         BulkEditConfirmSheet(
           plan: bulkPlan, categories: ledger.categories, tags: ledger.tags, confirm: {})),
-      NSSize(width: 480, height: 280), ["Set the category to Rent on 3 entries?", "Revert Bulk Change"],
+      NSSize(width: 480, height: 280), ["Set the category to Rent on 3 entries?", "Edit › Undo"],
       "The confirm sheet states the count, what stays the same and the one-step revert."
+    ),
+    (
+      "bulk-delete-confirm",
+      AnyView(
+        BulkEditConfirmSheet(
+          plan: deletePlan, categories: ledger.categories, tags: ledger.tags, confirm: {})),
+      NSSize(width: 480, height: 280), ["Delete 3 entries?", "Edit › Undo"],
+      "Deleting several entries asks first, and says how to bring them back (#236)."
     ),
     (
       "bulk-done",
@@ -380,8 +391,8 @@ private func captureKeyStates(
           }
         }),
       NSSize(width: 1240, height: 600),
-      ["Category set to Rent on 3 entries.", "Revert This Bulk Change"],
-      "After a bulk change: what changed, and Revert This Bulk Change."
+      ["Category set to Rent on 3 entries.", "Undo"],
+      "After a bulk change: what changed, and Undo."
     ),
   ]
   // #238: To Review with three entries the app added, and with nothing waiting.

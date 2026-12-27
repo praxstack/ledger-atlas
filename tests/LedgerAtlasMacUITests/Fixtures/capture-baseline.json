@@ -140,14 +140,14 @@
     "text" : "02853d51662aebee6b287729de96ce87a6e7f3b578092287bea1010cf776e188"
   },
   "15-settings.configuration-index-dark.png" : {
-    "lines" : 280,
+    "lines" : 290,
     "looks" : "88c96445cac6e0a6",
-    "text" : "ae3bc982f0c2e965aef71b7c204c2eac564ac6966e83d3121c559531972d40b6"
+    "text" : "792814eb6e391d8ef21d75340e27649bf133d2361156d2dcc7676933028f846c"
   },
   "15-settings.configuration-index-light.png" : {
-    "lines" : 280,
-    "looks" : "923499b031b11192",
-    "text" : "ae3bc982f0c2e965aef71b7c204c2eac564ac6966e83d3121c559531972d40b6"
+    "lines" : 290,
+    "looks" : "923499b231b11192",
+    "text" : "792814eb6e391d8ef21d75340e27649bf133d2361156d2dcc7676933028f846c"
   },
   "16-settings.accounts-index-dark.png" : {
     "lines" : 282,
@@ -220,74 +220,84 @@
     "text" : "bb9fa00ff8fec4e164bb4fe8ebfec59cd9894dbbfac3a98610f8dadd29c9eb25"
   },
   "23-security.set_passcode-first_entry.empty-dark.png" : {
-    "lines" : 160,
+    "lines" : 165,
     "looks" : "82c96561fac2e4a6",
-    "text" : "25508aebf1b731829556be41651430fc5346e4cca8a7f6c88f674a9d009e737c"
+    "text" : "ef0660b63283ec5ace0a2aa36538cb3db9d9d0a4c015a344046af7c2f315daf7"
   },
   "23-security.set_passcode-first_entry.empty-light.png" : {
-    "lines" : 160,
+    "lines" : 165,
     "looks" : "823090b831311192",
-    "text" : "25508aebf1b731829556be41651430fc5346e4cca8a7f6c88f674a9d009e737c"
+    "text" : "ef0660b63283ec5ace0a2aa36538cb3db9d9d0a4c015a344046af7c2f315daf7"
   },
   "24-local_web_access.idle-passcode_off.service_stopped-dark.png" : {
-    "lines" : 194,
-    "looks" : "82e46860d9d08080",
-    "text" : "596e7d250e80393c8cd44b9c71ac08d876262a7679165d549e7808d87bb8c3c2"
+    "lines" : 192,
+    "looks" : "82e46460d9d08080",
+    "text" : "54a2afa71b3aabbce47ff7e2321a62607ea83d827bfba550c757029ae5453f93"
   },
   "24-local_web_access.idle-passcode_off.service_stopped-light.png" : {
-    "lines" : 194,
-    "looks" : "9213969c20204182",
-    "text" : "596e7d250e80393c8cd44b9c71ac08d876262a7679165d549e7808d87bb8c3c2"
+    "lines" : 192,
+    "looks" : "9213929c20204182",
+    "text" : "54a2afa71b3aabbce47ff7e2321a62607ea83d827bfba550c757029ae5453f93"
   },
   "25-backup.hub-all_entries-dark.png" : {
-    "lines" : 252,
+    "lines" : 254,
     "looks" : "8ae66660e1e4a0a0",
-    "text" : "554f4664d1a78ed5460d2152eb935ae534bed77f1df90637c4894fa2683b1d02"
+    "text" : "55480aa12331a14f630e27d5d74586e1c4a9e8249eace1c914f03b072f1ba1fc"
   },
   "25-backup.hub-all_entries-light.png" : {
-    "lines" : 252,
+    "lines" : 254,
     "looks" : "9230b8981e3056a6",
-    "text" : "554f4664d1a78ed5460d2152eb935ae534bed77f1df90637c4894fa2683b1d02"
+    "text" : "55480aa12331a14f630e27d5d74586e1c4a9e8249eace1c914f03b072f1ba1fc"
   },
   "key-balance-receipt-dark.png" : {
     "lines" : 111,
-    "looks" : "86e36c6cece0a0a0",
-    "text" : "aff41791d721b0538d4e97b735fe652730d8b35b1d498fc7f30e6f1169524e22"
+    "looks" : "86e36c6cece0a4b0",
+    "text" : "dbe0e9b6fa7d17f450b731286d4e8978375e2269ee2871be348bacaca5084b2e"
   },
   "key-balance-receipt-light.png" : {
     "lines" : 111,
-    "looks" : "921ca2b2329e5a8a",
-    "text" : "aff41791d721b0538d4e97b735fe652730d8b35b1d498fc7f30e6f1169524e22"
+    "looks" : "921ca2b2329e58ce",
+    "text" : "dbe0e9b6fa7d17f450b731286d4e8978375e2269ee2871be348bacaca5084b2e"
   },
   "key-bulk-confirm-dark.png" : {
     "lines" : 7,
-    "looks" : "802cd3c0889e9e84",
-    "text" : "16bca73a8e572feea43419a5c6b2e3f554a6be07f13f37f739cd425961aa4d92"
+    "looks" : "802cd3c0889ede84",
+    "text" : "ecd07e377798ad5217f4bc104419b640f2ecadaa4e051ea01af874158e8b8997"
   },
   "key-bulk-confirm-light.png" : {
     "lines" : 7,
-    "looks" : "80802c2f77618180",
-    "text" : "16bca73a8e572feea43419a5c6b2e3f554a6be07f13f37f739cd425961aa4d92"
+    "looks" : "80802c2f57418180",
+    "text" : "ecd07e377798ad5217f4bc104419b640f2ecadaa4e051ea01af874158e8b8997"
+  },
+  "key-bulk-delete-confirm-dark.png" : {
+    "lines" : 7,
+    "looks" : "80208390889e9e84",
+    "text" : "1318463d6e3d810d77ecbd089cbc47ed9fc19e3471a38b146790684c4bbd7c13"
+  },
+  "key-bulk-delete-confirm-light.png" : {
+    "lines" : 7,
+    "looks" : "8080606367618180",
+    "text" : "1318463d6e3d810d77ecbd089cbc47ed9fc19e3471a38b146790684c4bbd7c13"
   },
   "key-bulk-done-dark.png" : {
     "lines" : 178,
     "looks" : "a6a088a929892082",
-    "text" : "40948a8d8668579dda850185ee9c9e60320bbc26f057b78bdfcd55b15fa0576f"
+    "text" : "7c6187749337d3b1b73523f69af50cf9254141d02779c839e4b9b20b93e984b0"
   },
   "key-bulk-done-light.png" : {
     "lines" : 178,
     "looks" : "dc594140c0405998",
-    "text" : "40948a8d8668579dda850185ee9c9e60320bbc26f057b78bdfcd55b15fa0576f"
+    "text" : "7c6187749337d3b1b73523f69af50cf9254141d02779c839e4b9b20b93e984b0"
   },
   "key-bulk-selection-dark.png" : {
-    "lines" : 182,
+    "lines" : 183,
     "looks" : "a6a1a889a9a929a0",
-    "text" : "4f519e92c58198677865f6327662e61f8c711e9b81ba3861bf6a39cdcfb4e329"
+    "text" : "143db907dbc47fa117ca51b6e690777a1a13428486561fc5589a831ce182f105"
   },
   "key-bulk-selection-light.png" : {
-    "lines" : 182,
-    "looks" : "9c5943464640519a",
-    "text" : "4f519e92c58198677865f6327662e61f8c711e9b81ba3861bf6a39cdcfb4e329"
+    "lines" : 183,
+    "looks" : "985943464640519a",
+    "text" : "143db907dbc47fa117ca51b6e690777a1a13428486561fc5589a831ce182f105"
   },
   "key-empty-dark.png" : {
     "lines" : 73,
