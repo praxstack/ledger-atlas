@@ -185,8 +185,10 @@ struct SearchSurface: View {
     .navigationSubtitle(subtitle)
     .onAppear {
       draft = query
-      fieldIsFocused = true
     }
+    // After the first layout, not during it: the field's outline reads the focus, so taking the
+    // focus while the screen was still being put together made it depend on itself (#256).
+    .task { fieldIsFocused = true }
     .onChange(of: results.isEmpty, initial: true) { _, isEmpty in hasTextMatches = !isEmpty }
     // Runs again for a new wording or a changed ledger, and stops the one before.
     .task(id: Asking(text: draft, generation: ledgerGeneration)) { await ask() }
@@ -315,7 +317,7 @@ struct SearchResultRow: View {
       formatter.hidesAmounts
         ? LedgerDisplayFormatter.hiddenAmountLabel : formatter.parts(signed.amount, sign: signed.sign).text,
       conversion,
-      entry.lifecycle == .tombstoned ? "closed" : nil,
+      entry.lifecycle == .tombstoned ? "deleted" : nil,
     ].compactMap { $0 }.joined(separator: ", ")
 
     HStack(alignment: .center, spacing: LedgerTheme.Space.m) {
@@ -422,20 +424,21 @@ struct DataBackedSurface: View {
 
   var body: some View {
     if rows.isEmpty {
-      LedgerEmptyState(destination.title, systemImage: "tray", message: emptyMessage) {
+      LedgerEmptyState(destination.sidebarTitle, systemImage: "tray", message: emptyMessage) {
         Button("Open…", action: open).buttonStyle(LedgerPrimaryButtonStyle())
       }
       .ledgerCanvas()
-      .navigationTitle(destination.title)
+      .navigationTitle(destination.sidebarTitle)
     } else {
       LedgerSurfaceRowList(rows: rows)
-        .navigationTitle(destination.title)
+        .navigationTitle(destination.sidebarTitle)
     }
   }
 }
 
 struct BackupSurface: View {
   @Environment(\.ledgerFormatter) private var formatter
+  @Environment(\.ledgerFiles) private var ledgerFiles
 
   static func exportStatusSymbol(for rowID: String) -> (symbol: String, tint: Color)? {
     switch rowID {
@@ -460,6 +463,8 @@ struct BackupSurface: View {
   /// Spreadsheet exchange, wired by the XLSX work. Nil hides the buttons.
   var exportXLSX: (() -> Void)? = nil
   var importXLSX: (() -> Void)? = nil
+  /// Adds a downloaded bank statement to one account (#174). Nil hides the card.
+  var importBankFile: (() -> Void)? = nil
   /// When this ledger was last backed up, in words. Nil without a ledger.
   var lastBackup: String? = nil
 
@@ -559,6 +564,19 @@ struct BackupSurface: View {
       }
       .ledgerCard()
 
+      if let importBankFile {
+        VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
+          LedgerCardHeader("Bank file") { Text("CSV, QIF or OFX") }
+          Text("Adds a statement you downloaded from your bank or card to one account. You see every entry first, and entries you already have are left out.")
+            .font(LedgerTheme.Typeface.secondary)
+            .foregroundStyle(LedgerTheme.inkSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+          Button("Import bank file…", action: importBankFile)
+            .buttonStyle(LedgerSecondaryButtonStyle())
+        }
+        .ledgerCard()
+      }
+
       if exportXLSX != nil || importXLSX != nil {
         VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
           LedgerCardHeader("Spreadsheet") { Text("Excel or Numbers") }
@@ -573,6 +591,8 @@ struct BackupSurface: View {
         }
         .ledgerCard()
       }
+
+      if let ledgerFiles { LedgerFilesCard(access: ledgerFiles) }
 
       if let reset {
         VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {

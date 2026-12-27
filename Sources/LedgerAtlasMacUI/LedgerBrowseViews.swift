@@ -14,7 +14,10 @@ struct LedgerBrowseList: View {
   /// The selected entries. One shows in the inspector; more than one shows the bulk bar (#168).
   @Binding var selectedIDs: Set<String>
   let copy: (String) -> Void
-  let tombstone: (String) -> Void
+  /// Deletes one entry. Nil while the ledger is read-only.
+  var tombstone: ((String) -> Void)?
+  /// Brings deleted entries back (#236). Nil while the ledger is read-only.
+  var reopen: (([String]) -> Void)?
   var tags: [LedgerTag] = []
   /// Tag links by revision ID, from the snapshot.
   var revisionTags: [String: LedgerTagLinks] = [:]
@@ -27,6 +30,8 @@ struct LedgerBrowseList: View {
   var closeSplit: ((LedgerSplitPurchase) -> Void)?
   /// A bulk change on the given entries (#168). Nil while the ledger is read-only.
   var bulkEdit: ((LedgerBulkChange, [String]) -> Void)?
+  /// Opens the entry form on a day the calendar shows as empty (#174).
+  var addEntry: ((SourceLocalDate) -> Void)?
   /// The list opens at today and says how many entries are dated later (#285). False lists
   /// everything.
   var listsUpToToday = true
@@ -55,12 +60,13 @@ struct LedgerBrowseList: View {
   @State private var totals: [LedgerBrowseTotal] = []
   /// The floating totals' measured height; the list leaves that much room under its last row.
   @State private var totalsBarHeight: CGFloat = 0
-  /// How many entries the view matches across all pages, for "Select All N".
+  /// How many entries the view matches across all pages, for "Select all N".
   @State private var matchCount = 0
   /// What the selected entries add up to, when more than one is selected (#237).
   @State private var selectionTotals: [LedgerBrowseTotal] = []
   @State private var calendarMonth: LedgerBrowseMonth?
   @State private var calendarDays: [LedgerBrowseDay] = []
+  @State private var emptyDays: [SourceLocalDate] = []
   /// True until the first index of this ledger is built; large ledgers build off the main thread.
   @State private var isLoading = true
   /// Bumped on every rebuild so a slower, older build never replaces a newer one.
@@ -313,7 +319,7 @@ struct LedgerBrowseList: View {
             Toggle(kind.rawValue.capitalized, isOn: kindBinding(kind))
           }
           Divider()
-          Toggle("Show closed", isOn: $filter.includesClosed)
+          Toggle("Show deleted", isOn: $filter.includesClosed)
         }
         if filter.isActive {
           Button("Clear filters") { filter = LedgerBrowseFilter() }
@@ -346,7 +352,7 @@ struct LedgerBrowseList: View {
     let kinds = LedgerTransactionKind.allCases.filter { filter.kinds.contains($0) }
       .map { $0.rawValue.capitalized }
     let base = kinds.isEmpty ? "All kinds" : kinds.joined(separator: ", ")
-    return filter.includesClosed ? base : "\(base) · open only"
+    return filter.includesClosed ? base : "\(base) · deleted hidden"
   }
 
   /// A filter chip that opens a menu. An active filter is told three ways: its own value as the
@@ -457,7 +463,8 @@ struct LedgerBrowseList: View {
   @ViewBuilder private var calendarGrid: some View {
     if let calendarMonth {
       LedgerCalendarMonth(
-        month: calendarMonth, days: calendarDays, selectedDay: $filter.day, show: showMonth)
+        month: calendarMonth, days: calendarDays, selectedDay: $filter.day, show: showMonth,
+        emptyDays: emptyDays, addEntry: addEntry)
     }
   }
 
@@ -533,7 +540,7 @@ struct LedgerBrowseList: View {
                   if let saveAsTemplate, entry.lifecycle == .active {
                     Button("Save as template…") { saveAsTemplate(entry.id) }
                   }
-                  Button("Close transaction", role: .destructive) { tombstone(entry.id) }
+                  deleteOrRestore(entry)
                 }
             }
           } header: {
@@ -549,7 +556,7 @@ struct LedgerBrowseList: View {
                     Button("Edit split…") { editSplit(purchase) }
                   }
                   if let closeSplit {
-                    Button("Close purchase", role: .destructive) { closeSplit(purchase) }
+                    Button("Delete purchase", role: .destructive) { closeSplit(purchase) }
                   }
                 }
             }
@@ -561,6 +568,7 @@ struct LedgerBrowseList: View {
           }
         }
       }
+      .onDeleteCommand(perform: tombstone == nil ? nil : { deleteSelection() })
       // The last row clears the floating totals, however tall they are (larger text, or
       // several currencies stacked).
       .contentMargins(
@@ -582,6 +590,40 @@ struct LedgerBrowseList: View {
           proxy.scrollTo(selectedID)
         }
       }
+    }
+  }
+
+  /// Delete, or Restore for a deleted entry. On a row that is part of a larger selection it acts
+  /// on the whole selection, as a context menu does everywhere on the Mac; that asks first.
+  @ViewBuilder private func deleteOrRestore(_ entry: LedgerBrowseEntry) -> some View {
+    let several = selectedIDs.count > 1 && selectedIDs.contains(entry.id)
+    if entry.lifecycle == .tombstoned {
+      if let reopen {
+        Button(several ? "Restore selected transactions" : "Restore transaction") {
+          reopen(
+            several
+              ? browser.entries.filter {
+                $0.lifecycle == .tombstoned && selectedIDs.contains($0.id)
+              }.map(\.id) : [entry.id])
+        }
+      }
+    } else if several, let bulkEdit {
+      Button("Delete \(selectedIDs.count) transactions…", role: .destructive) {
+        bulkEdit(.delete, Array(selectedIDs))
+      }
+    } else if let tombstone {
+      Button("Delete transaction", role: .destructive) { tombstone(entry.id) }
+    }
+  }
+
+  /// The Delete key: one entry goes at once, with Undo Delete under the list; several ask first.
+  private func deleteSelection() {
+    if selectedIDs.count > 1 {
+      bulkEdit?(.delete, Array(selectedIDs))
+    } else if let selectedID,
+      browser.entries.first(where: { $0.id == selectedID })?.lifecycle == .active
+    {
+      tombstone?(selectedID)
     }
   }
 
@@ -837,7 +879,7 @@ struct LedgerBrowseList: View {
               + (formatter.hidesAmounts ? LedgerDisplayFormatter.hiddenAmountLabel : total))
       }
       if selectedIDs.count < matchCount {
-        Button("Select All \(matchCount)") { selectAllMatching() }
+        Button("Select all \(matchCount)") { selectAllMatching() }
           .buttonStyle(LedgerSecondaryButtonStyle())
           .fixedSize()
           .help("Select every entry this view shows, on every page")
@@ -848,7 +890,7 @@ struct LedgerBrowseList: View {
         if compact {
           Menu("Change") { bulkMenus(bulkEdit, ids) }
             .fixedSize()
-            .help("Set the category, or add or remove a tag, on the selected entries")
+            .help("Set the category, add or remove a tag, or delete the selected entries")
             .accessibilityLabel("Change")
         } else {
           bulkMenus(bulkEdit, ids)
@@ -866,21 +908,21 @@ struct LedgerBrowseList: View {
           Image(systemName: "xmark")
         }
         .buttonStyle(.borderless)
-        .accessibilityLabel("Clear Selection")
-        .help("Clear Selection")
+        .accessibilityLabel("Clear selection")
+        .help("Clear selection")
       } else {
-        Button("Clear Selection") { selectedIDs = [] }
+        Button("Clear selection") { selectedIDs = [] }
           .buttonStyle(LedgerSecondaryButtonStyle())
           .fixedSize()
       }
     }
   }
 
-  /// Set Category, Add Tag and Remove Tag. Each keeps its visible title as its spoken name.
+  /// Set category, Add tag, Remove tag and Delete. Each keeps its visible title as its spoken name.
   @ViewBuilder private func bulkMenus(
     _ bulkEdit: @escaping (LedgerBulkChange, [String]) -> Void, _ ids: [String]
   ) -> some View {
-    Menu("Set Category") {
+    Menu("Set category") {
       Button("No Category") { bulkEdit(.category(nil), ids) }
       Divider()
       ForEach(bulkCategories, id: \.id) { category in
@@ -891,8 +933,8 @@ struct LedgerBrowseList: View {
     }
     .fixedSize()
     .help("Set the category of the selected entries")
-    .accessibilityLabel("Set Category")
-    Menu("Add Tag") {
+    .accessibilityLabel("Set category")
+    Menu("Add tag") {
       ForEach(tags.filter { $0.lifecycle == .active }, id: \.id) { tag in
         Button(tag.name) { bulkEdit(.addTag(tag.id), ids) }
       }
@@ -900,8 +942,8 @@ struct LedgerBrowseList: View {
     .fixedSize()
     .disabled(!tags.contains { $0.lifecycle == .active })
     .help("Add a tag to the selected entries")
-    .accessibilityLabel("Add Tag")
-    Menu("Remove Tag") {
+    .accessibilityLabel("Add tag")
+    Menu("Remove tag") {
       ForEach(tags, id: \.id) { tag in
         Button(tag.name) { bulkEdit(.removeTag(tag.id), ids) }
       }
@@ -909,7 +951,11 @@ struct LedgerBrowseList: View {
     .fixedSize()
     .disabled(tags.isEmpty)
     .help("Remove a tag from the selected entries")
-    .accessibilityLabel("Remove Tag")
+    .accessibilityLabel("Remove tag")
+    Button("Delete…", role: .destructive) { bulkEdit(.delete, ids) }
+      .fixedSize()
+      .help("Delete the selected entries. You can bring them back.")
+      .accessibilityLabel("Delete selected entries")
   }
 
   private var bulkCategories: [LedgerCategory] {
@@ -1053,6 +1099,17 @@ struct LedgerBrowseList: View {
     guard mode == .calendar, let calendarMonth else { return }
     calendarDays = browser.calendar(
       year: calendarMonth.year, month: calendarMonth.month, filter: filter)
+    // Under a filter, a day without a match isn't a day without an entry.
+    var others = filter
+    others.day = nil
+    emptyDays =
+      addEntry == nil || others.isActive
+      ? []
+      : LedgerMonthGrid.emptyDays(
+        in: calendarMonth,
+        entriesOn: transactions.lazy.filter { $0.currentRevision.lifecycle == .active }
+          .map(\.currentRevision.draft.occurredAt.localDay),
+        today: today ?? LedgerPeriodRule.today(in: .current))
   }
 
   // MARK: Text
@@ -1117,7 +1174,7 @@ struct LedgerBrowseList: View {
     switch indicator {
     case .note: "has a note"
     case .edited: "edited"
-    case .closed: "closed"
+    case .closed: "deleted"
     case .transfer: "transfer"
     case .conversion: "currency conversion"
     }

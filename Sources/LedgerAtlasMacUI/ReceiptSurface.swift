@@ -27,6 +27,7 @@ struct ReceiptSurface: View {
   @State private var submissionID = UUID().uuidString
   @State private var status: String?
   @State private var isWorking = false
+  @State private var receiptToRemove: LedgerReceiptAttachment?
   @State private var isDropTarget = false
 
   private var selected: LedgerReceiptAttachment? {
@@ -96,6 +97,18 @@ struct ReceiptSurface: View {
       "receipts", isShown: !journey.isEditing && journey.snapshot != nil && !receipts.isEmpty,
       begin: { try? journey.performBeginEditing() })
     .navigationTitle("Receipts")
+    // Removing a receipt can't be undone, so it asks first (#202).
+    .confirmationDialog(
+      "Remove this receipt?",
+      isPresented: Binding(
+        get: { receiptToRemove != nil }, set: { if !$0 { receiptToRemove = nil } }),
+      presenting: receiptToRemove
+    ) { receipt in
+      Button("Remove receipt", role: .destructive) { remove(receipt) }
+      Button("Cancel", role: .cancel) {}
+    } message: { _ in
+      Text("It can't be linked or added again. Entries already made from it stay.")
+    }
     .task(id: journey.snapshotGeneration) { reload() }
     .onChange(of: formatter.hidesAmounts) { reload() }
   }
@@ -234,7 +247,7 @@ struct ReceiptSurface: View {
         expenseForm(for: receipt)
 
         LedgerRowDivider()
-        Button("Remove receipt", role: .destructive) { remove(receipt) }
+        Button("Remove receipt…", role: .destructive) { receiptToRemove = receipt }
           .buttonStyle(LedgerDestructiveButtonStyle())
           .accessibilityHint("Permanent: a removed receipt can't be linked or added again.")
           .disabled(isWorking)
@@ -307,7 +320,7 @@ struct ReceiptSurface: View {
           }
         }
       }
-      DisclosureGroup("Recognized text (\(draft.lines.count) lines)") {
+      LedgerDisclosure("Recognized text (\(draft.lines.count) lines)") {
         ForEach(Array(draft.lines.enumerated()), id: \.offset) { index, line in
           Text("\(index + 1). \(line.text)")
             .accessibilityLabel("Line \(index + 1): \(line.text)")

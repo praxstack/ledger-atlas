@@ -49,6 +49,7 @@ struct SQLiteStagingStore {
       sqlite3_close(database)
       Darwin.close(descriptor)
     }
+    guard csqlite_set_defensive(database) == SQLITE_OK else { throw StagingError.stagingWriteFailed }
     try testingAfterDatabaseOpen?()
     var descriptorIdentity = stat()
     var pathIdentity = stat()
@@ -158,6 +159,7 @@ struct SQLiteStagingStore {
       sqlite3_close(database)
       Darwin.close(sqliteDescriptor)
     }
+    guard csqlite_set_defensive(database) == SQLITE_OK else { throw StagingError.stagingWriteFailed }
     // The staging copy of a real backup is a few hundred MB and is read in key order across
     // several indexes; SQLite's default 2 MB page cache re-reads the same pages from disk.
     guard sqlite3_exec(database, "PRAGMA cache_size=-262144", nil, nil, nil) == SQLITE_OK,
@@ -278,6 +280,7 @@ struct SQLiteStagingStore {
       throw StagingError.stagingWriteFailed
     }
     defer { sqlite3_close(database) }
+    guard csqlite_set_defensive(database) == SQLITE_OK else { throw StagingError.stagingWriteFailed }
     return try canonicalDigest(database)
   }
 

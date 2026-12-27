@@ -74,6 +74,26 @@ private func rupees(_ literal: String) throws -> CurrencyAmount {
       == LedgerBrowseMonth(year: 2026, month: 11))
 }
 
+@Test func theCalendarFindsTheDaysThatWentByWithoutAnEntry() throws {
+  let november = LedgerBrowseMonth(year: 2026, month: 11)
+  let entries = [
+    try day(2026, 11, 3), try day(2026, 11, 5), try day(2026, 11, 5), try day(2026, 11, 9),
+  ]
+  func empty(_ dates: [SourceLocalDate], _ today: SourceLocalDate) -> [Int] {
+    LedgerMonthGrid.emptyDays(in: november, entriesOn: dates, today: today).map(\.day)
+  }
+  // Not the days before the first entry, and not today or later.
+  #expect(empty(entries, try day(2026, 11, 8)) == [4, 6, 7])
+  // With an earlier entry the month counts from its first day, and a past month to its last.
+  #expect(
+    empty(entries + [try day(2026, 10, 1)], try day(2027, 1, 1)).count == 30 - 3)
+  #expect(empty([], try day(2026, 11, 8)).isEmpty)
+  #expect(empty(entries, try day(2026, 10, 31)).isEmpty)
+  #expect(LedgerMonthGrid.emptyDaysText(0) == nil)
+  #expect(LedgerMonthGrid.emptyDaysText(1) == "1 day without an entry. Press it to add what's missing.")
+  #expect(LedgerMonthGrid.emptyDaysText(3)?.hasPrefix("3 days") == true)
+}
+
 @Test func weekdayHeadingsFollowTheDisplayLanguage() {
   #expect((1...7).map(india.shortWeekday) == ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"])
   #expect(india.shortWeekday(0) == "" && india.shortWeekday(8) == "")

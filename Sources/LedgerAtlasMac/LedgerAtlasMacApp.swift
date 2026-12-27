@@ -34,11 +34,14 @@ struct LedgerAtlasMacApp: App {
             name: LedgerAtlasRootView.importBackupRequested, object: nil)
         }
         .keyboardShortcut("i", modifiers: [.command, .shift])
+        Button("Import Bank File…") {
+          NotificationCenter.default.post(
+            name: LedgerAtlasRootView.importBankFileRequested, object: nil)
+        }
       }
       LedgerGoCommands()
       LedgerHideAmountsCommands()
       LedgerViewExportCommands()
-      BulkEditCommands()
     }
   }
 }
@@ -54,6 +57,7 @@ private final class LedgerAtlasAppDelegate: NSObject, NSApplicationDelegate {
     NSApplication.shared.activate(ignoringOtherApps: true)
     // Opening the daily reminder opens the entry form with Upcoming beside it (#171).
     LedgerReminderResponder.shared.install()
+    LedgerMenuBarItem.shared.install()
     // The widget's first status. A build without a usable App Group (the ad-hoc DMG) skips it.
     guard LedgerWidgetAvailability.signingTeamIdentifier() != nil,
       let containerURL = FileManager.default.containerURL(

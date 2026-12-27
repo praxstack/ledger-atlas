@@ -224,6 +224,7 @@ private enum ObservedV19StructureReviewer {
     }
     defer { sqlite3_close(database) }
     guard sqlite3_db_readonly(database, "main") == 1,
+      csqlite_set_defensive(database) == SQLITE_OK,
       execute(database, "PRAGMA query_only=ON"),
       execute(database, "PRAGMA trusted_schema=OFF")
     else { throw MoneyManagerV19ObservedSchemaError.invalidSQLite }

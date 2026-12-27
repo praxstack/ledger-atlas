@@ -7,6 +7,8 @@ public enum LedgerBulkChange: Equatable, Hashable, Sendable {
   case category(String?)
   case addTag(String)
   case removeTag(String)
+  /// Closes the entries (#236): they leave every total and list, and their history stays.
+  case delete
 }
 
 /// Why a bulk change was not made. Nothing is written when one of these is thrown.
@@ -30,6 +32,8 @@ public enum LedgerBulkEditRefusal: Error, Equatable, Sendable {
   case changedSince(count: Int)
   /// These entries already carry the most tags an entry can have.
   case tooManyTags(count: Int)
+  /// Deleting: refunds made from these expenses would be left paying back nothing.
+  case expensesHaveRefunds(count: Int)
 }
 
 /// What a bulk change will do, worked out before anything is written: the confirm sheet shows
@@ -66,6 +70,7 @@ public struct LedgerBulkEditPlan: Sendable {
     guard !selected.isEmpty else { throw LedgerBulkEditRefusal.nothingSelected }
     let byID = Dictionary(
       snapshot.transactions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    if change == .delete { return try deletion(of: selected, in: byID, snapshot: snapshot) }
     var group = linkedGroup(of: selected, in: byID)
     if case .category = change { group += refunds(ofAnyIn: group, in: snapshot) }
     var entries = group.compactMap { byID[$0] }
@@ -104,7 +109,7 @@ public struct LedgerBulkEditPlan: Sendable {
       guard snapshot.tags.contains(where: { $0.id == tagID && $0.lifecycle == .active }) else {
         throw LedgerBulkEditRefusal.unavailableCategoryOrTag
       }
-    case .removeTag:
+    case .removeTag, .delete:
       break
     }
 
@@ -127,6 +132,7 @@ public struct LedgerBulkEditPlan: Sendable {
       case .category(let newCategory): categoryID = newCategory
       case .addTag(let tagID): if !tagIDs.contains(tagID) { tagIDs.append(tagID) }
       case .removeTag(let tagID): tagIDs.removeAll { $0 == tagID }
+      case .delete: break
       }
       let tags = try LedgerTagLinks(tagIDs)
       guard categoryID != current.draft.reportCategoryID || tags != currentTags else {
@@ -148,6 +154,62 @@ public struct LedgerBulkEditPlan: Sendable {
       change: change, selectedCount: selected.count,
       linkedCount: entries.count - selected.filter { byID[$0] != nil }.count,
       unchangedCount: unchanged, targets: targets)
+  }
+
+  /// Deleting takes no more than deleting one by one would: a split goes with all its lines and
+  /// a transfer with its fee, since neither reads as anything without them. A fee on its own, or
+  /// one payment of an installment plan, goes alone; the person did not pick the rest, and
+  /// earlier payments were really made.
+  private static func deletion(
+    of selected: [String], in byID: [String: LedgerTransactionSnapshot],
+    snapshot: LedgerStore.LedgerReadSnapshot
+  ) throws -> LedgerBulkEditPlan {
+    var group = Set(selected.filter { byID[$0] != nil })
+    let picked = group
+    for id in picked {
+      guard let entry = byID[id], entry.currentRevision.lifecycle == .active else { continue }
+      group.formUnion(companions(of: entry, in: byID))
+    }
+    let entries = group.sorted().compactMap { byID[$0] }
+    let open = entries.filter { $0.currentRevision.lifecycle == .active }
+    guard !open.isEmpty else { throw LedgerBulkEditRefusal.nothingToChange }
+    let refunded = Set(
+      snapshot.transactions.lazy.filter {
+        $0.currentRevision.lifecycle == .active && !group.contains($0.id)
+      }.compactMap(\.currentRevision.draft.refundedTransactionID))
+    let kept = open.filter { refunded.contains($0.id) }.count
+    guard kept == 0 else { throw LedgerBulkEditRefusal.expensesHaveRefunds(count: kept) }
+    let targets = open.map { entry in
+      let tags = snapshot.tags(forRevision: entry.currentRevision.id)
+      return Target(
+        current: entry.currentRevision, currentTags: tags, draft: entry.currentRevision.draft,
+        tags: tags)
+    }
+    return LedgerBulkEditPlan(
+      change: .delete, selectedCount: selected.count,
+      linkedCount: open.filter { !picked.contains($0.id) }.count,
+      unchangedCount: picked.count - open.filter { picked.contains($0.id) }.count,
+      targets: targets)
+  }
+
+  /// What is deleted and restored with an entry: a split line's other lines, a transfer's fees.
+  static func companions(
+    of entry: LedgerTransactionSnapshot, in byID: [String: LedgerTransactionSnapshot]
+  ) -> Set<String> {
+    if entry.currentRevision.draft.kind == .transfer {
+      return Set(
+        entry.links.filter { $0.kind == .related && $0.fromTransactionID == entry.id }
+          .map(\.toTransactionID))
+    }
+    // Every line links to the first one, which holds all the links.
+    let parents = entry.links.filter { $0.kind == .split }.compactMap { byID[$0.fromTransactionID] }
+    return Set(
+      parents.flatMap { parent in
+        [parent.id]
+          + parent.links.filter { $0.kind == .split && $0.fromTransactionID == parent.id }
+          .map(\.toTransactionID)
+      }
+    ).subtracting([entry.id])
   }
 
   /// The selected entries and everything linked to them as one item: a split's lines, an

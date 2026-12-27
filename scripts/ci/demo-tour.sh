@@ -71,6 +71,11 @@ for _ in $(seq 1 900); do
   fi
   sleep 0.2
 done
+# Still running when the time is up means it hangs: say where before stopping it.
+if kill -0 "$PID" 2>/dev/null; then
+  sample "$PID" 3 -file "$OUT/hang.txt" >/dev/null 2>&1 || true
+  sed -n '1,120p' "$OUT/hang.txt" 2>/dev/null || true
+fi
 kill "$PID" 2>/dev/null || true
 PID=
 sleep 1
@@ -111,11 +116,14 @@ if grep -qE "layout .*: no window|toolbar: no window" "$LOG" || ! grep -q "toolb
 if grep -q "layout .*overflow" "$LOG"; then FAULT="a screen is taller than its window"; fi
 if grep -q "layout .*band" "$LOG"; then FAULT="the title bar's plate hangs over a screen"; fi
 if grep -q "toolbar at .*: hidden" "$LOG"; then FAULT="a toolbar button is in the overflow menu at the default width"; fi
+if grep -q "menu bar entry: not open" "$LOG"; then FAULT="the menu bar item did not open its form"; fi
 # The import check: a made-up Money Manager backup, imported and reopened by the shipped app.
 grep -q "import check: backup recognised true" "$LOG" || { echo "import check: Open Ledger did not recognise the backup"; exit 1; }
 grep -q "import check: approve imported, 1 transactions" "$LOG" || { echo "import check: the import did not finish"; exit 1; }
 grep -q "import check: reopen opened failure=none" "$LOG" || { echo "import check: the imported ledger did not reopen"; exit 1; }
-grep -q "import check: deleted 1 of 1 imported" "$LOG" || { echo "import check: an imported entry could not be deleted"; exit 1; }
+# Releases before the update screens (#174) don't log this check.
+! grep -q "import check: update" "$LOG" || grep -q "import check: update imported, 3 transactions, same name true" "$LOG" || { echo "import check: the newer backup did not update the ledger"; exit 1; }
+grep -Eq 'import check: deleted ([1-9]) of \1 imported' "$LOG" || { echo "import check: an imported entry could not be deleted"; exit 1; }
 
 # Second launch: a full-size made-up backup (7,500 entries, like a real phone's), imported and
 # reopened by the shipped app. The app can only read its own container, so the backup goes in
@@ -149,6 +157,10 @@ for step_limit in "approve:600" "reopen:840"; do
   took=$(elapsed "$step")
   [ -n "$took" ] && [ "$took" -le "$limit" ] || { echo "full-size import: $step took ${took:-?} s (limit $limit s)"; exit 1; }
 done
+# #123: once checked, a ledger that didn't change opens in seconds. The limit is the ticket's
+# 10 s and as much again for a busy shared Mac.
+again=$(grep -o "import check: unchanged opened in [0-9]*" "$FULL_LOG" | tail -n 1 | grep -o "[0-9]*$" || true)
+[ -n "$again" ] && [ "$again" -le 20 ] || { echo "full-size import: an unchanged ledger took ${again:-?} s to open (limit 20 s)"; exit 1; }
 [ "$count" -ge 10 ] || { echo "too few screens captured"; exit 1; }
 # A blank or single-colour window compresses to a few KB; a real screen is far larger.
 blank=0

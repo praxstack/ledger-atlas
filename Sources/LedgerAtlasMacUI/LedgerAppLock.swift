@@ -32,11 +32,20 @@ public final class LedgerAppLock {
     let seconds: TimeInterval
     /// The running time when the wait began.
     let startedAt: TimeInterval
+    /// Which start of the Mac that running time belongs to. Missing in state saved by an earlier
+    /// version, or when the system won't say.
+    var startup: String?
 
-    func remaining(at uptime: TimeInterval) -> TimeInterval {
+    func isFromEarlierStart(at uptime: TimeInterval, startup: String?) -> Bool {
+      if uptime < startedAt { return true }
+      guard let startup, let mine = self.startup else { return false }
+      return startup != mine
+    }
+
+    func remaining(at uptime: TimeInterval, startup: String?) -> TimeInterval {
       // Running time restarts with the Mac; then at least `uptime` seconds have passed. This never
       // counts more time than really passed, so a restart can only make the wait longer.
-      seconds - (uptime >= startedAt ? uptime - startedAt : uptime)
+      seconds - (isFromEarlierStart(at: uptime, startup: startup) ? uptime : uptime - startedAt)
     }
   }
 
@@ -50,6 +59,7 @@ public final class LedgerAppLock {
 
   private let now: @MainActor () -> Date
   private let uptime: @MainActor () -> TimeInterval
+  private let startup: String?
   private let authenticate: @MainActor () async -> Bool
   private let write: Writer
   private let kdfIterations: UInt32
@@ -59,12 +69,16 @@ public final class LedgerAppLock {
   private var wait: Wait?
   public private(set) var isLocked = false
   public private(set) var storageUnavailable = false
+  /// A passcode is being checked or derived off the main thread. One at a time, so quick tries
+  /// can't get ahead of the lockout count.
+  public private(set) var isCheckingPasscode = false
 
   public init(
     reader: Reader? = nil,
     writer: Writer? = nil,
     now: @escaping @MainActor () -> Date = { .now },
     uptime: @escaping @MainActor () -> TimeInterval = LedgerAppLock.secondsSinceStartup,
+    startup: String? = LedgerAppLock.startupIdentifier(),
     authenticate: (@MainActor () async -> Bool)? = nil,
     kdfIterations: UInt32 = LedgerAppLock.defaultKDFIterations
   ) {
@@ -72,6 +86,7 @@ public final class LedgerAppLock {
     write = writer ?? { try Storage().write($0, $1) }
     self.now = now
     self.uptime = uptime
+    self.startup = startup
     self.kdfIterations = max(1, kdfIterations)
     self.authenticate = authenticate ?? Self.authenticateWithBiometrics
     do {
@@ -95,22 +110,93 @@ public final class LedgerAppLock {
   public var hasPasscode: Bool { digest != nil }
 
   /// Sets the first passcode. Replacing or removing one needs the current passcode.
-  public func setPasscode(_ passcode: String) throws {
+  public func setPasscode(_ passcode: String) throws { try setPasscode(passcode, derived: nil) }
+
+  private func setPasscode(_ passcode: String, derived: Derived?) throws {
     guard !isLocked else { throw Error.authenticationRequired }
     guard digest == nil else { throw Error.authenticationRequired }
-    try storeCredential(for: passcode)
+    try storeCredential(for: passcode, derived: derived)
   }
 
   public func changePasscode(current: String, to replacement: String) throws {
+    try changePasscode(current: current, to: replacement, derived: nil)
+  }
+
+  private func changePasscode(current: String, to replacement: String, derived: Derived?) throws {
     guard !isLocked else { throw Error.authenticationRequired }
     guard Self.validPasscode(replacement) else { throw Error.invalidPasscode }
-    try confirmCurrentPasscode(current)
-    try storeCredential(for: replacement)
+    try confirmCurrentPasscode(current, derived: derived)
+    try storeCredential(for: replacement, derived: derived)
   }
 
   public func removePasscode(current: String) throws {
+    try removePasscode(current: current, derived: nil)
+  }
+
+  // MARK: Off the main thread (#189)
+
+  /// The slow part of a check or a change: deriving a key takes a good fraction of a second by
+  /// design. Worked out off the main thread and then used by the same steps as the calls above.
+  private struct Derived: Sendable {
+    /// Whether the current passcode was right. False when there is none to check against.
+    let currentMatches: Bool
+    let replacement: PasscodeCredential?
+  }
+
+  package enum PasscodeChange: Sendable {
+    case set(String)
+    case change(current: String, to: String)
+    case remove(current: String)
+  }
+
+  /// Sets, changes or removes the passcode without holding up the window.
+  package func applyInBackground(_ change: PasscodeChange) async throws {
+    let current: String?
+    let replacement: String?
+    switch change {
+    case .set(let passcode): (current, replacement) = (nil, passcode)
+    case .change(let old, let new): (current, replacement) = (old, new)
+    case .remove(let old): (current, replacement) = (old, nil)
+    }
+    guard let derived = await derive(current: current, replacement: replacement) else {
+      throw Error.authenticationRequired
+    }
+    switch change {
+    case .set(let passcode): try setPasscode(passcode, derived: derived)
+    case .change(let old, let new): try changePasscode(current: old, to: new, derived: derived)
+    case .remove(let old): try removePasscode(current: old, derived: derived)
+    }
+  }
+
+  /// `unlock(with:)` without holding up the window.
+  package func unlockInBackground(with passcode: String) async -> Bool {
+    guard digest != nil, !storageUnavailable, !isLockoutActive,
+      let derived = await derive(current: passcode, replacement: nil)
+    else { return false }
+    return unlock(with: passcode, derived: derived)
+  }
+
+  /// Nil while another passcode is being checked, or when the stored one changed meanwhile.
+  private func derive(current: String?, replacement: String?) async -> Derived? {
+    guard !isCheckingPasscode else { return nil }
+    isCheckingPasscode = true
+    defer { isCheckingPasscode = false }
+    let stored = digest
+    let iterations = kdfIterations
+    let derived = await Task.detached(priority: .userInitiated) {
+      let credential = stored.flatMap { PasscodeCredential(storage: $0) }
+      return Derived(
+        currentMatches: current.map { credential?.matches($0) == true } ?? false,
+        replacement: replacement.map {
+          PasscodeCredential.make(passcode: $0, iterations: iterations)
+        })
+    }.value
+    return digest == stored ? derived : nil
+  }
+
+  private func removePasscode(current: String, derived: Derived?) throws {
     guard !isLocked else { throw Error.authenticationRequired }
-    try confirmCurrentPasscode(current)
+    try confirmCurrentPasscode(current, derived: derived)
     do {
       // If deletion stops halfway, the retained credential still locks on restart.
       try write(Self.stateAccount, nil)
@@ -124,9 +210,10 @@ public final class LedgerAppLock {
     }
   }
 
-  private func storeCredential(for passcode: String) throws {
+  private func storeCredential(for passcode: String, derived: Derived?) throws {
     guard Self.validPasscode(passcode) else { throw Error.invalidPasscode }
-    let credential = PasscodeCredential.make(passcode: passcode, iterations: kdfIterations)
+    let credential =
+      derived?.replacement ?? PasscodeCredential.make(passcode: passcode, iterations: kdfIterations)
     do {
       // Publish the credential last: an interrupted change retains the old passcode.
       try write(Self.stateAccount, JSONEncoder().encode(PersistedState()))
@@ -141,10 +228,12 @@ public final class LedgerAppLock {
   }
 
   /// Wrong answers count toward the same persistent lockout as the lock screen.
-  private func confirmCurrentPasscode(_ passcode: String) throws {
+  private func confirmCurrentPasscode(_ passcode: String, derived: Derived?) throws {
     guard let digest, !storageUnavailable else { throw Error.authenticationRequired }
     guard !isLockoutActive else { throw Error.authenticationRequired }
-    guard PasscodeCredential(storage: digest)?.matches(passcode) == true else {
+    let matches =
+      derived?.currentMatches ?? (PasscodeCredential(storage: digest)?.matches(passcode) == true)
+    guard matches else {
       recordFailure(lockApp: false)
       throw Error.incorrectPasscode
     }
@@ -158,11 +247,13 @@ public final class LedgerAppLock {
       failedAttempts: failedAttempts, lockedUntil: lockedUntil, locked: true, wait: wait))
   }
 
-  public func unlock(with passcode: String) -> Bool {
+  public func unlock(with passcode: String) -> Bool { unlock(with: passcode, derived: nil) }
+
+  private func unlock(with passcode: String, derived: Derived?) -> Bool {
     guard let digest, !storageUnavailable, !isLockoutActive,
       let credential = PasscodeCredential(storage: digest)
     else { return false }
-    guard credential.matches(passcode) else {
+    guard derived?.currentMatches ?? credential.matches(passcode) else {
       recordFailure(lockApp: true)
       return false
     }
@@ -184,7 +275,7 @@ public final class LedgerAppLock {
     if failedAttempts >= 5 {
       let seconds: TimeInterval = failedAttempts >= 10 ? 15 * 60 : 60
       lockedUntil = now().addingTimeInterval(seconds)
-      wait = Wait(seconds: seconds, startedAt: uptime())
+      wait = Wait(seconds: seconds, startedAt: uptime(), startup: startup)
     }
     if lockApp { isLocked = true }
     _ = save(PersistedState(
@@ -207,9 +298,9 @@ public final class LedgerAppLock {
   /// come back once the Mac has run for as long as it had when the wait began.
   private func settleWaitAfterRestart() {
     let uptime = uptime()
-    guard let saved = wait, uptime < saved.startedAt else { return }
-    let remaining = saved.remaining(at: uptime)
-    wait = remaining > 0 ? Wait(seconds: remaining, startedAt: uptime) : nil
+    guard let saved = wait, saved.isFromEarlierStart(at: uptime, startup: startup) else { return }
+    let remaining = saved.remaining(at: uptime, startup: startup)
+    wait = remaining > 0 ? Wait(seconds: remaining, startedAt: uptime, startup: startup) : nil
     if wait == nil { lockedUntil = nil }
     let state = PersistedState(
       failedAttempts: failedAttempts, lockedUntil: lockedUntil, locked: isLocked, wait: wait)
@@ -220,12 +311,21 @@ public final class LedgerAppLock {
   private var isLockoutActive: Bool { lockoutRemaining > 0 }
 
   private var lockoutRemaining: TimeInterval {
-    wait?.remaining(at: uptime()) ?? lockedUntil?.timeIntervalSince(now()) ?? 0
+    wait?.remaining(at: uptime(), startup: startup) ?? lockedUntil?.timeIntervalSince(now()) ?? 0
   }
 
   /// Seconds since the Mac started, sleep included. Nobody can set this clock.
   nonisolated public static func secondsSinceStartup() -> TimeInterval {
     TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000
+  }
+
+  /// Names this start of the Mac; the next restart has another name.
+  nonisolated public static func startupIdentifier() -> String? {
+    var text = [UInt8](repeating: 0, count: 64)
+    var length = text.count
+    guard sysctlbyname("kern.bootsessionuuid", &text, &length, nil, 0) == 0 else { return nil }
+    let name = text.prefix(length).prefix { $0 != 0 }
+    return name.isEmpty ? nil : String(decoding: name, as: UTF8.self)
   }
 
   private func save(_ state: PersistedState) -> Bool {

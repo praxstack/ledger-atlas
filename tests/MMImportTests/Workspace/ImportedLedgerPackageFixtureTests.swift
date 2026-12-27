@@ -71,6 +71,55 @@ struct ImportedLedgerPackageFixtureTests {
     }
   }
 
+  /// A package from another Mac restores once its recovery key is added (#225). The key is
+  /// checked against the package's receipts first, and a different one is never replaced.
+  @Test("a package's recovery key is checked against its receipts before it is stored")
+  func recoveryKeyForAPackage() throws {
+    let original = try Data(contentsOf: fixtureURL(CanonicalLedgerSchema.version))
+    // Its own identity, so this can't meet the key the other tests store for the fixture.
+    let identity = SHA256.hash(data: Data(UUID().uuidString.utf8))
+      .map { String(format: "%02x", $0) }.joined()
+    let payload = try resigned(original, identity: identity, key: fixtureKey)
+    let account = keyAccount(identity)
+    defer { try? LedgerReceiptTrust.removeKeyForTesting(account: account) }
+    let wrongKey = Data(SHA256.hash(data: Data("another synthetic key".utf8)))
+    func stored() throws -> Data? {
+      try LedgerReceiptTrust.key(
+        for: URL(fileURLWithPath: "/dev/null"), create: false, stableIdentity: identity)
+    }
+
+    #expect(throws: LedgerReceiptTrustError.invalidKey) {
+      try LedgerReceiptTrust.installRecoveryKey(
+        keyFile(account: account, wrongKey), forPackage: payload)
+    }
+    #expect(throws: LedgerReceiptTrustError.invalidKey) {
+      try LedgerReceiptTrust.installRecoveryKey(
+        keyFile(account: keyAccount("other"), fixtureKey), forPackage: payload)
+    }
+    #expect(throws: LedgerReceiptTrustError.invalidKey) {
+      try LedgerReceiptTrust.installRecoveryKey(
+        keyFile(account: account, fixtureKey), forPackage: Data("{}".utf8))
+    }
+    let before = try stored()
+    #expect(before == nil)
+
+    try LedgerReceiptTrust.installRecoveryKey(
+      keyFile(account: account, fixtureKey), forPackage: payload)
+    let after = try stored()
+    #expect(after == fixtureKey)
+
+    // With another key already here, a package that really is signed with this one is refused.
+    try LedgerReceiptTrust.removeKeyForTesting(account: account)
+    let installed = try LedgerReceiptTrust.installKeyForTesting(wrongKey, identity: identity)
+    #expect(installed)
+    #expect(throws: LedgerReceiptTrustError.conflictingKeys) {
+      try LedgerReceiptTrust.installRecoveryKey(
+        keyFile(account: account, fixtureKey), forPackage: payload)
+    }
+    let kept = try stored()
+    #expect(kept == wrongKey)
+  }
+
   @Test(
     "write the package fixture for today's schema",
     .enabled(if: ProcessInfo.processInfo.environment["LEDGER_ATLAS_WRITE_PACKAGE_FIXTURE"] == "1"))
@@ -147,6 +196,44 @@ private func receiptIdentity(_ graph: [String: Any]) -> String? {
     first[index].count == 2
   else { return nil }
   return first[index][1]
+}
+
+/// The fixture as if its import had `identity`, signed again. Good for checking keys only.
+private func resigned(_ payload: Data, identity: String, key: Data) throws -> Data {
+  var object = try #require(JSONSerialization.jsonObject(with: payload) as? [String: Any])
+  var graph = try #require(object["importGraph"] as? [String: Any])
+  var tables = try #require(graph["tables"] as? [[String: Any]])
+  func edit(_ name: String, _ change: ([String], inout [[String]]) throws -> Void) throws {
+    let index = try #require(tables.firstIndex { $0["name"] as? String == name })
+    let columns = try #require(tables[index]["columns"] as? [String])
+    var rows = try #require(tables[index]["rows"] as? [[[String]]])
+    try change(columns, &rows[0])
+    tables[index]["rows"] = rows
+  }
+  var hash = ""
+  try edit("import_receipt") { columns, row in
+    row[try #require(columns.firstIndex(of: "idempotency_key"))] = ["t", identity]
+    hash = row[try #require(columns.firstIndex(of: "reconciliation_hash"))][1]
+  }
+  try edit("ledger_receipt_trust_anchor") { columns, row in
+    row[try #require(columns.firstIndex(of: "idempotency_key"))] = ["t", identity]
+    row[try #require(columns.firstIndex(of: "signature"))] = [
+      "t", LedgerReceiptTrust.signature(key: key, receiptID: identity, integrityHash: hash),
+    ]
+  }
+  graph["tables"] = tables
+  object["importGraph"] = graph
+  return try JSONSerialization.data(withJSONObject: object)
+}
+
+private func keyAccount(_ identity: String) -> String {
+  SHA256.hash(data: Data("ledger-atlas/receipt-key/v3\n\(identity)".utf8))
+    .map { String(format: "%02x", $0) }.joined()
+}
+
+private func keyFile(account: String, _ key: Data) -> Data {
+  let digits = key.map { String(format: "%02x", $0) }.joined()
+  return Data([LedgerReceiptTrust.recoveryKeyHeader, account, digits, ""].joined(separator: "\n").utf8)
 }
 
 private func transactionCount(_ object: [String: Any]) -> Int {

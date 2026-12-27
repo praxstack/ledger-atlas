@@ -57,13 +57,15 @@ import Vision
       var text = try await waitForRenderedText("Ledger Atlas is locked", in: window)
       #expect(text.contains("Passcode"))
       #expect(!text.contains("App lock"))
+      // The review's own details, wherever they are on the screen, and what it says first.
       #expect(!text.contains("Synthetic Lock Marker"))
+      #expect(!text.contains("Ready to import"))
       #expect(!lock.unlock(with: "wrong"))
       text = try await waitForRenderedText("Ledger Atlas is locked", in: window)
       #expect(!text.contains("Synthetic Lock Marker"))
       #expect(lock.unlock(with: "synthetic-correct"))
       text = try await waitForRenderedText(
-        destination == .settings ? "App lock" : "Synthetic Lock Marker", in: window)
+        destination == .settings ? "App lock" : "Ready to import", in: window)
       #expect(!text.contains("Ledger Atlas is locked"))
       if destination == .settings { #expect(text.contains("Change passcode")) }
       window.close()

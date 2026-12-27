@@ -14,14 +14,16 @@ public struct ImportWorkspace: Sendable {
     let id = UUID()
     let request: CanonicalCommitRequest
     let sourceBalances: MoneyManagerV19SourceBalances
+    let sourceRepeatCount: Int
     var destination: DestinationState
 
     init(
       request: CanonicalCommitRequest, sourceBalances: MoneyManagerV19SourceBalances,
-      destination: DestinationState
+      sourceRepeatCount: Int, destination: DestinationState
     ) {
       self.request = request
       self.sourceBalances = sourceBalances
+      self.sourceRepeatCount = sourceRepeatCount
       self.destination = destination
     }
   }
@@ -131,7 +133,8 @@ public struct ImportWorkspace: Sendable {
         losslessCertificationBlocked: plan.blocksLosslessCertification),
       preparedHandle: .init(
         state: PreparedState(
-          request: commitRequest, sourceBalances: plan.sourceBalances, destination: destination)))
+          request: commitRequest, sourceBalances: plan.sourceBalances,
+          sourceRepeatCount: plan.activeRepeatCount, destination: destination)))
   }
 
   public func approve(_ handle: PreparedHandle) -> Approval {
@@ -170,6 +173,12 @@ public struct ImportWorkspace: Sendable {
   /// never from the ledger.
   public func sourceBalances(_ handle: PreparedHandle) -> MoneyManagerV19SourceBalances {
     handle.state.sourceBalances
+  }
+
+  /// How many repeating entries the phone still has, so the review can say how many of them the
+  /// ledger can't repeat (#204).
+  public func sourceRepeatCount(_ handle: PreparedHandle) -> Int {
+    handle.state.sourceRepeatCount
   }
 
   private func destinationState(at url: URL) throws -> DestinationState {

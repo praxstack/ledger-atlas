@@ -28,14 +28,22 @@ public final class LedgerJourney {
   public enum BackgroundWork: Equatable, Sendable {
     case preparingImport
     case importing
+    /// A newer backup being compared with the open ledger (#174).
+    case preparingUpdate
+    case updating
     /// A bulk change, or its revert, being written (#246). Every other change waits for it.
     case bulkEditing(count: Int)
     case revertingBulkEdit(count: Int)
+    case deleting(count: Int)
+    case restoring(count: Int)
+    /// A backup, package or workbook being read or written (#189). The words say which.
+    case workingOnFile(String)
 
-    var isBulkEdit: Bool {
+    /// The work may be using the open ledger's connection, so nothing else does until it ends.
+    var holdsLedger: Bool {
       switch self {
-      case .bulkEditing, .revertingBulkEdit: true
-      case .preparingImport, .importing: false
+      case .bulkEditing, .revertingBulkEdit, .deleting, .restoring, .workingOnFile: true
+      case .preparingImport, .importing, .preparingUpdate, .updating: false
       }
     }
   }
@@ -51,6 +59,7 @@ public final class LedgerJourney {
     didSet {
       snapshotGeneration &+= 1
       syncReview()
+      noteEntryChange(since: oldValue)
     }
   }
   /// Changes whenever `snapshot` is replaced, so views can react without comparing snapshots.
@@ -71,28 +80,41 @@ public final class LedgerJourney {
   public private(set) var searchQuery = LedgerSearchQuery()
   public private(set) var lastFailure: String?
   /// The last bulk change (#168), until it is reverted, another replaces it or the ledger
-  /// closes. Edit › Revert Bulk Change and the notice under the ledger revert it.
+  /// closes. The notice under the ledger reverts it.
   public private(set) var lastBulkEdit: LedgerBulkEditReceipt?
+  /// What the last command did to the entries, for Edit › Undo (#174). The window registers each
+  /// new one; the number tells two alike apart. Nil once another ledger is open.
+  package private(set) var lastEntryChange: (number: Int, change: LedgerEntryChange)?
+  private var entryChangeCount = 0
+  /// The change being written is itself an undo or redo, which registers its own way back.
+  private var isUndoing = false
   public var reduceMotion: Bool = false
   public var isEditing: Bool { editingApplication != nil }
   public var isSourceTimeZoneSelectionLocked: Bool { phase == .reviewing || phase == .imported }
   private var canonicalURL: URL?
-  /// Where a background import goes once it is complete. Until then it is written under a
-  /// hidden name (`canonicalURL`), so a quit or crash mid-import leaves no half-written ledger
-  /// under a real name (#178).
-  private var importDestination: URL?
+
+  /// The new ledger a backup makes, complete under a hidden name and waiting to be approved, so
+  /// the review can show every balance first (#204). A quit or crash leaves no ledger under a
+  /// real name (#178).
+  package private(set) var pendingImport: LedgerNewImport?
+  /// The open ledger with a newer backup's changes, complete under a hidden name and waiting to
+  /// be approved (#174). Nil while an import makes a new ledger.
+  package private(set) var pendingUpdate: LedgerUpdate?
+  /// Why the last update stopped, for the window to explain. The ledger itself is unchanged.
+  package private(set) var updateFailure: (any Error)?
 
   private var prepared: ImportWorkspace.PreparedHandle?
   private let workspace = ImportWorkspace()
   private var editingApplication: LedgerApplication?
-  /// The ledger to write to. Nil while a bulk change is written off the main thread, so no
-  /// other change shares the connection with it and every edit is refused until it ends (#246).
+  /// The ledger to write to. Nil while a bulk change or a file is written off the main thread,
+  /// so no other change shares the connection with it and every edit is refused until it ends
+  /// (#246, #189).
   private var application: LedgerApplication? {
     isWritingInBackground ? nil : editingApplication
   }
-  /// A bulk change or its revert is being written on the ledger's connection off the main
-  /// thread. Nothing else reads or writes through that connection until it ends (#246).
-  private var isWritingInBackground: Bool { backgroundWork?.isBulkEdit == true }
+  /// A bulk change, its revert or work on a file is using the ledger's connection off the main
+  /// thread. Nothing else reads or writes through that connection until it ends (#246, #189).
+  private var isWritingInBackground: Bool { backgroundWork?.holdsLedger == true }
   /// The open ledger's store for reading. Nil while a bulk change is written, so no backup,
   /// export or receipt read shares the connection with it or sees its uncommitted rows.
   private var readableStore: LedgerStore? {
@@ -110,6 +132,12 @@ public final class LedgerJourney {
   private var openedStore: LedgerStore? {
     didSet { refreshImportedHistory() }
   }
+  /// `openedStore` came from the lifecycle, which opens ledgers for writing, so editing can go
+  /// on with it instead of opening and checking the whole file again (#189).
+  private var openedStoreIsWritable = false
+  /// The Backup screen's package row and the snapshot it was worked out for. Working it out
+  /// exports the whole ledger, so it isn't done again until the ledger changes.
+  @ObservationIgnored private var exportRow: (snapshotGeneration: Int, row: SurfaceRow)?
   /// The open ledger was made by importing a backup (it has an import receipt). False for an
   /// empty or hand-made ledger, so Get Started doesn't mark the import step done for those.
   /// Follows whichever store is active, so it holds when editing swaps the read-only store
@@ -137,14 +165,21 @@ public final class LedgerJourney {
 
   /// `selectSource` with the slow preparation (reading and staging the whole backup) off the
   /// main thread, so the window stays responsive and can show progress.
+  ///
+  /// With `updating`, `canonicalDatabaseURL` is a ledger already in use, and the review is about
+  /// bringing the backup's changes into it.
   public func selectSourceInBackground(
     _ sourceURL: URL, stagingDatabaseURL: URL, canonicalDatabaseURL: URL,
-    sourceTimeZone: SourceTimeZone
+    sourceTimeZone: SourceTimeZone, updating: Bool = false
   ) async {
     guard backgroundWork == nil else { return }
+    // The list on screen, not the one saved beside the ledger: a save of it may have failed.
+    let waiting =
+      ledgerURL?.path == canonicalDatabaseURL.path
+      ? reviewQueue : LedgerReviewQueue.read(besideLedgerAt: canonicalDatabaseURL)
     disconnectLedger()
     lastFailure = nil
-    backgroundWork = .preparingImport
+    backgroundWork = updating ? .preparingUpdate : .preparingImport
     defer { backgroundWork = nil }
     let started = generation
     let work = LedgerQuitGuard.shared.begin("Reading a Money Manager backup")
@@ -162,21 +197,115 @@ public final class LedgerJourney {
         try workspace.prepare(request)
       }.value
       guard generation == started else { return }
+      guard let prepared = preparation.preparedHandle else {
+        return try adopt(
+          preparation, canonicalDatabaseURL: inProgressURL, sourceTimeZone: sourceTimeZone)
+      }
+      guard updating else {
+        let new = try await Task.detached(priority: .userInitiated) {
+          try LedgerNewImport.prepare(
+            prepared, workspace: workspace, at: inProgressURL, for: canonicalDatabaseURL)
+        }.value
+        guard generation == started else { return new.discard() }
+        try adopt(preparation, canonicalDatabaseURL: inProgressURL, sourceTimeZone: sourceTimeZone)
+        self.prepared = nil
+        pendingImport = new
+        return
+      }
+      let update = try await Task.detached(priority: .userInitiated) {
+        try LedgerUpdate.prepare(
+          prepared, workspace: workspace, at: inProgressURL, for: canonicalDatabaseURL,
+          waitingForReview: waiting)
+      }.value
+      guard generation == started else { return update.discard() }
       try adopt(preparation, canonicalDatabaseURL: inProgressURL, sourceTimeZone: sourceTimeZone)
-      importDestination = canonicalDatabaseURL
+      // The import is already written; only the update can be approved now.
+      self.prepared = nil
+      pendingUpdate = update
+      phase = .reviewing
     } catch {
       guard generation == started else { return }
-      failClosed(message: "Import could not be prepared.")
+      guard updating else {
+        return failClosed(
+          message: Self.failureMessage(for: error, otherwise: "The backup could not be read, so nothing was imported."))
+      }
+      stopUpdate(of: canonicalDatabaseURL, for: error)
     }
+  }
+
+  private func stopUpdate(of ledger: URL, for error: any Error) {
+    updateFailure = error
+    failClosed(
+      message: LedgerUpdateWording.failure(
+        error, ledger: ledger.deletingPathExtension().lastPathComponent))
+  }
+
+  /// The open ledger, when a newer backup can update it: one made by an import, in the app's
+  /// own storage. With it, the time zone its backup was read in.
+  package var updatableLedger: (ledger: URL, timeZone: SourceTimeZone)? {
+    guard hasImportedHistory, let ledgerURL, let snapshot,
+      let directory = try? LedgerLocations.ledgersDirectory(),
+      LedgerLocations.isInside(ledgerURL, directory),
+      let timeZone = LedgerReimport.sourceTimeZone(of: snapshot)
+    else { return nil }
+    return (ledgerURL, timeZone)
+  }
+
+  /// Puts the reviewed update in place of the ledger it was made from and opens it in `session`.
+  private func approveUpdate(_ update: LedgerUpdate, into session: LedgerSession) async -> Bool {
+    lastFailure = nil
+    backgroundWork = .updating
+    defer { backgroundWork = nil }
+    let started = generation
+    let work = LedgerQuitGuard.shared.begin("Updating a ledger from a Money Manager backup")
+    defer { work.end() }
+    // The hidden file is the update's from here on: published, or removed below.
+    pendingUpdate = nil
+    do {
+      let today = try Self.localDate(
+        for: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()), in: .current)
+      let opened = try await Task.detached(priority: .userInitiated) {
+        _ = try update.publish(on: today)
+        do {
+          let store = try LedgerStore.openReadOnly(at: update.ledger)
+          return OpenedImport(
+            store: store, snapshot: try store.readSnapshot(), balanceReceipt: update.receipt,
+            url: update.ledger)
+        } catch {
+          throw LedgerUpdate.Failure.updatedButNotOpened
+        }
+      }.value
+      guard generation == started else { return false }
+      adoptImported(opened, into: session)
+      return true
+    } catch {
+      update.discard()
+      guard generation == started else { return false }
+      stopUpdate(of: update.ledger, for: error)
+      return false
+    }
+  }
+
+  private func adoptImported(_ opened: OpenedImport, into session: LedgerSession) {
+    editingApplication = nil
+    mutableStore = nil
+    snapshot = opened.snapshot
+    balanceReceipt = opened.balanceReceipt
+    openedStore = opened.store
+    ledgerURL = opened.url
+    canonicalURL = opened.url
+    phase = .imported
+    // Present the snapshot just read instead of loading the ledger again (#143).
+    session.openValidated(opened.url, snapshot: opened.snapshot)
   }
 
   /// Whether `url` is a Money Manager backup the importer would accept, so Open Ledger can
   /// offer to import it instead of failing to open it as a ledger.
   ///
-  /// Open Ledger asks this on the main thread, and the classifier reads the whole file, which
-  /// takes seconds on a large ledger. So a Ledger Atlas file (its SQLite header carries the
-  /// ledger's application id) and anything far larger than a phone backup is answered without it.
-  package static func isMoneyManagerBackup(_ url: URL) -> Bool {
+  /// The classifier reads the whole file, which takes seconds on a large one. So a Ledger Atlas
+  /// file (its SQLite header carries the ledger's application id) and anything far larger than
+  /// a phone backup is answered without it.
+  nonisolated package static func isMoneyManagerBackup(_ url: URL) -> Bool {
     guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
     defer { try? handle.close() }
     guard let header = try? handle.read(upToCount: 100), header.count == 100 else { return false }
@@ -189,7 +318,7 @@ public final class LedgerJourney {
   }
 
   /// Phone backups are a few megabytes; this leaves plenty of room.
-  static let maximumBackupBytes: UInt64 = 256 * 1024 * 1024
+  nonisolated static let maximumBackupBytes: UInt64 = 256 * 1024 * 1024
 
   private func adopt(
     _ preparation: ImportWorkspace.Preparation, canonicalDatabaseURL: URL,
@@ -201,7 +330,6 @@ public final class LedgerJourney {
       workspaceReviewJSON: data, sourceTimeZoneIdentifier: sourceTimeZone.ianaIdentifier)
     prepared = preparation.preparedHandle
     canonicalURL = requestCanonicalURL(canonicalDatabaseURL)
-    importDestination = nil
     ledgerURL = nil
     editingApplication = nil
     mutableStore = nil
@@ -218,7 +346,7 @@ public final class LedgerJourney {
         sourceURL, stagingDatabaseURL: stagingDatabaseURL,
         canonicalDatabaseURL: canonicalDatabaseURL, sourceTimeZone: sourceTimeZone)
     } catch {
-      failClosed(message: "Import could not be prepared.")
+      failClosed(message: "The backup could not be read, so nothing was imported.")
     }
   }
 
@@ -243,44 +371,21 @@ public final class LedgerJourney {
       failClosed(message: "Import could not be approved.")
       throw LedgerApplication.Error.invalidCommand
     }
-    let destination = canonicalURL == nil ? nil : importDestination
-    let url = try Self.commit(
-      prepared, workspace: workspace, at: canonicalDatabaseURL, publishingTo: destination)
-    importDestination = nil
+    let url = canonicalDatabaseURL
+    _ = try workspace.commit(prepared, approval: workspace.approve(prepared))
     editingApplication = nil
     mutableStore = nil
     let store = try LedgerStore.openReadOnly(at: url)
     let read = try store.readSnapshot()
-    // Saved beside the ledger's own name, once the import has moved there.
-    let receipt = Self.balanceReceipt(
-      for: read, sourceBalances: workspace.sourceBalances(prepared),
-      importID: store.latestImportID(), ledgerURL: url)
+    let receipt = LedgerNewImport.receipt(
+      for: read, sourceBalances: workspace.sourceBalances(prepared), importID: store.latestImportID())
+    LedgerNewImport.save(receipt, besideLedgerAt: url)
     snapshot = read
     balanceReceipt = receipt
     openedStore = store
     ledgerURL = url
     canonicalURL = url
     phase = .imported
-  }
-
-  /// The receipt for a ledger just imported, saved beside the ledger so Import Review can show
-  /// it again. A receipt that cannot be built or saved never fails the import: the ledger is
-  /// already committed, and the receipt is a courtesy on top.
-  nonisolated private static func balanceReceipt(
-    for snapshot: LedgerStore.LedgerReadSnapshot, sourceBalances: MoneyManagerV19SourceBalances,
-    importID: String?, ledgerURL: URL
-  ) -> ImportBalanceReceipt? {
-    // Whatever was beside this file before describes another import; it must not reopen as
-    // this one's receipt if the new one cannot be built or saved.
-    ImportBalanceReceipt.removeSidecar(besideLedgerAt: ledgerURL)
-    guard
-      let receipt = try? ImportBalanceReceipt.build(
-        source: sourceBalances, accounts: snapshot.accounts, transactions: snapshot.transactions,
-        importedAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
-        importID: importID)
-    else { return nil }
-    try? receipt.write(besideLedgerAt: ledgerURL)
-    return receipt
   }
 
   /// The receipt saved beside `url`, kept only when it was made for `store`'s newest import
@@ -293,29 +398,14 @@ public final class LedgerJourney {
       besideLedgerAt: url, accounts: snapshot.accounts, latestImportID: store.latestImportID())
   }
 
-  /// Commits the import, then moves it from its hidden name to `destination` when it has one.
-  /// A failed import leaves nothing under the hidden name.
-  nonisolated private static func commit(
-    _ prepared: ImportWorkspace.PreparedHandle, workspace: ImportWorkspace, at url: URL,
-    publishingTo destination: URL?
-  ) throws -> URL {
-    do {
-      _ = try workspace.commit(prepared, approval: workspace.approve(prepared))
-      guard let destination else { return url }
-      return try LedgerLocations.publishImport(url, as: destination)
-    } catch {
-      if destination != nil { LedgerLocations.removeLedgerFiles(at: url) }
-      throw error
-    }
-  }
-
-  /// `approveAndOpen` with the commit and the first read off the main thread. On a real
-  /// backup the commit takes minutes, which froze the window when it ran on the main thread.
-  /// Returns true only when this call imported the ledger and opened it in `session`.
+  /// Opens the reviewed import under its own name, or puts the reviewed update in place. The slow
+  /// part, writing the ledger, was done before the review. Returns true only when this call
+  /// opened the new ledger in `session`.
   @discardableResult
   package func approveInBackground(into session: LedgerSession) async -> Bool {
     guard backgroundWork == nil else { return false }
-    guard let prepared, let canonicalURL else {
+    if let pendingUpdate { return await approveUpdate(pendingUpdate, into: session) }
+    guard let new = pendingImport else {
       failClosed(message: "Import could not be approved.")
       return false
     }
@@ -325,41 +415,26 @@ public final class LedgerJourney {
     let started = generation
     let work = LedgerQuitGuard.shared.begin("Importing a Money Manager backup")
     defer { work.end() }
-    let workspace = workspace
-    let destination = importDestination
+    // The hidden file is the import's from here on: published, or removed below. Approving again
+    // must not import a second time.
+    pendingImport = nil
     do {
       let opened = try await Task.detached(priority: .userInitiated) {
-        let url = try Self.commit(
-          prepared, workspace: workspace, at: canonicalURL, publishingTo: destination)
+        let url = try new.publish()
         let store = try LedgerStore.openReadOnly(at: url)
-        let read = try store.readSnapshot()
-        // Built here, off the main thread: the balance sheet walks every entry. Saved beside the
-        // ledger's own name, once the import has moved there.
-        let receipt = Self.balanceReceipt(
-          for: read, sourceBalances: workspace.sourceBalances(prepared),
-          importID: store.latestImportID(), ledgerURL: url)
-        return OpenedImport(store: store, snapshot: read, balanceReceipt: receipt, url: url)
+        return OpenedImport(
+          store: store, snapshot: try store.readSnapshot(), balanceReceipt: new.receipt, url: url)
       }.value
       // The ledger was closed, replaced or locked while this ran. The new file stays in the
       // ledgers folder, where Open Ledger finds it, but this journey doesn't adopt it.
       guard generation == started else { return false }
-      // The handle is spent; approving again must not import a second time.
-      self.prepared = nil
-      importDestination = nil
-      editingApplication = nil
-      mutableStore = nil
-      snapshot = opened.snapshot
-      balanceReceipt = opened.balanceReceipt
-      openedStore = opened.store
-      ledgerURL = opened.url
-      self.canonicalURL = opened.url
-      phase = .imported
-      // Present the snapshot just read instead of loading the ledger again (#143).
-      session.openValidated(opened.url, snapshot: opened.snapshot)
+      adoptImported(opened, into: session)
       return true
     } catch {
+      new.discard()
       guard generation == started else { return false }
-      failClosed(message: "Import could not be approved.")
+      failClosed(
+        message: Self.failureMessage(for: error, otherwise: "Import could not be approved."))
       return false
     }
   }
@@ -405,6 +480,7 @@ public final class LedgerJourney {
     self.snapshot = snapshot
     balanceReceipt = Self.savedReceipt(at: url, store: store, snapshot: snapshot)
     openedStore = store
+    openedStoreIsWritable = true
     ledgerURL = url
     canonicalURL = url
     phase = .imported
@@ -413,7 +489,14 @@ public final class LedgerJourney {
   public func beginEditing(_ url: URL) throws {
     // Swapping the connection mid-write would drop the bulk change's result on the floor.
     guard !isWritingInBackground else { throw LedgerApplication.Error.invalidCommand }
-    let store = try LedgerStore.openForMutation(at: url)
+    // The lifecycle's store is already checked and open for writing. Keeping it also keeps its
+    // trust in the file, so saves are remembered and the next open is quick (#189).
+    let store: LedgerStore
+    if openedStoreIsWritable, let openedStore, ledgerURL == url {
+      store = openedStore
+    } else {
+      store = try LedgerStore.openForMutation(at: url)
+    }
     mutableStore = store
     openedStore = nil
     editingApplication = LedgerApplication(store: store)
@@ -487,7 +570,16 @@ public final class LedgerJourney {
   nonisolated package static func failureMessage(for error: Error, otherwise message: String)
     -> String
   {
-    switch error as? LedgerStore.Error {
+    if error is SavedButNotShown {
+      return "Your change was saved, but the ledger could not be read again, so this screen is behind. Open the ledger again to see it."
+    }
+    if case MoneyManagerV19AdapterError.timeZoneMismatch(let days, let entries, let fitting) = error {
+      return ImportReviewWording.timeZoneMismatch(days: days, of: entries, fitting: fitting)
+    }
+    if let failure = error as? StagingError, let reason = ImportReviewWording.reason(failure) {
+      return "\(message) \(reason)"
+    }
+    return switch error as? LedgerStore.Error {
     case .busy:
       "\(message) Something else is using this ledger. Wait a moment, then try again."
     case .storageFull:
@@ -497,9 +589,9 @@ public final class LedgerJourney {
     case .refundOverLimit:
       "\(message) That is more than is left to refund."
     case .refundedMoreThanCost:
-      "\(message) More than that has already been refunded. Change or close the refund first."
+      "\(message) More than that has already been refunded. Change or delete the refund first."
     case .expenseHasRefund:
-      "\(message) This expense has a refund. Close the refund first."
+      "\(message) This expense has a refund. Delete the refund first."
     default:
       message
     }
@@ -539,12 +631,18 @@ public final class LedgerJourney {
     editingApplication = nil
     mutableStore = nil
     openedStore = nil
+    openedStoreIsWritable = false
+    exportRow = nil
     snapshot = nil
     balanceReceipt = nil
     lastBulkEdit = nil
     ledgerURL = nil
     canonicalURL = nil
-    importDestination = nil
+    pendingImport?.discard()
+    pendingImport = nil
+    pendingUpdate?.discard()
+    pendingUpdate = nil
+    updateFailure = nil
   }
 
   // MARK: To Review (#238)
@@ -625,8 +723,10 @@ public final class LedgerJourney {
   /// the read after it run off the main thread, so a large selection doesn't freeze the
   /// window (#246); the bulk bar shows progress and Quit waits for the write.
   public func applyBulkEdit(_ plan: LedgerBulkEditPlan, createdAt: UTCInstant) async throws {
+    let deletes = plan.change == .delete
     try await writeInBackground(
-      .bulkEditing(count: plan.changeCount), "Changing entries",
+      deletes ? .deleting(count: plan.changeCount) : .bulkEditing(count: plan.changeCount),
+      deletes ? "Deleting entries" : "Changing entries",
       write: { try $0.applyBulkEdit(plan, createdAt: createdAt) },
       written: { self.lastBulkEdit = $0 })
   }
@@ -636,10 +736,50 @@ public final class LedgerJourney {
   /// off the main thread like the change itself.
   public func revertLastBulkEdit(createdAt: UTCInstant) async throws {
     guard let receipt = lastBulkEdit else { throw LedgerApplication.Error.invalidCommand }
+    let count = receipt.entries.count
+    let deleted = receipt.change == .delete
     try await writeInBackground(
-      .revertingBulkEdit(count: receipt.entries.count), "Reverting a bulk change",
+      deleted ? .restoring(count: count) : .revertingBulkEdit(count: count),
+      deleted ? "Restoring entries" : "Reverting a bulk change",
       write: { try $0.revertBulkEdit(receipt, createdAt: createdAt) },
       written: { _ in self.lastBulkEdit = nil })
+  }
+
+  /// Deletes one entry the way a bulk delete does, so it can be taken back in one step: a transfer
+  /// goes with its fee, a split line with its purchase.
+  public func deleteTransaction(_ transactionID: String, createdAt: UTCInstant) async throws {
+    try await applyBulkEdit(
+      planBulkEdit(.delete, transactionIDs: [transactionID]), createdAt: createdAt)
+  }
+
+  /// Deletes a split purchase with every line, so it can be taken back in one step.
+  public func deleteSplit(purchaseID: String, createdAt: UTCInstant) async throws {
+    guard
+      let line = snapshot?.transactions.first(where: { entry in
+        entry.id == purchaseID
+          || entry.currentRevision.draft.sourceLiterals.contains {
+            $0.field == "split.purchaseID" && $0.literal == purchaseID
+          }
+      })
+    else { throw LedgerApplication.Error.invalidCommand }
+    try await deleteTransaction(line.id, createdAt: createdAt)
+  }
+
+  /// Brings deleted entries back with everything they had (#236). When that covers the last
+  /// bulk delete, its Undo Delete has nothing left to do and goes away.
+  public func reopenTransactions(_ transactionIDs: [String], createdAt: UTCInstant) async throws {
+    guard !transactionIDs.isEmpty else { return }
+    try await writeInBackground(
+      .restoring(count: transactionIDs.count), "Restoring entries",
+      write: { try $0.reopenTransactions(transactionIDs, createdAt: createdAt) },
+      written: { reopened in
+        let ids = Set(reopened.map(\.transactionID))
+        if let last = self.lastBulkEdit, last.change == .delete,
+          last.entries.contains(where: { ids.contains($0.transactionID) })
+        {
+          self.lastBulkEdit = nil
+        }
+      })
   }
 
   /// Runs one write and the read after it off the main thread, with `work` showing and Quit
@@ -672,6 +812,55 @@ public final class LedgerJourney {
     lastFailure = nil
   }
 
+  // MARK: Undo (#174)
+
+  /// Every command reads the ledger again when it is done, so comparing the two readings says
+  /// what it did, whichever command it was.
+  private func noteEntryChange(since old: LedgerStore.LedgerReadSnapshot?) {
+    guard let snapshot else {
+      lastEntryChange = nil
+      return
+    }
+    guard let old, isEditing, !isUndoing,
+      let change = try? LedgerEntryChange.between(old, snapshot)
+    else { return }
+    entryChangeCount += 1
+    lastEntryChange = (entryChangeCount, change)
+  }
+
+  /// Takes a change back, or does it again when given its reverse. Off the main thread, because
+  /// it can be an import of thousands of entries.
+  package func undo(_ change: LedgerEntryChange, createdAt: UTCInstant) async throws {
+    if !isEditing { try performBeginEditing() }
+    isUndoing = true
+    defer { isUndoing = false }
+    try await writeInBackground(
+      .revertingBulkEdit(count: change.entries.count), "Undoing a change",
+      write: { try $0.undo(change, createdAt: createdAt) }, written: { _ in })
+    // The notice offers to revert a bulk change only while that still stands.
+    if let last = lastBulkEdit, let snapshot {
+      let current = Set(snapshot.transactions.map(\.currentRevision.id))
+      if !last.entries.allSatisfy({ current.contains($0.afterRevisionID) }) { lastBulkEdit = nil }
+    }
+  }
+
+  package static func undoMessage(for error: any Error) -> String {
+    if case LedgerEntryChangeRefusal.changedSince(let count) = error {
+      return count == 1
+        ? "Not undone: the entry was changed again since, so nothing was touched."
+        : "Not undone: \(count) of the entries were changed again since, so nothing was touched."
+    }
+    return "Not undone, and nothing was changed. The account or category it used may be closed now."
+  }
+
+  package static func restoreMessage(for error: any Error) -> String {
+    if case LedgerEntryChangeRefusal.refundNeedsExpense = error {
+      return "The refund was not restored: the expense it pays back is deleted. Restore the expense first, or select both."
+    }
+    return editFailureMessage(
+      for: error, otherwise: "The entries could not be restored. Nothing was changed.")
+  }
+
   /// Lets go of the last bulk change's receipt: the person dismissed the notice.
   public func forgetLastBulkEdit() { lastBulkEdit = nil }
 
@@ -698,8 +887,8 @@ public final class LedgerJourney {
         : "\(count) entries are on a closed account; reopen it to change them. Nothing was changed."
     case LedgerBulkEditRefusal.closedEntries(let count):
       return count == 1
-        ? "1 of these entries is closed and can't be changed. Nothing was changed."
-        : "\(count) of these entries are closed and can't be changed. Nothing was changed."
+        ? "1 of these entries is deleted. Restore it first to change it. Nothing was changed."
+        : "\(count) of these entries are deleted. Restore them first to change them. Nothing was changed."
     case LedgerBulkEditRefusal.nothingToChange:
       return "Every selected entry is already like that. Nothing was changed."
     case LedgerBulkEditRefusal.changedSince(let count):
@@ -711,6 +900,10 @@ public final class LedgerJourney {
       return count == 1
         ? "1 entry already has \(most) tags, the most an entry can have. Nothing was changed."
         : "\(count) entries already have \(most) tags, the most an entry can have. Nothing was changed."
+    case LedgerBulkEditRefusal.expensesHaveRefunds(let count):
+      return count == 1
+        ? "1 expense has a refund. Delete the refund first, or select it too. Nothing was changed."
+        : "\(count) expenses have refunds. Delete the refunds first, or select them too. Nothing was changed."
     case LedgerStore.Error.revisionConflict:
       return "Some of these entries changed while you were choosing. Nothing was changed; try again."
     default:
@@ -768,7 +961,7 @@ public final class LedgerJourney {
       _ = try application.correctDate(
         transactionID: transactionID, expectedCurrentRevisionID: current.id, day: day,
         createdAt: createdAt)
-      snapshot = try application.snapshot()
+      try showSaved(application)
     } catch {
       snapshot = try? application.snapshot()
       throw error
@@ -785,7 +978,7 @@ public final class LedgerJourney {
       _ = try application.editEntry(
         transactionID: transactionID, expectedCurrentRevisionID: expectedRevisionID, to: edit,
         createdAt: createdAt)
-      snapshot = try application.snapshot()
+      try showSaved(application)
       lastFailure = nil
     } catch {
       snapshot = try? application.snapshot()
@@ -806,13 +999,16 @@ public final class LedgerJourney {
         _ = try application.tombstoneTransaction(
           transactionID: transactionID, expectedCurrentRevisionID: current.id, createdAt: createdAt)
       }
-      snapshot = try application.snapshot()
+      try showSaved(application)
     } catch {
       snapshot = try? application.snapshot()
       throw error
     }
   }
 
+  /// A new entry with the same amounts, category, note and tags. A currency transfer keeps the
+  /// rate it was made at and a refund stays one, but a copy is never part of the split, plan or
+  /// repeating rule the original belongs to.
   public func copyTransaction(transactionID: String, createdAt: UTCInstant) throws
     -> LedgerTransactionRevision
   {
@@ -829,12 +1025,15 @@ public final class LedgerJourney {
         $0.field == LedgerTransactionDraft.refundCategoryField || $0.field.hasPrefix("conversion.")
       },
       origin: try LedgerOrigin.macNative())
+    let active = Set(snapshot?.tags.filter { $0.lifecycle == .active }.map(\.id) ?? [])
+    let tags = try LedgerTagLinks(
+      snapshot?.tags(forRevision: current.id).tagIDs.filter(active.contains) ?? [])
     let key = SHA256.hash(
       data: Data("mac-native-copy:\(transactionID):\(createdAt.epochMilliseconds)".utf8)
     ).map { String(format: "%02x", $0) }.joined()
     let revision = try application.createTransaction(
-      idempotencyKey: key, draft: draft, createdAt: createdAt)
-    snapshot = try application.snapshot()
+      idempotencyKey: key, draft: draft, createdAt: createdAt, tags: tags)
+    try showSaved(application)
     return revision
   }
 
@@ -1154,8 +1353,14 @@ public final class LedgerJourney {
     guard destination.isFileURL, !FileManager.default.fileExists(atPath: destination.path) else {
       throw LedgerApplication.Error.invalidCommand
     }
-    try refuseWhenReceiptsArePresent()
-    let exported = try exportPackage()
+    guard let store = readableStore else { throw LedgerApplication.Error.invalidCommand }
+    return try Self.writePackage(of: store, to: destination)
+  }
+
+  nonisolated private static func writePackage(of store: LedgerStore, to destination: URL) throws
+    -> Bool
+  {
+    let exported = try mergeablePackage(of: store)
     let data = try LedgerPortablePackageFile.encode(
       manifest: exported.manifest, payload: exported.payload)
     do {
@@ -1171,19 +1376,32 @@ public final class LedgerJourney {
   /// receipts, or otherwise not representable) is a known limit with a 1:1 backup as the answer, so it
   /// is never shown as a failed integrity check.
   private func backupExportRow() -> SurfaceRow {
-    let detail: String
+    if isWritingInBackground {
+      return exportRow?.row
+        ?? SurfaceRow(id: "manifest-limit", title: "Portable package", detail: "Checking…")
+    }
+    func limit(_ detail: String) -> SurfaceRow {
+      SurfaceRow(id: "manifest-limit", title: "Portable package", detail: detail)
+    }
     do {
       try refuseWhenReceiptsArePresent()
-      _ = try exportPackage()
-      return SurfaceRow(id: "manifest", title: "Portable package", detail: "Ready to export")
     } catch ReceiptAttachmentError.receiptsCannotTravelInPackages {
-      detail = "Has receipts · use Save 1:1 backup"
-    } catch LedgerApplication.Error.packageTooLarge {
-      detail = "Too large · use Save 1:1 backup"
+      return limit("Has receipts · use Save 1:1 backup")
     } catch {
-      detail = "Not available · use Save 1:1 backup"
+      return limit("Not available · use Save 1:1 backup")
     }
-    return SurfaceRow(id: "manifest-limit", title: "Portable package", detail: detail)
+    if let exportRow, exportRow.snapshotGeneration == snapshotGeneration { return exportRow.row }
+    let row: SurfaceRow
+    do {
+      _ = try exportPackage()
+      row = SurfaceRow(id: "manifest", title: "Portable package", detail: "Ready to export")
+    } catch LedgerApplication.Error.packageTooLarge {
+      row = limit("Too large · use Save 1:1 backup")
+    } catch {
+      row = limit("Not available · use Save 1:1 backup")
+    }
+    exportRow = (snapshotGeneration, row)
+    return row
   }
 
   package static func packageExportFailureMessage(for error: any Swift.Error) -> String {
@@ -1203,13 +1421,13 @@ public final class LedgerJourney {
   package static func packageExportSuccessMessage(includesImportHistory: Bool) -> String {
     guard includesImportHistory else { return "Portable package exported." }
     return
-      "Portable package exported with its imported Money Manager history. It restores only on a Mac that has this ledger's receipt key (kept in this app's private storage, or in the Keychain when that setting is on) and on this version of Ledger Atlas. Keep the original Money Manager backup (.mmbak) and an XLSX export as fallbacks."
+      "Portable package exported with its imported Money Manager history. Another Mac needs this version of Ledger Atlas and this ledger's receipt key to import it: choose Save recovery key… once and take that file along. Keep the original Money Manager backup (.mmbak) and an XLSX export as fallbacks."
   }
 
   // MARK: XLSX exchange (LA-040)
 
   /// Largest workbook the import reads, matching the archive reader's total limit.
-  static let maximumXLSXImportBytes = 256 << 20
+  nonisolated static let maximumXLSXImportBytes = 256 << 20
 
   /// Writes the open ledger as an XLSX workbook, deleted records included and marked.
   /// The save panel has already asked before replacing an existing file.
@@ -1302,18 +1520,24 @@ public final class LedgerJourney {
   }
 
   public func restoreCanonicalBackup(from source: URL, to destination: URL) throws {
-    guard source.standardizedFileURL != destination.standardizedFileURL else {
-      throw LedgerApplication.Error.invalidCommand
-    }
-    guard !FileManager.default.fileExists(atPath: destination.path) else {
-      throw LedgerApplication.Error.invalidCommand
-    }
-    let sourceStore = try LedgerStore.openReadOnly(at: source)
-    try sourceStore.backupCanonicalDatabase(to: destination)
+    try Self.copyBackup(from: source, to: destination)
     openLedger(destination)
   }
 
+  nonisolated private static func copyBackup(from source: URL, to destination: URL) throws {
+    guard source.standardizedFileURL != destination.standardizedFileURL,
+      !FileManager.default.fileExists(atPath: destination.path)
+    else { throw LedgerApplication.Error.invalidCommand }
+    try LedgerStore.openReadOnly(at: source).backupCanonicalDatabase(to: destination)
+  }
+
   public func restorePortablePackage(from source: URL, to destination: URL) throws {
+    adopt(try Self.buildLedger(fromPackageAt: source, at: destination), at: destination)
+  }
+
+  nonisolated private static func buildLedger(fromPackageAt source: URL, at destination: URL)
+    throws -> BuiltLedger
+  {
     guard source.isFileURL, destination.isFileURL,
       source.standardizedFileURL != destination.standardizedFileURL,
       !FileManager.default.fileExists(atPath: destination.path)
@@ -1328,14 +1552,19 @@ public final class LedgerJourney {
     let package: (manifest: LedgerExportManifest, payload: Data)
     do { package = try LedgerPortablePackageFile.decode(data) }
     catch { throw LedgerApplication.Error.invalidCommand }
-    try createLedger(from: package, at: destination)
+    return try buildLedger(from: package, at: destination)
   }
 
-  /// Builds a new ledger at `destination` from a package and switches to it. If any step fails,
-  /// the half-made file is removed and the open ledger stays as it was.
-  private func createLedger(
+  /// Switches to a ledger `buildLedger` made.
+  private func adopt(_ built: BuiltLedger, at url: URL) {
+    adoptValidatedLedger(built.store, snapshot: built.snapshot, at: url)
+  }
+
+  /// Builds a new ledger at `destination` from a package. If any step fails, the half-made file
+  /// is removed; the open ledger isn't touched.
+  nonisolated private static func buildLedger(
     from package: (manifest: LedgerExportManifest, payload: Data), at destination: URL
-  ) throws {
+  ) throws -> BuiltLedger {
     guard destination.isFileURL, !FileManager.default.fileExists(atPath: destination.path) else {
       throw LedgerApplication.Error.invalidCommand
     }
@@ -1343,8 +1572,7 @@ public final class LedgerJourney {
     do {
       let application = LedgerApplication(store: created.store)
       try application.importPackage(manifest: package.manifest, payload: package.payload)
-      let snapshot = try created.store.readSnapshot()
-      adoptValidatedLedger(created.store, snapshot: snapshot, at: destination)
+      return BuiltLedger(store: created.store, snapshot: try created.store.readSnapshot())
     } catch {
       _ = LedgerStoreLifecycle.discardCreated(created, at: destination)
       switch error as? LedgerApplication.Error {
@@ -1362,7 +1590,7 @@ public final class LedgerJourney {
     switch error as? LedgerApplication.Error {
     case .packageReceiptKeyMissing:
       return
-        "This package holds imported Money Manager history signed with a key this Mac doesn't have. Restore the SQLite backup instead, or open the package on the Mac that made it. Nothing was changed."
+        "This package holds imported Money Manager history signed with a key this Mac doesn't have. Import it again and choose the recovery key saved on the Mac that made it (Backup > Save recovery key…). Nothing was changed."
     case .packageSchemaMismatch:
       return
         "This package's imported history was written by a different version of Ledger Atlas. Update Ledger Atlas on both Macs, or restore the SQLite backup instead. Nothing was changed."
@@ -1377,7 +1605,7 @@ public final class LedgerJourney {
 
   /// Reads a backup the person picked as a package: either an exact SQLite backup or a
   /// portable package file. Nothing is written.
-  public static func incomingPackage(from source: URL) throws
+  nonisolated public static func incomingPackage(from source: URL) throws
     -> (manifest: LedgerExportManifest, payload: Data)
   {
     if let store = try? LedgerStore.openReadOnly(at: source) {
@@ -1426,7 +1654,9 @@ public final class LedgerJourney {
     let merged = try LedgerApplication.mergedPackage(
       current: try exportPackage(), incoming: incoming)
     let before = transactionIDs
-    try createLedger(from: (merged.manifest, merged.payload), at: destination)
+    adopt(
+      try Self.buildLedger(from: (merged.manifest, merged.payload), at: destination),
+      at: destination)
     // Entries keep their IDs through a merge, so what is new came from the backup.
     sendAddedEntriesToReview(since: before)
     return merged.summary
@@ -1437,8 +1667,10 @@ public final class LedgerJourney {
   /// is left unchanged, so it can be reopened to undo the reset.
   public func resetLedger(_ scope: LedgerResetScope, at destination: URL) throws {
     guard let snapshot else { throw LedgerApplication.Error.invalidCommand }
-    try createLedger(
-      from: try LedgerApplication.resetPackage(from: snapshot, scope: scope), at: destination)
+    adopt(
+      try Self.buildLedger(
+        from: try LedgerApplication.resetPackage(from: snapshot, scope: scope), at: destination),
+      at: destination)
   }
 
   /// The words shown before a merge, from counts only.
@@ -1483,8 +1715,20 @@ public final class LedgerJourney {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     let revision = try application.createTransaction(
       idempotencyKey: idempotencyKey, draft: draft, createdAt: createdAt, tags: tags)
-    snapshot = try application.snapshot()
+    try showSaved(application)
     return revision
+  }
+
+  /// The change is in the ledger, but the ledger could not be read again to show it.
+  struct SavedButNotShown: Error {}
+
+  /// Shows the ledger as it is after a save. A save that went in must never be reported as
+  /// "Nothing was changed" because the read after it failed.
+  private func showSaved(_ application: LedgerApplication) throws {
+    do { snapshot = try application.snapshot() } catch {
+      guard let again = try? application.snapshot() else { throw SavedButNotShown() }
+      snapshot = again
+    }
   }
 
   /// Reads the open ledger again, for work that must not start from a stale screen.
@@ -1496,76 +1740,86 @@ public final class LedgerJourney {
   public func createAccount(_ account: LedgerAccount) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.createAccount(account)
-    snapshot = try application.snapshot()
+    try showSaved(application)
+  }
+
+  func createAccount(
+    _ account: LedgerAccount, openingKey: String, opening: LedgerTransactionDraft,
+    createdAt: UTCInstant
+  ) throws {
+    guard let application else { throw LedgerApplication.Error.invalidCommand }
+    try application.createAccount(
+      account, openingKey: openingKey, opening: opening, createdAt: createdAt)
+    try showSaved(application)
   }
 
   public func createAccountGroup(_ group: LedgerAccountGroup) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.createAccountGroup(group)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func updateAccount(_ account: LedgerAccount) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.updateAccount(account)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func updateAccountGroup(_ group: LedgerAccountGroup) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.updateAccountGroup(group)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func tombstoneAccount(_ accountID: String) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.tombstoneAccount(accountID)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func createCategory(_ category: LedgerCategory) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.createCategory(category)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func updateCategory(_ category: LedgerCategory) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.updateCategory(category)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func tombstoneCategory(_ categoryID: String) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.tombstoneCategory(categoryID)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func createTag(_ tag: LedgerTag) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.createTag(tag)
-    snapshot = try application.snapshot()
+    try showSaved(application)
     lastFailure = nil
   }
 
   public func updateTag(_ tag: LedgerTag) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.updateTag(tag)
-    snapshot = try application.snapshot()
+    try showSaved(application)
     lastFailure = nil
   }
 
   public func saveTransactionTemplate(_ template: LedgerTransactionTemplate) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.saveTransactionTemplate(template)
-    snapshot = try application.snapshot()
+    try showSaved(application)
     lastFailure = nil
   }
 
   public func saveMemo(_ memo: LedgerMemo) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.saveMemo(memo)
-    snapshot = try application.snapshot()
+    try showSaved(application)
     lastFailure = nil
   }
 
@@ -1745,7 +1999,7 @@ public final class LedgerJourney {
         destinationAmount: destinationAmount, conversion: conversion, fee: fee,
         feeAccountID: feeAccountID, feeCategoryID: feeCategoryID, occurredAt: occurredAt,
         origin: origin, createdAt: createdAt)
-      snapshot = try application.snapshot()
+      try showSaved(application)
       return result
     } catch {
       snapshot = try? application.snapshot()
@@ -1763,7 +2017,7 @@ public final class LedgerJourney {
       let result = try application.createSplit(
         idempotencyKey: idempotencyKey, accountID: accountID, parentAmount: parentAmount,
         components: components, occurredAt: occurredAt, origin: origin, createdAt: createdAt)
-      snapshot = try application.snapshot()
+      try showSaved(application)
       return result
     } catch {
       snapshot = try? application.snapshot()
@@ -1777,7 +2031,7 @@ public final class LedgerJourney {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     do {
       let purchase = try application.createSplit(draft, createdAt: createdAt)
-      snapshot = try application.snapshot()
+      try showSaved(application)
       return purchase
     } catch {
       snapshot = try? application.snapshot()
@@ -1791,7 +2045,7 @@ public final class LedgerJourney {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     do {
       let purchase = try application.editSplit(draft, createdAt: createdAt)
-      snapshot = try application.snapshot()
+      try showSaved(application)
       lastFailure = nil
       return purchase
     } catch {
@@ -1804,7 +2058,7 @@ public final class LedgerJourney {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     do {
       try application.closeSplit(purchaseID: purchaseID, createdAt: createdAt)
-      snapshot = try application.snapshot()
+      try showSaved(application)
       lastFailure = nil
     } catch {
       snapshot = try? application.snapshot()
@@ -1826,25 +2080,25 @@ public final class LedgerJourney {
   public func createRecurrence(_ rule: LedgerRecurrenceRule) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.createRecurrence(rule)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func createBudget(_ budget: LedgerBudget) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.createBudget(budget)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func updateBudget(_ budget: LedgerBudget) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.updateBudget(budget)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func updateInstallmentPlan(_ plan: LedgerInstallmentPlan) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.updateInstallmentPlan(plan)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   /// Cancels a plan and closes its payments dated after `today` (#266).
@@ -1853,13 +2107,13 @@ public final class LedgerJourney {
   ) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.cancelInstallmentPlan(id: id, after: today, createdAt: createdAt)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func updateRecurrence(_ rule: LedgerRecurrenceRule, scope: LedgerEditScope) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.updateRecurrence(rule, scope: scope)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func generateOccurrences(
@@ -1888,8 +2142,7 @@ public final class LedgerJourney {
 
   public func exportPackage() throws -> (manifest: LedgerExportManifest, payload: Data) {
     if let application { return try application.exportPackage() }
-    guard !isWritingInBackground, let ledgerURL else { throw LedgerApplication.Error.invalidCommand }
-    let store = try LedgerStore.openReadOnly(at: ledgerURL)
+    guard let store = readableStore else { throw LedgerApplication.Error.invalidCommand }
     return try LedgerApplication(store: store).exportPackage()
   }
 
@@ -1900,7 +2153,7 @@ public final class LedgerJourney {
     guard !isWritingInBackground else { throw LedgerApplication.Error.invalidCommand }
     if let application, ledgerURL == url {
       try application.importPackage(manifest: manifest, payload: payload)
-      snapshot = try application.snapshot()
+      try showSaved(application)
       balanceReceipt = Self.savedReceipt(
         at: url, store: readableStore, snapshot: snapshot)
       clearReviewQueue()
@@ -1912,7 +2165,7 @@ public final class LedgerJourney {
     try application.importPackage(manifest: manifest, payload: payload)
     mutableStore = store
     self.editingApplication = application
-    snapshot = try application.snapshot()
+    try showSaved(application)
     balanceReceipt = Self.savedReceipt(at: url, store: store, snapshot: snapshot)
     canonicalURL = url
     ledgerURL = url
@@ -1931,7 +2184,7 @@ public final class LedgerJourney {
       _ = try application.correctTransaction(
         transactionID: transactionID, expectedCurrentRevisionID: expectedRevisionID, draft: draft,
         createdAt: createdAt, tags: tags)
-      snapshot = try application.snapshot()
+      try showSaved(application)
     } catch {
       snapshot = try? application.snapshot()
       throw error
@@ -2075,9 +2328,9 @@ public final class LedgerJourney {
           id: "transactions-count", title: "Transactions",
           detail: "\(snapshot.transactions.count)"),
         SurfaceRow(
-          id: "unresolved-types", title: "Unresolved source types",
+          id: "unresolved-types", title: "Rows Ledger Atlas doesn't know",
           detail: certificationBlocked
-            ? "\(unresolved) (lossless certification blocked)" : "\(unresolved)"),
+            ? "\(unresolved) (kept in the import record, not shown as entries)" : "\(unresolved)"),
       ]
       if let income = report?.rows.first(where: { $0.id == "income" }),
         let expense = report?.rows.first(where: { $0.id == "expense" }),
@@ -2114,6 +2367,230 @@ public final class LedgerJourney {
       ]
     }
   }
+}
+
+// MARK: Work on files off the main thread (#189, #224)
+
+extension LedgerJourney {
+  /// Runs `body` off the main thread, with `title` showing, edits refused and Quit waiting. Nil
+  /// when the ledger was closed, replaced or locked meanwhile: the caller stops without a word,
+  /// and a file the work finished stays.
+  package func workOnFile<Value: Sendable>(
+    _ title: String, _ body: @escaping @Sendable () throws -> Value
+  ) async throws -> Value? {
+    guard backgroundWork == nil else { throw LedgerApplication.Error.invalidCommand }
+    backgroundWork = .workingOnFile(title)
+    defer { backgroundWork = nil }
+    let started = generation
+    let token = LedgerQuitGuard.shared.begin(title)
+    defer { token.end() }
+    let hold = beforeBackgroundWrite
+    let result = await Task.detached(priority: .userInitiated) {
+      hold()
+      return Result { try body() }
+    }.value
+    guard generation == started else { return nil }
+    return try result.get()
+  }
+
+  /// `backupCanonicalLedger` off the main thread.
+  package func backUpInBackground(to destination: URL) async throws -> String? {
+    guard let store = readableStore, let source = ledgerURL ?? canonicalURL,
+      source.standardizedFileURL != destination.standardizedFileURL
+    else { throw LedgerApplication.Error.invalidCommand }
+    let open = OpenStore(store: store)
+    return try await workOnFile("Saving the backup…") {
+      try open.store.backupCanonicalDatabase(to: destination)
+    }
+  }
+
+  /// What a picked backup holds, for the question before it is restored.
+  package struct BackupContents: Equatable, Sendable {
+    package let accounts: Int
+    package let transactions: Int
+    package let categories: Int
+  }
+
+  /// Opens and checks a backup without changing it.
+  package func checkBackupInBackground(_ source: URL) async throws -> BackupContents? {
+    try await workOnFile("Checking the backup…") {
+      let snapshot = try LedgerStore.openReadOnly(at: source).readSnapshot()
+      return BackupContents(
+        accounts: snapshot.accounts.count, transactions: snapshot.transactions.count,
+        categories: snapshot.categories.count)
+    }
+  }
+
+  /// Copies a backup to a new ledger at `destination`. The caller opens it. False when the
+  /// ledger was closed or locked meanwhile.
+  package func restoreBackupInBackground(from source: URL, to destination: URL) async throws
+    -> Bool
+  {
+    let finished: Void? = try await workOnFile("Restoring the backup…") {
+      try Self.copyBackup(from: source, to: destination)
+    }
+    return finished != nil
+  }
+
+  /// `exportPortablePackage` off the main thread.
+  package func exportPackageInBackground(to destination: URL) async throws -> Bool? {
+    guard let store = readableStore, destination.isFileURL,
+      !FileManager.default.fileExists(atPath: destination.path)
+    else { throw LedgerApplication.Error.invalidCommand }
+    let open = OpenStore(store: store)
+    return try await workOnFile("Exporting the package…") {
+      try Self.writePackage(of: open.store, to: destination)
+    }
+  }
+
+  /// `restorePortablePackage` off the main thread. False when the ledger was closed meanwhile.
+  package func restorePackageInBackground(from source: URL, to destination: URL) async throws
+    -> Bool
+  {
+    let built = try await workOnFile("Importing the package…") {
+      try Self.buildLedger(fromPackageAt: source, at: destination)
+    }
+    guard let built else { return false }
+    adopt(built, at: destination)
+    return true
+  }
+
+  /// Checks a recovery key file against the package at `source` and stores it (#225). Nil when
+  /// the ledger was closed meanwhile.
+  package func installRecoveryKeyInBackground(_ key: Data, forPackageAt source: URL) async throws
+    -> Result<Void, any Error>?
+  {
+    try await workOnFile("Checking the recovery key…") {
+      Result {
+        let data = try Data(contentsOf: source, options: .mappedIfSafe)
+        try LedgerReceiptTrust.installRecoveryKey(
+          key, forPackage: LedgerPortablePackageFile.decode(data).payload)
+      }
+    }
+  }
+
+  /// Reads the backup at `source` and works out what merging it would add.
+  package func previewMergeInBackground(from source: URL) async throws -> MergePreview? {
+    guard let store = readableStore else { throw LedgerApplication.Error.invalidCommand }
+    let open = OpenStore(store: store)
+    return try await workOnFile("Comparing the ledgers…") {
+      let incoming = try Self.incomingPackage(from: source)
+      let merged = try LedgerApplication.mergedPackage(
+        current: try Self.mergeablePackage(of: open.store), incoming: incoming)
+      return MergePreview(
+        manifest: incoming.manifest, payload: incoming.payload, summary: merged.summary)
+    }
+  }
+
+  package struct MergePreview: Sendable {
+    let manifest: LedgerExportManifest
+    let payload: Data
+    package let summary: LedgerMergeSummary
+  }
+
+  /// `mergeIntoNewLedger` off the main thread. False when the ledger was closed meanwhile.
+  package func mergeInBackground(_ preview: MergePreview, at destination: URL) async throws
+    -> Bool
+  {
+    guard let store = readableStore else { throw LedgerApplication.Error.invalidCommand }
+    let open = OpenStore(store: store)
+    let before = transactionIDs
+    let built = try await workOnFile("Merging the backup…") {
+      let merged = try LedgerApplication.mergedPackage(
+        current: try Self.mergeablePackage(of: open.store),
+        incoming: (preview.manifest, preview.payload))
+      return try Self.buildLedger(from: (merged.manifest, merged.payload), at: destination)
+    }
+    guard let built else { return false }
+    adopt(built, at: destination)
+    sendAddedEntriesToReview(since: before)
+    return true
+  }
+
+  /// `resetLedger` off the main thread. False when the ledger was closed meanwhile.
+  package func resetInBackground(_ scope: LedgerResetScope, at destination: URL) async throws
+    -> Bool
+  {
+    guard let snapshot else { throw LedgerApplication.Error.invalidCommand }
+    let built = try await workOnFile("Making the new ledger…") {
+      try Self.buildLedger(
+        from: try LedgerApplication.resetPackage(from: snapshot, scope: scope), at: destination)
+    }
+    guard let built else { return false }
+    adopt(built, at: destination)
+    return true
+  }
+
+  /// `exportXLSX` off the main thread. False when the ledger was closed meanwhile.
+  package func exportXLSXInBackground(to destination: URL) async throws -> Bool {
+    guard destination.isFileURL, let store = readableStore else {
+      throw LedgerApplication.Error.invalidCommand
+    }
+    let open = OpenStore(store: store)
+    let finished: Void? = try await workOnFile("Exporting the workbook…") {
+      let content = LedgerXLSXExchange.Content(snapshot: try open.store.readSnapshot())
+      try SavedFile.write(LedgerXLSXExchange.xlsxData(content), to: destination, replacing: true)
+    }
+    return finished != nil
+  }
+
+  /// `planXLSXImport` off the main thread.
+  package func planXLSXImportInBackground(from source: URL) async throws
+    -> LedgerXLSXImportPlan?
+  {
+    guard source.isFileURL, let store = readableStore else {
+      throw LedgerApplication.Error.invalidCommand
+    }
+    let open = OpenStore(store: store)
+    return try await workOnFile("Reading the workbook…") {
+      let data = try Self.readRegularFile(source, maximumBytes: Self.maximumXLSXImportBytes)
+      return try LedgerApplication(store: open.store)
+        .planXLSXImport(LedgerXLSXExchange.content(fromXLSX: data))
+    }
+  }
+
+  /// Reads a statement downloaded from a bank (#174). Nil when the ledger was closed meanwhile.
+  package func readBankFileInBackground(from source: URL) async throws -> LedgerBankFile? {
+    guard source.isFileURL else { throw LedgerBankFile.Error.unreadable }
+    return try await workOnFile("Reading the bank file…") {
+      try LedgerBankFile(
+        data: Self.readRegularFile(source, maximumBytes: LedgerBankFile.maximumBytes))
+    }
+  }
+
+  /// `applyXLSXImport` off the main thread.
+  package func applyXLSXImportInBackground(
+    _ plan: LedgerXLSXImportPlan, createdAt: UTCInstant, named title: String = "Importing the workbook…"
+  ) async throws {
+    let before = transactionIDs
+    try await writeInBackground(
+      .workingOnFile(title), "Importing a file",
+      write: { try $0.applyXLSXImport(plan, createdAt: createdAt) },
+      written: { self.sendAddedEntriesToReview(since: before) })
+  }
+
+  /// The ledger as a package, unless it holds receipts, which can't travel in one yet.
+  nonisolated private static func mergeablePackage(of store: LedgerStore) throws
+    -> (manifest: LedgerExportManifest, payload: Data)
+  {
+    guard try store.receiptAttachments().isEmpty else {
+      throw ReceiptAttachmentError.receiptsCannotTravelInPackages
+    }
+    return try LedgerApplication(store: store).exportPackage()
+  }
+}
+
+/// The open ledger's store, handed to work off the main thread (#189). Sound for the same reason
+/// as `BackgroundWriter`: `readableStore` and `application` are nil until that work ends.
+private struct OpenStore: @unchecked Sendable {
+  let store: LedgerStore
+}
+
+/// A ledger made off the main thread. Sound for the same reason as `OpenedImport`: the task that
+/// made it is done with it when it hands it over.
+private struct BuiltLedger: @unchecked Sendable {
+  let store: LedgerStore
+  let snapshot: LedgerStore.LedgerReadSnapshot
 }
 
 /// The ledger handed to a bulk write off the main thread (#246). Invariant that makes the

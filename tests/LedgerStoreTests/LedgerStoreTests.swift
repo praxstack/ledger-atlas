@@ -72,22 +72,25 @@ import Testing
   #expect(!CanonicalLedgerHealth.isHealthy(categoryDatabase))
   sqlite3_close(categoryDatabase)
 
-  let tombstoneDatabase = try makeCanonicalDatabase()
-  try execute(
-    tombstoneDatabase,
-    """
-    BEGIN;
-    INSERT INTO ledger_origin VALUES ('\(origin.id)', 'synthetic', NULL);
-    INSERT INTO ledger_account VALUES ('\(accountID)', 'Cash', 'USD', '\(origin.id)', 'active');
-    INSERT INTO ledger_transaction VALUES ('\(transactionID)', '\(secondID)');
-    INSERT INTO ledger_transaction_revision VALUES ('\(firstID)', '\(transactionID)', 1, NULL, NULL, 'adjustment', 0, 1970, 1, 1, 0, 0, 0, 0, 'fixed', '0', 'millisecond', 0, NULL, NULL, '\(origin.id)', 'tombstoned', 1);
-    INSERT INTO ledger_transaction_revision VALUES ('\(secondID)', '\(transactionID)', 2, '\(firstID)', NULL, 'adjustment', 0, 1970, 1, 1, 0, 0, 0, 0, 'fixed', '0', 'millisecond', 0, NULL, NULL, '\(origin.id)', 'active', 2);
-    INSERT INTO ledger_transaction_effect VALUES ('\(firstID)', '\(accountID)', 'increase', '1', 'USD');
-    INSERT INTO ledger_transaction_effect VALUES ('\(secondID)', '\(accountID)', 'increase', '1', 'USD');
-    COMMIT;
-    """)
-  #expect(!CanonicalLedgerHealth.isHealthy(tombstoneDatabase))
-  sqlite3_close(tombstoneDatabase)
+  // On top of a closing revision comes only a reopening one (#236), never a second closing one.
+  for (next, isHealthy) in [("tombstoned", false), ("active", true)] {
+    let tombstoneDatabase = try makeCanonicalDatabase()
+    try execute(
+      tombstoneDatabase,
+      """
+      BEGIN;
+      INSERT INTO ledger_origin VALUES ('\(origin.id)', 'synthetic', NULL);
+      INSERT INTO ledger_account VALUES ('\(accountID)', 'Cash', 'USD', '\(origin.id)', 'active');
+      INSERT INTO ledger_transaction VALUES ('\(transactionID)', '\(secondID)');
+      INSERT INTO ledger_transaction_revision VALUES ('\(firstID)', '\(transactionID)', 1, NULL, NULL, 'adjustment', 0, 1970, 1, 1, 0, 0, 0, 0, 'fixed', '0', 'millisecond', 0, NULL, NULL, '\(origin.id)', 'tombstoned', 1);
+      INSERT INTO ledger_transaction_revision VALUES ('\(secondID)', '\(transactionID)', 2, '\(firstID)', NULL, 'adjustment', 0, 1970, 1, 1, 0, 0, 0, 0, 'fixed', '0', 'millisecond', 0, NULL, NULL, '\(origin.id)', '\(next)', 2);
+      INSERT INTO ledger_transaction_effect VALUES ('\(firstID)', '\(accountID)', 'increase', '1', 'USD');
+      INSERT INTO ledger_transaction_effect VALUES ('\(secondID)', '\(accountID)', 'increase', '1', 'USD');
+      COMMIT;
+      """)
+    #expect(CanonicalLedgerHealth.isHealthy(tombstoneDatabase) == isHealthy)
+    sqlite3_close(tombstoneDatabase)
+  }
 
   let timestampDatabase = try makeCanonicalDatabase()
   try execute(

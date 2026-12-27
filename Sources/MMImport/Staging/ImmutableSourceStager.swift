@@ -304,7 +304,8 @@ public struct ImmutableSourceStager: Sendable {
       sqlite3_close(database)
       throw StagingError.sourceSQLiteInvalid
     }
-    guard sqlite3_exec(database, "PRAGMA query_only=ON", nil, nil, nil) == SQLITE_OK,
+    guard csqlite_set_defensive(database) == SQLITE_OK,
+      sqlite3_exec(database, "PRAGMA query_only=ON", nil, nil, nil) == SQLITE_OK,
       sqlite3_exec(database, "PRAGMA trusted_schema=OFF", nil, nil, nil) == SQLITE_OK
     else {
       sqlite3_close(database)
@@ -345,6 +346,7 @@ public struct ImmutableSourceStager: Sendable {
     }
     defer { sqlite3_close(database) }
     guard sqlite3_db_readonly(database, "main") == 1,
+      csqlite_set_defensive(database) == SQLITE_OK,
       sqlite3_exec(database, "PRAGMA query_only=ON", nil, nil, nil) == SQLITE_OK,
       sqlite3_exec(database, "PRAGMA trusted_schema=OFF", nil, nil, nil) == SQLITE_OK
     else { throw StagingError.sourceSQLiteInvalid }

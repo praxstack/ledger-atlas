@@ -209,6 +209,101 @@ func recoveryKeyNeverReplacesAKeyOnThisMac() throws {
   }
 }
 
+@Test("a wrong stored key is replaced only when the recovery key opens the ledger")
+func wrongStoredKeyIsReplacedOnlyWhenTheRecoveryKeyOpensTheLedger() throws {
+  let fixture = try V19Fixture(
+    artifactSHA256: CanonicalReceiptDigest.sha256(Data(UUID().uuidString.utf8)))
+  try withPersistedV19Ledger(version: CanonicalLedgerSchema.version, fixture: fixture) { url, _ in
+    let file = try #require(try LedgerReceiptTrust.recoveryKeyFile(for: url))
+    let saved = try LedgerReceiptTrust.recoveryKey(from: file, for: url)
+    defer { try? LedgerReceiptTrust.removeKeyForTesting(account: saved.account) }
+    func recoveryFile(_ key: Data) -> Data {
+      Data(
+        ([LedgerReceiptTrust.recoveryKeyHeader, saved.account, CanonicalReceiptDigest.hex(key), ""]
+          .joined(separator: "\n")).utf8)
+    }
+    var wrong = saved.key
+    wrong[0] ^= 0x01
+    var alsoWrong = saved.key
+    alsoWrong[1] ^= 0x01
+
+    // The right key is stored: it opens the ledger, so nothing replaces it, agreed or not.
+    #expect(!LedgerStore.receiptKeyDoesNotMatch(at: url))
+    #expect(throws: LedgerReceiptTrustError.conflictingKeys) {
+      try LedgerStore.installRecoveryKey(recoveryFile(wrong), for: url, replacing: true)
+    }
+
+    try LedgerReceiptTrust.removeKeyForTesting(account: saved.account)
+    try LedgerReceiptTrust.installRecoveryKey(wrong, account: saved.account)
+    #expect(LedgerStore.receiptKeyDoesNotMatch(at: url))
+    #expect(throws: LedgerStoreLifecycle.Error.receiptKeyMismatch) {
+      _ = try LedgerStoreLifecycle.open(at: url)
+    }
+    // A recovery key that doesn't open the ledger either changes nothing.
+    #expect(throws: LedgerStore.Error.incompatibleCanonicalStore) {
+      try LedgerStore.installRecoveryKey(recoveryFile(alsoWrong), for: url, replacing: true)
+    }
+    // The right one needs the person's word.
+    #expect(throws: LedgerReceiptTrustError.storedKeyIsWrong) {
+      try LedgerStore.installRecoveryKey(file, for: url)
+    }
+    #expect(try LedgerReceiptTrust.key(for: url, create: false) == wrong)
+
+    // Another ledger with the same identity that can't be shown to be free of the stored key
+    // keeps it.
+    let copy = url.deletingLastPathComponent().appendingPathComponent("copy.sqlite")
+    try FileManager.default.copyItem(at: url, to: copy)
+    try Data().write(to: URL(fileURLWithPath: copy.path + "-wal"))
+    #expect(throws: LedgerReceiptTrustError.conflictingKeys) {
+      try LedgerStore.installRecoveryKey(file, for: url, replacing: true, keepingKeyFor: [copy])
+    }
+    #expect(try LedgerReceiptTrust.key(for: url, create: false) == wrong)
+    try FileManager.default.removeItem(atPath: copy.path + "-wal")
+
+    try LedgerStore.installRecoveryKey(
+      file, for: url, replacing: true, keepingKeyFor: [url, copy])
+    #expect(try LedgerReceiptTrust.key(for: url, create: false) == saved.key)
+    #expect(try LedgerStoreLifecycle.open(at: url).disposition == .opened)
+
+    // A replacement cut short: one place has the new key, another still the old one. Choosing
+    // the recovery key again finishes it.
+    try LedgerReceiptTrust.removeKeyForTesting(account: saved.account)
+    _ = try LedgerReceiptKeyFile.store(
+      saved.key, account: saved.account, in: LedgerReceiptTrust.keyDirectory())
+    try #require(try LedgerReceiptTrust.installKeyForTesting(wrong, account: saved.account))
+    let halfway = try LedgerReceiptTrust.storedKeys(account: saved.account)
+    #expect(Set(halfway) == [saved.key, wrong])
+    try LedgerStore.installRecoveryKey(file, for: url, replacing: true)
+    let finished = try LedgerReceiptTrust.storedKeys(account: saved.account)
+    #expect(finished.count >= 2 && Set(finished) == [saved.key])
+  }
+}
+
+@Test("a replaced receipt key file is swapped whole and the old key is kept readable")
+func replacedReceiptKeyFileKeepsTheOldKey() throws {
+  let directory = FileManager.default.temporaryDirectory
+    .appendingPathComponent("replaced-key-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let account = String(repeating: "ab", count: 32)
+  let old = Data(repeating: 1, count: 32)
+  let new = Data(repeating: 2, count: 32)
+  _ = try LedgerReceiptKeyFile.store(old, account: account, in: directory)
+  for _ in 0..<2 {
+    try LedgerReceiptKeyFile.keepReplacedKey(Data("old".utf8), account: account, in: directory)
+  }
+  try LedgerReceiptKeyFile.replace(new, account: account, in: directory)
+  #expect(try LedgerReceiptKeyFile.read(account: account, in: directory) == new)
+  let names = try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
+  #expect(names.count == 2)
+  let kept = try #require(names.first { $0.hasPrefix("Replaced ") })
+  let keptURL = directory.appendingPathComponent(kept)
+  #expect(try Data(contentsOf: keptURL) == Data("old".utf8))
+  let mode = try FileManager.default.attributesOfItem(atPath: keptURL.path)[.posixPermissions]
+  #expect((mode as? NSNumber)?.intValue == 0o600)
+  // The kept file is not taken for a key.
+  #expect(try LedgerReceiptKeyFile.accounts(in: directory) == [account])
+}
+
 @Test("a recovery key file is refused for a different ledger")
 func recoveryKeyFileIsRefusedForAnotherLedger() throws {
   let first = try V19Fixture(

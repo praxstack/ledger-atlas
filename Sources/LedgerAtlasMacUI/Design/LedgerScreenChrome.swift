@@ -247,6 +247,44 @@ struct LedgerFigure: View {
   }
 }
 
+/// A title that shows or hides what is under it. SwiftUI's DisclosureGroup draws a triangle that
+/// VoiceOver finds without a name; here the whole title is one named button.
+struct LedgerDisclosure<Content: View>: View {
+  let title: String
+  @ViewBuilder let content: () -> Content
+  @State private var isOpen = false
+
+  init(_ title: String, @ViewBuilder content: @escaping () -> Content) {
+    self.title = title
+    self.content = content
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: LedgerTheme.Space.s) {
+      Button {
+        isOpen.toggle()
+      } label: {
+        HStack(spacing: LedgerTheme.Space.s) {
+          Image(systemName: isOpen ? "chevron.down" : "chevron.right")
+            .font(LedgerTheme.Typeface.badgeSymbol)
+            .foregroundStyle(LedgerTheme.inkSecondary)
+            .frame(width: 12)
+            .accessibilityHidden(true)
+          Text(title)
+            .font(LedgerTheme.Typeface.bodyEmphasis)
+            .foregroundStyle(LedgerTheme.ink)
+          Spacer(minLength: 0)
+        }
+        .contentShape(.rect)
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(title)
+      .accessibilityValue(isOpen ? "Open" : "Closed")
+      if isOpen { content() }
+    }
+  }
+}
+
 /// A key-value line inside a grouped box (inspector style): label left, value right.
 struct LedgerKeyValue: View {
   let label: String

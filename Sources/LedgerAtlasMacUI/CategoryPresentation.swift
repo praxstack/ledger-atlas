@@ -5,6 +5,16 @@ enum CategoryPresentation {
   static func label(_ category: LedgerCategory, in categories: [LedgerCategory]) -> String {
     CategoryTree(categories).label(for: category.id) ?? category.name
   }
+
+  /// The categories an entry of `kind` can be put in, by the name the picker shows.
+  static func choices(
+    for kind: LedgerTransactionKind, in categories: [LedgerCategory]
+  ) -> [(id: String, label: String)] {
+    let tree = CategoryTree(categories)
+    return categories.filter { $0.lifecycle == .active && !$0.hidden && $0.kind.accepts(kind) }
+      .map { (id: $0.id, label: tree.label(for: $0.id) ?? $0.name) }
+      .sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
+  }
 }
 
 /// Read-only view of a category forest of any depth.

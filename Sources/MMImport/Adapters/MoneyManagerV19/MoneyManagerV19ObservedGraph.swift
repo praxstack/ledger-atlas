@@ -20,7 +20,8 @@ enum MoneyManagerV19ObservedGraph {
         // preserved byte-exact and never read as mapping literals, so they only need a sound shape.
         switch field.storageClass {
         case CanonicalFieldStorageClass.text.rawValue:
-          return String(data: field.payload, encoding: .utf8) != nil
+          // Text cut in the middle of a character is kept as it is and never read as a literal.
+          return true
         case CanonicalFieldStorageClass.integer.rawValue, CanonicalFieldStorageClass.real.rawValue:
           return field.payload.count == 8
         case CanonicalFieldStorageClass.null.rawValue:
