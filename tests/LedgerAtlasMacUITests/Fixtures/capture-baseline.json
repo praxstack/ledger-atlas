@@ -232,12 +232,12 @@
   "24-local_web_access.idle-passcode_off.service_stopped-dark.png" : {
     "lines" : 192,
     "looks" : "82e46460d9d08080",
-    "text" : "1210496ee4f5a9b53f138d1a2823923de52f07eb882580855c22561da91a2479"
+    "text" : "54a2afa71b3aabbce47ff7e2321a62607ea83d827bfba550c757029ae5453f93"
   },
   "24-local_web_access.idle-passcode_off.service_stopped-light.png" : {
     "lines" : 192,
     "looks" : "9213929c20204182",
-    "text" : "1210496ee4f5a9b53f138d1a2823923de52f07eb882580855c22561da91a2479"
+    "text" : "54a2afa71b3aabbce47ff7e2321a62607ea83d827bfba550c757029ae5453f93"
   },
   "25-backup.hub-all_entries-dark.png" : {
     "lines" : 254,

@@ -56,7 +56,6 @@ struct LocalAccessSurface: View {
         .pickerStyle(.segmented)
         .labelsHidden()
         .fixedSize()
-        .accessibilityLabel("Who can open it")
       }
       if scope == .homeNetwork {
         // Not a `Label`: a list lines its labels' icons up across rows, which a wrapped one fights.

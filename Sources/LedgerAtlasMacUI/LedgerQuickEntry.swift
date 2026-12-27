@@ -27,6 +27,7 @@ public final class LedgerQuickEntry {
   func use(_ desk: Desk?) { self.desk = desk }
 
   var formatter: LedgerDisplayFormatter? { desk?.formatter }
+  var ledgerURL: URL? { desk?.journey.ledgerURL }
   var snapshot: LedgerStore.LedgerReadSnapshot? {
     availability == .ready ? desk?.journey.snapshot : nil
   }

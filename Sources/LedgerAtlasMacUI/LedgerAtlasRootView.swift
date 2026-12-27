@@ -984,7 +984,18 @@ public struct LedgerAtlasRootView: View {
       LedgerMenuBarItem.shared.pressed()
       log("showing \(number + 2)-menu-bar-entry.png")
       try await Task.sleep(for: .milliseconds(2_500))
-      log("menu bar entry: \(LedgerMenuBarItem.shared.popover?.isShown == true ? "open" : "not open")")
+      log("menu bar entry: \(LedgerMenuBarItem.shared.panel?.isVisible == true ? "open" : "not open")")
+      LedgerMenuBarItem.shared.pressed()
+      // Closing it must not end the app while the app's one window is minimised.
+      let main = NSApplication.shared.windows.first { $0.canBecomeMain }
+      main?.miniaturize(nil)
+      try await Task.sleep(for: .milliseconds(1_500))
+      LedgerMenuBarItem.shared.pressed()
+      try await Task.sleep(for: .milliseconds(500))
+      LedgerMenuBarItem.shared.pressed()
+      try await Task.sleep(for: .milliseconds(1_000))
+      log("menu bar entry: closed with the window minimised (\(main?.isMiniaturized == true)), still running")
+      main?.deminiaturize(nil)
       UserDefaults.standard.removeObject(forKey: LedgerQuickEntry.shownKey)
       LedgerMenuBarItem.shared.update()
       try lines.joined(separator: "\n").write(

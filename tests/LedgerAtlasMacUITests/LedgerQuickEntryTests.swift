@@ -62,7 +62,7 @@ import Testing
   let suite = "LedgerMenuBarItemTests.\(UUID().uuidString)"
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer { defaults.removePersistentDomain(forName: suite) }
-  let menuBar = LedgerMenuBarItem(defaults: defaults)
+  let menuBar = LedgerMenuBarItem(defaults: defaults, quickEntry: LedgerQuickEntry())
   menuBar.update()
   #expect(menuBar.item == nil)
 
@@ -74,7 +74,18 @@ import Testing
   menuBar.update()
   #expect(menuBar.item === item)
 
+  // Closing it keeps the same form, and with it what was typed.
+  menuBar.pressed()
+  let panel = try #require(menuBar.panel)
+  #expect(panel.isVisible && panel.canBecomeKey && !panel.canBecomeMain)
+  #expect(panel.styleMask.contains(.nonactivatingPanel))
+  menuBar.pressed()
+  #expect(!panel.isVisible)
+  Thread.sleep(forTimeInterval: 0.4)
+  menuBar.pressed()
+  #expect(menuBar.panel === panel && panel.isVisible)
+
   defaults.set(false, forKey: LedgerQuickEntry.shownKey)
   menuBar.update()
-  #expect(menuBar.item == nil && menuBar.popover == nil)
+  #expect(menuBar.item == nil && menuBar.panel == nil && !panel.isVisible)
 }
