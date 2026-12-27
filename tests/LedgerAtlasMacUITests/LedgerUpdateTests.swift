@@ -57,6 +57,39 @@ struct LedgerUpdateTests {
     #expect(home.journey.snapshot?.transactions.count == 3)
   }
 
+  /// What waits in To Review is only written in the list beside the ledger.
+  @Test func anUpdateThatCannotSaveToReviewReplacesNothing() async throws {
+    let home = try await Home()
+    defer { home.remove() }
+    try home.addMacEntry("typed on the Mac")
+    let added = try #require(
+      try LedgerStore.openReadOnly(at: home.ledger).readSnapshot().transactions.first {
+        $0.currentRevision.draft.note == "typed on the Mac"
+      })
+    var queue = LedgerReviewQueue()
+    queue.add([added])
+    try queue.write(besideLedgerAt: home.ledger)
+    let before = try home.revisions()
+
+    // Something in the way of the list stops the update.
+    await home.importBackup(changes: Self.newerBackup)
+    let blocked = try #require(home.journey.pendingUpdate)
+    let list = LedgerReviewQueue.sidecarURL(forLedgerAt: blocked.hidden)
+    try FileManager.default.createDirectory(
+      at: list.appendingPathComponent("folder"), withIntermediateDirectories: true)
+    #expect(!(await home.journey.approveInBackground(into: LedgerSession())))
+    #expect(home.journey.lastFailure != nil)
+    #expect(try home.revisions() == before)
+    #expect(LedgerReviewQueue.read(besideLedgerAt: home.ledger) == queue)
+    #expect(try !home.names().contains { $0.contains(" before ") })
+
+    // Without it, the entry still waits in the updated ledger.
+    await home.importBackup(changes: Self.newerBackup)
+    #expect(await home.journey.approveInBackground(into: LedgerSession()))
+    #expect(home.journey.waitingReviewIDs.count == 1)
+    #expect(!LedgerReviewQueue.read(besideLedgerAt: home.ledger).isEmpty)
+  }
+
   @Test func leavingTheReviewWritesNothing() async throws {
     let home = try await Home()
     defer { home.remove() }
@@ -125,6 +158,7 @@ struct LedgerUpdateTests {
     _ = try write("receipt", "Home.sqlite" + ImportBalanceReceipt.sidecarSuffix)
     let hidden = try write("new", ".importing-1.sqlite")
     _ = try write("binding", ".importing-1.sqlite-journal.ledger-atlas-binding")
+    _ = try write("waiting", ".importing-1.sqlite" + LedgerReviewQueue.sidecarSuffix)
 
     let kept = try LedgerLocations.publishUpdate(
       hidden, replacing: ledger, keepingItAs: "Home before 26 Dec 2026")
@@ -132,7 +166,8 @@ struct LedgerUpdateTests {
     #expect(try read("Home.sqlite") == "new")
     #expect(try read(kept.lastPathComponent) == "old")
     #expect(try read(kept.lastPathComponent + ImportBalanceReceipt.sidecarSuffix) == "receipt")
-    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 3)
+    #expect(try read("Home.sqlite" + LedgerReviewQueue.sidecarSuffix) == "waiting")
+    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 4)
 
     // A ledger with a write in progress is left alone, and so is everything beside it.
     let next = try write("newer", ".importing-2.sqlite")

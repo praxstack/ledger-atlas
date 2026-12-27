@@ -113,7 +113,8 @@ package enum LedgerLocations {
   /// replaces under `name`, with everything kept beside it. Returns where that is.
   ///
   /// `ledger` always names a complete ledger: the old one gets its second name first, and the
-  /// new one then takes the first name in one step. On a failure everything is as it was.
+  /// new one then takes the first name in one step. What the update keeps beside itself moves
+  /// first, so the new ledger is never without it. On a failure everything is as it was.
   package static func publishUpdate(
     _ inProgress: URL, replacing ledger: URL, keepingItAs name: String
   ) throws -> URL {
@@ -130,7 +131,16 @@ package enum LedgerLocations {
     where renamex_np(ledger.path + suffix, kept.path + suffix, UInt32(RENAME_EXCL)) == 0 {
       moved.append(suffix)
     }
-    guard rename(inProgress.path, ledger.path) == 0 else {
+    var brought: [String] = []
+    let sidecars = [ImportBalanceReceipt.sidecarSuffix, LedgerReviewQueue.sidecarSuffix].filter {
+      FileManager.default.fileExists(atPath: inProgress.path + $0)
+    }
+    for suffix in sidecars
+    where renamex_np(inProgress.path + suffix, ledger.path + suffix, UInt32(RENAME_EXCL)) == 0 {
+      brought.append(suffix)
+    }
+    guard brought == sidecars, rename(inProgress.path, ledger.path) == 0 else {
+      for suffix in brought { _ = rename(ledger.path + suffix, inProgress.path + suffix) }
       for suffix in moved { _ = rename(kept.path + suffix, ledger.path + suffix) }
       unlink(kept.path)
       throw CocoaError(.fileWriteUnknown)

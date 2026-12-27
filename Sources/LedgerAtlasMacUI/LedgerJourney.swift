@@ -173,6 +173,10 @@ public final class LedgerJourney {
     sourceTimeZone: SourceTimeZone, updating: Bool = false
   ) async {
     guard backgroundWork == nil else { return }
+    // The list on screen, not the one saved beside the ledger: a save of it may have failed.
+    let waiting =
+      ledgerURL?.path == canonicalDatabaseURL.path
+      ? reviewQueue : LedgerReviewQueue.read(besideLedgerAt: canonicalDatabaseURL)
     disconnectLedger()
     lastFailure = nil
     backgroundWork = updating ? .preparingUpdate : .preparingImport
@@ -210,7 +214,8 @@ public final class LedgerJourney {
       }
       let update = try await Task.detached(priority: .userInitiated) {
         try LedgerUpdate.prepare(
-          prepared, workspace: workspace, at: inProgressURL, for: canonicalDatabaseURL)
+          prepared, workspace: workspace, at: inProgressURL, for: canonicalDatabaseURL,
+          waitingForReview: waiting)
       }.value
       guard generation == started else { return update.discard() }
       try adopt(preparation, canonicalDatabaseURL: inProgressURL, sourceTimeZone: sourceTimeZone)

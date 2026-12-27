@@ -40,7 +40,7 @@ package struct LedgerUpdate: Sendable {
   /// nothing under the hidden name when it fails.
   static func prepare(
     _ prepared: ImportWorkspace.PreparedHandle, workspace: ImportWorkspace, at hidden: URL,
-    for ledger: URL
+    for ledger: URL, waitingForReview: LedgerReviewQueue
   ) throws -> LedgerUpdate {
     do {
       let version = try FileVersion(of: ledger)
@@ -55,7 +55,7 @@ package struct LedgerUpdate: Sendable {
         importID: new.latestImportID())
       let old = try LedgerStore.openReadOnly(at: ledger)
       let outcome = try LedgerReimport.carryForward(
-        from: old, to: new, waitingForReview: LedgerReviewQueue.read(besideLedgerAt: ledger))
+        from: old, to: new, waitingForReview: waitingForReview)
       let balances = try balances(before: old.readSnapshot(), after: new.readSnapshot())
       guard try FileVersion(of: ledger) == version else { throw Failure.ledgerChanged }
       return LedgerUpdate(
@@ -73,13 +73,13 @@ package struct LedgerUpdate: Sendable {
   /// is kept.
   func publish(on day: SourceLocalDate) throws -> URL {
     guard try FileVersion(of: ledger) == version else { throw Failure.ledgerChanged }
-    let kept = try LedgerLocations.publishUpdate(
+    // Where the Mac and the phone disagree is only written in this list, so it is saved before
+    // the ledger is replaced, and the update stops when it can't be.
+    try reviewQueue.write(besideLedgerAt: hidden)
+    // The receipt can be done without.
+    try? receipt?.write(besideLedgerAt: hidden)
+    return try LedgerLocations.publishUpdate(
       hidden, replacing: ledger, keepingItAs: Self.keptName(ledgerName, on: day))
-    // Both say something about entries that are already safe in the ledger, so neither can fail
-    // the update.
-    try? receipt?.write(besideLedgerAt: ledger)
-    if !reviewQueue.isEmpty { try? reviewQueue.write(besideLedgerAt: ledger) }
-    return kept
   }
 
   func discard() {
