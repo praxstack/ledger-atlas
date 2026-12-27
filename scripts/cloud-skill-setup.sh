@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-[ "${SKILL_SETUP_DRY_RUN:-0}" = 1 ] || curl -fsSL --retry 3 --max-time 20 https://raw.githubusercontent.com/praxstack/claude-cloud-kit/main/loader.sh | KIT_GSTACK=0 timeout 60 bash || true
+[ "${SKILL_SETUP_DRY_RUN:-0}" = 1 ] || KIT_GSTACK=0 timeout 60 bash -c 'curl -fsSL --retry 3 --max-time 20 https://raw.githubusercontent.com/praxstack/claude-cloud-kit/main/loader.sh | bash' || true
 # =============================================================================
 # cloud-skill-setup.sh  v2.1.0
 # Skills and tools for Claude Code cloud sessions (claude.ai/code environments).
 #
-# Runs with no agent and no questions. Every source is pinned. Downloads run in
+# Runs with no agent and no questions. Every pack is pinned. Downloads run in
 # parallel under one time budget, so the run stays under the ~5 minute limit that
 # lets Anthropic cache the environment. Every failure is logged and skipped.
 # The script always exits 0, so it can never stop a session from starting.
 #
 # The curl line above installs the shared rules and skills from
-# praxstack/claude-cloud-kit first. Skills the kit already installed are kept.
+# praxstack/claude-cloud-kit first. Skills the kit already installed are kept. It
+# follows that repo's main branch on purpose, so kit updates need no new paste. It
+# gets at most 60 s, and that time counts toward the budget below.
 #
 # Packs, in priority order (the first pack to claim a skill name wins):
 #   gstack       garrytan/gstack (MIT). Runs its own ./setup (needs bun).
@@ -183,7 +185,7 @@ export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"
 STATUS=(); SKIPPED=(); JSON_PACKS=()
 declare -gA CLAIMED=() ACCOUNT=() SKIPSET=()
 FAILED_ANY=0
-START_EPOCH="$(date +%s)"
+START_EPOCH=$(( $(date +%s) - SECONDS ))  # SECONDS: time already spent on the kit
 DRY=0; [ "$SKILL_SETUP_DRY_RUN" = 1 ] && DRY=1
 for s in $SKIP_SKILLS; do SKIPSET["$s"]=1; done
 

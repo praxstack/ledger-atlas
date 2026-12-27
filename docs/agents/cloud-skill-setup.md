@@ -72,7 +72,7 @@ SKILL_SETUP_DRY_RUN=1 bash scripts/cloud-skill-setup.sh    # prints the plan, ch
 | anthropic *(off)* | anthropics/skills | Apache-2.0 (only these) | skill-creator, mcp-builder, webapp-testing… | — |
 | research, extras | praxstack/skills-and-personas, `library/` | per skill, see its `SOURCES.md` | deep-research, your EXTRA_SKILLS list | — |
 
-Every source is pinned to a full commit SHA, tag, or exact package version. The
+Every pack is pinned to a full commit SHA, tag, or exact package version. The
 exact list for a run is in `~/.claude/skill-setup/resolved.txt`.
 
 ## Decisions and why
@@ -109,7 +109,8 @@ read the script, and the token would be saved in the cache snapshot.
 The line under `#!/usr/bin/env bash` installs the shared rules and skills from
 [praxstack/claude-cloud-kit](https://github.com/praxstack/claude-cloud-kit)
 before anything else. It follows that repo's main branch, so kit updates need no
-new paste. `KIT_GSTACK=0` is there because this script installs gstack itself.
+new paste. It gets at most 60 s, counted in the time budget. `KIT_GSTACK=0` is
+there because this script installs gstack itself.
 
 ## Opt-in candidates (researched, pinned, not on by default)
 
