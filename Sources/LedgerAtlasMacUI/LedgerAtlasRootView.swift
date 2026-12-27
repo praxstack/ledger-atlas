@@ -1035,6 +1035,20 @@ public struct LedgerAtlasRootView: View {
       log(
         "import check: reopen \(outcome.kind) failure=\(outcome.failure.map { "\($0)" } ?? "none") after \(seconds()) \(outcome.message ?? "")"
       )
+      // Every launch after the first: nothing changed, so the checks already done are not
+      // repeated (#123). A file written moments ago is never remembered as checked.
+      try await Task.sleep(for: .seconds(3))
+      for _ in 1...2 {
+        session.close()
+        journey.closeLedger()
+        let began = Date()
+        let again = await Self.reopenSavedLedger(
+          bookmarkStore: bookmarkStore, widgetPublisher: widgetProjectionPublisher,
+          journey: journey, session: session, scopeStarter: scopeStarter,
+          scopeStopper: scopeStopper)
+        let took = String(format: "%.1fs", Date().timeIntervalSince(began))
+        log("import check: unchanged \(again.kind) in \(took)")
+      }
       if given == nil, let imported { try await runUpdateCheck(log, ledger: imported, in: folder) }
       try journey.performBeginEditing()
       let entries = journey.snapshot?.transactions.filter { $0.currentRevision.revision == 1 } ?? []

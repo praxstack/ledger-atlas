@@ -151,6 +151,10 @@ for step_limit in "approve:600" "reopen:840"; do
   took=$(elapsed "$step")
   [ -n "$took" ] && [ "$took" -le "$limit" ] || { echo "full-size import: $step took ${took:-?} s (limit $limit s)"; exit 1; }
 done
+# #123: once checked, a ledger that didn't change opens in seconds. The limit is the ticket's
+# 10 s and as much again for a busy shared Mac.
+again=$(grep -o "import check: unchanged opened in [0-9]*" "$FULL_LOG" | tail -n 1 | grep -o "[0-9]*$" || true)
+[ -n "$again" ] && [ "$again" -le 20 ] || { echo "full-size import: an unchanged ledger took ${again:-?} s to open (limit 20 s)"; exit 1; }
 [ "$count" -ge 10 ] || { echo "too few screens captured"; exit 1; }
 # A blank or single-colour window compresses to a few KB; a real screen is far larger.
 blank=0
