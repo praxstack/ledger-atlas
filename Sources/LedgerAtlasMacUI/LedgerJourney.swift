@@ -2096,18 +2096,19 @@ public final class LedgerJourney {
     try showSaved(application)
   }
 
-  public func updateInstallmentPlan(_ plan: LedgerInstallmentPlan) throws {
-    guard let application else { throw LedgerApplication.Error.invalidCommand }
-    try application.updateInstallmentPlan(plan)
-    try showSaved(application)
-  }
-
   /// Cancels a plan and closes its payments dated after `today` (#266).
   public func cancelInstallmentPlan(
     id: String, after today: SourceLocalDate, createdAt: UTCInstant
   ) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.cancelInstallmentPlan(id: id, after: today, createdAt: createdAt)
+    try showSaved(application)
+  }
+
+  /// Makes a cancelled plan active again, with the payments cancelling it closed.
+  public func restoreInstallmentPlan(id: String, createdAt: UTCInstant) throws {
+    guard let application else { throw LedgerApplication.Error.invalidCommand }
+    try application.restoreInstallmentPlan(id: id, createdAt: createdAt)
     try showSaved(application)
   }
 
