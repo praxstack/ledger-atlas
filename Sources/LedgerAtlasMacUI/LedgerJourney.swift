@@ -2087,25 +2087,25 @@ public final class LedgerJourney {
   public func createGoal(_ goal: LedgerGoal) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.createGoal(goal)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func updateGoals(_ goals: [LedgerGoal]) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.updateGoals(goals)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func saveAccountStatement(_ statement: LedgerAccountStatement) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.saveAccountStatement(statement)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func removeAccountStatement(accountID: String) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.removeAccountStatement(accountID: accountID)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func updateInstallmentPlan(_ plan: LedgerInstallmentPlan) throws {

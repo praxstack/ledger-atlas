@@ -48,6 +48,8 @@ package struct LedgerLifecycleOutcome: Equatable, Sendable {
   /// Why the store refused, when it did. Open Ledger uses it to remove a copy it made of a file
   /// that turned out not to be a ledger.
   package let failure: LedgerStoreLifecycle.Error?
+  /// The ledger needs an upgrade and the person said not now. Nothing was opened or changed.
+  package var upgradeDeclined = false
 
   /// The ledger's own recovery key may open it: this Mac has no receipt key for it, or a wrong one.
   package var needsRecoveryKey: Bool {

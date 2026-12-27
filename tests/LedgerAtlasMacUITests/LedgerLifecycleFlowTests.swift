@@ -224,6 +224,67 @@ import Testing
   }
 }
 
+/// An upgrade can't be taken back by an older version, so it is said before anything is written.
+@MainActor
+@Test func anUpgradeIsAskedForBeforeAnythingChanges() async throws {
+  try await withFlowDirectory { directory in
+    let old = directory.appendingPathComponent("legacy.sqlite")
+    _ = try writeV10Ledger(to: old)
+    let before = try Data(contentsOf: old)
+    let current = directory.appendingPathComponent("current.sqlite")
+    let created = try LedgerStoreLifecycle.create(at: current)
+    let (bookmarks, defaults, suite) = try makeBookmarkStore()
+    defer { defaults.removePersistentDomain(forName: suite) }
+    try bookmarks.save(current)
+    let journey = LedgerJourney()
+    let session = LedgerSession(testingScopeStarter: { _ in true })
+    let snapshot = try journey.openValidatedLedger(created.store, at: current)
+    #expect(session.openValidated(current, snapshot: snapshot))
+    var asked: [UInt64] = []
+    let copy = LedgerStoreLifecycle.recoveryImageURL(for: old)
+
+    func open(_ url: URL, answer: Bool) async -> LedgerLifecycleOutcome {
+      await LedgerAtlasRootView.performLedgerLifecycle(
+        .open, at: url, bookmarkStore: bookmarks, widgetPublisher: .init(write: { _ in }),
+        journey: journey, session: session, scopeStarter: { _ in true }, scopeStopper: { _ in },
+        confirmUpgrade: { askedURL, size in
+          #expect(askedURL == old)
+          #expect((try? Data(contentsOf: old)) == before)
+          #expect(!FileManager.default.fileExists(atPath: copy.path))
+          asked.append(size)
+          return answer
+        })
+    }
+
+    let declined = await open(old, answer: false)
+    #expect(declined.kind == .cancelled && declined.upgradeDeclined)
+    #expect(declined.message == LedgerUpgradeWording.declined(name: "legacy"))
+    #expect(LedgerAtlasRootView.shouldRemoveRefusedCopy(declined))
+    #expect(asked == [UInt64(before.count)])
+    #expect(try Data(contentsOf: old) == before)
+    #expect(!FileManager.default.fileExists(atPath: copy.path))
+    // The ledger that was open stays open.
+    #expect(journey.ledgerURL == current && session.screen == .loaded)
+    #expect(bookmarks.reopen(.canonicalLedger) == .resolved(current))
+
+    #expect(await open(old, answer: true).kind == .upgraded)
+    #expect(asked.count == 2)
+    #expect(try Data(contentsOf: copy) == before)
+    // A ledger already in this version's format opens without a question.
+    #expect(await open(old, answer: false).kind == .opened)
+    #expect(asked.count == 2)
+    #expect(session.screen == .loaded && !session.isUpgrading)
+  }
+}
+
+@Test func theUpgradeQuestionNamesTheCopyAndWhatOlderVersionsLose() {
+  let words = LedgerUpgradeWording.explanation(size: 1_000_000)
+  #expect(words.contains("untouched copy"))
+  #expect(words.contains("Earlier versions of Ledger Atlas can't open the ledger"))
+  #expect(words.contains("3 MB"))
+  #expect(LedgerUpgradeWording.title(name: "Home") == "“Home” needs an upgrade")
+}
+
 @MainActor
 @Test func snapshotFailureAfterCreationReportsTheCompletedLedgerAndOpenRetry() async throws {
   try await withFlowDirectory { directory in

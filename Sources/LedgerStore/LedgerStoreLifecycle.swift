@@ -123,6 +123,21 @@ public enum LedgerStoreLifecycle {
     return result
   }
 
+  /// The size in bytes of a ledger that `open` would upgrade, or nil when it wouldn't or the file
+  /// can't be read. Only the file's own version is looked at, so this is quick for a ledger of
+  /// any size, and `open` still makes every check: it is for telling the person beforehand.
+  public static func sizeIfUpgradeNeeded(at url: URL) -> UInt64? {
+    guard let source = try? openPinned(at: url) else { return nil }
+    defer { Darwin.close(source.descriptor) }
+    guard let database = try? openReadOnlyDatabase(source.descriptor) else { return nil }
+    defer { sqlite3_close(database) }
+    guard let release = legacyRelease(of: database),
+      CanonicalLedgerSchema.lifecycleUpgradePath(from: release) != nil,
+      let size = try? identity(of: source.descriptor).st_size
+    else { return nil }
+    return UInt64(max(size, 0))
+  }
+
   public static func create(at url: URL) throws -> Result {
     try create(at: url, testing: nil)
   }

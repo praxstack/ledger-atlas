@@ -111,6 +111,8 @@ package final class LedgerSession {
   }
 
   package private(set) var state: State = .noLedger
+  /// The ledger being opened is being upgraded to this version's format.
+  package private(set) var isUpgrading = false
   private var openGeneration = 0
   private let load: @Sendable (URL) -> Presentation?
   private let startScope: (URL) -> Bool
@@ -187,8 +189,17 @@ package final class LedgerSession {
     return true
   }
 
+  /// Shows that a ledger is being opened while the store checks or upgrades it. What follows is
+  /// `openValidated` or `close`.
+  package func beginOpening(upgrading: Bool) {
+    close()
+    isUpgrading = upgrading
+    state = .loading
+  }
+
   package func close() {
     openGeneration &+= 1
+    isUpgrading = false
     for load in loads.values { load.cancel() }
     releaseAllScopes()
     state = .noLedger

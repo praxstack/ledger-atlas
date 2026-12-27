@@ -324,6 +324,38 @@ func olderLedgerKeyIsCheckedBeforeTheUpgrade() throws {
   }
 }
 
+// The format of the release before, with imported history: what a person updating the app has.
+@Test("an upgrade stopped at any step leaves the ledger or its copy untouched, and opens next time")
+func anUpgradeStoppedHalfwayLosesNothing() throws {
+  let fixture = try V19Fixture(
+    artifactSHA256: CanonicalReceiptDigest.sha256(Data(UUID().uuidString.utf8)))
+  for phase in LedgerStoreLifecycle.TestPhase.upgradePhases {
+    try withPersistedV19Ledger(version: 13, fixture: fixture) { url, _ in
+      let before = try Data(contentsOf: url)
+      let copy = LedgerStoreLifecycle.recoveryImageURL(for: url)
+      #expect(LedgerStoreLifecycle.sizeIfUpgradeNeeded(at: url) == UInt64(before.count))
+      #expect(throws: LedgerStoreLifecycle.Error.self, "phase: \(phase)") {
+        _ = try LedgerStoreLifecycle.open(at: url) { reached in
+          if reached == phase { throw CancellationError() }
+        }
+      }
+      // The ledger is as it was, or it is the finished new one with the copy beside it.
+      if try Data(contentsOf: url) != before {
+        #expect(try LedgerStoreLifecycle.inspect(at: url) == .current, "phase: \(phase)")
+        #expect(try Data(contentsOf: copy) == before, "phase: \(phase)")
+      }
+      if FileManager.default.fileExists(atPath: copy.path) {
+        #expect(try Data(contentsOf: copy) == before, "phase: \(phase)")
+      }
+
+      let opened = try LedgerStoreLifecycle.open(at: url)
+      #expect(try !opened.store.readSnapshot().transactions.isEmpty, "phase: \(phase)")
+      #expect(try Data(contentsOf: copy) == before, "phase: \(phase)")
+      #expect(LedgerStoreLifecycle.sizeIfUpgradeNeeded(at: url) == nil)
+    }
+  }
+}
+
 @Test("a replaced receipt key file is swapped whole and the old key is kept readable")
 func replacedReceiptKeyFileKeepsTheOldKey() throws {
   let directory = FileManager.default.temporaryDirectory
