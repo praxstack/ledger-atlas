@@ -732,6 +732,14 @@ public struct LedgerAtlasRootView: View {
       var number = LedgerDemoTour.destinations.count
       for appearance in [LedgerProductSettings.Appearance.light, .dark] {
         LedgerAppearance.apply(appearance)
+        if appearance == .dark {
+          // Overview from its top in dark too: the net worth and its chart.
+          number += 1
+          selection = .overview
+          try await Task.sleep(for: .milliseconds(1_000))
+          log("showing \(number)-overview-dark.png")
+          try await Task.sleep(for: .milliseconds(2_500))
+        }
         for destination in LedgerDemoTour.scrolled {
           number += 1
           selection = destination
