@@ -162,8 +162,10 @@ struct SearchSurface: View {
     .navigationSubtitle(subtitle)
     .onAppear {
       draft = query
-      fieldIsFocused = true
     }
+    // After the first layout, not during it: the field's outline reads the focus, so taking the
+    // focus while the screen was still being put together made it depend on itself (#256).
+    .task { fieldIsFocused = true }
     .onChange(of: results.isEmpty, initial: true) { _, isEmpty in hasTextMatches = !isEmpty }
     // Runs again for a new wording or a changed ledger, and stops the one before.
     .task(id: Asking(text: draft, generation: ledgerGeneration)) { await ask() }
