@@ -136,6 +136,24 @@ struct LedgerReimportTests {
     }
   }
 
+  @Test("an imported entry dated in the future can be edited and deleted today")
+  func futureDatedEntry() throws {
+    try withPhone { phone in
+      let store = try phone.importBackup(
+        "old",
+        changes: SyntheticV19Backup.expense(
+          "tx-next", amount: "9.00", day: "2035-02-05", at: 2_054_300_000_000)
+          + SyntheticV19Backup.expense(
+            "tx-after", amount: "8.00", day: "2035-02-06", at: 2_054_340_000_000))
+      try phone.edit(store, "tx-next") { try $0.changing(amount: "11.00") }
+      try phone.delete(store, "tx-next")
+      try phone.delete(store, "tx-after")
+      let snapshot = try store.readSnapshot()
+      #expect(try phone.entry("tx-next", in: snapshot).lifecycle == .tombstoned)
+      #expect(try phone.entry("tx-after", in: snapshot).lifecycle == .tombstoned)
+    }
+  }
+
   @Test("an entry deleted on the phone goes, unless it was edited on the Mac")
   func deletedOnThePhone() throws {
     try withPhone { phone in
@@ -148,7 +166,8 @@ struct LedgerReimportTests {
           + "DELETE FROM INOUTCOME WHERE uid='tx-income';")
       let outcome = try LedgerReimport.carryForward(from: old, to: new)
       let snapshot = try new.readSnapshot()
-      #expect(outcome.summary.removedOnPhone == 2)
+      #expect(outcome.summary.removedOnPhone == 1)
+      #expect(outcome.summary.conflicts == 1)
       #expect(!snapshot.transactions.contains { $0.currentRevision.draft.kind == .income
           && $0.currentRevision.draft.effects[0].amount.amount.rawLiteral == "100.00" })
       let kept = try #require(
@@ -283,6 +302,122 @@ struct LedgerReimportTests {
       _ = try LedgerApplication(store: new).generateOccurrences(
         updated, through: rule.start, createdAt: UTCInstant(epochMilliseconds: 1_741_200_000_000))
       #expect(try new.readSnapshot().transactions.count == phoneCount)
+    }
+  }
+
+  @Test("a time corrected on the Mac within the same day is kept")
+  func timeOfDayChangedOnTheMac() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old")
+      let before = try phone.entry("tx-expense", in: old.readSnapshot()).draft.occurredAt
+      let later = try SourceTemporal(
+        startOf: before.localDay, in: SourceTimeZone(fixedOffsetSeconds: 19_800))
+      #expect(later != before)
+      try phone.edit(old, "tx-expense") { try $0.changing(occurredAt: later) }
+      let new = try phone.importBackup("new")
+      let outcome = try LedgerReimport.carryForward(from: old, to: new)
+      let kept = try phone.entry("tx-expense", in: new.readSnapshot()).draft.occurredAt
+      #expect(kept == later)
+      #expect(outcome.summary.editsKept == 1)
+      #expect(outcome.summary.conflicts == 0)
+    }
+  }
+
+  @Test("an unused category renamed on the Mac stays when the phone deletes it")
+  func renamedCategoryDeletedOnThePhone() throws {
+    try withPhone { phone in
+      let added = """
+        INSERT INTO ZCATEGORY (uid, NAME, TYPE, STATUS, pUid, C_IS_DEL)
+          VALUES ('cat-a', 'Travel', 1, 0, '0', 0), ('cat-b', 'Trains', 1, 0, 'cat-a', 0),
+                 ('cat-c', 'Gifts', 1, 0, '0', 0);
+        """
+      let old = try phone.importBackup("old", changes: added)
+      let trains = try #require(
+        try old.readSnapshot().categories.first { $0.name == "Trains" })
+      try LedgerApplication(store: old).updateCategory(
+        LedgerCategory(
+          id: trains.id, name: "Night trains", kind: trains.kind, origin: trains.origin,
+          parentID: trains.parentID, displayOrder: trains.displayOrder))
+      let new = try phone.importBackup("new")
+      _ = try LedgerReimport.carryForward(from: old, to: new)
+      let categories = try new.readSnapshot().categories
+      // The changed one stays, with the parent it sits under. The untouched one goes.
+      let kept = try #require(categories.first { $0.name == "Night trains" })
+      #expect(categories.first { $0.id == kept.parentID }?.name == "Travel")
+      #expect(!categories.contains { $0.name == "Gifts" })
+    }
+  }
+
+  @Test("a repeating rule changed on the Mac keeps its account when the phone deletes both")
+  func editedRuleOnADeletedAccount() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup(
+        "old",
+        changes: """
+          INSERT INTO ASSETS (uid, NIC_NAME, ZDATA, groupUid, currencyUid, ORDERSEQ)
+            VALUES ('acct-c', 'Card', '0', '1', 'cur-main', 3);
+          UPDATE REPEATTRANSACTION SET assetUid='acct-c' WHERE uid='rule-1';
+          """)
+      let rule = try #require(try old.readSnapshot().recurrenceRules.first)
+      let app = LedgerApplication(store: old)
+      try app.updateRecurrence(
+        LedgerRecurrenceRule(
+          id: rule.id, origin: rule.origin, accountID: rule.accountID,
+          categoryID: rule.categoryID, kind: rule.kind, amount: phone.usd("12.00"),
+          frequency: rule.frequency, interval: rule.interval, dayOfMonth: rule.dayOfMonth,
+          timeZone: rule.timeZone, start: rule.start, until: rule.until, paused: rule.paused,
+          skippedDates: rule.skippedDates, lifecycle: rule.lifecycle),
+        scope: .thisAndFuture)
+      let new = try phone.importBackup(
+        "new", changes: "DELETE FROM REPEATTRANSACTION WHERE uid='rule-1';")
+      _ = try LedgerReimport.carryForward(from: old, to: new)
+      let snapshot = try new.readSnapshot()
+      let kept = try #require(snapshot.recurrenceRules.first { $0.id == rule.id })
+      #expect(kept.amount == (try phone.usd("12.00")))
+      #expect(snapshot.accounts.contains { $0.id == kept.accountID })
+    }
+  }
+
+  @Test("a repeat both sides added with different amounts keeps the Mac's and asks for a look")
+  func repeatsWithDifferentAmounts() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old")
+      let app = LedgerApplication(store: old)
+      let rule = try #require(try old.readSnapshot().recurrenceRules.first)
+      let changed = try LedgerRecurrenceRule(
+        id: rule.id, origin: rule.origin, accountID: rule.accountID, categoryID: rule.categoryID,
+        kind: rule.kind, amount: phone.usd("12.00"), frequency: rule.frequency,
+        interval: rule.interval, dayOfMonth: rule.dayOfMonth, timeZone: rule.timeZone,
+        start: rule.start, until: rule.until, paused: rule.paused,
+        skippedDates: rule.skippedDates, lifecycle: rule.lifecycle)
+      try app.updateRecurrence(changed, scope: .thisAndFuture)
+      let made = try app.generateOccurrences(
+        changed, through: rule.start, createdAt: UTCInstant(epochMilliseconds: 1_741_100_000_000))
+      let day = LedgerUpcoming.literal(for: rule.start)
+      let phoneAdds =
+        SyntheticV19Backup.expense(
+          "rule-1_\(day)_1", amount: "9.99", category: "cat-food", day: day, at: 1_741_000_000_000)
+        + "UPDATE REPEATTRANSACTION SET NEXT_DATE=1743600000000 WHERE uid='rule-1';"
+      let new = try phone.importBackup("new", changes: phoneAdds)
+      let outcome = try LedgerReimport.carryForward(from: old, to: new)
+      #expect(outcome.summary.repeatsJoined == 1)
+      #expect(outcome.summary.conflicts == 1)
+      let snapshot = try new.readSnapshot()
+      let entry = try phone.entry("rule-1_\(day)_1", in: snapshot)
+      #expect(entry.draft.effects[0].amount == (try phone.usd("12.00")))
+      #expect(outcome.reviewQueue.waitingIDs(in: snapshot.transactions) == [entry.transactionID])
+
+      // Deleted on the Mac, it stays deleted, and there is nothing to look at.
+      _ = try app.tombstoneTransaction(
+        transactionID: made[0].transactionID, expectedCurrentRevisionID: made[0].id,
+        createdAt: UTCInstant(epochMilliseconds: 1_741_100_000_000))
+      let again = try phone.importBackup("again", changes: phoneAdds)
+      let second = try LedgerReimport.carryForward(from: old, to: again)
+      #expect(second.summary.conflicts == 0)
+      #expect(
+        try again.readSnapshot().transactions.filter {
+          $0.currentRevision.lifecycle == .tombstoned
+        }.count == 1)
     }
   }
 
@@ -455,9 +590,9 @@ private func withPhone(_ body: (Phone) throws -> Void) throws {
 }
 
 extension LedgerTransactionDraft {
-  fileprivate func changing(amount: String? = nil, note: String?? = nil) throws
-    -> LedgerTransactionDraft
-  {
+  fileprivate func changing(
+    amount: String? = nil, note: String?? = nil, occurredAt: SourceTemporal? = nil
+  ) throws -> LedgerTransactionDraft {
     try LedgerTransactionDraft(
       effects: effects.map {
         try LedgerTransactionEffect(
@@ -465,7 +600,8 @@ extension LedgerTransactionDraft {
           amount: amount.map {
             try CurrencyAmount(unitCode: "USD", amount: ExactDecimal($0))
           } ?? $0.amount)
-      }, categoryID: categoryID, kind: kind, occurredAt: occurredAt, note: note ?? self.note,
+      }, categoryID: categoryID, kind: kind, occurredAt: occurredAt ?? self.occurredAt,
+      note: note ?? self.note,
       roundingPolicy: roundingPolicy, sourceLiterals: sourceLiterals, origin: origin)
   }
 
