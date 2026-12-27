@@ -9,6 +9,8 @@ struct LedgerGetStartedView: View {
   let hasLedger: Bool
   /// The open ledger came from an import, so step one is done.
   let historyImported: Bool
+  /// What the open ledger already has, so a finished step says so instead of asking again.
+  var progress = Progress()
   let importDisabled: Bool
   let importBackup: () -> Void
   let show: (AppDestination) -> Void
@@ -16,6 +18,25 @@ struct LedgerGetStartedView: View {
   /// Approved wording (Prax, 2026-11-07) for what happens after the first import.
   static let afterImportNote =
     "From today, log on the Mac. A newer phone backup can update this ledger later: import it and choose Update This Ledger."
+
+  struct Progress: Equatable {
+    var hasAccounts = false
+    var hasEntries = false
+    var hasBudget = false
+    var hasPasscode = false
+
+    /// Whether a step's work is there. A backup leaves nothing in the ledger to look for, so
+    /// that step never claims to be done.
+    func isDone(_ stepID: String) -> Bool {
+      switch stepID {
+      case "accounts": hasAccounts
+      case "log": hasEntries
+      case "budget": hasBudget
+      case "lock": hasPasscode
+      default: false
+      }
+    }
+  }
 
   struct Step: Identifiable {
     let id: String
@@ -27,6 +48,10 @@ struct LedgerGetStartedView: View {
   }
 
   static let laterSteps: [Step] = [
+    Step(
+      id: "accounts", symbol: "building.columns.fill", title: "Set up your accounts",
+      detail: "Bank accounts, cards and cash. Every entry belongs to one.",
+      action: "Open Accounts", destination: .accounts),
     Step(
       id: "log", symbol: "plus.circle.fill", title: "Log new spending here",
       detail: afterImportNote, action: "Open Transactions", destination: .ledger),
@@ -69,11 +94,7 @@ struct LedgerGetStartedView: View {
         .font(LedgerTheme.Typeface.display)
         .foregroundStyle(LedgerTheme.ink)
         .accessibilityAddTraits(.isHeader)
-      Text(
-        historyImported
-          ? "Your history is here. Four short steps keep it up to date and safe."
-          : "Start by bringing over your Money Manager history; the rest takes a few minutes."
-      )
+      Text(Self.intro(hasLedger: hasLedger, historyImported: historyImported))
       .font(LedgerTheme.Typeface.body)
       .foregroundStyle(LedgerTheme.inkSecondary)
       .fixedSize(horizontal: false, vertical: true)
@@ -81,7 +102,21 @@ struct LedgerGetStartedView: View {
     }
   }
 
-  /// Step one: done with a check once a ledger is open, otherwise the primary action.
+  static func intro(hasLedger: Bool, historyImported: Bool) -> String {
+    if historyImported { return "Your history is here. These short steps keep it up to date and safe." }
+    if hasLedger { return "Your ledger is ready. These short steps make it useful." }
+    return "Start by bringing over your Money Manager history; the rest takes a few minutes."
+  }
+
+  private var importDetail: String {
+    if historyImported { return "Done. Import Review shows what came across." }
+    return hasLedger
+      ? "Optional. It makes a new ledger from the backup; the one you have open stays as it is."
+      : "Choose the backup, check it, then approve. The backup is only read, never changed."
+  }
+
+  /// Step one: done with a check once history is in, the main action while there is no ledger,
+  /// and a quieter choice in a ledger that was started by hand.
   private var importStep: some View {
     HStack(alignment: .center, spacing: LedgerTheme.Space.m) {
       LedgerIconTile(
@@ -91,11 +126,7 @@ struct LedgerGetStartedView: View {
         Text("Bring over your Money Manager history")
           .font(LedgerTheme.Typeface.bodyEmphasis)
           .foregroundStyle(LedgerTheme.ink)
-        Text(
-          historyImported
-            ? "Done. Import Review shows what came across."
-            : "Choose the backup, check it, then approve. The backup is only read, never changed."
-        )
+        Text(importDetail)
         .font(LedgerTheme.Typeface.caption)
         .foregroundStyle(LedgerTheme.inkSecondary)
         .fixedSize(horizontal: false, vertical: true)
@@ -106,10 +137,16 @@ struct LedgerGetStartedView: View {
           .buttonStyle(LedgerSecondaryButtonStyle())
           .accessibilityLabel("Open Import Review")
       } else {
-        Button(action: importBackup) {
-          Label("Choose Backup…", systemImage: "square.and.arrow.down")
+        Group {
+          if hasLedger {
+            Button("Choose Backup…", action: importBackup).buttonStyle(LedgerSecondaryButtonStyle())
+          } else {
+            Button(action: importBackup) {
+              Label("Choose Backup…", systemImage: "square.and.arrow.down")
+            }
+            .buttonStyle(LedgerPrimaryButtonStyle())
+          }
         }
-        .buttonStyle(LedgerPrimaryButtonStyle())
         .disabled(importDisabled)
         .accessibilityLabel("Choose Money Manager backup to import")
         .help("Import a Money Manager backup (⇧⌘I)")
@@ -121,8 +158,11 @@ struct LedgerGetStartedView: View {
   }
 
   private func row(_ step: Step) -> some View {
-    HStack(alignment: .center, spacing: LedgerTheme.Space.m) {
-      LedgerIconTile(.symbol(step.symbol), swatch: LedgerTheme.swatch(for: step.id))
+    let isDone = hasLedger && progress.isDone(step.id)
+    return HStack(alignment: .center, spacing: LedgerTheme.Space.m) {
+      LedgerIconTile(
+        .symbol(isDone ? "checkmark" : step.symbol),
+        swatch: isDone ? LedgerTheme.palette[2] : LedgerTheme.swatch(for: step.id))
       VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
         Text(step.title)
           .font(LedgerTheme.Typeface.bodyEmphasis)
@@ -133,15 +173,18 @@ struct LedgerGetStartedView: View {
           .fixedSize(horizontal: false, vertical: true)
       }
       Spacer(minLength: LedgerTheme.Space.m)
+      if isDone { LedgerBadge("Done") }
       if let destination = step.destination {
         Button(step.action) { show(destination) }
           .buttonStyle(LedgerSecondaryButtonStyle())
-          .disabled(!hasLedger)
+          // Settings works without a ledger; the other screens have nothing to show yet.
+          .disabled(!hasLedger && destination != .settings)
+          .help(!hasLedger && destination != .settings ? "Open or create a ledger first." : "")
           .accessibilityLabel(step.action)
       }
     }
     .padding(LedgerTheme.Space.l)
     .accessibilityElement(children: .contain)
-    .accessibilityLabel("\(step.title). \(step.detail)")
+    .accessibilityLabel("\(step.title)\(isDone ? ", done" : ""). \(step.detail)")
   }
 }

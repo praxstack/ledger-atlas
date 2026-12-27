@@ -1262,9 +1262,8 @@ public final class LedgerJourney {
     if let exportRow, exportRow.snapshotGeneration == snapshotGeneration { return exportRow.row }
     let row: SurfaceRow
     do {
-      row = SurfaceRow(
-        id: "manifest", title: "Portable package",
-        detail: "Ready · schema \(try exportPackage().manifest.schemaVersion)")
+      _ = try exportPackage()
+      row = SurfaceRow(id: "manifest", title: "Portable package", detail: "Ready to export")
     } catch LedgerApplication.Error.packageTooLarge {
       row = limit("Too large · use Save 1:1 backup")
     } catch {

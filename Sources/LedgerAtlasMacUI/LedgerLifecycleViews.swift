@@ -105,44 +105,6 @@ struct LedgerLifecycleClosedSessionView: View {
   }
 }
 
-struct EmptyLedgerPrompt: View {
-  let title: String
-  let description: String
-  let guidance: LedgerLifecycleGuidance
-  let failure: String?
-  let buttonTitle: String
-  let open: () -> Void
-
-  var body: some View {
-    VStack(spacing: LedgerTheme.Space.m) {
-      ZStack {
-        RoundedRectangle(cornerRadius: LedgerTheme.Radius.tile, style: .continuous).fill(LedgerTheme.fieldFill)
-        Image(systemName: "folder")
-          .font(LedgerTheme.Typeface.figure)
-          .foregroundStyle(LedgerTheme.inkSecondary)
-      }
-      .frame(width: 44, height: 44)
-      .accessibilityHidden(true)
-      Text(title)
-        .font(LedgerTheme.Typeface.screenTitle)
-        .foregroundStyle(LedgerTheme.ink)
-        .accessibilityAddTraits(.isHeader)
-      Text(description)
-        .font(LedgerTheme.Typeface.secondary)
-        .foregroundStyle(LedgerTheme.inkSecondary)
-        .multilineTextAlignment(.center)
-      LedgerLifecycleGuidanceView(guidance: guidance, failure: failure)
-        .multilineTextAlignment(.center)
-      Button(buttonTitle, action: open)
-        .buttonStyle(LedgerPrimaryButtonStyle())
-        .padding(.top, LedgerTheme.Space.xs)
-    }
-    .frame(maxWidth: 420)
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .padding(LedgerTheme.Space.xxxl)
-  }
-}
-
 /// Shown while an import step runs off the main thread. A real backup takes minutes, so it
 /// says so and counts the time.
 struct ImportProgressView: View {

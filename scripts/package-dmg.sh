@@ -73,6 +73,9 @@ for icon in Assets.car AppIcon.icns; do
 done
 icon_name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$BUILT_APP/Contents/Info.plist" 2>/dev/null || true)
 [ "$icon_name" = AppIcon ] || { echo "CFBundleIconName is '$icon_name', expected AppIcon" >&2; exit 1; }
+# The app menu shows this name ("Quit Ledger Atlas"). Xcode's own default is the target's name.
+menu_name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$BUILT_APP/Contents/Info.plist" 2>/dev/null || true)
+[ "$menu_name" = "Ledger Atlas" ] || { echo "CFBundleName is '$menu_name', expected Ledger Atlas" >&2; exit 1; }
 
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT

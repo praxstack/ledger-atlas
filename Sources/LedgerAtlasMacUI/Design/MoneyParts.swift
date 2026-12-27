@@ -25,6 +25,17 @@ public struct MoneyParts: Equatable, Sendable {
 
   public var text: String { sign.rawValue + leading + whole + fraction + trailing }
 
+  /// The same figure without its fraction, unless that would leave nothing but a zero: "₹0.45"
+  /// keeps its paise, because "₹0" would be wrong.
+  public var withoutFraction: MoneyParts {
+    guard whole.contains(where: { $0.isNumber && $0.wholeNumberValue != 0 })
+      || !fraction.contains(where: { $0.isNumber && $0.wholeNumberValue != 0 })
+    else { return self }
+    var parts = self
+    parts.fraction = ""
+    return parts
+  }
+
   /// Splits `formatted` (an unsigned, locale-formatted currency string) at its digits.
   /// `decimalSeparator` is the formatter's currency decimal separator.
   public init(formatted: String, decimalSeparator: String, sign: Sign) {
