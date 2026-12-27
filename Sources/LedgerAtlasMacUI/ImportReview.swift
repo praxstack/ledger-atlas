@@ -12,22 +12,22 @@ public struct ImportReviewSummary: Equatable, Sendable {
     var title: String {
       switch self {
       case .reviewable:
-        "Reviewable"
+        "Ready to import"
       case .classificationReady:
-        "Classification ready"
+        "Not read yet"
       case .blocked:
-        "Blocked"
+        "This file can't be imported"
       }
     }
 
     var message: String {
       switch self {
       case .reviewable:
-        "The classified Money Manager source is staged and ready for approval. Approval writes a local canonical ledger; the original file stays read-only."
+        "The backup was read and the new ledger is ready. Approve to keep it. The backup file itself is never changed."
       case .classificationReady:
-        "The source classified, but staging metadata is required before review."
+        "The backup was recognised but not read. Choose it again."
       case .blocked:
-        "The supplied metadata is invalid, inconsistent, unsupported, or explicitly blocked."
+        ImportReviewWording.blocked
       }
     }
 
@@ -293,7 +293,7 @@ public struct ImportReviewSummary: Equatable, Sendable {
         Row(
           label: "Source time zone",
           value: sourceTimeZoneIdentifier ?? SourceTimeZone.explicitSourceTimeZoneDisclosure),
-        Row(label: "Commit", value: "Approve writes the local canonical ledger"),
+        Row(label: "Commit", value: "Approve keeps the new ledger"),
       ]
     } else if classificationOnly {
       decision = .classificationReady
@@ -793,6 +793,7 @@ extension ImportReviewSummary {
 /// The Import Review screen: what the backup is, the decision, the redacted metadata, and the
 /// actions that move the import on. Everything the person needs to approve sits on one page.
 struct ImportReviewSurface: View {
+  @Environment(\.ledgerFormatter) private var formatter
   let summary: ImportReviewSummary
   let failure: String?
   @Binding var sourceTimeZoneIdentifier: String
@@ -808,6 +809,8 @@ struct ImportReviewSurface: View {
   var continueAfterReceipt: () -> Void = {}
   /// Set while the review is about updating the open ledger from a newer backup (#174).
   var update: LedgerUpdate?
+  /// Set while the review is about a new ledger, already complete and waiting for approval.
+  var newImport: LedgerNewImport?
   /// Leaves the review without writing anything; nil when there is nothing to leave.
   var cancel: (() -> Void)?
 
@@ -833,7 +836,13 @@ struct ImportReviewSurface: View {
       } else {
         if balanceReceipt == nil { header }
         decisionCard
-        metadataCard
+        if let newImport {
+          contentsCard(newImport.contents)
+          if let receipt = newImport.receipt {
+            ImportBalanceReceiptView(receipt: receipt, isPreview: true)
+          }
+        }
+        if showsTechnicalDetails { metadataCard }
       }
       actionsCard
     }
@@ -847,7 +856,7 @@ struct ImportReviewSurface: View {
         .foregroundStyle(LedgerTheme.ink)
         .accessibilityAddTraits(.isHeader)
       Text(
-        "This page shows what the Money Manager backup contains, without any of your entries. Approving writes a new ledger on this Mac; the backup file itself is only read."
+        "Choose a backup and compare every balance with your phone. Approving keeps it as a new ledger on this Mac; the backup file itself is only read."
       )
       .font(LedgerTheme.Typeface.secondary)
       .foregroundStyle(LedgerTheme.inkSecondary)
@@ -881,9 +890,41 @@ struct ImportReviewSurface: View {
     .accessibilityElement(children: .combine)
   }
 
+  private func contentsCard(_ contents: LedgerNewImport.Contents) -> some View {
+    let rows = ImportReviewWording.rows(
+      contents, timeZone: sourceTimeZoneIdentifier, day: { formatter.date($0) })
+    return VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
+      LedgerCardHeader("What the new ledger holds")
+      VStack(alignment: .leading, spacing: 0) {
+        ForEach(Array(rows.enumerated()), id: \.offset) { offset, row in
+          VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
+            LedgerKeyValue(row.label, row.value)
+            if let detail = row.detail {
+              Text(detail)
+                .font(LedgerTheme.Typeface.caption)
+                .foregroundStyle(LedgerTheme.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, LedgerTheme.Space.s)
+            }
+          }
+          .accessibilityElement(children: .combine)
+          if offset < rows.count - 1 { LedgerRowDivider() }
+        }
+      }
+      .padding(.horizontal, LedgerTheme.Space.m)
+      .ledgerGroupBox()
+    }
+    .ledgerCard()
+  }
+
+  /// The reader's own codes and counts, for a problem report. Nothing to show before a backup
+  /// is chosen.
+  private var showsTechnicalDetails: Bool {
+    balanceReceipt != nil || newImport != nil || summary.decision == .blocked
+  }
+
   private var metadataCard: some View {
-    VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
-      LedgerCardHeader("What the backup contains")
+    DisclosureGroup("Technical details") {
       VStack(alignment: .leading, spacing: 0) {
         ForEach(Array(summary.rows.enumerated()), id: \.offset) { offset, row in
           LedgerKeyValue(row.label, row.value)
@@ -894,12 +935,15 @@ struct ImportReviewSurface: View {
       }
       .padding(.horizontal, LedgerTheme.Space.m)
       .ledgerGroupBox()
+      .padding(.top, LedgerTheme.Space.s)
     }
+    .font(LedgerTheme.Typeface.bodyEmphasis)
+    .foregroundStyle(LedgerTheme.ink)
     .ledgerCard()
   }
 
   private static let chooseBackupText =
-    "Choose a Money Manager backup to classify it. The original file is never opened read-write."
+    "Choose a Money Manager backup. It is only read, never changed, and nothing is imported until you approve."
 
   private var approveTitle: String { update == nil ? "Approve import" : "Update ledger" }
 
@@ -924,8 +968,13 @@ struct ImportReviewSurface: View {
         .pickerStyle(.menu)
         .fixedSize()
         .accessibilityLabel("Backup source time zone")
-        .accessibilityHint("Required to preserve the backup's civil date and time meaning.")
+        .accessibilityHint(ImportReviewWording.timeZoneHelp)
         .disabled(timeZoneLocked)
+        Text(ImportReviewWording.timeZoneHelp)
+          .font(LedgerTheme.Typeface.caption)
+          .foregroundStyle(LedgerTheme.inkSecondary)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityHidden(true)
       }
       HStack(spacing: LedgerTheme.Space.s) {
         if canApprove {

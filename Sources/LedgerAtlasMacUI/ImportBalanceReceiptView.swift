@@ -8,7 +8,9 @@ import SwiftUI
 struct ImportBalanceReceiptView: View {
   @Environment(\.ledgerFormatter) private var formatter
   let receipt: ImportBalanceReceipt
-  let saveAsPDF: () -> Void
+  /// The ledger is still waiting to be approved: there is nothing to save or go on to yet.
+  var isPreview = false
+  var saveAsPDF: () -> Void = {}
   /// Shown only right after an import, to move on to the ledger.
   var continueTitle: String?
   var continueAction: () -> Void = {}
@@ -16,7 +18,7 @@ struct ImportBalanceReceiptView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: LedgerTheme.Space.l) {
       VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
-        LedgerCardHeader("Balances after import") {
+        LedgerCardHeader(isPreview ? "Balances to expect" : "Balances after import") {
           if let asOf { Text("As of \(asOf)") }
         }
         Text(headline)
@@ -53,17 +55,19 @@ struct ImportBalanceReceiptView: View {
         .foregroundStyle(LedgerTheme.inkTertiary)
         .fixedSize(horizontal: false, vertical: true)
 
-      HStack(spacing: LedgerTheme.Space.s) {
-        Button("Save as PDF…", action: saveAsPDF)
-          .buttonStyle(LedgerSecondaryButtonStyle())
-          .accessibilityLabel("Save the balance receipt as PDF")
-        if let continueTitle {
-          Button(continueTitle, action: continueAction)
-            .buttonStyle(LedgerPrimaryButtonStyle())
-            .accessibilityLabel(continueTitle)
+      if !isPreview {
+        HStack(spacing: LedgerTheme.Space.s) {
+          Button("Save as PDF…", action: saveAsPDF)
+            .buttonStyle(LedgerSecondaryButtonStyle())
+            .accessibilityLabel("Save the balance receipt as PDF")
+          if let continueTitle {
+            Button(continueTitle, action: continueAction)
+              .buttonStyle(LedgerPrimaryButtonStyle())
+              .accessibilityLabel(continueTitle)
+          }
         }
       }
-      if formatter.hidesAmounts {
+      if formatter.hidesAmounts, !isPreview {
         Text(LedgerProductSettings.hideAmountsExportNotice)
           .font(LedgerTheme.Typeface.caption)
           .foregroundStyle(LedgerTheme.inkSecondary)

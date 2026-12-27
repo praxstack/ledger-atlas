@@ -113,8 +113,8 @@ struct ImportProgressView: View {
 
   private var title: String {
     switch work {
-    case .preparingImport: "Reading the backup…"
-    case .importing: "Importing into a new ledger…"
+    case .preparingImport: "Reading the backup and building the new ledger…"
+    case .importing: "Opening the new ledger…"
     case .preparingUpdate: "Reading the backup and comparing it with your ledger…"
     case .updating: "Updating your ledger…"
     case .bulkEditing, .revertingBulkEdit, .deleting, .restoring: BulkEditWording.working(work) ?? ""

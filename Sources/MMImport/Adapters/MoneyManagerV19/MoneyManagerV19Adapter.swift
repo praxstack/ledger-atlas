@@ -109,6 +109,8 @@ public enum MoneyManagerV19Adapter {
     let plan = try project(input)
     guard !plan.isBlocked else { throw MoneyManagerV19AdapterError.semanticBindingRequired }
 
+    try requireMatchingDays(plan.mappedEvents.map(\.timestamp), sourceTimeZone: sourceTimeZone)
+
     let recordsByID = Dictionary(
       uniqueKeysWithValues: input.allRecords.map {
         ($0.sourceRecordID, $0)
@@ -186,6 +188,29 @@ public enum MoneyManagerV19Adapter {
     try CanonicalEventSourceBinding(
       semantic: semantic, provenance: field.provenance,
       declaredType: field.declaredType, storageClass: field.storageClass)
+  }
+
+  /// Money Manager stores each entry's instant and the calendar day the phone showed. In the
+  /// zone the phone was in, the two agree for every entry. In another one the ledger would move
+  /// entries to other days, so the import stops and says which zones fit.
+  private static func requireMatchingDays(
+    _ timestamps: [MoneyManagerV19ObservedTimestamp], sourceTimeZone: SourceTimeZone
+  ) throws {
+    func fits(_ observed: MoneyManagerV19ObservedTimestamp, _ zone: SourceTimeZone) -> Bool {
+      MoneyManagerV19Vocabulary.localDate(
+        epochMilliseconds: observed.localEpochMilliseconds, in: zone) == observed.localDay
+    }
+    let moved = timestamps.count { !fits($0, sourceTimeZone) }
+    guard moved > 0 else { return }
+    let current = TimeZone.current.identifier
+    let identifiers = [current] + TimeZone.knownTimeZoneIdentifiers.filter { $0 != current }
+    let fitting = identifiers.lazy
+      .compactMap { try? SourceTimeZone(ianaIdentifier: $0) }
+      .filter { zone in timestamps.allSatisfy { fits($0, zone) } }
+      .compactMap(\.ianaIdentifier)
+      .prefix(3)
+    throw MoneyManagerV19AdapterError.timeZoneMismatch(
+      entriesOnAnotherDay: moved, entries: timestamps.count, fitting: Array(fitting))
   }
 
   /// ZDATE is a true UTC epoch (observed: WDATE equals ZDATE's civil day at the device's
@@ -304,7 +329,12 @@ public enum MoneyManagerV19Adapter {
       opaqueTableNames: opaqueTableNames.sorted(),
       opaqueRecords: opaqueRecords.sorted { $0.sourceRecordID < $1.sourceRecordID },
       blockedRecords: blocked.sorted { $0.sourceRecordID < $1.sourceRecordID },
-      preservedReasons: preservedReasons, sourceBalances: sourceBalances)
+      preservedReasons: preservedReasons, sourceBalances: sourceBalances,
+      activeRepeatCount: input.allRecords.count { record in
+        MoneyManagerV19Vocabulary.recurrenceTables.contains(record.tableName)
+          && (sourceField(record, aliases: MoneyManagerV19Vocabulary.deletedAliases)
+            .flatMap(mappingLiteral) ?? "0") == "0"
+      })
   }
 
   /// Matches transfer legs on their group id. A group that is not exactly one debit and one
@@ -733,6 +763,9 @@ enum MoneyManagerV19AdapterReadPoint: Equatable, Sendable {
 
 public enum MoneyManagerV19AdapterError: Error, Equatable, Sendable {
   case unsupportedProfile, invalidSourceRecord, invalidStagingInventory, semanticBindingRequired
+  /// The chosen zone puts some entries on another day than the phone did. `fitting` names up to
+  /// three zones that put none on another day, this Mac's own first when it is one of them.
+  case timeZoneMismatch(entriesOnAnotherDay: Int, entries: Int, fitting: [String])
 }
 
 public struct MoneyManagerV19AdapterInput: Sendable {
@@ -891,6 +924,8 @@ public struct MoneyManagerV19Plan: Equatable, Sendable {
   public let preservedReasons: [String: MoneyManagerV19BlockReason]
   /// What Money Manager shows for each account, from the backup's own rows (#172).
   public let sourceBalances: MoneyManagerV19SourceBalances
+  /// Repeating entries the phone still has.
+  public let activeRepeatCount: Int
   /// Raw v19 fields need a commit-layer semantic binding before a CanonicalCommitRequest can exist.
   public var requiresCanonicalSemanticBinding: Bool { true }
   public var isBlocked: Bool { false }

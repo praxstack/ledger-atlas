@@ -972,6 +972,11 @@ public struct LedgerAtlasRootView: View {
         // The made-up full-size backup is dated like a phone in India (+05:30).
         sourceTimeZone: try SourceTimeZone(fixedOffsetSeconds: given == nil ? 0 : 19_800))
       log("import check: review \(journey.phase) after \(seconds()) \(journey.lastFailure ?? "")")
+      if given == nil {
+        selection = .importReview
+        log("showing 89-import-review.png")
+        try await Task.sleep(for: .milliseconds(2_500))
+      }
       await approveImport()
       // Clean up only what this check published: publication picks another name if the
       // requested one was taken meanwhile, and a failed import publishes nothing.
@@ -1994,7 +1999,7 @@ public struct LedgerAtlasRootView: View {
           justImported = false
           selection = productSettings.startScreen
         },
-        update: journey.pendingUpdate,
+        update: journey.pendingUpdate, newImport: journey.pendingImport,
         cancel: [.reviewing, .blocked].contains(journey.phase) ? leaveImport : nil
       )
       .id(selection)
