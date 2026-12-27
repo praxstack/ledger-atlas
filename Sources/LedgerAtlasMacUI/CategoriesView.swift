@@ -20,9 +20,11 @@ struct CategoriesView: View {
   let beginEditing: () -> Void
   let saveCategory: (LedgerCategory) -> Void
   let createCategory: (LedgerCategory) -> Void
+  var mergeCategory: ((LedgerCategoryMergePlan) -> Void)? = nil
   let open: () -> Void
   @State private var showingCategoryForm = false
   @State private var editingCategory: LedgerCategory?
+  @State private var mergingCategory: LedgerCategory?
   /// The category being drilled into; nil shows the top level.
   @State private var focusID: String?
   @State private var figures: CategoryMonthFigures?
@@ -67,6 +69,7 @@ struct CategoriesView: View {
               category: category, tree: tree, usage: usage[category.id] ?? CategoryUsage(),
               month: figures?.line(for: category), monthTitle: figures.map { formatter.monthTitle($0.month) },
               isEditing: isEditing, save: saveCategory, edit: { editingCategory = $0 },
+              merge: mergeCategory != nil && snapshot != nil ? { mergingCategory = $0 } : nil,
               drillIn: { focusID = $0 })
           }
         }
@@ -145,6 +148,15 @@ struct CategoriesView: View {
         }
       }
     }
+    .sheet(isPresented: mergeSheetIsShown) {
+      if let mergingCategory, let snapshot {
+        CategoryMergeForm(category: mergingCategory, snapshot: snapshot) { mergeCategory?($0) }
+      }
+    }
+  }
+
+  private var mergeSheetIsShown: Binding<Bool> {
+    Binding(get: { mergingCategory != nil }, set: { if !$0 { mergingCategory = nil } })
   }
 
   private var hasContent: Bool { !categories.isEmpty || !rows.isEmpty }
@@ -260,6 +272,7 @@ struct CategoryTreeRow: View {
   let isEditing: Bool
   let save: (LedgerCategory) -> Void
   let edit: (LedgerCategory) -> Void
+  var merge: ((LedgerCategory) -> Void)? = nil
   let drillIn: (String) -> Void
 
   private var childCount: Int { tree.children(of: category.id).count }
@@ -346,6 +359,11 @@ struct CategoryTreeRow: View {
     let restoreBlocker = tree.restoreBlocker(for: category.id)
     return Menu {
       Button("Edit category…") { edit(category) }
+      if let merge, category.lifecycle == .active {
+        Button("Merge into…") { merge(category) }
+          .disabled(closeBlocker != nil)
+          .help(closeBlocker ?? "File everything in it under another category.")
+      }
       Button("Move up") { move(by: -1) }.disabled(index == 0)
       Button("Move down") { move(by: 1) }.disabled(index >= siblings.count - 1)
       Divider()

@@ -859,6 +859,9 @@ public final class LedgerJourney {
     if case LedgerEntryChangeRefusal.refundNeedsExpense = error {
       return "The refund was not restored: the expense it pays back is deleted. Restore the expense first, or select both."
     }
+    if case LedgerEntryChangeRefusal.splitWasUndone = error {
+      return "Not restored: this is a line of a split that was undone, and its money is back in the whole entry. Split the entry again instead."
+    }
     return editFailureMessage(
       for: error, otherwise: "The entries could not be restored. Nothing was changed.")
   }
@@ -1803,6 +1806,15 @@ public final class LedgerJourney {
     try showSaved(application)
   }
 
+  /// Files everything in one category under another and closes the first. Off the main thread,
+  /// because it can be thousands of entries.
+  func mergeCategory(_ plan: LedgerCategoryMergePlan, createdAt: UTCInstant) async throws {
+    try await writeInBackground(
+      .bulkEditing(count: plan.entryCount), "Merging categories",
+      write: { try $0.mergeCategory(plan.sourceID, into: plan.targetID, createdAt: createdAt) },
+      written: { _ in })
+  }
+
   public func createTag(_ tag: LedgerTag) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.createTag(tag)
@@ -2056,6 +2068,23 @@ public final class LedgerJourney {
       try showSaved(application)
       lastFailure = nil
       return purchase
+    } catch {
+      snapshot = try? application.snapshot()
+      throw error
+    }
+  }
+
+  /// Splits an entry over several categories; what it was paid with and when stay as they are.
+  func splitEntry(
+    _ entry: LedgerTransactionRevision, as split: LedgerSplitDraft, createdAt: UTCInstant
+  ) throws {
+    guard let application else { throw LedgerApplication.Error.invalidCommand }
+    do {
+      _ = try application.splitEntry(
+        transactionID: entry.transactionID, expectedCurrentRevisionID: entry.id,
+        purchaseID: split.id, lines: split.lines, createdAt: createdAt)
+      try showSaved(application)
+      lastFailure = nil
     } catch {
       snapshot = try? application.snapshot()
       throw error

@@ -979,7 +979,7 @@ public final class LedgerStore {
   /// Keeps refunds true to the expenses they were made from, in the same database transaction
   /// as the change: refuses one that pays back too much or loses its expense, and files refunds
   /// under their expense's new category, even those on an account closed since.
-  private func settleRefunds(after results: [MutationResult], in snapshot: LedgerReadSnapshot)
+  func settleRefunds(after results: [MutationResult], in snapshot: LedgerReadSnapshot)
     throws
   {
     let changed = results.filter { $0.status == .committed }.map(\.revision)
@@ -1016,13 +1016,13 @@ public final class LedgerStore {
 
   /// Lookups that a batch of changes shares. Each change in a batch is for another
   /// transaction, so what one writes never changes what another reads here.
-  private struct RevisionLookup {
+  struct RevisionLookup {
     let history: [String: LedgerTransactionRevision]
     let current: [String: String]
     let tags: [String: LedgerTagLinks]
   }
 
-  private func revisionLookup(in snapshot: LedgerReadSnapshot) throws -> RevisionLookup {
+  func revisionLookup(in snapshot: LedgerReadSnapshot) throws -> RevisionLookup {
     RevisionLookup(
       history: Dictionary(
         snapshot.revisionHistory.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
@@ -1032,7 +1032,7 @@ public final class LedgerStore {
       tags: try Self.loadRevisionTags(on: database))
   }
 
-  private func applyCorrection(
+  func applyCorrection(
     _ request: CorrectTransactionRequest, in snapshot: LedgerReadSnapshot,
     lookup: RevisionLookup? = nil, onClosedAccounts: Bool = false
   ) throws -> MutationResult {

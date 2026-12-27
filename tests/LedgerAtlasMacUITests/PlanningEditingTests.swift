@@ -469,6 +469,60 @@ private func withFixture(_ body: (Fixture) throws -> Void) throws {
   }
 }
 
+/// An entry already in the ledger is split by its lines alone; the rest stays as it is.
+@MainActor
+@Test func anEntryIsSplitInTheForm() throws {
+  try withFixture { ledger in
+    _ = try ledger.journey.createTransaction(
+      idempotencyKey: String(repeating: "a", count: 64),
+      draft: LedgerTransactionDraft(
+        effects: [
+          LedgerTransactionEffect(
+            accountID: ledger.bank.id, direction: .decrease,
+            amount: CurrencyAmount(unitCode: "INR", amount: ExactDecimal("1100")))
+        ], categoryID: ledger.food.id, kind: .expense,
+        occurredAt: SourceTemporal(
+          startOf: day(3, 4), in: SourceTimeZone(ianaIdentifier: "Asia/Kolkata")),
+        note: "Market", origin: LedgerOrigin.macNative()), createdAt: now)
+    let entry = try #require(ledger.journey.snapshot?.transactions.first)
+    #expect(LedgerJourney.splitProblem(for: entry) == nil)
+    var fields = SplitFields(splitting: entry.currentRevision)
+    #expect(fields[line: 0].categoryID == ledger.food.id)
+    fields[line: 0].amount = "800"
+    fields[line: 1].amount = "200"
+    fields[line: 1].categoryID = ledger.home.id
+    #expect(
+      problem(fields.reading(accounts: ledger.accounts, formatter: plain))?.contains("100") == true)
+    fields[line: 1].amount = "300"
+    let draft = try saved(fields.reading(accounts: ledger.accounts, formatter: plain))
+    #expect(
+      ledger.journey.saveSplit(of: entry.currentRevision, as: draft, createdAt: now) == nil)
+    let purchase = try ledger.split()
+    #expect(purchase.lines.map(\.amount.amount.rawLiteral) == ["800", "300"])
+    #expect(purchase.note == "Market")
+    let line = try #require(ledger.journey.snapshot?.transactions.first { $0.id == entry.id })
+    #expect(LedgerJourney.splitProblem(for: line)?.contains("belongs to a split") == true)
+  }
+}
+
+/// The merge form says what moves, and why it can't when it can't.
+@MainActor
+@Test func aMergeSaysWhatItMoves() throws {
+  try withFixture { ledger in
+    let rule = try ledger.rent(from: day(3, 1))
+    var snapshot = try #require(ledger.journey.snapshot)
+    let reading = CategoryMerging.reading(ledger.home.id, into: ledger.food.id, in: snapshot)
+    #expect(reading.plan?.ruleCount == 1)
+    #expect(reading.message.hasPrefix("Moves 0 entries and 1 repeat, then closes this category."))
+    #expect(CategoryMerging.reading(ledger.home.id, into: "", in: snapshot).plan == nil)
+    try ledger.journey.tombstoneCategory(ledger.travel.id)
+    snapshot = try #require(ledger.journey.snapshot)
+    let closed = CategoryMerging.reading(ledger.home.id, into: ledger.travel.id, in: snapshot)
+    #expect(closed.plan == nil && closed.message.contains("closed or hidden"))
+    #expect(rule.categoryID == ledger.home.id)
+  }
+}
+
 // MARK: - Transfers
 
 /// #273: a transfer that can't be saved says why, and nothing is written.

@@ -23,6 +23,7 @@ struct LedgerBrowseList: View {
   var revisionTags: [String: LedgerTagLinks] = [:]
   var editEntry: ((String) -> Void)?
   var refund: ((String) -> Void)?
+  var splitEntry: ((String) -> Void)?
   var changeDate: ((String) -> Void)?
   var editTags: ((String) -> Void)?
   var saveAsTemplate: ((String) -> Void)?
@@ -529,6 +530,9 @@ struct LedgerBrowseList: View {
                   }
                   if let refund, entry.lifecycle == .active, entry.kind == .expense {
                     Button("Refund…") { refund(entry.id) }
+                  }
+                  if let splitEntry, entry.lifecycle == .active, entry.kind == .expense {
+                    Button("Split…") { splitEntry(entry.id) }
                   }
                   Button("Copy transaction") { copy(entry.id) }
                   if let changeDate, entry.lifecycle == .active {

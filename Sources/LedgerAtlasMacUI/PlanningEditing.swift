@@ -105,7 +105,7 @@ extension LedgerJourney {
 
   /// Names the first closed account or category among those given. The store refuses them all
   /// with one error that says nothing.
-  private func closedReference(accountIDs: [String?], categoryIDs: [String?]) -> String? {
+  func closedReference(accountIDs: [String?], categoryIDs: [String?]) -> String? {
     guard let snapshot else { return nil }
     if let account = snapshot.accounts.first(where: {
       accountIDs.contains($0.id) && $0.lifecycle != .active
@@ -120,7 +120,7 @@ extension LedgerJourney {
     return nil
   }
 
-  private func saving(otherwise message: String? = nil, _ save: () throws -> Void)
+  func saving(otherwise message: String? = nil, _ save: () throws -> Void)
     -> String?
   {
     do {
@@ -128,6 +128,8 @@ extension LedgerJourney {
       return nil
     } catch LedgerStore.Error.revisionConflict {
       return "This changed since you opened it. Close this form and edit it again."
+    } catch let refusal as FormRefusal {
+      return refusal.message
     } catch {
       return message.map { Self.failureMessage(for: error, otherwise: $0) }
         ?? FormText.notSaved(for: error)

@@ -44,6 +44,10 @@ public struct LedgerEntryChange: Equatable, Sendable {
       if entry.before != entry.after { entries.append(entry) }
     }
     guard !entries.isEmpty, old.installmentPlans == new.installmentPlans else { return nil }
+    // Merging a category closes it, and entries can't go back to a closed one.
+    let open = Set(old.categories.filter { $0.lifecycle == .active }.map(\.id))
+    guard !new.categories.contains(where: { $0.lifecycle != .active && open.contains($0.id) })
+    else { return nil }
     return LedgerEntryChange(entries: entries)
   }
 
@@ -52,7 +56,7 @@ public struct LedgerEntryChange: Equatable, Sendable {
   ) throws -> State? {
     guard revision.lifecycle == .active else { return nil }
     return State(
-      draft: try LedgerStore.withoutImportMarkers(revision.draft),
+      draft: try LedgerStore.withoutImportMarkers(revision.draft).markedWholeAgain(false),
       tags: snapshot.revisionTags[revision.id] ?? .empty)
   }
 
@@ -74,6 +78,8 @@ public enum LedgerEntryChangeRefusal: Error, Equatable {
   case changedSince(count: Int)
   /// Restoring a refund while the expense it pays back is still deleted.
   case refundNeedsExpense
+  /// Restoring one line of a split that was undone: the entry it came from is whole again.
+  case splitWasUndone
 }
 
 extension LedgerApplication {
@@ -103,7 +109,7 @@ extension LedgerApplication {
       if entry.after == nil {
         // A closed entry comes back as it was closed, which has to be what the change found.
         let closed = LedgerEntryChange.State(
-          draft: try LedgerStore.withoutImportMarkers(revision.draft),
+          draft: try LedgerStore.withoutImportMarkers(revision.draft).markedWholeAgain(false),
           tags: snapshot.revisionTags[revision.id] ?? .empty)
         guard closed == before else {
           moved += 1
@@ -111,11 +117,17 @@ extension LedgerApplication {
         }
         steps.append(.reopen(request))
       } else {
+        // Undoing a split: the entry says it is whole, because its links can't be taken away.
+        let isJoined =
+          revision.draft.isWholeAgain
+          || (revision.draft.isSplitLineDraft && !before.draft.isSplitLineDraft)
+        let draft = try before.draft.markedWholeAgain(
+          isJoined && !before.draft.isSplitLineDraft)
         steps.append(
           .correct(
             .init(
               transactionID: entry.transactionID, expectedCurrentRevisionID: revision.id,
-              draft: before.draft, createdAt: createdAt, tags: before.tags)))
+              draft: draft, createdAt: createdAt, tags: before.tags)))
       }
     }
     guard moved == 0 else { throw LedgerEntryChangeRefusal.changedSince(count: moved) }

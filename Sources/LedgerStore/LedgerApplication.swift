@@ -257,6 +257,13 @@ public struct LedgerApplication: LedgerClient {
         ordered.append(companion)
       }
     }
+    let lineOfUndoneSplit = ordered.contains { id in
+      transactions[id]?.links.contains {
+        $0.kind == .split && $0.toTransactionID == id
+          && transactions[$0.fromTransactionID]?.currentRevision.draft.isWholeAgain == true
+      } == true
+    }
+    guard !lineOfUndoneSplit else { throw LedgerEntryChangeRefusal.splitWasUndone }
     for id in ordered {
       guard let expenseID = transactions[id]?.currentRevision.draft.refundedTransactionID,
         let expense = transactions[expenseID]?.currentRevision
@@ -550,7 +557,7 @@ public struct LedgerApplication: LedgerClient {
 
   /// The transaction draft that stores one split line. `keeping` carries over literals that
   /// are not split metadata (import receipt markers are never carried onto a correction).
-  private static func splitLineDraft(
+  static func splitLineDraft(
     _ line: LedgerSplitLine, of draft: LedgerSplitDraft, keeping: [LedgerSourceLiteral] = []
   ) throws -> LedgerTransactionDraft {
     var literals = keeping.filter {
@@ -708,6 +715,12 @@ public struct LedgerApplication: LedgerClient {
       // A closed line has left the purchase, which is what its open lines add up to (#275). A
       // purchase closed as a whole leaves the ledger; one with a single line left is unreadable
       // as a purchase, so its lines are listed one by one.
+      // An entry whose split was undone is whole again; only the closed lines are left of the group (ADR 0018).
+      if openIDs.count == 1, let whole = transactions[openIDs[0]],
+        whole.currentRevision.draft.isWholeAgain
+      {
+        return (parentID, closedIDs, [], true, { throw Error.invalidCommand })
+      }
       let isClosed = openIDs.isEmpty
       let uniqueIDs = openIDs.count >= 2 ? openIDs : allIDs
       return (parentID, uniqueIDs, openIDs.count >= 2 ? closedIDs : [], isClosed, {

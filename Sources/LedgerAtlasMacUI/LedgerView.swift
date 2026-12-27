@@ -33,6 +33,8 @@ struct LedgerView: View {
   /// not. Nil hides the action, as does `saveRefund`.
   var saveEdit: ((String, String, LedgerEntryEdit) -> String?)? = nil
   var saveRefund: ((EntryRefundRequest) -> String?)? = nil
+  /// Splits an entry into the draft's lines, or says why not.
+  var saveSplit: ((LedgerTransactionRevision, LedgerSplitDraft) -> String?)? = nil
   let copy: (String) -> Void
   let addMacTransaction: (String) -> Void
   /// Answers what the entry form's Save did.
@@ -123,6 +125,8 @@ struct LedgerView: View {
               ? { (id: String) in openEdit(id) } : nil,
             refund: isEditing && saveRefund != nil
               ? { (id: String) in entrySheet = .refund(id) } : nil,
+            splitEntry: isEditing && saveSplit != nil
+              ? { (id: String) in openSplit(id) } : nil,
             changeDate: isEditing ? { (id: String) in datingID = id } : nil,
             editTags: isEditing && saveTags != nil ? { (id: String) in taggingID = id } : nil,
             saveAsTemplate: isEditing && saveAsTemplate != nil
@@ -224,7 +228,7 @@ struct LedgerView: View {
       EntrySheets(
         sheet: $entrySheet, transactions: transactions, accounts: accounts,
         categories: categories, saveEdit: { saveEdit?($0, $1, $2) },
-        saveRefund: { saveRefund?($0) }))
+        saveRefund: { saveRefund?($0) }, saveSplit: { saveSplit?($0, $1) }))
     .sheet(item: $entryForm) { request in
       EntryFormWithUpcoming(
         form: NativeTransactionForm(
@@ -470,6 +474,15 @@ struct LedgerView: View {
     transactions.first { $0.id == selectedID }?.currentRevision
   }
   /// One line of a split opens the whole split, so its lines still add up.
+  private func openSplit(_ id: String) {
+    guard let entry = transactions.first(where: { $0.id == id }) else { return }
+    if let problem = LedgerJourney.splitProblem(for: entry) {
+      bulkPrompt = .refused(problem)
+    } else {
+      entrySheet = .split(id)
+    }
+  }
+
   private func openEdit(_ id: String) {
     let purchaseID = transactions.first { $0.id == id }?.currentRevision.draft.sourceLiterals
       .first { $0.field == "split.purchaseID" }?.literal

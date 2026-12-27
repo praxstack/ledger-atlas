@@ -2156,6 +2156,11 @@ public struct LedgerAtlasRootView: View {
             createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
             hidesAmounts: productSettings.hidesAmounts)
         },
+        saveSplit: { entry, draft in
+          journey.saveSplit(
+            of: entry, as: draft,
+            createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
+        },
         copy: { transactionID in
           do {
             _ = try journey.copyTransaction(
@@ -2342,6 +2347,15 @@ public struct LedgerAtlasRootView: View {
         createCategory: { category in
           do { try journey.createCategory(category) }
           catch { journey.recordFailure("Category could not be created.", for: error) }
+        },
+        mergeCategory: { plan in
+          Task {
+            do {
+              try await journey.mergeCategory(
+                plan,
+                createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
+            } catch { journey.recordFailure(CategoryMerging.message(for: error)) }
+          }
         },
         open: openLedger)
       .id(selection)
@@ -2548,9 +2562,7 @@ public struct LedgerAtlasRootView: View {
   private func splitTransactionIDs(_ listing: LedgerSplitPurchaseListing?) -> Set<String> {
     guard let snapshot = journey.snapshot else { return [] }
     return Set(
-      snapshot.transactions.filter { transaction in
-        transaction.links.contains { $0.kind == .split }
-      }.map(\.id)
+      snapshot.transactions.filter(LedgerEntryEdit.isSplitLine).map(\.id)
     ).subtracting(listing?.unreadableTransactionIDs ?? [])
       .subtracting(listing?.closedTransactionIDs ?? [])
   }

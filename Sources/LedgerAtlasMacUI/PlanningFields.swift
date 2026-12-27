@@ -400,6 +400,17 @@ struct SplitFields: Equatable {
     nextID = lines.count
   }
 
+  /// An entry about to be split: its total, account and date are settled, and its own category
+  /// starts the first line.
+  init(splitting entry: LedgerTransactionRevision) {
+    let paid = entry.draft.effects.first
+    total = paid?.amount.amount.rawLiteral ?? ""
+    accountID = paid?.accountID ?? ""
+    note = entry.draft.note ?? ""
+    day = entry.draft.occurredAt.localDay
+    lines[0].categoryID = entry.draft.categoryID ?? ""
+  }
+
   subscript(line id: Int) -> SplitLineInput {
     get { lines.first { $0.id == id } ?? SplitLineInput(id: id) }
     set { if let index = lines.firstIndex(where: { $0.id == id }) { lines[index] = newValue } }

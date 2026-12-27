@@ -233,11 +233,13 @@ struct RefundForm: View {
 enum EntrySheet: Identifiable, Equatable {
   case edit(String)
   case refund(String)
+  case split(String)
 
   var id: String {
     switch self {
     case .edit(let id): "edit-\(id)"
     case .refund(let id): "refund-\(id)"
+    case .split(let id): "split-\(id)"
     }
   }
 }
@@ -251,6 +253,7 @@ struct EntrySheets: ViewModifier {
   /// (transaction ID, revision the form was opened on, the edit).
   let saveEdit: (String, String, LedgerEntryEdit) -> String?
   let saveRefund: (EntryRefundRequest) -> String?
+  let saveSplit: (LedgerTransactionRevision, LedgerSplitDraft) -> String?
   @Environment(\.ledgerFormatter) private var formatter
 
   func body(content: Content) -> some View {
@@ -267,6 +270,12 @@ struct EntrySheets: ViewModifier {
           RefundForm(
             entry: entry, accounts: accounts, categories: categories, transactions: transactions,
             hidesAmounts: formatter.hidesAmounts, onSave: saveRefund)
+        }
+      case .split(let id):
+        if let entry = transactions.first(where: { $0.id == id })?.currentRevision {
+          SplitPurchaseForm(
+            accounts: accounts, categories: categories, splitting: entry,
+            onSave: { saveSplit(entry, $0) })
         }
       }
     }

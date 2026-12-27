@@ -101,7 +101,7 @@ public struct LedgerBulkEditPlan: Sendable {
           throw LedgerBulkEditRefusal.transfersHaveNoCategory(count: transfers)
         }
       }
-      let splitLines = entries.filter { entry in entry.links.contains { $0.kind == .split } }.count
+      let splitLines = entries.filter(LedgerEntryEdit.isSplitLine).count
       guard splitLines == 0 else {
         throw LedgerBulkEditRefusal.splitLinesKeepTheirCategories(count: splitLines)
       }
@@ -203,6 +203,7 @@ public struct LedgerBulkEditPlan: Sendable {
     }
     // Every line links to the first one, which holds all the links.
     let parents = entry.links.filter { $0.kind == .split }.compactMap { byID[$0.fromTransactionID] }
+      .filter { !$0.currentRevision.draft.isWholeAgain }
     return Set(
       parents.flatMap { parent in
         [parent.id]
@@ -225,6 +226,10 @@ public struct LedgerBulkEditPlan: Sendable {
       guard seen.insert(id).inserted, let entry = byID[id] else { continue }
       ordered.append(id)
       for link in entry.links where link.kind != .recurring {
+        // The lines of a split that was undone stay deleted, whatever happens to the entry.
+        if link.kind == .split,
+          byID[link.fromTransactionID]?.currentRevision.draft.isWholeAgain == true
+        { continue }
         let other = link.fromTransactionID == id ? link.toTransactionID : link.fromTransactionID
         if !seen.contains(other) { queue.append(other) }
       }
