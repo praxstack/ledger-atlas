@@ -58,7 +58,7 @@ SKILL_SETUP_DRY_RUN=1 bash scripts/cloud-skill-setup.sh    # prints the plan, ch
 | Pack | Source | License | What you get | Needs |
 |---|---|---|---|---|
 | gstack | garrytan/gstack | MIT | ~60 `gstack-*` skills: review, QA, ship, CSO, office hours | bun (pre-installed) |
-| tstack | t3dotgg/tstack (or praxstack/agent-skills/tstack) | MIT | council, babysit-pr, file-pr, full-send, takeover, sol-loop… | python3, gh |
+| tstack | praxstack/tstack-generic, branch prax-main (Prax's edits of t3dotgg/tstack) | MIT | council, babysit-pr, file-pr, full-send, takeover, sol-loop… | python3, gh |
 | pstack | praxstack/cursor-plugins | MIT | 45 pstack skills (architect, arena, blast-radius, principles…) | — |
 | superpowers | obra/superpowers | MIT | brainstorming, TDD, systematic debugging, writing/executing plans | — |
 | matt | mattpocock/skills | MIT | grilling, to-spec, to-tickets, diagnosing-bugs, codebase-design… | — |
@@ -70,7 +70,7 @@ SKILL_SETUP_DRY_RUN=1 bash scripts/cloud-skill-setup.sh    # prints the plan, ch
 | uizze | uizze/uizze | MIT + Apache-2.0 | anti-ui-slop, ui-design, ui-radar, image-to-ui | — |
 | community | vercel-labs/skills, upstash/context7, microsoft/playwright-cli | MIT, MIT, Apache-2.0 | find-skills, find-docs (`ctx7`), playwright-cli | npm CLIs installed by the script |
 | anthropic *(off)* | anthropics/skills | Apache-2.0 (only these) | skill-creator, mcp-builder, webapp-testing… | — |
-| research, extras | praxstack/agent-skills (private) | — | deep-research, local-deep-research, your EXTRA_SKILLS list | a token, see below |
+| research, extras | praxstack/skills-and-personas, `library/` | per skill, see its `SOURCES.md` | deep-research, your EXTRA_SKILLS list | — |
 
 Every source is pinned to a full commit SHA, tag, or exact package version. The
 exact list for a run is in `~/.claude/skill-setup/resolved.txt`.
@@ -84,31 +84,32 @@ exact list for a run is in `~/.claude/skill-setup/resolved.txt`.
 | uizze-ui | Left out | It needs a paid hosted Uizze MCP. The four free uizze skills are installed. |
 | anthropics/skills | Off by default | Your claude.ai account already ships them as `anthropic-skills:*`. `docx`, `pdf`, `pptx` and `xlsx` there are source-available, not open source, so the script never installs them. |
 | remotion-dev/skills | Not installed | No LICENSE file, so all rights are reserved. hyperframes covers video. |
-| Private `agent-skills` | Tried once, fails fast, falls back | See next section. |
+| Private `agent-skills` | Not used | See next section. |
 | Skill count | Raises `skillListingBudgetFraction` to 0.03 (only if unset) | ~230 skills means ~57,000 characters of descriptions. The default budget is 1% of the context window, and past it Claude Code drops descriptions of the skills you use least, so it stops picking them automatically. |
 
-## Private repos (praxstack/agent-skills)
+## Private repos
 
 A setup script runs **before** the environment's variables, network secrets and
-the GitHub proxy are active, so it cannot read a private repo. The script tries
-once, sees the auth error, skips the retries, and uses the public fallback
-(t3dotgg/tstack for tstack). The research and extras packs are reported as
-skipped.
+the GitHub proxy are active, so it cannot read a private repo. That is why every
+source is public. The skills that used to come from the private
+praxstack/agent-skills are now in the public
+[`library/`](https://github.com/praxstack/skills-and-personas/tree/main/library)
+folder of skills-and-personas, and Prax's tstack edits are in
+praxstack/tstack-generic. `local-deep-research` is not public, so it is not
+installed.
 
-To get them anyway, pick one:
-
-1. **Make the skills public.** Move the skills you want into a public repo
-   (for example skills-and-personas) and add them to `PERSONA_SKILLS`. This is the
-   simplest option and stays deterministic.
-2. **Re-run inside a session.** Add `praxstack/agent-skills` to the project's
-   repositories, then ask Claude to run `bash scripts/cloud-skill-setup.sh`. Or
-   set `SKILL_SETUP_GH_TOKEN` to a fine-grained, read-only token in that shell.
-   The token is passed to git through `GIT_CONFIG_*` variables, scoped to
-   `https://github.com/praxstack/`, and never written to the log. This only lasts
-   for that session.
+To add a skill, put it in `library/` (only if its licence allows sharing and it
+holds nothing personal), bump `LIBRARY_REF`, and add its name to `EXTRA_SKILLS`.
 
 Don't paste a token into the setup script: anyone who can use the environment can
 read the script, and the token would be saved in the cache snapshot.
+
+## Shared kit
+
+The line under `#!/usr/bin/env bash` installs the shared rules and skills from
+[praxstack/claude-cloud-kit](https://github.com/praxstack/claude-cloud-kit)
+before anything else. It follows that repo's main branch, so kit updates need no
+new paste. `KIT_GSTACK=0` is there because this script installs gstack itself.
 
 ## Opt-in candidates (researched, pinned, not on by default)
 
@@ -123,10 +124,10 @@ tob|trailofbits/skills|2be6433b39e009cd2b6fd3be1895f6b1faa5af9a|plugins/property
 | Repo | License | Why not on by default |
 |---|---|---|
 | addyosmani/agent-skills (112k★) | MIT | Overlaps heavily with superpowers and matt. Its `test-driven-development` would clash with superpowers'. |
-| vercel-labs/agent-skills (33k★) | Says MIT, but there is no LICENSE file | Check the license before you depend on it. Your private extras list already carries `vercel-react-best-practices`. |
+| vercel-labs/agent-skills (33k★) | Says MIT, but there is no LICENSE file | Check the license before you depend on it. Your extras list already carries `vercel-react-best-practices`. |
 | trailofbits/skills (8k★) | CC-BY-SA-4.0 | Strong security-audit skills, but share-alike terms. Skills live under `plugins/<name>/skills/`. |
 | getsentry/skills | Apache-2.0 | Its `code-review` and `security-review` would replace Claude Code's built-in commands of the same name. |
-| nextlevelbuilder/ui-ux-pro-max-skill (143k★) | MIT | Your private extras list already has `ui-ux-pro-max`. |
+| nextlevelbuilder/ui-ux-pro-max-skill (143k★) | MIT | Your extras list already has `ui-ux-pro-max`. |
 
 Before you add anything: read its `SKILL.md` and any `scripts/` folder. Skills
 run with your permissions, and a 2026 audit of public skill registries found
