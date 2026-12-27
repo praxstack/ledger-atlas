@@ -123,9 +123,10 @@ func onlyTheAppMayConnectOut(_ file: String) throws {
 }
 
 /// Leaving the device, in the code: only the phone and iPad view's server (ADR 0013) and the
-/// exchange rate download (ADR 0016) touch the network. The server listens on one address, loopback or the Mac's private home-network address,
-/// never on every address, and drops connections from anywhere but this Mac and private
-/// home-network addresses. The address rules themselves are tested in LedgerWebTests.
+/// exchange rate download (ADR 0016) touch the network. The server listens on one address,
+/// loopback or the Mac's private home-network address, never on every address, and drops
+/// connections from anywhere but this Mac and private home-network addresses. The address rules
+/// themselves are tested in LedgerWebTests.
 @Test func onlyTheWebPortalAndTheExchangeRatesUseTheNetwork() throws {
   let networkAPIs = [
     "URLSession", "URLRequest", "NWConnection(", "NWListener", "NWBrowser", "CFSocket",

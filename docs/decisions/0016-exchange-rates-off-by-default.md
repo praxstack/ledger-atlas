@@ -18,7 +18,8 @@ turn it on and choose how often.
 - **Rates never enter the ledger.** They are kept in app settings and used for one line on Overview,
   rounded to a whole unit and shown with the day of the rates. Recorded amounts, balances, reports and
   exports stay as they were entered.
-- **No partial total.** If one currency has no rate, the line says which, and shows no figure.
+- **No partial total.** If one currency has no rate, the line says which, and shows no figure. A
+  currency whose accounts add up to nothing needs no rate.
 - **The app gets the sandbox's outgoing-network permission.** macOS can't limit it to one address, so
   `LedgerPrivacyScanTests` holds the code to it: one file may connect, to one address, with one caller.
   The widget still can't connect.

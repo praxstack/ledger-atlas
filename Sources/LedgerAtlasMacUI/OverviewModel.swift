@@ -56,6 +56,7 @@ struct OverviewModel: Sendable {
   /// `unitCode` only and never converts. The screen says how many there are.
   let otherUnits: [String]
   /// Net worth in each currency that counts, `unitCode` included, for an estimate of it all.
+  /// Another currency that comes to nothing is left out: it needs no rate.
   let netByUnit: [String: ExactDecimal]
   /// Twelve month-end closes, oldest first. The month in progress closes today.
   let history: [NetWorthPoint]
@@ -97,7 +98,10 @@ struct OverviewModel: Sendable {
       .map(\.currencyUnit)
     let counted = Set(otherUnits).union([unit])
     netByUnit = Dictionary(
-      sheet.summaries.filter { counted.contains($0.unitCode) }.map { ($0.unitCode, $0.net) },
+      sheet.summaries.filter {
+        counted.contains($0.unitCode)
+          && ($0.unitCode == unit || $0.net.isPositive || $0.net.isNegative)
+      }.map { ($0.unitCode, $0.net) },
       uniquingKeysWith: { first, _ in first })
     if closes.count >= 2 {
       monthChange = try CurrencyAmount(

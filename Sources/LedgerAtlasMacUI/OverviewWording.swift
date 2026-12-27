@@ -24,15 +24,18 @@ enum OverviewWording {
   }
 
   /// Everything counted, in the screen's currency, while exchange rates are on (#295). Nil when
-  /// they are off or there is only one currency.
+  /// they are off or no other currency has anything in it.
   static func withOtherCurrencies(
     _ model: OverviewModel, rates: LedgerExchangeRates?, formatter: LedgerDisplayFormatter
   ) -> String? {
-    guard let rates, !model.otherUnits.isEmpty else { return nil }
+    guard let rates, model.netByUnit.keys.contains(where: { $0 != model.unitCode }) else {
+      return nil
+    }
     let missing = model.netByUnit.keys.filter { !rates.covers($0) }.sorted()
     guard missing.isEmpty else { return ExchangeRateWording.missing(missing) }
     return rates.estimate(model.netByUnit, in: model.unitCode).map {
-      ExchangeRateWording.estimate(formatter.amount($0), day: formatter.date(rates.day))
+      ExchangeRateWording.estimate(
+        formatter.parts($0).withoutFraction.text, day: formatter.date(rates.day))
     }
   }
 
