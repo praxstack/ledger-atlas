@@ -290,6 +290,59 @@ struct IPhoneBackupImportTests {
     let occurredAt: SourceTemporal
   }
 
+  @Test("the iPhone's own account marks count, not the ones left over from an Android phone")
+  func accountMarks() throws {
+    try withDirectory { directory in
+      let imported = try importBackup(in: directory, "iphone") {
+        try SyntheticIPhoneBackup.write(
+          to: $0,
+          changes: """
+            UPDATE ZASSET SET ZZDATA='0', ZZDATA2='1', ZISDEL=0, ZISREFLECT=0 WHERE ZUID='acct-a';
+            UPDATE ZASSET SET ZZDATA='0', ZZDATA2='0', ZISDEL=1, ZISREFLECT=1 WHERE ZUID='acct-b';
+            INSERT INTO ZASSET (Z_ENT, Z_OPT, ZUID, ZNICNAME, ZGROUPUID, ZCURRENCYUID, ZORDER)
+              VALUES (1, 1, 'acct-new', 'New on the iPhone', '1', 'cur-main', 9);
+            """)
+      }
+      let accounts = try imported.store.readSnapshot().accounts
+      let wallet = try #require(accounts.first { $0.name == "Wallet" })
+      let other = try #require(
+        accounts.first { $0.name != "Wallet" && $0.name != "New on the iPhone" })
+      #expect(wallet.countsInTotals)
+      #expect(other.lifecycle == .tombstoned && !other.includeInTotals)
+      #expect(imported.receipt.rows.first { $0.name == "Wallet" }?.excludedFromTotalsInSource == false)
+      #expect(imported.receipt.rows.first { $0.name == other.name }?.deletedInSource == true)
+      // An account without entries may stay a source record; one that is there counts.
+      #expect(accounts.first { $0.name == "New on the iPhone" }?.countsInTotals != false)
+    }
+  }
+
+  @Test("a description deleted on the phone is gone from the updated ledger, and only the old copy has it")
+  func deletedDescription() throws {
+    try withDirectory { directory in
+      let secret = "made-up-description-4242"
+      let old = try importBackup(in: directory, "old") {
+        try SyntheticIPhoneBackup.write(
+          to: $0, changes: "UPDATE ZASSET SET ZMEMO='\(secret)' WHERE ZUID='acct-a';")
+      }
+      let new = try importBackup(in: directory, "new") {
+        try SyntheticIPhoneBackup.write(to: $0, marker: "new")
+      }
+      _ = try LedgerReimport.carryForward(from: old.store, to: new.store)
+      // As text, and as the hex and base64 forms text could be kept in.
+      let forms =
+        [Data(secret.utf8), Data(Data(secret.utf8).base64EncodedString().utf8)]
+        + [secret.utf8.map { String(format: "%02x", $0) }.joined()].flatMap {
+          [Data($0.utf8), Data($0.uppercased().utf8)]
+        }
+      func keeps(_ name: String) throws -> Bool {
+        let bytes = try Data(contentsOf: directory.appendingPathComponent(name))
+        return forms.contains { bytes.range(of: $0) != nil }
+      }
+      #expect(try keeps("old.sqlite"))
+      #expect(try !keeps("new.sqlite"))
+    }
+  }
+
   private func importBackup(
     in directory: URL, _ name: String, _ write: (URL) throws -> Void
   ) throws -> Imported {

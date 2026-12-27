@@ -137,7 +137,7 @@ struct PlanningInsightsTests {
     #expect(none == nil)
   }
 
-  @Test("the suggestion counts as a budget would: subcategories in, uncounted accounts out (#192)")
+  @Test("the suggestion counts as a budget would: subcategories in, every account in (#192)")
   func suggestionCountsAsABudgetWould() throws {
     let snacks = String(repeating: "7", count: 64)
     let hidden = String(repeating: "8", count: 64)
@@ -152,15 +152,15 @@ struct PlanningInsightsTests {
       try Self.spend(1, "600", on: Self.date(2026, 9, 3)),
       try Self.spend(2, "600", on: Self.date(2026, 10, 3)),
       try Self.spend(3, "150", on: Self.date(2026, 10, 4), category: snacks),
-      try Self.spend(4, "9000", on: Self.date(2026, 9, 5), category: Self.rent, account: hidden),
-      try Self.spend(5, "9000", on: Self.date(2026, 10, 5), category: Self.rent, account: hidden),
+      try Self.spend(4, "100", on: Self.date(2026, 9, 5), account: hidden),
+      try Self.spend(5, "100", on: Self.date(2026, 10, 5), account: hidden),
     ]
     let today = try Self.date(2026, 11, 5)
     let suggestion = PlanningInsights.budgetSuggestion(
       budgets: [], accounts: [Self.cash, uncounted], categories: categories,
       transactions: transactions, unit: "INR", today: today)
-    // 1,350 over September and October: the ledger has no August to average over.
-    let expected = try Self.money("675")
+    // 1,550 over September and October: the ledger has no August to average over.
+    let expected = try Self.money("775")
     #expect(suggestion?.categoryName == "Food")
     #expect(suggestion?.monthly == expected)
 

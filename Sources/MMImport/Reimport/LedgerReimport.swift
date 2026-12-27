@@ -31,8 +31,13 @@ public enum LedgerReimport {
     public internal(set) var changedOnPhone = 0
     /// Entries deleted on the phone that nobody touched on the Mac, so they go here too.
     public internal(set) var removedOnPhone = 0
+    /// Entries nobody touched on the Mac that the phone still has, in a state the import leaves
+    /// out, such as an amount of 0. They go here too.
+    public internal(set) var leftOutNow = 0
     /// Phone entries whose edits, deletions or tags from the Mac are kept.
     public internal(set) var editsKept = 0
+    /// Accounts closed, hidden or left out of totals now, or no longer, because the phone's are.
+    public package(set) var accountMarksChanged = 0
     /// Entries that were added on the Mac.
     public internal(set) var macEntriesKept = 0
     /// Repeating entries that both the Mac and the phone had added, now one entry each.
@@ -61,9 +66,11 @@ public enum LedgerReimport {
   }
 
   package static func plan(
-    old: LedgerReimportSide, new: LedgerReimportSide, waitingForReview: Set<String> = []
+    old: LedgerReimportSide, new: LedgerReimportSide, waitingForReview: Set<String> = [],
+    oldHasPhoneMarks: Bool? = nil
   ) throws -> Plan {
-    var builder = try Builder(old: old, new: new, waitingForReview: waitingForReview)
+    var builder = try Builder(
+      old: old, new: new, waitingForReview: waitingForReview, oldHasPhoneMarks: oldHasPhoneMarks)
     return try builder.build()
   }
 
@@ -80,6 +87,7 @@ extension LedgerReimport {
     let old: LedgerReimportSide
     let new: LedgerReimportSide
     let waitingForReview: Set<String>
+    let oldHasPhoneMarks: Bool?
     let ids: IDMap
     var plan = Plan()
 
@@ -98,10 +106,13 @@ extension LedgerReimport {
     /// The entry an imported event became, by the event's ID.
     let receiptOwners: [String: String]
 
-    init(old: LedgerReimportSide, new: LedgerReimportSide, waitingForReview: Set<String>) throws {
+    init(old: LedgerReimportSide, new: LedgerReimportSide, waitingForReview: Set<String>,
+      oldHasPhoneMarks: Bool?
+    ) throws {
       self.old = old
       self.new = new
       self.waitingForReview = waitingForReview
+      self.oldHasPhoneMarks = oldHasPhoneMarks
       ids = try IDMap(old: old.source, new: new.source)
       accounts = Dictionary(uniqueKeysWithValues: new.snapshot.accounts.map { ($0.id, $0) })
       groups = Dictionary(uniqueKeysWithValues: new.snapshot.accountGroups.map { ($0.id, $0) })
@@ -164,31 +175,32 @@ extension LedgerReimport {
 
     private mutating func checkBackup() throws {
       guard !old.source.events.isEmpty else { return }
-      let newByKey = Dictionary(
-        new.source.events.values.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+      let imported = Set(old.source.events.values.map(\.key))
+      let before = LedgerReimport.savedTimes(old.source)
+      let after = LedgerReimport.savedTimes(new.source)
+      let newest = after.values.compactMap { $0 }.max() ?? .min
       var shared = 0
       var lostLatest = false
-      let newest = new.source.latestChange ?? .min
       var changed = false
       var savedEarlier = false
-      for event in old.source.events.values {
-        guard let match = newByKey[event.key] else {
-          if let changedAt = event.changedAt, changedAt > newest { lostLatest = true }
+      for (key, savedBefore) in before {
+        guard let savedAfter = after[key] else {
+          // Deleting an entry this ledger never had is no loss to it.
+          if imported.contains(key), let savedBefore, savedBefore > newest { lostLatest = true }
           continue
         }
         shared += 1
-        if let before = event.changedAt, let after = match.changedAt {
-          if after < before { savedEarlier = true }
-          if after > before { changed = true }
+        if let savedBefore, let savedAfter {
+          if savedAfter < savedBefore { savedEarlier = true }
+          if savedAfter > savedBefore { changed = true }
         }
       }
       guard shared > 0 else { throw Refusal.notTheSamePhone }
       // Either an older backup, or the newest entries were deleted on the phone and nothing
       // else happened there since. Only the person knows which.
-      let lastSeen = old.source.latestChange ?? .max
-      let known = Set(old.source.events.values.map(\.key))
-      let addsNothingNewer = newByKey.values.allSatisfy {
-        known.contains($0.key) || ($0.changedAt ?? .max) <= lastSeen
+      let lastSeen = before.values.compactMap { $0 }.max() ?? .max
+      let addsNothingNewer = after.allSatisfy { key, saved in
+        before.keys.contains(key) || (saved ?? .max) <= lastSeen
       }
       // One phone never saves an entry earlier than it did before. After moving to the other
       // kind of phone a few times may differ, which alone doesn't make the backup an old one.
@@ -284,7 +296,10 @@ extension LedgerReimport {
       let base = try LedgerReimport.phoneAccounts(
         old.source, groups: baseGroups,
         orders: Dictionary(
-          uniqueKeysWithValues: old.snapshot.accounts.map { ($0.id, $0.displayOrder) }))
+          uniqueKeysWithValues: old.snapshot.accounts.map { ($0.id, $0.displayOrder) }),
+        marks: Dictionary(
+          uniqueKeysWithValues: old.snapshot.accounts.map { ($0.id, .init($0)) }),
+        marksApplied: oldHasPhoneMarks)
       let referenced = referencedOldAccounts()
       for account in old.snapshot.accounts {
         let id = ids.account(account.id)
@@ -294,8 +309,8 @@ extension LedgerReimport {
           // still uses it.
           if let was = base[account.id], !referenced.contains(account.id),
             account.name == was.name, account.groupID == was.groupID,
-            account.displayOrder == was.displayOrder, account.lifecycle == .active,
-            !account.hidden, account.includeInTotals, account.variant == .standard
+            account.displayOrder == was.displayOrder, .init(account) == was.marks,
+            account.variant == .standard
           { continue }
           try keepGroup(mappedGroup, from: account)
           accounts[id] = try LedgerAccount(
@@ -308,19 +323,23 @@ extension LedgerReimport {
         guard phone.currencyUnit == account.currencyUnit || !referenced.contains(account.id)
         else { throw Refusal.currencyChanged(accountName: account.name) }
         let was = base[account.id]
+        let marks = was?.marks ?? .none
         let groupID = merged(base: was?.groupID.map(ids.group), mac: mappedGroup, phone: phone.groupID)
         if groupID == mappedGroup { try keepGroup(groupID, from: account) }
         accounts[id] = try LedgerAccount(
           id: id, name: merged(base: was?.name ?? phone.name, mac: account.name, phone: phone.name),
           currencyUnit: phone.currencyUnit, origin: phone.origin,
-          lifecycle: merged(base: .active, mac: account.lifecycle, phone: phone.lifecycle),
+          lifecycle: merged(base: marks.lifecycle, mac: account.lifecycle, phone: phone.lifecycle),
           groupID: groupID,
           displayOrder: merged(
             base: was?.displayOrder ?? 0, mac: account.displayOrder, phone: phone.displayOrder),
-          hidden: merged(base: false, mac: account.hidden, phone: phone.hidden),
+          hidden: merged(base: marks.hidden, mac: account.hidden, phone: phone.hidden),
           includeInTotals: merged(
-            base: true, mac: account.includeInTotals, phone: phone.includeInTotals),
+            base: marks.includeInTotals, mac: account.includeInTotals, phone: phone.includeInTotals),
           variant: merged(base: .standard, mac: account.variant, phone: phone.variant))
+        if LedgerImportedSource.AccountMarks(accounts[id]!) != .init(account) {
+          plan.summary.accountMarksChanged += 1
+        }
       }
     }
 
@@ -579,6 +598,7 @@ extension LedgerReimport {
       plan.summary.repeatsJoined = joined.count
       // First decide where every entry goes, so links and split purchases can follow.
       var kept: [(entry: Entry, phone: Entry?)] = []
+      let leftOut = LedgerReimport.leftOut(new.source)
       for entry in oldEntries {
         if let phone = pairs.phoneEntry[entry.id] {
           plan.transactionIDs[entry.id] = phone.id
@@ -590,7 +610,11 @@ extension LedgerReimport {
         } else {
           let active = entry.current.lifecycle == .active
           guard (entry.history.count > 1 && active) || isLinked(entry) else {
-            if active { plan.summary.removedOnPhone += 1 }
+            if active, let key = entry.key, leftOut.keys.contains(key) {
+              plan.summary.leftOutNow += 1
+            } else if active {
+              plan.summary.removedOnPhone += 1
+            }
             continue
           }
           plan.transactionIDs[entry.id] = entry.id
@@ -966,7 +990,10 @@ extension LedgerReimport {
       let claimed = Set(plan.transactionIDs.values)
       for entry in newEntries where !claimed.contains(entry.id) {
         for effect in entry.current.draft.effects {
-          if let account = accounts[effect.accountID], account.lifecycle == .tombstoned {
+          // One the phone itself deleted stays closed, with its entries.
+          if let account = accounts[effect.accountID], account.lifecycle == .tombstoned,
+            new.snapshot.accounts.first(where: { $0.id == account.id })?.lifecycle == .active
+          {
             accounts[account.id] = try LedgerReimport.account(account, lifecycle: .active)
           }
         }

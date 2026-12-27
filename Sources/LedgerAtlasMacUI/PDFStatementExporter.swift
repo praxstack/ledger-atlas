@@ -43,10 +43,9 @@ public struct LedgerStatement: Equatable, Sendable {
   /// used by the transactions the report counts. Falls back to a single currency so an empty
   /// ledger still shows its record counts.
   public static func unitCodes(in snapshot: LedgerStore.LedgerReadSnapshot) -> [String] {
-    let countedIDs = Set(snapshot.accounts.filter(\.countsInActivity).map(\.id))
     var units = Set(snapshot.accounts.filter(\.countsInTotals).map(\.currencyUnit))
     for transaction in snapshot.transactions where transaction.currentRevision.lifecycle == .active {
-      for effect in transaction.currentRevision.draft.effects where countedIDs.contains(effect.accountID) {
+      for effect in transaction.currentRevision.draft.effects {
         units.insert(effect.amount.unitCode)
       }
     }

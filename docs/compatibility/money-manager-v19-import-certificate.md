@@ -60,8 +60,9 @@ into a fresh ledger B.
 - **L4** and **L5** need a canonical round trip and behavioural parity with the vendor
   app. This tool cannot produce that evidence, so it never claims them.
 
-A same-account transfer pair is preserved with reason `sameAccountTransfer`. It does not block
-certification.
+A same-account transfer pair is preserved with reason `sameAccountTransfer`, and an entry with an
+amount of 0 with reason `zeroAmount`. Neither moves money, so neither blocks certification. An
+amount below zero (`negativeAmount`) does.
 
 ## ZIP backups
 

@@ -330,7 +330,7 @@ public struct SQLiteCanonicalCommitter: Sendable {
           graph: prepared.graph, request: request, database: database)
         try LedgerStore.materializeImportedEvents(
           on: database, categoryIDsByTransactionID: importedCategoryIDs)
-        try LedgerStore.applyImportedAccountGroups(on: database)
+        try LedgerStore.applyImportedAccountSettings(on: database)
       } catch {
         throw CanonicalCommitError.canonicalWriteFailed
       }

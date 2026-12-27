@@ -8,6 +8,41 @@ package enum ImportReviewWording {
   package static let blocked =
     "Ledger Atlas can't import this file. It isn't a Money Manager backup, or it comes from a version of Money Manager this app doesn't know. Nothing was changed. To try again, choose More > Backup in Money Manager on the phone, send the new file to this Mac and choose it here."
 
+  /// What the top card of Import Review is about.
+  package enum Status: Equatable, Sendable {
+    /// The open ledger has its balance receipt.
+    case imported
+    /// A backup was read, and this came of it.
+    case verdict(ImportReviewSummary.Decision)
+    /// A backup is being read. There is no verdict until it ends.
+    case working(LedgerJourney.BackgroundWork)
+    /// No backup was read yet, or reading it stopped with a reason of its own.
+    case nothing
+  }
+
+  /// "This file can't be imported" is only ever said of a file that was read: v1.1.0 said it of
+  /// every backup while it was still reading it.
+  package static func status(
+    of summary: ImportReviewSummary, imported: Bool, work: LedgerJourney.BackgroundWork?
+  ) -> Status {
+    if imported { return .imported }
+    if summary != .awaitingSyntheticMetadata { return .verdict(summary.decision) }
+    return work.map(Status.working) ?? .nothing
+  }
+
+  package static func title(_ step: LedgerJourney.ImportStep) -> String {
+    let doing =
+      switch step {
+      case .reading: "Reading the backup"
+      case .writing: "Writing the new ledger"
+      case .checking: "Checking the new ledger"
+      }
+    return "Step \(step.rawValue) of \(LedgerJourney.ImportStep.allCases.count): \(doing)…"
+  }
+
+  package static let waitingNote =
+    "A large backup can take several minutes. Keep Ledger Atlas open until it's done."
+
   /// Why reading the backup stopped, when it is something the person can act on.
   package static func reason(_ failure: StagingError) -> String? {
     switch failure {

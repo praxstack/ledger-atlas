@@ -109,10 +109,12 @@ struct LedgerLifecycleClosedSessionView: View {
 /// says so and counts the time.
 struct ImportProgressView: View {
   let work: LedgerJourney.BackgroundWork
+  var step: LedgerJourney.ImportStep?
   @State private var started = Date()
 
   private var title: String {
-    switch work {
+    if let step { return ImportReviewWording.title(step) }
+    return switch work {
     case .preparingImport: "Reading the backup and building the new ledger…"
     case .importing: "Opening the new ledger…"
     case .preparingUpdate: "Reading the backup and comparing it with your ledger…"
@@ -124,7 +126,7 @@ struct ImportProgressView: View {
 
   private var note: String {
     if case .workingOnFile = work { return "A large ledger can take a minute or more." }
-    return "A large backup can take several minutes."
+    return ImportReviewWording.waitingNote
   }
 
   var body: some View {

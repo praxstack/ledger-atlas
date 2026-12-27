@@ -579,7 +579,7 @@ struct AccountEditForm: View {
       }
       Toggle("Count in totals and net worth", isOn: $includeInTotals)
       Toggle("Hide this account", isOn: $hidden)
-      LedgerFormNote("A hidden account keeps its transactions but leaves the sidebar and your totals.")
+      LedgerFormNote("A hidden account leaves the sidebar and your totals. Its entries still count in spending and income.")
     }
   }
 

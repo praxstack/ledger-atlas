@@ -71,6 +71,14 @@ public enum MoneyManagerV19Semantics {
   /// group holds exactly one type-3 and one type-4 row.
   public static let transferGroupAliases = ["txUidTrans", "TX_UID_TRANS", "ZTXUIDTRANS"]
 
+  // MARK: Account marks
+
+  public static let accountStateAliases = ["ZDATA", "IS_SHOW"]
+  public static let deletedAccountState = "1"
+  public static let hiddenAccountState = "3"
+  public static let leftOutOfTotalsAliases = ["ZDATA2"]
+  public static let leftOutOfTotalsFlag = "1"
+
   // MARK: Debit cards (#207)
 
   public static let assetGroupTables: Set<String> = ["ASSETGROUP", "ZASSETGROUP"]
