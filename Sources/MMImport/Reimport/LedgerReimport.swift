@@ -580,13 +580,17 @@ extension LedgerReimport {
         }
       }
       let replacements = ids.literals(transactions: plan.transactionIDs)
+      let importedRules = joined.isEmpty ? [:] : phoneRules(old)
       for (entry, phone) in kept {
         if let phone {
           if !joined.contains(entry.id), entry.phoneChanged(to: phone, ids: ids) {
             plan.summary.changedOnPhone += 1
           }
           try carry(
-            entry, onto: phone, joined: joined.contains(entry.id), replacements: replacements)
+            entry, onto: phone,
+            repeatStart: joined.contains(entry.id)
+              ? RepeatStart(entry, importedRules: importedRules) : nil,
+            replacements: replacements)
         } else {
           try carryWhole(entry, replacements: replacements)
         }
@@ -620,18 +624,21 @@ extension LedgerReimport {
 
     /// Replays what the Mac did to a phone entry on top of the phone's newer version of it.
     ///
-    /// A repeating entry both sides added has no earlier phone version to compare with. There the
-    /// phone's money and category are what the Mac's first version is measured against, so an
-    /// amount changed in the Mac's rule survives as the Mac's own.
+    /// A repeating entry both sides added has no earlier phone version to compare with. Where the
+    /// Mac's first version is just what the imported rule said, nobody chose it on the Mac and
+    /// the phone's stands. Where it isn't, the rule was changed on the Mac: the first version is
+    /// measured against the phone's, so the changed amount survives as the Mac's own.
     private mutating func carry(
-      _ entry: Entry, onto phone: Entry, joined: Bool, replacements: [String: String]
+      _ entry: Entry, onto phone: Entry, repeatStart: RepeatStart?,
+      replacements: [String: String]
     ) throws {
+      let joined = repeatStart != nil
       let base = entry.first.draft
       let theirs = phone.first.draft
-      let baseMovement = joined
+      let baseMovement = repeatStart?.moneyIsMacs == true
         ? Movement(theirs, effects: theirs.effects)
         : try Movement(base, effects: base.effects.map(mapped))
-      let baseCategory = joined && base.categoryID != nil
+      let baseCategory = repeatStart?.categoryIsMacs == true && base.categoryID != nil
         ? theirs.categoryID : base.categoryID.map(ids.category)
       // An import that left notes out never showed the phone's note, so a note typed on the Mac
       // was not a replacement for it.
@@ -687,48 +694,62 @@ extension LedgerReimport {
       }
       guard kept else { return }
       plan.summary.editsKept += 1
-      if try joined ? differsFromStart(entry, phone) : conflicts(entry, phone) {
+      if try conflicts(entry, phone, repeatStart: repeatStart) {
         plan.summary.conflicts += 1
         if entry.current.lifecycle == .active { plan.reviewTransactionIDs.insert(phone.id) }
       }
     }
 
-    /// Whether the Mac and the phone gave a repeating entry another amount or category from the
-    /// start, and the Mac's still stands.
-    private func differsFromStart(_ entry: Entry, _ phone: Entry) throws -> Bool {
-      guard entry.current.lifecycle == .active else { return false }
-      let theirs = phone.first.draft
-      let money = Movement(theirs, effects: theirs.effects)
-      func movement(_ draft: LedgerTransactionDraft) throws -> Movement {
-        try Movement(draft, effects: draft.effects.map(mapped))
+    /// What the Mac chose in the first version of a repeating entry the phone added too.
+    private struct RepeatStart {
+      var moneyIsMacs = true
+      var categoryIsMacs = true
+
+      init(_ entry: Entry, importedRules: [String: LedgerRecurrenceRule]) {
+        guard let ruleID = LedgerReimport.occurrence(of: entry)?.ruleID,
+          let rule = importedRules[ruleID]
+        else { return }
+        let first = entry.first.draft
+        moneyIsMacs =
+          first.kind != rule.kind || first.effects.count != 1
+          || first.effects[0].accountID != rule.accountID || first.effects[0].amount != rule.amount
+        categoryIsMacs = first.categoryID != rule.categoryID
       }
-      func category(_ draft: LedgerTransactionDraft) -> String? { draft.categoryID.map(ids.category) }
-      if try movement(entry.first.draft) != money, try movement(entry.current.draft) != money {
-        return true
-      }
-      return category(entry.first.draft) != nil
-        && category(entry.first.draft) != theirs.categoryID
-        && category(entry.current.draft) != theirs.categoryID
     }
 
     /// Whether the Mac and the phone changed the same thing about an entry in different ways.
-    private func conflicts(_ entry: Entry, _ phone: Entry) throws -> Bool {
+    /// For a repeating entry both added, what the Mac chose from the start counts as its change.
+    private func conflicts(
+      _ entry: Entry, _ phone: Entry, repeatStart: RepeatStart?
+    ) throws -> Bool {
       let base = entry.first.draft
       let mine = entry.current.draft
       let theirs = phone.first.draft
       func differ<Value: Equatable>(_ base: Value, _ mac: Value, _ phone: Value) -> Bool {
         mac != base && phone != base && mac != phone
       }
-      if entry.current.lifecycle == .tombstoned { return entry.phoneChanged(to: phone, ids: ids) }
-      return differ(
-        try Movement(base, effects: base.effects.map(mapped)),
-        try Movement(mine, effects: mine.effects.map(mapped)),
-        Movement(theirs, effects: theirs.effects))
+      if entry.current.lifecycle == .tombstoned {
+        return repeatStart == nil && entry.phoneChanged(to: phone, ids: ids)
+      }
+      let baseMovement = try Movement(base, effects: base.effects.map(mapped))
+      let movement = try Movement(mine, effects: mine.effects.map(mapped))
+      let phoneMovement = Movement(theirs, effects: theirs.effects)
+      let baseCategory = base.categoryID.map(ids.category)
+      let category = mine.categoryID.map(ids.category)
+      if let repeatStart {
+        let money = repeatStart.moneyIsMacs
+          ? baseMovement != phoneMovement && movement != phoneMovement
+          : differ(baseMovement, movement, phoneMovement)
+        return money
+          || (repeatStart.categoryIsMacs
+            ? baseCategory != nil && baseCategory != theirs.categoryID
+              && category != theirs.categoryID
+            : differ(baseCategory, category, theirs.categoryID))
+      }
+      return differ(baseMovement, movement, phoneMovement)
         || differ(base.occurredAt, mine.occurredAt, theirs.occurredAt)
         || (entry.categoryUID != phone.categoryUID
-          && differ(
-            base.categoryID.map(ids.category), mine.categoryID.map(ids.category),
-            theirs.categoryID))
+          && differ(baseCategory, category, theirs.categoryID))
         || (entry.source?.note != phone.source?.note && mine.note != base.note
           && mine.note != theirs.note)
     }

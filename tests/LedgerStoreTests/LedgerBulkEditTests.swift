@@ -334,3 +334,215 @@ private struct BulkFixture {
   let shared = try fixture.plan(.addTag(fixture.shared.id), fixture.expenses)
   #expect(shared.changeCount == 1 && shared.unchangedCount == 1)
 }
+
+// MARK: Deleting many entries, and reopening them (#236)
+
+@Test func twoHundredDeletesCommitTogetherAndRevertRestoresEveryDraftAndTag() throws {
+  let fixture = try BulkFixture(expenses: 200)
+  let app = fixture.app
+  _ = try app.applyBulkEdit(
+    fixture.plan(.addTag(fixture.shared.id), Array(fixture.expenses.prefix(50))),
+    createdAt: UTCInstant(epochMilliseconds: 2))
+  let before = try app.snapshot()
+  let plan = try fixture.plan(.delete, fixture.expenses)
+  #expect(plan.selectedCount == 200 && plan.changeCount == 200)
+  #expect(plan.linkedCount == 0 && plan.unchangedCount == 0)
+  let receipt = try app.applyBulkEdit(plan, createdAt: UTCInstant(epochMilliseconds: 3))
+  let deleted = try app.snapshot()
+  #expect(receipt.entries.count == 200)
+  #expect(deleted.transactions.allSatisfy { $0.currentRevision.lifecycle == .tombstoned })
+
+  try app.revertBulkEdit(receipt, createdAt: UTCInstant(epochMilliseconds: 4))
+  let after = try app.snapshot()
+  for id in fixture.expenses {
+    let old = try #require(before.transactions.first { $0.id == id }).currentRevision
+    let now = try #require(after.transactions.first { $0.id == id }).currentRevision
+    #expect(now.lifecycle == .active)
+    #expect(now.draft == old.draft)
+    #expect(after.tags(forRevision: now.id) == before.tags(forRevision: old.id))
+    // Deleting and restoring both stay in the history.
+    #expect(now.revision == old.revision + 2)
+  }
+}
+
+@Test func aDeleteFailingAtRowOneHundredLeavesTheLedgerUnchanged() throws {
+  let fixture = try BulkFixture(expenses: 200)
+  let plan = try fixture.plan(.delete, fixture.expenses)
+  // The entry on row 100 is edited after the plan was made.
+  let edited = plan.targets[99].current
+  _ = try fixture.app.correctTransaction(
+    transactionID: edited.transactionID, expectedCurrentRevisionID: edited.id,
+    draft: LedgerBulkEditPlan.correctedDraft(edited.draft, categoryID: fixture.home.id),
+    createdAt: UTCInstant(epochMilliseconds: 2))
+  let checksum = try fixture.app.checksum()
+  #expect(throws: LedgerStore.Error.revisionConflict) {
+    try fixture.app.applyBulkEdit(plan, createdAt: UTCInstant(epochMilliseconds: 3))
+  }
+  #expect(try fixture.app.checksum() == checksum)
+  #expect(
+    try fixture.app.snapshot().transactions.allSatisfy { $0.currentRevision.lifecycle == .active })
+}
+
+@Test func aTransferIsDeletedAndRestoredWithItsFeeAndAFeeGoesAlone() throws {
+  let fixture = try BulkFixture()
+  let app = fixture.app
+  let (transfer, fee) = try app.createTransfer(
+    idempotencyKey: hex(50), sourceAccountID: fixture.bank.id,
+    destinationAccountID: fixture.cash.id, sourceAmount: inr("500"),
+    destinationAmount: inr("500"), conversion: nil, fee: inr("5"),
+    feeAccountID: fixture.bank.id, feeCategoryID: fixture.food.id, occurredAt: fixture.when,
+    origin: fixture.origin, createdAt: UTCInstant(epochMilliseconds: 1))
+  let feeID = try #require(fee).transactionID
+  let both = try fixture.plan(.delete, [transfer.transactionID])
+  #expect(both.selectedCount == 1 && both.linkedCount == 1 && both.changeCount == 2)
+  let receipt = try app.applyBulkEdit(both, createdAt: UTCInstant(epochMilliseconds: 2))
+  for id in [transfer.transactionID, feeID] {
+    #expect(try fixture.current(id).lifecycle == .tombstoned)
+  }
+  try app.revertBulkEdit(receipt, createdAt: UTCInstant(epochMilliseconds: 3))
+  #expect(try fixture.current(transfer.transactionID).draft == transfer.draft)
+  #expect(try fixture.current(feeID).draft == fee?.draft)
+
+  // The fee alone; the transfer it belongs to stays.
+  let feeOnly = try fixture.plan(.delete, [feeID])
+  #expect(feeOnly.linkedCount == 0 && feeOnly.changeCount == 1)
+  _ = try app.applyBulkEdit(feeOnly, createdAt: UTCInstant(epochMilliseconds: 4))
+  _ = try app.applyBulkEdit(
+    fixture.plan(.delete, [transfer.transactionID]), createdAt: UTCInstant(epochMilliseconds: 5))
+  // Restoring the transfer leaves out the fee that was deleted on its own before it.
+  let reopened = try app.reopenTransactions(
+    [transfer.transactionID], createdAt: UTCInstant(epochMilliseconds: 6))
+  #expect(reopened.map(\.transactionID) == [transfer.transactionID])
+  #expect(try fixture.current(feeID).lifecycle == .tombstoned)
+}
+
+@Test func aSplitIsDeletedAndRestoredWholeAndAnInstallmentPaymentGoesAlone() throws {
+  let fixture = try BulkFixture()
+  let app = fixture.app
+  let lines = try app.createSplit(
+    idempotencyKey: hex(60), accountID: fixture.cash.id, parentAmount: inr("100"),
+    components: [
+      (inr("60"), fixture.food.id), (inr("30"), fixture.home.id), (inr("10"), fixture.food.id),
+    ],
+    occurredAt: fixture.when, origin: fixture.origin,
+    createdAt: UTCInstant(epochMilliseconds: 1)
+  ).map(\.transactionID)
+  for line in lines {
+    let plan = try fixture.plan(.delete, [line])
+    #expect(plan.changeCount == 3 && plan.linkedCount == 2)
+  }
+  _ = try app.applyBulkEdit(
+    fixture.plan(.delete, [lines[1]]), createdAt: UTCInstant(epochMilliseconds: 2))
+  #expect(try LedgerApplication.splitPurchases(from: app.snapshot()).isEmpty)
+  let reopened = try app.reopenTransactions(
+    [lines[2]], createdAt: UTCInstant(epochMilliseconds: 3))
+  #expect(Set(reopened.map(\.transactionID)) == Set(lines))
+  #expect(reopened.first?.transactionID == lines[2])
+  #expect(try LedgerApplication.splitPurchases(from: app.snapshot()).count == 1)
+
+  let installments = try LedgerInstallmentPlan(
+    id: StableLedgerID.installmentPlan(origin: fixture.origin, localKey: hex(70)),
+    origin: fixture.origin, accountID: fixture.bank.id, categoryID: fixture.food.id,
+    principal: inr("300"), occurrenceCount: 3)
+  let payments = try app.createInstallmentPlan(
+    installments, occurredAt: fixture.when, createdAt: UTCInstant(epochMilliseconds: 4))
+  let one = try fixture.plan(.delete, [payments[1].transactionID])
+  #expect(one.changeCount == 1 && one.linkedCount == 0)
+}
+
+@Test func deletedEntriesAreSkippedAndRevertIsRefusedOnceOneWasRestored() throws {
+  let fixture = try BulkFixture(expenses: 3)
+  let app = fixture.app
+  let receipt = try app.applyBulkEdit(
+    fixture.plan(.delete, Array(fixture.expenses.prefix(2))),
+    createdAt: UTCInstant(epochMilliseconds: 2))
+  let rest = try fixture.plan(.delete, fixture.expenses)
+  #expect(rest.changeCount == 1 && rest.unchangedCount == 2)
+  #expect(throws: LedgerBulkEditRefusal.nothingToChange) {
+    try fixture.plan(.delete, Array(fixture.expenses.prefix(2)))
+  }
+  _ = try app.reopenTransactions(
+    [fixture.expenses[0]], createdAt: UTCInstant(epochMilliseconds: 3))
+  let checksum = try app.checksum()
+  #expect(throws: LedgerBulkEditRefusal.changedSince(count: 1)) {
+    try app.revertBulkEdit(receipt, createdAt: UTCInstant(epochMilliseconds: 4))
+  }
+  // An open entry can't be reopened, and one bad entry stops the whole request.
+  #expect(throws: LedgerApplication.Error.invalidCommand) {
+    try app.reopenTransactions(
+      [fixture.expenses[1], fixture.expenses[0]], createdAt: UTCInstant(epochMilliseconds: 4))
+  }
+  #expect(try app.checksum() == checksum)
+}
+
+@Test func anEntryIsRestoredOntoAnAccountAndCategoryClosedSince() throws {
+  let fixture = try BulkFixture(expenses: 1)
+  let app = fixture.app
+  let before = try fixture.current(fixture.expenses[0])
+  _ = try app.applyBulkEdit(
+    fixture.plan(.delete, fixture.expenses), createdAt: UTCInstant(epochMilliseconds: 2))
+  try fixture.store.tombstoneAccount(fixture.cash.id)
+  try fixture.store.tombstoneCategory(fixture.food.id)
+  try app.reopenTransactions(fixture.expenses, createdAt: UTCInstant(epochMilliseconds: 3))
+  #expect(try fixture.current(fixture.expenses[0]).draft == before.draft)
+}
+
+@Test func aRestoredEntryCanBeEditedDeletedAgainAndCarriedInAPackage() throws {
+  let fixture = try BulkFixture(expenses: 2)
+  let app = fixture.app
+  let id = fixture.expenses[0]
+  // A clock set back between the steps doesn't stop any of them.
+  _ = try app.applyBulkEdit(
+    fixture.plan(.delete, [id]), createdAt: UTCInstant(epochMilliseconds: 50))
+  try app.reopenTransactions([id], createdAt: UTCInstant(epochMilliseconds: 20))
+  _ = try app.applyBulkEdit(
+    fixture.plan(.category(fixture.home.id), [id]), createdAt: UTCInstant(epochMilliseconds: 60))
+  _ = try app.applyBulkEdit(
+    fixture.plan(.delete, [id]), createdAt: UTCInstant(epochMilliseconds: 70))
+  try app.reopenTransactions([id], createdAt: UTCInstant(epochMilliseconds: 80))
+  let history = try app.snapshot().revisionHistory.filter { $0.transactionID == id }
+    .sorted { $0.revision < $1.revision }
+  #expect(
+    history.map(\.lifecycle) == [.active, .tombstoned, .active, .active, .tombstoned, .active])
+
+  let package = try app.exportPackage()
+  let restored = LedgerApplication(store: try makeBulkStore())
+  try restored.importPackage(manifest: package.manifest, payload: package.payload)
+  #expect(try restored.checksum() == app.checksum())
+}
+
+@Test func theHealthCheckRefusesAClosedEntryEditedOrClosedTwice() throws {
+  let fixture = try BulkFixture(expenses: 1)
+  let app = fixture.app
+  let id = fixture.expenses[0]
+  _ = try app.applyBulkEdit(
+    fixture.plan(.delete, [id]), createdAt: UTCInstant(epochMilliseconds: 2))
+  try app.reopenTransactions([id], createdAt: UTCInstant(epochMilliseconds: 3))
+  _ = try app.snapshot()
+  // The store never writes a second closing revision on top of a closed one, or on an old one.
+  let closed = try #require(
+    app.snapshot().revisionHistory.first { $0.lifecycle == .tombstoned })
+  #expect(throws: LedgerStore.Error.incompatibleCanonicalStore) {
+    try fixture.store.tombstoneTransaction(
+      .init(
+        transactionID: id, expectedCurrentRevisionID: closed.id,
+        createdAt: UTCInstant(epochMilliseconds: 4)))
+  }
+  // A file that has one (the reopening revision turned into a second closing one) is refused,
+  // and only for that: turned back, the same file reads again.
+  let reopened = try fixture.current(id)
+  let trigger = "ledger_transaction_revision_immutable_update"
+  let create = try #require(
+    CanonicalLedgerSchema.creationStatements.first { $0.contains("CREATE TRIGGER \(trigger)") })
+  func setLifecycle(_ value: String) throws {
+    for statement in [
+      "DROP TRIGGER \(trigger)",
+      "UPDATE ledger_transaction_revision SET lifecycle='\(value)' WHERE revision_id='\(reopened.id)'",
+      create,
+    ] { try LedgerStore.execute(statement, on: fixture.store.database) }
+  }
+  try setLifecycle("tombstoned")
+  #expect(throws: (any Error).self) { try app.snapshot() }
+  try setLifecycle("active")
+  #expect(try fixture.current(id) == reopened)
+}

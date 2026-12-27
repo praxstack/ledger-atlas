@@ -207,6 +207,9 @@ public final class LedgerStore {
     }
   }
 
+  /// Reopening names the closed revision it goes on top of, as closing names the open one.
+  public typealias ReopenTransactionRequest = TombstoneTransactionRequest
+
   public struct MutationResult: Sendable {
     package let status: MutationStatus
     package let revision: LedgerTransactionRevision
@@ -885,30 +888,34 @@ public final class LedgerStore {
     var results: [MutationResult] = []
     _ = try mutate { snapshot in
       // A bulk change (#168) can correct thousands of entries: look revisions and tags up once.
-      let lookup = CorrectionLookup(
-        history: Dictionary(
-          snapshot.revisionHistory.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
-        current: Dictionary(
-          snapshot.transactions.map { ($0.id, $0.currentRevision.id) },
-          uniquingKeysWith: { first, _ in first }),
-        tags: try Self.loadRevisionTags(on: database))
+      let lookup = try revisionLookup(in: snapshot)
       results = try requests.map { try applyCorrection($0, in: snapshot, lookup: lookup) }
       return results[0]
     }
     return results
   }
 
-  /// Lookups that a batch of corrections shares. Each correction in a batch is for another
+  /// Lookups that a batch of changes shares. Each change in a batch is for another
   /// transaction, so what one writes never changes what another reads here.
-  private struct CorrectionLookup {
+  private struct RevisionLookup {
     let history: [String: LedgerTransactionRevision]
     let current: [String: String]
     let tags: [String: LedgerTagLinks]
   }
 
+  private func revisionLookup(in snapshot: LedgerReadSnapshot) throws -> RevisionLookup {
+    RevisionLookup(
+      history: Dictionary(
+        snapshot.revisionHistory.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+      current: Dictionary(
+        snapshot.transactions.map { ($0.id, $0.currentRevision.id) },
+        uniquingKeysWith: { first, _ in first }),
+      tags: try Self.loadRevisionTags(on: database))
+  }
+
   private func applyCorrection(
     _ request: CorrectTransactionRequest, in snapshot: LedgerReadSnapshot,
-    lookup: CorrectionLookup? = nil
+    lookup: RevisionLookup? = nil
   ) throws -> MutationResult {
     let predecessor: LedgerTransactionRevision
     if let lookup {
@@ -965,51 +972,63 @@ public final class LedgerStore {
 
   public func tombstoneTransaction(_ request: TombstoneTransactionRequest) throws -> MutationResult
   {
-    try mutate { snapshot in try applyTombstone(request, in: snapshot) }
+    try tombstoneLinkedTransactions([request])[0]
   }
 
   /// Closes several transactions in one database transaction: all are closed or none is.
   public func tombstoneLinkedTransactions(_ requests: [TombstoneTransactionRequest]) throws
     -> [MutationResult]
   {
+    try setLifecycle(.tombstoned, of: requests)
+  }
+
+  /// Reopens closed transactions in one database transaction: all are reopened or none is. Each
+  /// gets a new revision on top of its closing one, with the draft and tags it was closed with,
+  /// so history keeps both steps (#236). An entry on an account or category closed since is
+  /// reopened too: it was valid there before, and closing it never asked for them to be open.
+  public func reopenLinkedTransactions(_ requests: [ReopenTransactionRequest]) throws
+    -> [MutationResult]
+  {
+    try setLifecycle(.active, of: requests)
+  }
+
+  private func setLifecycle(
+    _ lifecycle: LedgerLifecycleState, of requests: [TombstoneTransactionRequest]
+  ) throws -> [MutationResult] {
     guard !requests.isEmpty,
       Set(requests.map(\.transactionID)).count == requests.count
     else { throw Error.incompatibleCanonicalStore }
     var results: [MutationResult] = []
     _ = try mutate { snapshot in
-      results = try requests.map { try applyTombstone($0, in: snapshot) }
+      let lookup = try revisionLookup(in: snapshot)
+      results = try requests.map { try applyLifecycle(lifecycle, to: $0, lookup: lookup) }
       return results[0]
     }
     return results
   }
 
-  private func applyTombstone(
-    _ request: TombstoneTransactionRequest, in snapshot: LedgerReadSnapshot
+  private func applyLifecycle(
+    _ lifecycle: LedgerLifecycleState, to request: TombstoneTransactionRequest,
+    lookup: RevisionLookup
   ) throws -> MutationResult {
-    let predecessor = try Self.predecessor(
-      transactionID: request.transactionID, revisionID: request.expectedCurrentRevisionID,
-      in: snapshot)
-    guard predecessor.lifecycle == .active else {
-      throw Error.incompatibleCanonicalStore
-    }
+    guard let predecessor = lookup.history[request.expectedCurrentRevisionID],
+      predecessor.transactionID == request.transactionID, predecessor.lifecycle != lifecycle
+    else { throw Error.incompatibleCanonicalStore }
     let revision = try makeRevision(
       transactionID: request.transactionID, number: predecessor.revision + 1,
       predecessorID: predecessor.id,
-      draft: Self.withoutImportMarkers(predecessor.draft), lifecycle: .tombstoned,
+      draft: Self.withoutImportMarkers(predecessor.draft), lifecycle: lifecycle,
       createdAt: Self.creationTime(request.createdAt, after: predecessor))
-    let previousTags = try Self.loadRevisionTags(on: database)[predecessor.id] ?? .empty
-    if let existing = snapshot.revisionHistory.first(where: { $0.id == revision.id }) {
+    if let existing = lookup.history[revision.id] {
       guard Self.sameSubmission(existing, revision) else { throw Error.revisionConflict }
       return .init(status: .unchanged, revision: existing)
     }
-    guard
-      snapshot.transactions.first(where: { $0.id == request.transactionID })?.currentRevision.id
-        == predecessor.id
-    else {
+    guard lookup.current[request.transactionID] == predecessor.id else {
       throw Error.revisionConflict
     }
     try Self.insert(revision, on: database)
-    // A tombstone keeps the labels it had, so history reads the same either way.
+    // The new revision keeps the labels it had, so history reads the same either way.
+    let previousTags = lookup.tags[predecessor.id] ?? .empty
     try Self.writeRevisionTags(
       previousTags, revisionID: revision.id, previous: previousTags, on: database)
     try Self.run(
@@ -1226,7 +1245,10 @@ public final class LedgerStore {
       throw Error.incompatibleCanonicalStore
     }
     _ = try mutate { snapshot in
-      for payment in payments { _ = try applyTombstone(payment, in: snapshot) }
+      let lookup = try revisionLookup(in: snapshot)
+      for payment in payments {
+        _ = try applyLifecycle(.tombstoned, to: payment, lookup: lookup)
+      }
       try Self.writeInstallment(plan, on: database)
       return try Self.placeholderResult(origin: plan.origin)
     }

@@ -145,13 +145,23 @@ public struct LedgerApplication: LedgerClient {
   public func applyBulkEdit(_ plan: LedgerBulkEditPlan, createdAt: UTCInstant) throws
     -> LedgerBulkEditReceipt
   {
-    let requests = plan.targets.map { target in
-      LedgerStore.CorrectTransactionRequest(
-        transactionID: target.current.transactionID,
-        expectedCurrentRevisionID: target.current.id, draft: target.draft, createdAt: createdAt,
-        tags: target.tags)
+    let results: [LedgerStore.MutationResult]
+    if plan.change == .delete {
+      results = try store.tombstoneLinkedTransactions(
+        plan.targets.map {
+          .init(
+            transactionID: $0.current.transactionID, expectedCurrentRevisionID: $0.current.id,
+            createdAt: createdAt)
+        })
+    } else {
+      results = try store.correctLinkedTransactions(
+        plan.targets.map { target in
+          .init(
+            transactionID: target.current.transactionID,
+            expectedCurrentRevisionID: target.current.id, draft: target.draft,
+            createdAt: createdAt, tags: target.tags)
+        })
     }
-    let results = try store.correctLinkedTransactions(requests)
     return LedgerBulkEditReceipt(
       change: plan.change,
       entries: zip(plan.targets, results).map { target, result in
@@ -162,18 +172,28 @@ public struct LedgerApplication: LedgerClient {
   }
 
   /// Reverts a bulk change as one step: every entry it touched gets a new revision with the
-  /// category and tags it had before, all or none. Refused when any of them was changed again
+  /// category and tags it had before, or is reopened after a bulk delete, all or none. Refused when any of them was changed again
   /// since, so a later edit is never undone by accident.
   public func revertBulkEdit(_ receipt: LedgerBulkEditReceipt, createdAt: UTCInstant) throws {
+    let written: LedgerLifecycleState = receipt.change == .delete ? .tombstoned : .active
     let current = Dictionary(
       try snapshot().transactions.map { ($0.id, $0.currentRevision) },
       uniquingKeysWith: { first, _ in first })
     let moved = receipt.entries.filter { entry in
       guard let revision = current[entry.transactionID] else { return true }
-      return revision.id != entry.afterRevisionID || revision.lifecycle != .active
+      return revision.id != entry.afterRevisionID || revision.lifecycle != written
     }.count
     guard moved == 0 else { throw LedgerBulkEditRefusal.changedSince(count: moved) }
     guard !receipt.entries.isEmpty else { return }
+    if receipt.change == .delete {
+      _ = try store.reopenLinkedTransactions(
+        receipt.entries.map {
+          .init(
+            transactionID: $0.transactionID, expectedCurrentRevisionID: $0.afterRevisionID,
+            createdAt: createdAt)
+        })
+      return
+    }
     let requests = try receipt.entries.map { entry in
       LedgerStore.CorrectTransactionRequest(
         transactionID: entry.transactionID, expectedCurrentRevisionID: entry.afterRevisionID,
@@ -192,6 +212,46 @@ public struct LedgerApplication: LedgerClient {
         transactionID: transactionID, expectedCurrentRevisionID: expectedCurrentRevisionID,
         createdAt: createdAt)
     ).revision
+  }
+
+  /// Reopens closed entries in one step (#236), each with the details and tags it was closed
+  /// with. A split's lines come back together, and a transfer brings back the fee closed with it.
+  /// Returns the new revisions, those asked for first.
+  @discardableResult
+  public func reopenTransactions(_ transactionIDs: [String], createdAt: UTCInstant) throws
+    -> [LedgerTransactionRevision]
+  {
+    let transactions = Dictionary(
+      try snapshot().transactions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    var ordered: [String] = []
+    var seen = Set<String>()
+    for id in transactionIDs where seen.insert(id).inserted {
+      guard transactions[id]?.currentRevision.lifecycle == .tombstoned else {
+        throw Error.invalidCommand
+      }
+      ordered.append(id)
+    }
+    guard !ordered.isEmpty else { throw Error.invalidCommand }
+    for id in ordered {
+      guard let entry = transactions[id] else { continue }
+      let companions = LedgerBulkEditPlan.companions(of: entry, in: transactions).sorted()
+      for companion in companions where !seen.contains(companion) {
+        guard let revision = transactions[companion]?.currentRevision,
+          revision.lifecycle == .tombstoned,
+          // A fee deleted on its own, earlier, was meant to go.
+          entry.currentRevision.draft.kind != .transfer
+            || revision.createdAt == entry.currentRevision.createdAt
+        else { continue }
+        seen.insert(companion)
+        ordered.append(companion)
+      }
+    }
+    return try store.reopenLinkedTransactions(
+      ordered.compactMap { transactions[$0]?.currentRevision }.map {
+        .init(
+          transactionID: $0.transactionID, expectedCurrentRevisionID: $0.id, createdAt: createdAt)
+      }
+    ).map(\.revision)
   }
 
   /// Closes a transfer and its fee in one step. A fee closed earlier is left as it is.

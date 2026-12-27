@@ -200,6 +200,6 @@ package enum LedgerUpdateWording {
   }
 
   package static func bringsNothing(_ summary: LedgerReimport.Summary) -> Bool {
-    summary.newEntries + summary.changedOnPhone + summary.removedOnPhone == 0
+    summary.newEntries + summary.changedOnPhone + summary.removedOnPhone + summary.conflicts == 0
   }
 }

@@ -553,6 +553,69 @@ struct LedgerReimportTests {
     }
   }
 
+  @Test("a repeat edited only on the phone takes the phone's amount and category")
+  func repeatEditedOnThePhoneOnly() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old")
+      let app = LedgerApplication(store: old)
+      let rule = try #require(try old.readSnapshot().recurrenceRules.first)
+      let made = try app.generateOccurrences(
+        rule, through: rule.start, createdAt: UTCInstant(epochMilliseconds: 1_741_100_000_000))
+      let day = LedgerUpcoming.literal(for: rule.start)
+      let phoneAdds =
+        SyntheticV19Backup.expense(
+          "rule-1_\(day)_1", amount: "14.50", category: "cat-snacks", day: day,
+          at: 1_741_000_000_000)
+        + "UPDATE REPEATTRANSACTION SET NEXT_DATE=1743600000000 WHERE uid='rule-1';"
+      let new = try phone.importBackup("new", changes: phoneAdds)
+      let fromPhone = try phone.entry("rule-1_\(day)_1", in: new.readSnapshot()).draft
+      #expect(fromPhone.categoryID != rule.categoryID)
+      let outcome = try LedgerReimport.carryForward(from: old, to: new)
+      #expect(outcome.summary.repeatsJoined == 1)
+      #expect(outcome.summary.conflicts == 0)
+      let snapshot = try new.readSnapshot()
+      let entry = try phone.entry("rule-1_\(day)_1", in: snapshot)
+      #expect(entry.draft.effects[0].amount == (try phone.usd("14.50")))
+      #expect(entry.draft.categoryID == fromPhone.categoryID)
+      #expect(outcome.reviewQueue.waitingIDs(in: snapshot.transactions).isEmpty)
+
+      // The Mac's entry then changed by hand to a third amount: now both chose, so it is kept
+      // and pointed out, while the category only the phone changed still comes in.
+      _ = try app.correctTransaction(
+        transactionID: made[0].transactionID, expectedCurrentRevisionID: made[0].id,
+        draft: made[0].draft.changing(amount: "11.00"), createdAt: UTCInstant(epochMilliseconds: 1_741_200_000_000))
+      let again = try phone.importBackup("again", changes: phoneAdds)
+      let second = try LedgerReimport.carryForward(from: old, to: again)
+      #expect(second.summary.conflicts == 1)
+      let both = try phone.entry("rule-1_\(day)_1", in: again.readSnapshot())
+      #expect(both.draft.effects[0].amount == (try phone.usd("11.00")))
+      #expect(both.draft.categoryID == fromPhone.categoryID)
+    }
+  }
+
+  @Test("an entry deleted and restored on the Mac still takes the phone's changes")
+  func restoredEntry() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old")
+      let app = LedgerApplication(store: old)
+      let entry = try phone.entry("tx-expense", in: old.readSnapshot())
+      _ = try app.tombstoneTransaction(
+        transactionID: entry.transactionID, expectedCurrentRevisionID: entry.id,
+        createdAt: UTCInstant(epochMilliseconds: 1_741_100_000_000))
+      try app.reopenTransactions(
+        [entry.transactionID], createdAt: UTCInstant(epochMilliseconds: 1_741_200_000_000))
+      let new = try phone.importBackup(
+        "new", changes: "UPDATE INOUTCOME SET ZMONEY='77.00', IN_ZMONEY='77.00', AMOUNT_ACCOUNT=77.0 WHERE uid='tx-expense';")
+      let theirs = try phone.entry("tx-expense", in: new.readSnapshot()).draft
+      #expect(theirs.effects != entry.draft.effects)
+      let outcome = try LedgerReimport.carryForward(from: old, to: new)
+      #expect(outcome.summary.conflicts == 0)
+      let kept = try phone.entry("tx-expense", in: new.readSnapshot())
+      #expect(kept.lifecycle == .active)
+      #expect(kept.draft.effects == theirs.effects)
+    }
+  }
+
   @Test("the same purchase typed in on both devices is pointed out, not guessed at")
   func possibleDuplicates() throws {
     try withPhone { phone in
