@@ -105,6 +105,32 @@ private func balance(_ account: LedgerAccount, in journey: LedgerJourney) throws
   }
 }
 
+/// The screen can be behind the ledger, as it is after a save whose reload failed. Setting the
+/// balance again then must not record the same difference twice.
+@MainActor
+@Test func settingABalanceStartsFromTheLedgerNotTheScreen() throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let url = directory.appendingPathComponent("canonical.sqlite")
+  _ = try LedgerStoreLifecycle.create(at: url)
+  let stale = LedgerJourney()
+  try stale.beginEditing(url)
+  let bank = try newAccount("Bank")
+  try stale.createAccount(bank)
+  let other = LedgerJourney()
+  try other.beginEditing(url)
+  try other.setBalance(
+    accountID: bank.id, to: ExactDecimal("100"), on: today, createdAt: written)
+  #expect(try balance(bank, in: stale) == ExactDecimal("0"))
+
+  let again = try stale.setBalance(
+    accountID: bank.id, to: ExactDecimal("100"), on: today,
+    createdAt: UTCInstant(epochMilliseconds: written.epochMilliseconds + 60_000))
+  #expect(again == nil)
+  #expect(try balance(bank, in: stale) == ExactDecimal("100"))
+}
+
 @Test func aBalanceIsTypedAsAPlainNumberWithItsSide() throws {
   #expect(AccountBalanceSide.usual(for: .overdraft) == .owes)
   #expect(AccountBalanceSide.usual(for: .loan) == .owes)

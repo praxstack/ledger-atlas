@@ -104,7 +104,9 @@ struct AccountForm: View {
         id: id, name: trimmedName, currencyUnit: unit, origin: origin,
         groupID: groupID, includeInTotals: includeInTotals, variant: variant)
     else { return }
-    onSave(account, side.balance(balance).map { OpeningBalance(amount: $0, day: day) })
+    // Trimmed the way `balanceProblem` reads it, so a pasted space can't drop the balance.
+    let typed = balance.trimmingCharacters(in: .whitespacesAndNewlines)
+    onSave(account, side.balance(typed).map { OpeningBalance(amount: $0, day: day) })
     dismiss()
   }
 

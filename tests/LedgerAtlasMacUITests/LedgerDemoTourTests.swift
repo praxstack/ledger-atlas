@@ -48,6 +48,7 @@ func theSampleLedgerRunsUpToToday(_ text: String) throws {
   let dates = snapshot.transactions.map { $0.currentRevision.draft.occurredAt.localDateTime.date }
   let latest = try #require(dates.max())
   #expect(latest <= today)
+  #expect(snapshot.memos.allSatisfy { $0.date <= today }, "a sample memo is dated later")
   #expect(latest.year == today.year && latest.month == today.month)
   // Two whole months before this one, whatever the day.
   #expect(Set(dates.map { $0.year * 12 + $0.month }).count == 3)
