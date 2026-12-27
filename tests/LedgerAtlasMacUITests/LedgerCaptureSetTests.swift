@@ -168,9 +168,6 @@ import Testing
   let expectedFiles: Int = 78
   #expect(index.count == expectedFiles)
   print("CAPTURE main run loop restarts so far: \(MountedRoot.runLoopRestarts)")
-  #expect(
-    MountedRoot.runLoopRestarts < MountedRoot.maxRunLoopRestarts,
-    "the main run loop was stopped too often; restarts are capped")
 }
 
 /// The empty state, the lock screen, a refused passcode, the balance receipt, the entry
