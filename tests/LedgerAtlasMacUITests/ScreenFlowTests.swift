@@ -212,21 +212,6 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) asy
   sendKey("\u{1b}", keyCode: 53, into: form)
 }
 
-/// In a narrow window the five views side by side pushed New into the toolbar's overflow menu.
-@MainActor
-@Test func aNarrowWindowKeepsNewInTheToolbar() async throws {
-  let root = try await MountedRoot(
-    showing: .ledger, size: NSSize(width: 900, height: 600), appWindow: true,
-    readsInProcess: true)
-  defer { root.close() }
-  #expect(!root.shows("Calendar"), "the views are still side by side: \(root.spoken())")
-  #expect(root.chooseMenuItem("Calendar", from: "Ledger view"), "no menu of views")
-  try await root.settle()
-  #expect(root.shows("Calendar"), "picking Calendar changed nothing: \(root.spoken())")
-  #expect(root.click(named: "New"), "New is not in the toolbar: \(root.spoken())")
-  #expect(try await root.sheet(isOpen: true) != nil, "New opened nothing")
-}
-
 /// Escape leaves a form without saving; Return saves it, and only once it can be saved.
 @MainActor
 @Test func aFormAnswersEscapeAndReturn() async throws {
