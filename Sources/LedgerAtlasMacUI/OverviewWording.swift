@@ -15,6 +15,14 @@ enum OverviewWording {
       ? "in \(formatter.monthName(period.start))" : "in \(formatter.monthTitle(period.start))"
   }
 
+  /// "Not counting 1 account in USD." for the accounts in another currency than the figures, nil
+  /// when there are none.
+  static func notCounted(_ units: [String]) -> String? {
+    guard let first = units.first else { return nil }
+    let currency = units.allSatisfy { $0 == first } ? first : "other currencies"
+    return "Not counting \(units.count) \(units.count == 1 ? "account" : "accounts") in \(currency)."
+  }
+
   /// The closes worth drawing: from the first month that has a figure. A ledger that began in
   /// June has no net worth in January, and a flat line at zero says it had one. At least two
   /// points stay, so there is a line to draw.

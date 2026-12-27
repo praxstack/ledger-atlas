@@ -965,6 +965,16 @@ private struct BudgetPaceBar: View {
   }
 }
 
+/// A straight line across the middle, for a chart's key.
+private struct DashedRule: Shape {
+  func path(in rect: CGRect) -> Path {
+    var path = Path()
+    path.move(to: CGPoint(x: rect.minX, y: rect.midY))
+    path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+    return path
+  }
+}
+
 /// The period day by day: what the budgeted categories cost each day, against an even share of
 /// the allowance. Days over that share stand out. Moving the pointer over a bar shows its day.
 private struct BudgetDaysCard: View {
@@ -996,7 +1006,7 @@ private struct BudgetDaysCard: View {
           .cornerRadius(2.5)
         }
         RuleMark(y: .value("Even share", evenShare))
-          .foregroundStyle(LedgerTheme.hairline)
+          .foregroundStyle(LedgerTheme.inkTertiary)
           .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
         if let selected = days.first(where: { String($0.number) == selection }) {
           RuleMark(x: .value("Day", String(selected.number)))
@@ -1031,6 +1041,16 @@ private struct BudgetDaysCard: View {
       .accessibilityElement(children: .ignore)
       .accessibilityLabel("Spending day by day")
       .accessibilityValue(spokenSummary)
+      // The dashed line is a different figure from the advice above it, so it says which.
+      HStack(spacing: LedgerTheme.Space.xs) {
+        DashedRule()
+          .stroke(LedgerTheme.inkTertiary, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+          .frame(width: 18, height: 1)
+          .accessibilityHidden(true)
+        Text("Even share, \(formatter.compactAxis(evenShare, unitCode: unit)) a day")
+          .font(LedgerTheme.Typeface.caption)
+          .foregroundStyle(LedgerTheme.inkTertiary)
+      }
     }
   }
 

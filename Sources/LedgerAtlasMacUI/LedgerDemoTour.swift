@@ -227,7 +227,19 @@ package enum LedgerDemoTour {
   /// `withBalanceReceipt` also saves a made-up balance-match receipt beside the ledger, so the
   /// tour and its captures show the Import Review receipt (#172). The sample ledger a person
   /// opens from the welcome screen goes without one: it was never imported from Money Manager.
-  package static func makeDemoLedger(at url: URL, withBalanceReceipt: Bool = true) throws {
+  ///
+  /// The three months end with the one holding `today`, and nothing is dated after it, so the
+  /// sample a person opens has this month's spending in its budget. Without `today` the months
+  /// are August to October 2026, which the tests' fixed pictures and figures rely on.
+  package static func makeDemoLedger(
+    at url: URL, withBalanceReceipt: Bool = true, today: SourceLocalDate? = nil
+  ) throws {
+    let lastDay = try today ?? SourceLocalDate(year: 2026, month: 10, day: 31)
+    /// A day of the made-up months, where 10 is the month of `lastDay`.
+    func date(_ month: Int, _ day: Int) throws -> SourceLocalDate {
+      let months = lastDay.year * 12 + lastDay.month - 1 + month - 10
+      return try SourceLocalDate(year: months / 12, month: months % 12 + 1, day: day)
+    }
     let store = try LedgerStoreLifecycle.create(at: url).store
     let app = LedgerApplication(store: store)
     let origin = try LedgerOrigin(id: key("demo-origin"), label: "local")
@@ -277,7 +289,7 @@ package enum LedgerDemoTour {
     func when(_ month: Int, _ day: Int, _ hour: Int = 12) throws -> SourceTemporal {
       try SourceTemporal(
         resolving: SourceLocalDateTime(
-          date: SourceLocalDate(year: 2026, month: month, day: day), hour: hour, minute: 0,
+          date: date(month, day), hour: hour, minute: 0,
           second: 0, millisecond: 0),
         in: zone, precision: .minute, ambiguityPolicy: .reject)
     }
@@ -294,6 +306,7 @@ package enum LedgerDemoTour {
       _ amount: String, _ month: Int, _ day: Int, note: String? = nil, tag: LedgerTag? = nil
     ) throws {
       sequence += 1
+      guard try date(month, day) <= lastDay else { return }
       let draft = try LedgerTransactionDraft(
         effects: [
           try LedgerTransactionEffect(
@@ -324,6 +337,7 @@ package enum LedgerDemoTour {
             tag: [tags[0], tags[1], nil][(offset + index) % 3])
         }
       }
+      guard try date(month, 15) <= lastDay else { continue }
       _ = try app.createTransfer(
         idempotencyKey: key("demo-transfer-\(month)"), sourceAccountID: bank.id,
         destinationAccountID: cash.id, sourceAmount: try inr("3000.00"),
@@ -348,22 +362,24 @@ package enum LedgerDemoTour {
       try app.saveMemo(
         LedgerMemo(
           id: key("memo-\(index)"), body: body,
-          date: try SourceLocalDate(year: 2026, month: 9 + index, day: 5), origin: origin))
+          date: try date(9 + index, 5), origin: origin))
     }
+    // This month's rent is already entered once its day has come, so the rule starts with the next.
+    let nextRent = try date(lastDay.day < 3 ? 10 : 11, 3)
     let rule = try LedgerRecurrenceRule(
       id: StableLedgerID.recurrenceRule(origin: origin, localKey: key("rule-rent")),
       origin: origin, accountID: bank.id, categoryID: rent.id, kind: .expense,
       amount: try inr("24000.00"), frequency: .monthly, interval: 1, dayOfMonth: 3,
-      timeZone: zone, start: try SourceLocalDate(year: 2026, month: 11, day: 3))
+      timeZone: zone, start: nextRent)
     try app.createRecurrence(rule)
     try app.createBudget(
       LedgerBudget(
         id: StableLedgerID.budget(origin: origin, localKey: key("budget-groceries")),
         origin: origin, name: "Groceries", categoryID: groceries.id,
         amount: try inr("6000.00"), period: .monthly, rollover: true,
-        start: try SourceLocalDate(year: 2026, month: 8, day: 1)))
+        start: try date(8, 1)))
     if withBalanceReceipt {
-      try writeDemoBalanceReceipt(for: store.readSnapshot(), besideLedgerAt: url)
+      try writeDemoBalanceReceipt(for: store.readSnapshot(), besideLedgerAt: url, today: today)
     }
   }
 
@@ -371,7 +387,8 @@ package enum LedgerDemoTour {
   /// by a rupee (explained by a preserved entry), the hidden one has no Money Manager figure and
   /// one is left out of Money Manager's totals.
   package static func writeDemoBalanceReceipt(
-    for snapshot: LedgerStore.LedgerReadSnapshot, besideLedgerAt url: URL
+    for snapshot: LedgerStore.LedgerReadSnapshot, besideLedgerAt url: URL,
+    today: SourceLocalDate? = nil
   ) throws {
     let sheet = try LedgerAccountBalanceSheet(
       accounts: snapshot.accounts, transactions: snapshot.transactions)
@@ -404,8 +421,13 @@ package enum LedgerDemoTour {
             excludedFromTotalsInSource: !account.includeInTotals))
       }
     }
+    let throughDay = today.map {
+      String(format: "%04d-%02d-%02d", $0.year, $0.month, $0.day)
+    }
     try ImportBalanceReceipt(
-      importedAtEpochMilliseconds: 1_792_000_000_000, throughDay: "2026-10-23", rows: rows
+      importedAtEpochMilliseconds: today == nil
+        ? 1_792_000_000_000 : UTCInstant.currentEpochMilliseconds(),
+      throughDay: throughDay ?? "2026-10-23", rows: rows
     ).write(besideLedgerAt: url)
   }
 }
