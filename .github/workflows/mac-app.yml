@@ -190,6 +190,15 @@ jobs:
           DMG_PATH: ${{ steps.package.outputs.dmg }}
         run: ./scripts/ci/demo-tour.sh "$DMG_PATH"
 
+      - name: Upgrade check (this build opens a ledger the last release made)
+        # Like the tour: after the DMG upload, and never in the way of a tagged release.
+        continue-on-error: ${{ env.RELEASE_TAG != '' }}
+        timeout-minutes: 12
+        env:
+          DMG_PATH: ${{ steps.package.outputs.dmg }}
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/ci/upgrade-check.sh "$DMG_PATH"
+
       - name: Upload demo tour
         if: always() && steps.package.outcome == 'success'
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5

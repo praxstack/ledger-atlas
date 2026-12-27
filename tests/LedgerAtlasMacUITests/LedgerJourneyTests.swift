@@ -835,6 +835,19 @@ import Testing
   #expect(editedLocal.effects.map(\.direction) == directions)
   #expect(try editedLocal.effects.allSatisfy { $0.amount == (try money("12.00", unit)) })
 
+  // A copy keeps the tags, but not the old text form of them or the plan it belongs to.
+  let holiday = try LedgerTag(
+    id: StableLedgerID.tag(origin: macOrigin, localKey: String(repeating: "b", count: 64)),
+    name: "Holiday", origin: macOrigin)
+  try journey.createTag(holiday)
+  try journey.setTags(
+    LedgerTagLinks([holiday.id]), onTransaction: tagged.transactionID,
+    createdAt: UTCInstant(epochMilliseconds: 3_500))
+  let copy = try journey.copyTransaction(
+    transactionID: tagged.transactionID, createdAt: UTCInstant(epochMilliseconds: 3_501))
+  #expect(journey.snapshot?.tags(forRevision: copy.id).tagIDs == [holiday.id])
+  #expect(copy.draft.sourceLiterals.isEmpty)
+
   // A cross-currency transfer edit is refused and leaves the ledger unchanged.
   let ten = try money("10.00", unit)
   let nine = try money("9.00", otherUnit)
@@ -847,6 +860,12 @@ import Testing
     fee: nil, feeAccountID: nil, feeCategoryID: nil,
     occurredAt: when, origin: macOrigin,
     createdAt: UTCInstant(epochMilliseconds: 4_000))
+  let copiedExchange = try journey.copyTransaction(
+    transactionID: fx.transfer.transactionID, createdAt: UTCInstant(epochMilliseconds: 4_000))
+  #expect(
+    copiedExchange.draft.sourceLiterals.contains {
+      $0.field == "conversion.rate" && $0.literal == "1.1111"
+    })
   let before = try journey.checksum()
   #expect(throws: LedgerApplication.Error.invalidCommand) {
     try journey.correctAmount(

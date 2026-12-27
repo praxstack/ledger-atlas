@@ -857,6 +857,18 @@ public struct LedgerAtlasRootView: View {
         NSApplication.shared.terminate(nil)
         return
       }
+      if LedgerDemoTour.isUpgradeCheck {
+        let started = Date()
+        let outcome = await Self.reopenSavedLedger(
+          bookmarkStore: bookmarkStore, widgetPublisher: widgetProjectionPublisher,
+          journey: journey, session: session, scopeStarter: scopeStarter,
+          scopeStopper: scopeStopper)
+        log(
+          "upgrade check: \(outcome.kind) failure=\(outcome.failure.map { "\($0)" } ?? "none"), \(journey.snapshot?.transactions.count ?? -1) transactions after \(Int(Date().timeIntervalSince(started)))s \(outcome.message ?? "")"
+        )
+        NSApplication.shared.terminate(nil)
+        return
+      }
       guard let url = try LedgerDemoTour.demoLedgerURL(in: LedgerLocations.ledgersDirectory())
       else {
         log("refused: this Mac already has ledgers; the tour only runs on a fresh install")

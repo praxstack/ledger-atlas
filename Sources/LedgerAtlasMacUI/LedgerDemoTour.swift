@@ -24,6 +24,12 @@ package enum LedgerDemoTour {
     return name
   }
 
+  /// With the tour: only reopen the ledger the last launch left, the way a launch does after an
+  /// update, and say how it went (scripts/ci/upgrade-check.sh). Nothing in it is changed.
+  package static var isUpgradeCheck: Bool {
+    !(ProcessInfo.processInfo.environment["LEDGER_ATLAS_DEMO_UPGRADE"] ?? "").isEmpty
+  }
+
   /// Screens shown in the tour, in order. Onboarding, import review and About come last because
   /// they describe the empty and import states, or the app, rather than the open ledger.
   package static let destinations: [AppDestination] = [

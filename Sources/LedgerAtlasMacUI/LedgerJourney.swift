@@ -911,6 +911,9 @@ public final class LedgerJourney {
     }
   }
 
+  /// A new entry with the same amounts, category, note and tags. A currency transfer keeps the
+  /// rate it was made at and a refund stays one, but a copy is never part of the split, plan or
+  /// repeating rule the original belongs to.
   public func copyTransaction(transactionID: String, createdAt: UTCInstant) throws
     -> LedgerTransactionRevision
   {
@@ -921,12 +924,18 @@ public final class LedgerJourney {
       effects: current.draft.effects, categoryID: current.draft.categoryID,
       kind: current.draft.kind, occurredAt: current.draft.occurredAt,
       note: current.draft.note, roundingPolicy: current.draft.roundingPolicy,
+      sourceLiterals: current.draft.sourceLiterals.filter {
+        $0.field.hasPrefix("conversion.") || $0.field == "refund.categoryID"
+      },
       origin: try LedgerOrigin.macNative())
+    let active = Set(snapshot?.tags.filter { $0.lifecycle == .active }.map(\.id) ?? [])
+    let tags = try LedgerTagLinks(
+      snapshot?.tags(forRevision: current.id).tagIDs.filter(active.contains) ?? [])
     let key = SHA256.hash(
       data: Data("mac-native-copy:\(transactionID):\(createdAt.epochMilliseconds)".utf8)
     ).map { String(format: "%02x", $0) }.joined()
     let revision = try application.createTransaction(
-      idempotencyKey: key, draft: draft, createdAt: createdAt)
+      idempotencyKey: key, draft: draft, createdAt: createdAt, tags: tags)
     snapshot = try application.snapshot()
     return revision
   }
