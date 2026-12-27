@@ -891,7 +891,23 @@ public struct LedgerApplication: LedgerClient {
     _ query: LedgerSearchQuery, in snapshot: LedgerStore.LedgerReadSnapshot
   ) -> [LedgerTransactionSnapshot] {
     let accounts = Dictionary(uniqueKeysWithValues: snapshot.accounts.map { ($0.id, $0) })
-    return snapshot.transactions.filter { matches($0, accounts: accounts, query: query) }
+    let found = snapshot.transactions.filter { matches($0, accounts: accounts, query: query) }
+    let words = LedgerTextSearch(query.textContains ?? "")
+    guard !words.isEmpty else { return found }
+    let accountNames = accounts.mapValues(\.name)
+    let categoryNames = Dictionary(
+      snapshot.categories.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+    let tagNames = Dictionary(
+      snapshot.tags.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+    return found.filter { transaction in
+      let revision = transaction.currentRevision
+      let tags = snapshot.tags(forRevision: revision.id).tagIDs.compactMap { tagNames[$0] }
+      return words.matches(
+        LedgerTextSearch.text(
+          of: revision.draft, lifecycle: revision.lifecycle, accountNames: accountNames,
+          categoryNames: categoryNames, tagNames: tags + tagLiterals(revision.draft)),
+        amounts: revision.draft.effects.map(\.amount.amount))
+    }
   }
 
   /// `search`, with each matching line of a readable split purchase folded into that purchase,
@@ -922,6 +938,12 @@ public struct LedgerApplication: LedgerClient {
     return (transactions, purchases)
   }
 
+  /// Tags an import kept as text.
+  private static func tagLiterals(_ draft: LedgerTransactionDraft) -> [String] {
+    draft.sourceLiterals.filter { $0.field == "tag" || $0.field.hasPrefix("tag.") }.map(\.literal)
+  }
+
+  /// Whether every part of the query but its words fits.
   static func matches(
     _ snapshot: LedgerTransactionSnapshot, accounts: [String: LedgerAccount],
     query: LedgerSearchQuery
@@ -950,20 +972,8 @@ public struct LedgerApplication: LedgerClient {
         return false
       }
     }
-    let tags = draft.sourceLiterals.filter {
-      $0.field == "tag" || $0.field.hasPrefix("tag.")
-    }.map(\.literal)
     if let tagContains = query.tagContains {
-      guard tags.contains(where: { $0.localizedCaseInsensitiveContains(tagContains) }) else {
-        return false
-      }
-    }
-    if let textContains = query.textContains {
-      let haystacks =
-        [draft.note, draft.kindName, revision.lifecycle.rawValue].compactMap {
-          $0
-        } + tags
-      guard haystacks.contains(where: { $0.localizedCaseInsensitiveContains(textContains) }) else {
+      guard tagLiterals(draft).contains(where: { $0.localizedCaseInsensitiveContains(tagContains) }) else {
         return false
       }
     }

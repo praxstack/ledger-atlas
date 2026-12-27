@@ -117,7 +117,7 @@ struct SearchSurface: View {
           systemImage: "magnifyingglass",
           message: query.isEmpty
             ? (asker == nil ? emptyMessage : "Type a word to find entries, or ask in your own words.")
-            : "Nothing matches “\(query)”. Try a memo, a tag, a kind or a status."
+            : "Nothing matches “\(query)”. Try a word from its note, its account, category, tag or amount."
         ) {
           if query.isEmpty {
             if asker == nil {
@@ -240,7 +240,7 @@ struct SearchSurface: View {
         .onChange(of: draft) { _, value in onQuery(value) }
         .accessibilityLabel("Search ledger")
         .accessibilityHint(
-          "Filters transactions by memo, tag, kind, or status, or answers a question about them.")
+          "Finds entries by note, account, category, tag or amount, or answers a question about them.")
       if !draft.isEmpty {
         Button {
           draft = ""

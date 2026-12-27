@@ -252,3 +252,38 @@ private func withFixture(_ body: (Fixture) throws -> Void) throws {
   #expect(OverviewModel.share(most, of: 100) == 1)
   #expect(OverviewModel.share(most, of: 0) == 0)
 }
+
+/// #282: Search finds an entry by everything a row shows, the same as the box in Transactions.
+@MainActor
+@Test func searchFindsWhatTransactionsFinds() throws {
+  try withFixture { ledger in
+    let lunch = try ledger.expense("1250").transactionID
+    let taxi = try ledger.journey.createNativeTransaction(
+      amountLiteral: "80.50", kind: .expense, accountID: ledger.card.id,
+      categoryID: ledger.travel.id, note: nil, day: today, createdAt: written
+    ).transactionID
+    let origin = try LedgerOrigin.macNative()
+    let goa = try LedgerTag(
+      id: StableLedgerID.tag(origin: origin, localKey: String(repeating: "7", count: 64)),
+      name: "Goa", origin: origin)
+    try ledger.journey.createTag(goa)
+    try ledger.journey.setTags(LedgerTagLinks([goa.id]), onTransaction: taxi, createdAt: later)
+    let snapshot = try #require(ledger.journey.snapshot)
+    let browser = LedgerBrowser(
+      transactions: snapshot.transactions,
+      accountNames: Dictionary(uniqueKeysWithValues: snapshot.accounts.map { ($0.id, $0.name) }),
+      categoryNames: Dictionary(uniqueKeysWithValues: snapshot.categories.map { ($0.id, $0.name) }),
+      revisionTags: snapshot.revisionTags, tagNames: [goa.id: goa.name])
+    for (typed, expected) in [
+      ("travel", [taxi]), ("card", [taxi]), ("goa", [taxi]), ("80.5", [taxi]), ("1,250", [lunch]),
+      ("food bank", [lunch]), ("lunch", [lunch]), ("travel lunch", []),
+    ] {
+      let found = LedgerApplication.search(LedgerSearchQuery(textContains: typed), in: snapshot)
+      #expect(found.map(\.id) == expected, "\(typed)")
+      let listed = browser.matches(mode: .daily, filter: .init(text: typed)).map {
+        browser.entries[$0].id
+      }
+      #expect(listed == expected, "\(typed)")
+    }
+  }
+}

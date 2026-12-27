@@ -79,7 +79,7 @@ public struct LedgerBrowseEntry: Identifiable, Equatable, Sendable {
   /// literals (for example "received 8325.50 INR, rate 0.0120112906 USD per INR"). Nil for
   /// everything else. It holds real amounts whatever the Hide amounts setting says.
   public let conversion: String?
-  /// Lowercased text the search box matches against.
+  /// What the search box matches against, from `LedgerTextSearch`.
   let searchText: String
 }
 
@@ -152,23 +152,18 @@ public struct LedgerBrowser: Sendable {
         indicators.append(.conversion)
       }
       let accountIDs = movement.map(\.accountID)
-      var words = [draft.kindName, draft.note ?? ""]
-      words += movement.flatMap { [$0.amount.amount.rawLiteral, $0.amount.unitCode] }
-      words += accountIDs.compactMap { accountNames[$0] }
       let categoryID = draft.reportCategoryID
-      if let categoryID, let name = categoryNames[categoryID] {
-        words.append(name)
-      }
       let tagIDs = revisionTags[revision.id]?.tagIDs ?? []
       let conversion = Self.conversionSummary(draft)
-      words += tagIDs.compactMap { tagNames[$0] }
       built.append(
         LedgerBrowseEntry(
           id: transaction.id, occurredAt: draft.occurredAt.localDateTime, kind: draft.kind,
           isRefund: draft.isRefund, lifecycle: revision.lifecycle, amount: first.amount, note: draft.note,
           categoryID: categoryID, accountIDs: accountIDs, revision: revision.revision,
           indicators: indicators, tagIDs: tagIDs, conversion: conversion,
-          searchText: words.joined(separator: " ").lowercased()))
+          searchText: LedgerTextSearch.text(
+            of: draft, lifecycle: revision.lifecycle, accountNames: accountNames,
+            categoryNames: categoryNames, tagNames: tagIDs.lazy.compactMap { tagNames[$0] })))
     }
     built.sort { lhs, rhs in
       lhs.occurredAt != rhs.occurredAt ? lhs.occurredAt > rhs.occurredAt : lhs.id < rhs.id
@@ -198,7 +193,7 @@ public struct LedgerBrowser: Sendable {
 
   /// Indexes into `entries` that match, in display order.
   public func matches(mode: LedgerBrowseMode, filter: LedgerBrowseFilter) -> [Int] {
-    let needles = filter.text.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+    let words = LedgerTextSearch(filter.text)
     var result: [Int] = []
     result.reserveCapacity(entries.count)
     for (index, entry) in entries.enumerated() {
@@ -209,7 +204,9 @@ public struct LedgerBrowser: Sendable {
       if let categoryID = filter.categoryID, entry.categoryID != categoryID { continue }
       if let day = filter.day, entry.occurredAt.date != day { continue }
       if let tagID = filter.tagID, !entry.tagIDs.contains(tagID) { continue }
-      if !needles.allSatisfy({ entry.searchText.contains($0) }) { continue }
+      if !words.isEmpty, !words.matches(entry.searchText, amounts: [entry.amount.amount]) {
+        continue
+      }
       result.append(index)
     }
     return result
