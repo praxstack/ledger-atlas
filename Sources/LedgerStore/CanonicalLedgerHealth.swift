@@ -36,7 +36,8 @@ package enum CanonicalLedgerHealth {
   ///
   /// - `data_version` changes when any other connection commits to the file.
   /// - Row counts catch inserts and deletes on this connection, including a whole-table delete
-  ///   that SQLite's update hook does not report.
+  ///   that SQLite's update hook does not report, and every write to the tables without rowids,
+  ///   whose rows nothing ever updates.
   /// - Transaction revisions and source literals can't be updated or deleted (schema triggers),
   ///   so the count of marker literals changes if a write adds one.
   ///
@@ -193,7 +194,11 @@ package enum CanonicalLedgerHealth {
     for table in importOnlyTables {
       add(table)
       if present.contains(table) {
-        try addRows("SELECT rowid, * FROM main.\(table) ORDER BY rowid")
+        // In insertion order, or in key order for a table that keeps no other.
+        try addRows(
+          keepsRowIDs(table, in: database)
+            ? "SELECT rowid, * FROM main.\(table) ORDER BY rowid"
+            : "SELECT * FROM main.\(table) ORDER BY \(primaryKey(of: table, in: database))")
       }
     }
     try addRows("SELECT key, value FROM main.ledger_meta ORDER BY key")
@@ -210,6 +215,20 @@ package enum CanonicalLedgerHealth {
           .joined(separator: "\n").utf8) + digest
     let code = HMAC<SHA256>.authenticationCode(for: message, using: SymmetricKey(data: trustKey))
     return CanonicalReceiptDigest.hex(Data(code))
+  }
+
+  static func keepsRowIDs(_ table: String, in database: OpaquePointer) throws -> Bool {
+    try rows(database, "SELECT wr FROM pragma_table_list('\(table)') WHERE schema='main'") {
+      $0.int64(0)
+    }.first == 0
+  }
+
+  static func primaryKey(of table: String, in database: OpaquePointer) throws -> String {
+    let columns = try rows(
+      database, "SELECT name FROM pragma_table_info('\(table)') WHERE pk>0 ORDER BY pk"
+    ) { $0.text(0) }
+    guard !columns.isEmpty else { throw HealthError.invalid }
+    return columns.joined(separator: ", ")
   }
 
   /// Bump this whenever `validateImportGraph`, or anything it calls, changes what it accepts.

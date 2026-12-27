@@ -4455,8 +4455,9 @@ extension LedgerStore {
     return try Self.importGraphMinimumPackageBytes(on: database)
   }
 
-  /// Reads every import-graph table in rowid order, so the first receipt stays first and keeps
-  /// naming the ledger's receipt key. Runs inside the caller's read transaction.
+  /// Reads every import-graph table in the order its rows went in, so the first receipt stays first
+  /// and keeps naming the ledger's receipt key; a table without rowids has only its key order. Runs
+  /// inside the caller's read transaction.
   static func readImportGraph(on database: OpaquePointer) throws -> LedgerImportGraph {
     guard
       let version = scalarText(
@@ -4469,10 +4470,13 @@ extension LedgerStore {
     for name in LedgerImportGraph.tableNames {
       let columns = try tableColumns(name, on: database)
       let quoted = columns.map { "\"\($0)\"" }.joined(separator: ", ")
+      let order =
+        try CanonicalLedgerHealth.keepsRowIDs(name, in: database)
+        ? "rowid" : CanonicalLedgerHealth.primaryKey(of: name, in: database)
       var statement: OpaquePointer?
       guard
         sqlite3_prepare_v2(
-          database, "SELECT \(quoted) FROM main.\(name) ORDER BY rowid", -1, &statement, nil)
+          database, "SELECT \(quoted) FROM main.\(name) ORDER BY \(order)", -1, &statement, nil)
           == SQLITE_OK, let statement
       else { throw Error.incompatibleCanonicalStore }
       defer { sqlite3_finalize(statement) }

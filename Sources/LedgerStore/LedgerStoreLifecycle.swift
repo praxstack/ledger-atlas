@@ -1923,7 +1923,9 @@ public enum LedgerStoreLifecycle {
       }
     }
     guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw Error.invalidStore }
-    try requireMigrationSpace(of: descriptor, copies: 1, onVolumeOf: lock)
+    // Packing the finished copy writes it out once more.
+    let packs = path.contains(where: \.freesPages)
+    try requireMigrationSpace(of: descriptor, copies: packs ? 2 : 1, onVolumeOf: lock)
 
     var destination: OpaquePointer?
     guard
@@ -1972,6 +1974,10 @@ public enum LedgerStoreLifecycle {
         let full = sqlite3_errcode(destination) == SQLITE_FULL
         _ = execute(destination, "ROLLBACK")
         throw full ? Error.insufficientSpace : error
+      }
+      if packs, !execute(destination, "VACUUM") {
+        throw sqlite3_errcode(destination) == SQLITE_FULL
+          ? Error.insufficientSpace : Error.invalidStore
       }
       try validateDatabase(destination, as: .current)
     }
@@ -2035,6 +2041,9 @@ public enum LedgerStoreLifecycle {
         else { throw Error.invalidStore }
       }
       guard execute(destination, "COMMIT") else { throw Error.invalidStore }
+      if path.contains(where: \.freesPages) {
+        guard execute(destination, "VACUUM") else { throw Error.invalidStore }
+      }
       return try serialized(destination)
     }
   #endif

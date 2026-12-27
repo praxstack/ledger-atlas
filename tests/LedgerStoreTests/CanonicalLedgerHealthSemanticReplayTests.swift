@@ -1624,6 +1624,7 @@ private func materializeCurrentV19Fixture(at url: URL, fixture: V19Fixture) thro
     for statement in CanonicalLedgerSchema.v10ToV11MigrationStatements
       + CanonicalLedgerSchema.v11ToV12MigrationStatements
       + CanonicalLedgerSchema.v12ToV13MigrationStatements
+      + CanonicalLedgerSchema.v13ToV14MigrationStatements
     {
       try execute(database, statement)
     }
