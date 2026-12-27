@@ -15,6 +15,10 @@ on:
         description: "How many times to run it"
         required: true
         default: "25"
+      trace_run_loop_stops:
+        description: "Instead, run it once under LLDB and print who stops the main loop (#151)"
+        type: boolean
+        default: false
   pull_request:
     paths:
       - ".github/workflows/stress.yml"
@@ -47,7 +51,24 @@ jobs:
           restore-keys: |
             swiftpm-${{ runner.os }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-
       - run: swift build --build-tests
+      - name: Trace who stops the main loop
+        if: inputs.trace_run_loop_stops
+        timeout-minutes: 40
+        run: |
+          set -o pipefail
+          ./scripts/ci/trace-run-loop-stops.sh "$FILTER" 2>&1 | tee "$RUNNER_TEMP/run-loop-stops.log"
+          grep '^RUNLOOP summary' "$RUNNER_TEMP/run-loop-stops.log" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          FILTER: ${{ inputs.filter }}
+      - name: Upload the trace
+        if: always() && inputs.trace_run_loop_stops
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: run-loop-stops
+          path: ${{ runner.temp }}/run-loop-stops.log
+          if-no-files-found: ignore
       - name: Repeat
+        if: ${{ !inputs.trace_run_loop_stops }}
         run: |
           case "$REPEAT" in ''|*[!0-9]*) echo "repeat must be a number"; exit 2;; esac
           failures=0
