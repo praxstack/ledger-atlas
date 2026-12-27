@@ -11,7 +11,7 @@ import Testing
 
 extension MountedRoot {
   /// Everything on screen as VoiceOver names it: label, then value.
-  fileprivate func spoken(in window: NSWindow? = nil) -> [String] {
+  func spoken(in window: NSWindow? = nil) -> [String] {
     inProcessAccessibilityTree(of: window ?? self.window).map { "\($0.spokenName) \($0.value)" }
   }
 
