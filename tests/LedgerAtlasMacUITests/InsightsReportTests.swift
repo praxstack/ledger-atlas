@@ -57,7 +57,7 @@ private let november = try! SourceLocalDate(year: 2026, month: 11, day: 15)
 @Test func insightsMonthShowsTheMonthAndASixMonthTrend() throws {
   let report = try InsightsReport(
     snapshot: fixture(), kind: .month, containing: november, unitCode: nil,
-    rule: LedgerPeriodRule())
+    rule: LedgerPeriodRule(), today: november)
   #expect(report.unitCode == "INR")
   #expect(report.period.start == (try SourceLocalDate(year: 2026, month: 11, day: 1)))
   #expect(report.statistics.expense == (try ExactDecimal("9250")))
@@ -73,7 +73,8 @@ private let november = try! SourceLocalDate(year: 2026, month: 11, day: 15)
 @Test func insightsYearAddsUpTheMonthsAndStepsByYear() throws {
   let rule = LedgerPeriodRule()
   let report = try InsightsReport(
-    snapshot: fixture(), kind: .year, containing: november, unitCode: nil, rule: rule)
+    snapshot: fixture(), kind: .year, containing: november, unitCode: nil, rule: rule,
+    today: november)
   #expect(report.statistics.expense == (try ExactDecimal("9550")))
   #expect(report.trend.count == 5)
   #expect(report.trend[3].expense == (try ExactDecimal("120")))
@@ -94,7 +95,7 @@ private let november = try! SourceLocalDate(year: 2026, month: 11, day: 15)
 @Test func periodStatementCanHideCategoryNamesAndSaysItIsNotARecord() throws {
   let report = try InsightsReport(
     snapshot: fixture(), kind: .month, containing: november, unitCode: nil,
-    rule: LedgerPeriodRule())
+    rule: LedgerPeriodRule(), today: november)
   let shown = report.statementLines(redactingNames: false, title: "November 2026")
   #expect(shown.contains("  Food: 250 (1)"))
   #expect(shown.contains("Expense: 9250 INR (2)"))

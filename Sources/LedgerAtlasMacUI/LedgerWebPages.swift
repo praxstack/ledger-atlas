@@ -151,7 +151,8 @@ enum LedgerWebPages {
   ) throws -> LedgerWebInsights {
     let shownDay = day.flatMap(Self.date) ?? InsightsReport.openingDay(in: snapshot, today: context.today, .month, rule: context.rule)
     let report = try InsightsReport(
-      snapshot: snapshot, kind: .month, containing: shownDay, unitCode: nil, rule: context.rule)
+      snapshot: snapshot, kind: .month, containing: shownDay, unitCode: nil, rule: context.rule,
+      today: context.today)
     let statistics = report.statistics
     let unit = report.unitCode
     func bars(_ categories: [LedgerCategoryStatistic], total: ExactDecimal) -> [LedgerWebBar] {
@@ -240,7 +241,8 @@ enum LedgerWebPages {
   private static func accountGroups(_ snapshot: LedgerStore.LedgerReadSnapshot, _ context: Context) throws
     -> [LedgerWebAccountGroup]
   {
-    let sheet = try LedgerAccountBalanceSheet(accounts: snapshot.accounts, transactions: snapshot.transactions)
+    let sheet = try LedgerAccountBalanceSheet(
+      accounts: snapshot.accounts, transactions: snapshot.transactions, through: context.today)
     let visible = snapshot.accounts.filter { $0.lifecycle == .active && !$0.hidden }
     func rows(_ accounts: [LedgerAccount]) -> [LedgerWebAccount] {
       AccountsView.sortedAccounts(accounts).map { account in

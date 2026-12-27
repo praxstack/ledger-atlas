@@ -41,6 +41,7 @@ private func day(_ year: Int, _ month: Int, _ day: Int) throws -> SourceLocalDat
 private func at(_ milliseconds: Int64) -> UTCInstant { UTCInstant(epochMilliseconds: milliseconds) }
 
 private struct Fixture {
+  let store: LedgerStore
   let app: LedgerApplication
   let origin: LedgerOrigin
   let cash: LedgerAccount
@@ -51,7 +52,8 @@ private struct Fixture {
   let when: SourceTemporal
 
   init() throws {
-    app = LedgerApplication(store: try makeStore())
+    store = try makeStore()
+    app = LedgerApplication(store: store)
     origin = try LedgerOrigin(id: String(repeating: "9", count: 64), label: "local")
     cash = try LedgerAccount(
       id: StableLedgerID.account(origin: origin, localKey: hex(1)), name: "Cash",
@@ -408,4 +410,77 @@ func aTotalIsSharedTheSameHoweverItIsTyped(_ total: String) throws {
   #expect(payments.count == 100)
   #expect(payments.dropLast().allSatisfy { $0 == "0.01" })
   #expect(payments.last == "0.56")
+}
+
+// MARK: - #266: cancelling a plan stops its payments
+
+private func makePlan(_ fixture: Fixture) throws -> LedgerInstallmentPlan {
+  let plan = try LedgerInstallmentPlan(
+    id: hex(90), origin: fixture.origin, accountID: fixture.cash.id, categoryID: fixture.food.id,
+    principal: fixture.money("400"), occurrenceCount: 4)
+  // 10 March, April, May and June.
+  _ = try fixture.app.createInstallmentPlan(plan, occurredAt: fixture.when, createdAt: at(1))
+  return plan
+}
+
+@Test func cancellingAPlanClosesOnlyThePaymentsStillAhead() throws {
+  let fixture = try Fixture()
+  let plan = try makePlan(fixture)
+  let lunch = try fixture.expense(10)
+  // On the day the second payment is due, that payment has been made.
+  let closed = try fixture.app.cancelInstallmentPlan(
+    id: plan.id, after: day(2026, 4, 10), createdAt: at(2))
+  #expect(closed == 2)
+  let snapshot = try fixture.app.snapshot()
+  #expect(snapshot.installmentPlans.first?.lifecycle == .cancelled)
+  #expect(snapshot.installmentPlans.first?.principal == plan.principal)
+  let open = snapshot.transactions.filter { $0.currentRevision.lifecycle == .active }
+  #expect(open.count == 3)
+  #expect(open.contains { $0.id == lunch.transactionID })
+  // 200 of the plan and the 250 lunch.
+  #expect(try fixture.spent() == "450")
+  // Nothing is erased: the closed payments keep their history.
+  #expect(snapshot.transactions.count == 5)
+  // Asking again finds nothing more to close.
+  #expect(
+    try fixture.app.cancelInstallmentPlan(
+      id: plan.id, after: day(2026, 4, 10), createdAt: at(3)) == 0)
+}
+
+@Test func aPlanCancelledByAnOlderVersionCanStillStopItsPayments() throws {
+  let fixture = try Fixture()
+  let plan = try makePlan(fixture)
+  try fixture.app.updateInstallmentPlan(
+    LedgerInstallmentPlan(
+      id: plan.id, origin: plan.origin, accountID: plan.accountID, categoryID: plan.categoryID,
+      principal: plan.principal, occurrenceCount: plan.occurrenceCount, lifecycle: .cancelled))
+  #expect(try fixture.spent() == "400")
+  let closed = try fixture.app.cancelInstallmentPlan(
+    id: plan.id, after: day(2026, 3, 10), createdAt: at(2))
+  #expect(closed == 3)
+  #expect(try fixture.spent() == "100")
+}
+
+@Test func aCancelThatCannotCloseEveryPaymentChangesNothing() throws {
+  let fixture = try Fixture()
+  let plan = try makePlan(fixture)
+  let payments = LedgerApplication.paymentsToClose(
+    planID: plan.id, after: try day(2026, 3, 10), in: try fixture.app.snapshot().transactions)
+  try #require(payments.count == 3)
+  // The first two can be closed; the last names a version that isn't there, so the store refuses.
+  #expect(throws: (any Error).self) {
+    try fixture.store.persistInstallment(
+      LedgerInstallmentPlan(
+        id: plan.id, origin: plan.origin, accountID: plan.accountID, categoryID: plan.categoryID,
+        principal: plan.principal, occurrenceCount: plan.occurrenceCount, lifecycle: .cancelled),
+      closing: payments.enumerated().map { index, payment in
+        .init(
+          transactionID: payment.id,
+          expectedCurrentRevisionID: index == 2 ? hex(77) : payment.currentRevision.id,
+          createdAt: at(2))
+      })
+  }
+  let snapshot = try fixture.app.snapshot()
+  #expect(snapshot.installmentPlans.first?.lifecycle == .active)
+  #expect(snapshot.transactions.allSatisfy { $0.currentRevision.lifecycle == .active })
 }

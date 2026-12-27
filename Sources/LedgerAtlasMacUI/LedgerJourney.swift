@@ -1770,6 +1770,15 @@ public final class LedgerJourney {
     snapshot = try application.snapshot()
   }
 
+  /// Cancels a plan and closes its payments dated after `today` (#266).
+  public func cancelInstallmentPlan(
+    id: String, after today: SourceLocalDate, createdAt: UTCInstant
+  ) throws {
+    guard let application else { throw LedgerApplication.Error.invalidCommand }
+    try application.cancelInstallmentPlan(id: id, after: today, createdAt: createdAt)
+    snapshot = try application.snapshot()
+  }
+
   public func updateRecurrence(_ rule: LedgerRecurrenceRule, scope: LedgerEditScope) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.updateRecurrence(rule, scope: scope)

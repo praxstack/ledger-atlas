@@ -26,7 +26,7 @@ enum PlanningInsights {
     let first = LedgerPeriodRule.days(from: start)
     let count = LedgerPeriodRule.days(from: end) - first + 1
     guard count > 0, count <= maximumDays, let zero = try? ExactDecimal("0") else { return [] }
-    let counted = Set(accounts.filter(\.countsInTotals).map(\.id))
+    let counted = Set(accounts.filter(\.countsInActivity).map(\.id))
     var sums = [ExactDecimal](repeating: zero, count: count)
     for transaction in transactions {
       guard let expense = expense(of: transaction, on: counted), let categoryID = expense.categoryID,
@@ -65,7 +65,7 @@ enum PlanningInsights {
     // A budget only limits spending in its own currency.
     let budgeted = budgets.filter { $0.lifecycle == .active && $0.amount.unitCode == unit }
       .reduce(into: Set<String>()) { $0.formUnion($1.watchedCategoryIDs(in: categories)) }
-    let counted = Set(accounts.filter(\.countsInTotals).map(\.id))
+    let counted = Set(accounts.filter(\.countsInActivity).map(\.id))
     let candidates = Dictionary(
       categories.filter { $0.lifecycle == .active && !$0.hidden && !budgeted.contains($0.id) }
         .map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
