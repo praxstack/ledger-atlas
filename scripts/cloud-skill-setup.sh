@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-[ "${SKILL_SETUP_DRY_RUN:-0}" = 1 ] || curl -fsSL --retry 3 --max-time 20 https://raw.githubusercontent.com/praxstack/claude-cloud-kit/main/loader.sh | KIT_GSTACK=0 bash || true
+[ "${SKILL_SETUP_DRY_RUN:-0}" = 1 ] || curl -fsSL --retry 3 --max-time 20 https://raw.githubusercontent.com/praxstack/claude-cloud-kit/main/loader.sh | KIT_GSTACK=0 timeout 60 bash || true
 # =============================================================================
 # cloud-skill-setup.sh  v2.1.0
 # Skills and tools for Claude Code cloud sessions (claude.ai/code environments).
@@ -110,7 +110,7 @@ ANTHROPIC_SKILLS_REF="${ANTHROPIC_SKILLS_REF:-ca45fc496a3436251f191354091d557da3
 PSTACK_REF="${PSTACK_REF:-465182b4ddffe141eeca774ee2c22d72f684553c}"
 TSTACK_REF="${TSTACK_REF:-6c53ef1e427b55718e3eedfe6c4ce8a7f0269d5b}"
 PERSONAS_REF="${PERSONAS_REF:-b47380c9b254ab26c655ef04dd69b9795b2bccfa}"
-LIBRARY_REF="${LIBRARY_REF:-9ff3e542f72869997dde17b8e2477d14b3427f0e}"
+LIBRARY_REF="${LIBRARY_REF:-963b8e0832bb9ff0ad96bbf768060650d57f6991}"
 
 # ---- curated lists ----
 EXTRA_SKILLS="${EXTRA_SKILLS:-api-design api-and-interface-design accessibility animation
