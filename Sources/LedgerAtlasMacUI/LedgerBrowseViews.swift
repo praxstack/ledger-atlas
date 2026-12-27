@@ -18,6 +18,8 @@ struct LedgerBrowseList: View {
   var tags: [LedgerTag] = []
   /// Tag links by revision ID, from the snapshot.
   var revisionTags: [String: LedgerTagLinks] = [:]
+  var editEntry: ((String) -> Void)?
+  var refund: ((String) -> Void)?
   var changeDate: ((String) -> Void)?
   var editTags: ((String) -> Void)?
   var saveAsTemplate: ((String) -> Void)?
@@ -25,6 +27,9 @@ struct LedgerBrowseList: View {
   var closeSplit: ((LedgerSplitPurchase) -> Void)?
   /// A bulk change on the given entries (#168). Nil while the ledger is read-only.
   var bulkEdit: ((LedgerBulkChange, [String]) -> Void)?
+  /// The list opens at today and says how many entries are dated later (#285). False lists
+  /// everything.
+  var listsUpToToday = true
 
   @Environment(\.ledgerFormatter) private var formatter
   @Environment(\.ledgerToday) private var today
@@ -40,6 +45,12 @@ struct LedgerBrowseList: View {
   @State private var mode: LedgerBrowseMode = .daily
   @State private var filter = LedgerBrowseFilter()
   @State private var pageIndex = 0
+  /// The person asked for the entries dated after today.
+  @State private var showsLater = false
+  /// How many entries this view matches that are dated after today.
+  @State private var laterCount = 0
+  /// Entries dated after today are left out. Never so when there is nothing else to show.
+  @State private var hidesLater = false
   @State private var page: LedgerBrowsePage?
   @State private var totals: [LedgerBrowseTotal] = []
   /// The floating totals' measured height; the list leaves that much room under its last row.
@@ -104,6 +115,8 @@ struct LedgerBrowseList: View {
     // handle in reasonable time.
     browseBody
       .onChange(of: selectedIDs) { _, _ in refreshSelectionTotals() }
+      .onChange(of: showsLater) { _, _ in refresh(keepingSelection: true) }
+      .onChange(of: today) { _, _ in refresh(keepingSelection: true) }
   }
 
   private var browseBody: some View {
@@ -118,6 +131,7 @@ struct LedgerBrowseList: View {
           .padding(.bottom, LedgerTheme.Space.s)
       }
       bulkBar
+      laterBar
       Divider().overlay(LedgerTheme.hairline)
       content
       pager
@@ -141,7 +155,7 @@ struct LedgerBrowseList: View {
     .inspector(isPresented: showsInspector) {
       LedgerTransactionInspector(
         entry: selectedEntry, accountNames: accountNames, categoryNames: categoryNames,
-        tagNames: tagNames)
+        tagNames: tagNames, edit: editEntry)
         .inspectorColumnWidth(min: 260, ideal: LedgerTheme.Metrics.inspectorWidth, max: 400)
     }
     .toolbar {
@@ -183,6 +197,7 @@ struct LedgerBrowseList: View {
   }
 
   /// File > Export > CSV: every row this view matches (all pages), in the order shown (#170).
+  /// Entries dated after today are in it, shown or not: a file has no line saying some are left out.
   private var csvExport: LedgerViewCSV {
     let browser = browser
     let mode = mode
@@ -502,6 +517,12 @@ struct LedgerBrowseList: View {
                 .tag(entry.id)
                 .id(entry.id)
                 .contextMenu {
+                  if let editEntry, entry.lifecycle == .active {
+                    Button("Edit…") { editEntry(entry.id) }
+                  }
+                  if let refund, entry.lifecycle == .active, entry.kind == .expense {
+                    Button("Refund…") { refund(entry.id) }
+                  }
                   Button("Copy transaction") { copy(entry.id) }
                   if let changeDate, entry.lifecycle == .active {
                     Button("Change date…") { changeDate(entry.id) }
@@ -608,14 +629,14 @@ struct LedgerBrowseList: View {
   private func row(_ entry: LedgerBrowseEntry, hovered: Bool = false) -> some View {
     let category = entry.categoryID.flatMap { categoryNames[$0] }
     let account = entry.accountIDs.compactMap { accountNames[$0] }.joined(separator: " → ")
-    let title = category ?? entry.kind.rawValue.capitalized
+    let title = category ?? entry.kindName.capitalized
     let signed = Self.signedAmount(entry)
     let amountText = formatter.parts(signed.amount, sign: signed.sign).text
     let conversion = formatter.conversion(of: entry)
     let time = String(format: "%02d:%02d", entry.occurredAt.hour, entry.occurredAt.minute)
     // Say the kind in words when the title is a category, so income and expense never rely on
     // colour, sign or category names alone.
-    let kind = category == nil ? nil : entry.kind.rawValue.capitalized
+    let kind = category == nil ? nil : entry.kindName.capitalized
     let spokenDetail = [kind, account.isEmpty ? nil : account, time].compactMap { $0 }
       .joined(separator: " · ")
     let markers = entry.indicators.map(Self.indicatorLabel).joined(separator: ", ")
@@ -623,11 +644,13 @@ struct LedgerBrowseList: View {
       $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
     }
     let tagLine = tagNamesSorted.map { "#\($0)" }.joined(separator: " ")
-    let shownDetail = ([account.isEmpty ? nil : account, entry.note] + tagNamesSorted.map { "#\($0)" })
+    // A refund has its category's name, so it says what it is beside the account.
+    let refund = entry.isRefund && category != nil ? "Refund" : nil
+    let shownDetail = ([refund, account.isEmpty ? nil : account, entry.note] + tagNamesSorted.map { "#\($0)" })
       .compactMap { $0 }.joined(separator: " · ")
     return HStack(alignment: .center, spacing: LedgerTheme.Space.m) {
       LedgerIconTile(
-        .symbol(LedgerCategorySymbol.name(for: category, kind: entry.kind)),
+        .symbol(LedgerCategorySymbol.name(for: category, kind: entry.reportKind)),
         swatch: LedgerTheme.swatch(for: title))
       VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
         Text(title)
@@ -656,6 +679,9 @@ struct LedgerBrowseList: View {
       .accessibilityHidden(true)
       if hovered, entry.lifecycle == .active {
         HStack(spacing: LedgerTheme.Space.xs) {
+          if let editEntry {
+            rowAction("Edit transaction", symbol: "pencil") { editEntry(entry.id) }
+          }
           rowAction("Copy transaction", symbol: "doc.on.doc") { copy(entry.id) }
           if let editTags {
             rowAction("Edit tags", symbol: "tag") { editTags(entry.id) }
@@ -685,10 +711,12 @@ struct LedgerBrowseList: View {
         .joined(separator: ", "))
   }
 
-  /// Money in shows "+", spending "−"; transfers and adjustments move money without a sign.
+  /// Money in shows "+", spending "−"; transfers and adjustments move money without a sign. A
+  /// refund is money in.
   static func signedAmount(_ entry: LedgerBrowseEntry) -> (
     amount: CurrencyAmount, sign: LedgerDisplayFormatter.SignStyle
   ) {
+    if entry.isRefund { return (entry.amount, .always) }
     switch entry.kind {
     case .income:
       return (entry.amount, .always)
@@ -889,9 +917,49 @@ struct LedgerBrowseList: View {
       .sorted { CategoryPresentation.label($0, in: categories) < CategoryPresentation.label($1, in: categories) }
   }
 
-  /// Every entry this view matches, on every page (⌘A selects the rows on this page).
+  /// What the list shows: the filters, without the entries dated after today while those are left
+  /// out.
+  private var shownQuery: LedgerBrowseFilter {
+    var shown = query
+    shown.through = hidesLater ? today : nil
+    return shown
+  }
+
+  /// Says that entries dated after today exist, and shows or hides them.
+  @ViewBuilder private var laterBar: some View {
+    if laterCount > 0, hidesLater || showsLater {
+      HStack(spacing: LedgerTheme.Space.s) {
+        Text(Self.laterText(laterCount))
+          .font(LedgerTheme.Typeface.caption)
+          .foregroundStyle(LedgerTheme.inkSecondary)
+        Spacer(minLength: LedgerTheme.Space.s)
+        Button(hidesLater ? "Show" : "Hide", action: toggleLater)
+          .buttonStyle(LedgerLinkButtonStyle())
+          .accessibilityLabel(
+            hidesLater ? "Show entries dated after today" : "Hide entries dated after today")
+      }
+      .padding(.horizontal, LedgerTheme.Space.l)
+      .padding(.bottom, LedgerTheme.Space.s)
+    }
+  }
+
+  static func laterText(_ count: Int) -> String {
+    count == 1 ? "1 entry is dated after today." : "\(count) entries are dated after today."
+  }
+
+  private func toggleLater() {
+    // A selected entry is always shown, so hiding the later ones lets go of them first.
+    if showsLater, let today {
+      selectedIDs = selectedIDs.filter { id in
+        browser.entry(id: id).map { $0.occurredAt.date <= today } ?? false
+      }
+    }
+    showsLater.toggle()
+  }
+
+  /// Every entry this view shows, on every page (⌘A selects the rows on this page).
   private func selectAllMatching() {
-    selectedIDs = Set(browser.matches(mode: mode, filter: query).map { browser.entries[$0].id })
+    selectedIDs = Set(browser.matches(mode: mode, filter: shownQuery).map { browser.entries[$0].id })
   }
 
   // MARK: State
@@ -938,8 +1006,20 @@ struct LedgerBrowseList: View {
   }
 
   private func refresh(keepingSelection: Bool) {
-    let query = query
-    let matches = browser.matches(mode: mode, filter: query)
+    var matches = browser.matches(mode: mode, filter: query)
+    if let today, listsUpToToday, mode != .calendar {
+      if let selectedID, let entry = browser.entry(id: selectedID), entry.occurredAt.date > today {
+        showsLater = true
+      }
+      // Newest first, so the later ones are all at the front.
+      laterCount = matches.prefix { browser.entries[$0].occurredAt.date > today }.count
+      hidesLater = !showsLater && laterCount > 0 && laterCount < matches.count
+      if hidesLater { matches.removeFirst(laterCount) }
+    } else {
+      laterCount = 0
+      hidesLater = false
+    }
+    let shown = shownQuery
     matchCount = matches.count
     // Several selected: keep only what this view still shows, so the bulk bar never counts
     // entries a filter has hidden. In Calendar that goes for one entry too, or the inspector
@@ -949,13 +1029,13 @@ struct LedgerBrowseList: View {
       selectedIDs.formIntersection(shown)
     }
     if keepingSelection, let selectedID,
-      let index = browser.pageIndex(of: selectedID, mode: mode, filter: query)
+      let index = browser.pageIndex(of: selectedID, mode: mode, filter: shown)
     {
       pageIndex = index
     } else {
       pageIndex = 0
     }
-    totals = browser.totals(mode: mode, filter: query)
+    totals = browser.totals(mode: mode, filter: shown)
     refreshSelectionTotals()
     refreshPage()
     refreshCalendar()
@@ -966,7 +1046,7 @@ struct LedgerBrowseList: View {
   }
 
   private func refreshPage() {
-    page = browser.page(mode: mode, filter: query, pageIndex: pageIndex)
+    page = browser.page(mode: mode, filter: shownQuery, pageIndex: pageIndex)
   }
 
   private func refreshCalendar() {

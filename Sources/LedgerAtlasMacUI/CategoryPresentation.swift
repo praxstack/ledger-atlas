@@ -196,7 +196,7 @@ struct CategoryUsage: Equatable {
   ) -> [String: CategoryUsage] {
     var own: [String: Int] = [:]
     for transaction in transactions where transaction.currentRevision.lifecycle == .active {
-      if let id = transaction.currentRevision.draft.categoryID { own[id, default: 0] += 1 }
+      if let id = transaction.currentRevision.draft.reportCategoryID { own[id, default: 0] += 1 }
     }
     let totals = tree.rollUp(own, zero: 0, combine: +)
     var result: [String: CategoryUsage] = [:]

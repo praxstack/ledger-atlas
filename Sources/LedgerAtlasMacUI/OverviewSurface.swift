@@ -14,6 +14,9 @@ struct OverviewSurface: View {
   /// The person's calendar day; a new one rebuilds the figures, as entries fall due.
   let today: SourceLocalDate
   let show: (AppDestination) -> Void
+  /// When the ledger was last backed up, once it is time to again (#289); nil otherwise.
+  var backupDue: String? = nil
+  var backupLater: () -> Void = {}
 
   @State private var model: OverviewModel?
   /// The card link that has keyboard focus. A ScrollView does not follow focus by itself
@@ -57,6 +60,7 @@ struct OverviewSurface: View {
     ScrollView {
       if let model {
         VStack(spacing: LedgerTheme.Space.xxl) {
+          if let backupDue { backupNotice(backupDue) }
           NetWorthHero(model: model, monthPhrase: phrase(model))
           // Three columns from about 890 pt of content width, two from about 630, else one.
           ViewThatFits(in: .horizontal) {
@@ -123,6 +127,27 @@ struct OverviewSurface: View {
     hasher.combine(settings.periodRule)
     hasher.combine(today)
     return hasher.finalize()
+  }
+
+  /// The ledger is one file on this Mac, so a month without a copy of it is worth a line.
+  private func backupNotice(_ last: String) -> some View {
+    HStack(spacing: LedgerTheme.Space.m) {
+      Image(systemName: "externaldrive")
+        .foregroundStyle(LedgerTheme.inkSecondary)
+        .accessibilityHidden(true)
+      Text("\(last) This ledger is only on this Mac, so a copy on another disk keeps it safe.")
+        .font(LedgerTheme.Typeface.secondary)
+        .foregroundStyle(LedgerTheme.ink)
+        .fixedSize(horizontal: false, vertical: true)
+      Spacer(minLength: LedgerTheme.Space.s)
+      Button("Back up…") { show(.backupRestore) }
+        .buttonStyle(LedgerSecondaryButtonStyle())
+      Button("Later", action: backupLater)
+        .buttonStyle(LedgerSecondaryButtonStyle())
+        .help("Asks again in a week")
+    }
+    .ledgerCard(padding: LedgerTheme.Space.m)
+    .accessibilityElement(children: .contain)
   }
 
   // MARK: Columns

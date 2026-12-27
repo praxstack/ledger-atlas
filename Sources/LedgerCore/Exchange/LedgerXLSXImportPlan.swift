@@ -116,6 +116,18 @@ public struct LedgerXLSXImportPlan: Equatable, Sendable {
     var transactions: [NewTransaction] = []
     var counts = Summary()
     var deleted = 0
+    // An imported expense gets a new id, so a refund made from it has to follow (#269).
+    let imported = Dictionary(
+      content.transactions.filter { $0.lifecycle == .active }.map { ($0.id, $0) },
+      uniquingKeysWith: { first, _ in first })
+    func currentID(of exportedID: String) -> String? {
+      if existing.transactions[exportedID] != nil { return exportedID }
+      guard let origin = try? Self.origin(),
+        let id = try? StableLedgerID.transaction(
+          origin: origin, localKey: Self.idempotencyKey(forExportedID: exportedID))
+      else { return nil }
+      return imported[exportedID] != nil || existing.transactions[id] != nil ? id : nil
+    }
     for transaction in content.transactions.sorted(by: { $0.id < $1.id }) {
       guard transaction.lifecycle == .active else {
         deleted += 1
@@ -136,7 +148,8 @@ public struct LedgerXLSXImportPlan: Equatable, Sendable {
         }
         continue
       }
-      guard let draft = try? Self.reoriginated(transaction.draft) else {
+      guard let draft = try? Self.reoriginated(transaction.draft, currentID: currentID)
+      else {
         conflicts.append(
           LedgerXLSXExchange.Issue(
             sheet: LedgerXLSXExchange.Sheet.transactions, column: "id",
@@ -197,7 +210,7 @@ public struct LedgerXLSXImportPlan: Equatable, Sendable {
         return "account \(account.id.prefix(8))…"
       }
     }
-    if let id = transaction.draft.categoryID, let category = existing.categories[id],
+    if let id = transaction.draft.reportCategoryID, let category = existing.categories[id],
       category.lifecycle != .active
     {
       return "category \(category.id.prefix(8))…"
@@ -208,17 +221,33 @@ public struct LedgerXLSXImportPlan: Equatable, Sendable {
     return nil
   }
 
-  static func reoriginated(_ draft: LedgerTransactionDraft) throws -> LedgerTransactionDraft {
+  /// The draft as an imported one. A refund points at its expense by the id `currentID` gives;
+  /// without one it stays a refund, of nothing in particular.
+  static func reoriginated(
+    _ draft: LedgerTransactionDraft, currentID: (String) -> String? = { $0 }
+  ) throws -> LedgerTransactionDraft {
     try LedgerTransactionDraft(
       effects: draft.effects, categoryID: draft.categoryID, kind: draft.kind,
       occurredAt: draft.occurredAt, note: draft.note, roundingPolicy: draft.roundingPolicy,
-      sourceLiterals: draft.sourceLiterals, origin: origin())
+      sourceLiterals: try draft.sourceLiterals.compactMap { literal in
+        guard draft.isRefund, literal.field == LedgerTransactionDraft.refundOfField else {
+          return literal
+        }
+        return try currentID(literal.literal).map {
+          try LedgerSourceLiteral(
+            field: literal.field, literal: $0, provenanceID: literal.provenanceID)
+        }
+      }, origin: origin())
   }
 
   /// Hash of the exported id alone. The same exported row always maps to the same stored
   /// transaction, so a row edited and exported again is a conflict, never a second copy.
   public static func idempotencyKey(for transaction: LedgerXLSXExchange.Transaction) -> String {
-    let fields = ["ledger-atlas-xlsx-import/1", transaction.id]
+    idempotencyKey(forExportedID: transaction.id)
+  }
+
+  private static func idempotencyKey(forExportedID id: String) -> String {
+    let fields = ["ledger-atlas-xlsx-import/1", id]
     // Length-prefixed, so no two different field lists hash the same text.
     let text = fields.map { "\($0.utf8.count):\($0)" }.joined()
     return hex(Data(text.utf8))

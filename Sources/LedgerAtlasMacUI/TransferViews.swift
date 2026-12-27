@@ -1,28 +1,8 @@
 import AppKit
-import CryptoKit
 import LedgerCore
 import LedgerStore
 import SwiftUI
 import UniformTypeIdentifiers
-
-/// What the transfer form says, as typed.
-struct NativeTransferEntry {
-  struct Fee {
-    let amount: String
-    let accountID: String
-    let categoryID: String
-  }
-
-  /// Fixed for one form, so a repeated Save is the same transfer.
-  let submissionID: String
-  let sourceAccountID: String
-  let destinationAccountID: String
-  let sourceAmount: String
-  /// Only when the two accounts use different currencies.
-  let destinationAmount: String?
-  let fee: Fee?
-  let day: SourceLocalDate
-}
 
 struct TransferSurface: View {
   let rows: [LedgerJourney.SurfaceRow]
@@ -35,7 +15,8 @@ struct TransferSurface: View {
   let isEditing: Bool
   let lastFailure: String?
   let beginEditing: () -> Void
-  let createTransfer: (NativeTransferEntry) -> Void
+  /// Saves a transfer, or says why it can't be saved.
+  let createTransfer: (NativeTransferEntry) -> String?
   @State private var showingForm = false
   /// New transfer was pressed while read-only: the form opens once editing has begun.
   @State private var opensFormWhenEditing = false
@@ -87,8 +68,9 @@ struct TransferSurface: View {
       NativeTransferForm(
         accounts: accounts, categories: categories, intent: intentRequest,
         onSave: { transfer in
-          createTransfer(transfer)
-          if intentRequest?.kind == .addTransfer { consumeIntent() }
+          let problem = createTransfer(transfer)
+          if problem == nil, intentRequest?.kind == .addTransfer { consumeIntent() }
+          return problem
         })
     }
     .onAppear { presentIntentIfNeeded() }
@@ -166,164 +148,113 @@ struct TransferSurface: View {
 struct NativeTransferForm: View {
   let accounts: [LedgerAccount]
   let categories: [LedgerCategory]
-  let intent: LedgerIntentRequest?
-  let onSave: (NativeTransferEntry) -> Void
+  /// Nil once saved, or why it wasn't.
+  let onSave: (NativeTransferEntry) -> String?
   @Environment(\.dismiss) private var dismiss
   @State private var submissionID = UUID().uuidString
-  @State private var isSaving = false
-  @State private var sourceAccountID = ""
-  @State private var destinationAccountID = ""
-  @State private var sourceAmount = ""
-  @State private var destinationAmount = ""
-  @State private var feeAmount = ""
-  @State private var feeAccountID: String?
-  @State private var feeCategoryID: String?
-  @State private var day = EntryDateField.today()
+  @State private var fields: TransferFields
+  @State private var problem: String?
 
   init(
     accounts: [LedgerAccount], categories: [LedgerCategory], intent: LedgerIntentRequest? = nil,
-    onSave: @escaping (NativeTransferEntry) -> Void
+    onSave: @escaping (NativeTransferEntry) -> String?
   ) {
     self.accounts = accounts
     self.categories = categories
-    self.intent = intent
     self.onSave = onSave
-    _sourceAmount = State(initialValue: intent?.kind == .addTransfer ? intent?.amountLiteral ?? "" : "")
+    var fields = TransferFields(day: EntryDateField.today())
+    let choices = Self.choices(accounts)
+    fields.sourceAccountID = choices.first?.id ?? ""
+    fields.destinationAccountID = choices.dropFirst().first?.id ?? ""
+    if intent?.kind == .addTransfer { fields.sent = intent?.amountLiteral ?? "" }
+    _fields = State(initialValue: fields)
   }
 
-  private var activeAccounts: [LedgerAccount] {
-    accounts.filter { $0.lifecycle == .active }.sorted { $0.name < $1.name }
+  /// Open accounts, visible ones first. Hidden ones stay choosable: money still moves to them.
+  private static func choices(_ accounts: [LedgerAccount]) -> [LedgerAccount] {
+    accounts.filter { $0.lifecycle == .active }.sorted {
+      $0.hidden == $1.hidden ? $0.name < $1.name : !$0.hidden
+    }
   }
 
   private var feeCategories: [LedgerCategory] {
-    categories.filter { $0.lifecycle == .active && !$0.hidden && $0.kind.accepts(.expense) }
-      .sorted { $0.name < $1.name }
+    EntryCategoryPicker.choices(categories, kind: .expense, keeping: nil)
   }
 
-  private var hasFee: Bool {
-    !feeAmount.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-  }
-
-  private var sourceUnit: String? {
-    activeAccounts.first(where: { $0.id == sourceAccountID })?.currencyUnit
-  }
-
-  private var destinationUnit: String? {
-    activeAccounts.first(where: { $0.id == destinationAccountID })?.currencyUnit
-  }
-
-  private var needsConversion: Bool {
-    sourceUnit != nil && destinationUnit != nil && sourceUnit != destinationUnit
-  }
+  private func unit(_ id: String) -> String? { accounts.first { $0.id == id }?.currencyUnit }
 
   var body: some View {
-    Form {
-      if activeAccounts.count < 2 {
-        ContentUnavailableView(
-          "Two active accounts required", systemImage: "arrow.left.arrow.right",
-          description: Text("Create two active accounts before recording a transfer."))
+    let choices = Self.choices(accounts)
+    Group {
+      if choices.count < 2 {
+        LedgerEmptyState(
+          "Two accounts are needed", systemImage: "arrow.left.arrow.right",
+          message: "Create a second account before recording a transfer."
+        ) {
+          Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+        }
+        .padding(LedgerTheme.Space.xl)
+        .frame(width: 480)
       } else {
-        Picker("From account", selection: $sourceAccountID) {
-          ForEach(activeAccounts, id: \.id) { account in
-            Text("\(account.name) (\(account.currencyUnit))").tag(account.id)
+        LedgerFormSheet("New transfer", width: 480, problem: problem, save: save) {
+          EntryAccountPicker(
+            title: "From account", accounts: choices, selection: $fields.sourceAccountID)
+          EntryAccountPicker(
+            title: "To account", accounts: choices, selection: $fields.destinationAccountID)
+          TextField("Amount sent", text: $fields.sent)
+            .accessibilityLabel("Transfer amount sent")
+          if fields.needsConversion(accounts) {
+            TextField("Amount received", text: $fields.received)
+              .accessibilityLabel("Transfer amount received")
+            conversionNote
           }
-        }
-        Picker("To account", selection: $destinationAccountID) {
-          ForEach(activeAccounts, id: \.id) { account in
-            Text("\(account.name) (\(account.currencyUnit))").tag(account.id)
-          }
-        }
-        TextField("Amount sent", text: $sourceAmount)
-          .accessibilityLabel("Transfer amount sent")
-        if needsConversion {
-          TextField("Amount received", text: $destinationAmount)
-            .accessibilityLabel("Transfer amount received")
-          if let sourceUnit, let destinationUnit,
-            let preview = LedgerJourney.conversionPreview(
-              sourceLiteral: sourceAmount, sourceUnit: sourceUnit,
-              destinationLiteral: destinationAmount, destinationUnit: destinationUnit)
-          {
-            Text("Rate: \(preview)")
-              .font(LedgerTheme.Typeface.caption)
-              .foregroundStyle(LedgerTheme.inkSecondary)
-              .accessibilityLabel("Exchange rate \(preview)")
-          } else {
-            Text("The exchange rate is worked out from the two amounts.")
-              .font(LedgerTheme.Typeface.caption)
-              .foregroundStyle(LedgerTheme.inkSecondary)
-          }
-        } else {
-          Text("Destination amount equals the amount sent.")
-            .font(LedgerTheme.Typeface.caption)
-            .foregroundStyle(LedgerTheme.inkSecondary)
-        }
-        EntryDateField(day: $day)
-        TextField("Fee (optional)", text: $feeAmount)
-          .accessibilityLabel("Transfer fee")
-        Picker("Fee account", selection: $feeAccountID) {
-          Text("No fee account").tag(String?.none)
-          ForEach(activeAccounts, id: \.id) { account in
-            Text("\(account.name) (\(account.currencyUnit))").tag(Optional(account.id))
-          }
-        }
-        Picker("Fee category", selection: $feeCategoryID) {
-          Text("No fee category").tag(String?.none)
-          ForEach(feeCategories, id: \.id) { category in
-            Text(CategoryPresentation.label(category, in: categories)).tag(Optional(category.id))
-          }
-        }
-        if hasFee {
-          Text(
-            feeCategories.isEmpty
-              ? "A fee counts as spending, so it needs an expense category. Create one in Categories first."
-              : "The fee counts as spending in its category.")
-            .font(LedgerTheme.Typeface.caption)
-            .foregroundStyle(LedgerTheme.inkSecondary)
-        }
-        HStack {
-          Button("Cancel", role: .cancel) { dismiss() }
-          Spacer()
-          Button("Save") { save() }
-            .disabled(
-              isSaving || sourceAccountID.isEmpty || destinationAccountID.isEmpty
-                || sourceAccountID == destinationAccountID || sourceAmount.isEmpty
-                || (needsConversion && destinationAmount.isEmpty)
-                || (hasFee && (feeAccountID == nil || feeCategoryID == nil)))
+          EntryDateField(day: $fields.day)
+          fee(choices)
         }
       }
     }
-    .padding(20)
-    .frame(width: 480)
-    .onAppear {
-      if sourceAccountID.isEmpty { sourceAccountID = activeAccounts.first?.id ?? "" }
-      if destinationAccountID.isEmpty {
-        destinationAccountID = activeAccounts.dropFirst().first?.id ?? ""
-      }
-    }
-    .onChange(of: sourceAccountID) { _, _ in clearConversionIfSameUnit() }
-    .onChange(of: destinationAccountID) { _, _ in clearConversionIfSameUnit() }
     .accessibilityElement(children: .contain)
   }
 
-  private func clearConversionIfSameUnit() {
-    guard !needsConversion else { return }
-    destinationAmount = ""
+  @ViewBuilder private var conversionNote: some View {
+    if let from = unit(fields.sourceAccountID), let to = unit(fields.destinationAccountID),
+      let preview = LedgerJourney.conversionPreview(
+        sourceLiteral: fields.sent, sourceUnit: from, destinationLiteral: fields.received,
+        destinationUnit: to)
+    {
+      LedgerFormNote("Rate: \(preview)")
+        .accessibilityLabel("Exchange rate \(preview)")
+    } else {
+      LedgerFormNote("The exchange rate is worked out from the two amounts.")
+    }
+  }
+
+  @ViewBuilder private func fee(_ choices: [LedgerAccount]) -> some View {
+    TextField("Fee (optional)", text: $fields.fee)
+      .accessibilityLabel("Transfer fee")
+    if fields.hasFee {
+      Picker("Fee paid from", selection: $fields.feeAccountID) {
+        Text("The account the money left").tag(String?.none)
+        ForEach(choices, id: \.id) { account in
+          Text(EntryAccounts.label(account)).tag(Optional(account.id))
+        }
+      }
+      EntryCategoryPicker(
+        categories: categories, kind: .expense, selection: $fields.feeCategoryID)
+      LedgerFormNote(
+        feeCategories.isEmpty
+          ? "A fee counts as spending, so it needs an expense category. Create one in Categories first."
+          : "The fee counts as spending in its category.")
+    }
   }
 
   private func save() {
-    guard !isSaving else { return }
-    var fee: NativeTransferEntry.Fee?
-    if hasFee {
-      guard let feeAccountID, let feeCategoryID else { return }
-      fee = .init(amount: feeAmount, accountID: feeAccountID, categoryID: feeCategoryID)
+    switch fields.reading(submissionID: submissionID, accounts: accounts) {
+    case .problem(let text): problem = text
+    case .value(let transfer):
+      problem = onSave(transfer)
+      if problem == nil { dismiss() }
     }
-    isSaving = true
-    onSave(
-      NativeTransferEntry(
-        submissionID: submissionID, sourceAccountID: sourceAccountID,
-        destinationAccountID: destinationAccountID, sourceAmount: sourceAmount,
-        destinationAmount: needsConversion ? destinationAmount : nil, fee: fee, day: day))
-    dismiss()
   }
 }
 

@@ -234,3 +234,52 @@ private struct SplitFixture {
     LedgerSearchQuery(textContains: "Nothing like this"), in: snapshot)
   #expect(none.transactions.isEmpty && none.splitPurchases.isEmpty)
 }
+
+/// #275: a line can be added to a purchase and another taken away, in one step.
+@Test func aSplitGainsAndLosesLinesInOneEdit() throws {
+  let fixture = try SplitFixture()
+  let app = fixture.app
+  let before = fixture.purchase
+  let kept = before.lines[1]
+  let added = try LedgerSplitLine(
+    id: key("7"), amount: usd("4.25"), categoryID: before.lines[0].categoryID,
+    description: "Bags", displayOrder: 1)
+  let total = try kept.amount.amount.adding(added.amount.amount)
+  // The first line is the one the others are linked from; losing it must not lose the purchase.
+  let edited = try LedgerSplitDraft(
+    id: before.id, accountID: before.accountID,
+    parentAmount: CurrencyAmount(unitCode: "USD", amount: total),
+    lines: [
+      LedgerSplitLine(
+        id: kept.id, amount: kept.amount, categoryID: kept.categoryID,
+        description: kept.description, displayOrder: 0), added,
+    ], occurredAt: before.occurredAt, note: before.note, origin: before.origin)
+  let saved = try app.editSplit(edited, createdAt: UTCInstant(epochMilliseconds: 5))
+  #expect(saved.id == before.id)
+  #expect(saved.lines.map(\.id) == [kept.id, added.id])
+  #expect(saved.parentAmount.amount == total)
+
+  let snapshot = try app.snapshot()
+  let listing = LedgerApplication.splitPurchaseListing(from: snapshot)
+  #expect(listing.purchases == [saved])
+  #expect(listing.closedTransactionIDs.count == 1)
+  #expect(listing.unreadableGroupCount == 0)
+  // Counted once each, and the same edit again adds nothing.
+  _ = try app.editSplit(edited, createdAt: UTCInstant(epochMilliseconds: 6))
+  #expect(try app.snapshot().revisionHistory.count == snapshot.revisionHistory.count)
+  // Closing the purchase leaves the removed line alone.
+  try app.closeSplit(purchaseID: before.id, createdAt: UTCInstant(epochMilliseconds: 7))
+  #expect(LedgerApplication.splitPurchaseListing(from: try app.snapshot()).purchases.isEmpty)
+}
+
+@Test func aSplitKeepsAtLeastTwoLines() throws {
+  let fixture = try SplitFixture()
+  let before = fixture.purchase
+  let one = try LedgerSplitDraft(
+    id: before.id, accountID: before.accountID, parentAmount: before.lines[0].amount,
+    lines: [before.lines[0]], occurredAt: before.occurredAt, note: before.note,
+    origin: before.origin)
+  #expect(throws: LedgerApplication.Error.invalidCommand) {
+    try fixture.app.editSplit(one, createdAt: UTCInstant(epochMilliseconds: 5))
+  }
+}

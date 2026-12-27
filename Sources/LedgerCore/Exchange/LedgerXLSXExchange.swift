@@ -623,6 +623,14 @@ extension LedgerXLSXExchange {
           let draft = try LedgerTransactionDraft(
             effects: legs.map(\.effect), categoryID: categoryID, kind: kind, occurredAt: when,
             note: note, roundingPolicy: rounding, sourceLiterals: literals[id] ?? [], origin: origin)
+          if draft.isRefund, let refunded = draft.reportCategoryID,
+            categories[refunded]?.kind != .expense
+          {
+            report(
+              table.sheet, row.number, nil,
+              "The refund's category is not an expense category in this workbook. Check its Source literals row.")
+            continue
+          }
           records.append(
             (row.number, id, Transaction(id: id, draft: draft, lifecycle: lifecycle, tags: tagLinks)))
         } catch {

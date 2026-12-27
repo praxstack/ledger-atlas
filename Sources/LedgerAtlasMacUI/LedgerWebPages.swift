@@ -101,7 +101,7 @@ enum LedgerWebPages {
       guard date >= period.start, date < period.end else { continue }
       if let account, !draft.effects.contains(where: { $0.accountID == account }) { continue }
       if let needle, !needle.isEmpty {
-        let haystack = ([draft.note, draft.categoryID.flatMap { categoryNames[$0] }]
+        let haystack = ([draft.note, draft.reportCategoryID.flatMap { categoryNames[$0] }]
           + draft.effects.map { accountNames[$0.accountID] })
           .compactMap { $0 }.joined(separator: " ")
           .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: context.settings.locale)
@@ -164,13 +164,13 @@ enum LedgerWebPages {
         .flatMap { top -> [LedgerWebBar] in
           let row = LedgerWebBar(
             name: top.name, amount: amountText(top.totalAmount, unit: unit, context),
-            share: sum > 0 ? OverviewModel.double(top.totalAmount) / sum : 0)
+            share: OverviewModel.share(top.totalAmount, of: sum))
           let subs = (children[top.id] ?? []).filter { ($0.totalAmount.isPositive || $0.totalAmount.isNegative) }
             .sorted { $0.totalAmount > $1.totalAmount }
             .map {
               LedgerWebBar(
                 name: $0.name, amount: amountText($0.totalAmount, unit: unit, context),
-                share: sum > 0 ? OverviewModel.double($0.totalAmount) / sum : 0, depth: 1)
+                share: OverviewModel.share($0.totalAmount, of: sum), depth: 1)
             }
           return [row] + subs
         }

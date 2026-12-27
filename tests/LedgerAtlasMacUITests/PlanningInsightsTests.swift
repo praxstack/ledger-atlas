@@ -151,7 +151,8 @@ struct PlanningInsightsTests {
     let suggestion = PlanningInsights.budgetSuggestion(
       budgets: [], accounts: [Self.cash, uncounted], categories: categories,
       transactions: transactions, unit: "INR", today: today)
-    let expected = try Self.money("450")
+    // 1,350 over September and October: the ledger has no August to average over.
+    let expected = try Self.money("675")
     #expect(suggestion?.categoryName == "Food")
     #expect(suggestion?.monthly == expected)
 
@@ -193,7 +194,7 @@ struct PlanningInsightsTests {
         transactions: transactions, unit: "INR", today: today)
     }
     let whole = suggestion(rent + snacking + food)
-    let wholeAmount = try Self.money("500")
+    let wholeAmount = try Self.money("750")
     #expect(whole?.categoryName == "Food")
     #expect(whole?.monthly == wholeAmount)
 
@@ -228,6 +229,8 @@ struct PlanningInsightsTests {
     ]
     // Exactly 3.00. As binary fractions, 1.50 + 1.07 + 0.43 comes to a little more.
     let transactions = [
+      // The ledger began in August, so three months are averaged.
+      try Self.spend(9, "5", on: Self.date(2026, 8, 20), category: nil),
       try Self.spend(1, "0.75", on: Self.date(2026, 9, 3)),
       try Self.spend(2, "0.75", on: Self.date(2026, 10, 3)),
       try Self.spend(3, "1.07", on: Self.date(2026, 10, 4), category: snacks),
@@ -288,8 +291,42 @@ struct PlanningInsightsTests {
         try Self.spend(1, "300", on: Self.date(2026, 11, 3)),
         try Self.spend(2, "300", on: Self.date(2026, 12, 3)),
       ], unit: "INR", today: try Self.date(2027, 1, 10))
-    let expected = try Self.money("200")
+    let expected = try Self.money("300")
     #expect(suggestion?.monthly == expected)
+  }
+
+  @Test("a young ledger's suggestion is averaged over the months it has")
+  func suggestionInAYoungLedger() throws {
+    let rent = [
+      try Self.spend(1, "24000", on: Self.date(2026, 10, 3), category: Self.rent),
+      try Self.spend(2, "24000", on: Self.date(2026, 11, 3), category: Self.rent),
+      try Self.spend(3, "24000", on: Self.date(2026, 12, 3), category: Self.rent),
+    ]
+    func monthly(_ transactions: [LedgerTransactionSnapshot]) throws -> CurrencyAmount? {
+      PlanningInsights.budgetSuggestion(
+        budgets: [], accounts: [Self.cash], categories: [try Self.category(Self.rent, "Rent")],
+        transactions: transactions, unit: "INR", today: try Self.date(2026, 12, 27))?.monthly
+    }
+    // October and November are whole; December is not over and never counts.
+    let paid = try monthly(rent)
+    let rentAmount = try Self.money("24000")
+    #expect(paid == rentAmount)
+
+    // An earlier salary means the ledger was already in use, so September counts as a month
+    // without rent. An entry since deleted does not.
+    let salary = try Self.spend(
+      4, "90000", on: Self.date(2026, 9, 1), category: nil, kind: .income)
+    let used = try monthly(rent + [salary])
+    let overThree = try Self.money("16000")
+    #expect(used == overThree)
+    let deleted = try Self.spend(
+      5, "10", on: Self.date(2026, 9, 1), category: nil, lifecycle: .tombstoned)
+    let ignoring = try monthly(rent + [deleted])
+    #expect(ignoring == rentAmount)
+
+    // One whole month is not enough to tell a habit from a one-off.
+    let tooYoung = try monthly(Array(rent.dropFirst()))
+    #expect(tooYoung == nil)
   }
 
   @Test("installments count the payments dated so far and add up the rest exactly")

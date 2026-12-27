@@ -401,7 +401,7 @@ private func captureKeyStates(
           lifecycleMessage: nil, lastFailure: nil, beginEditing: {}, saveAmount: { _, _ in },
           saveDate: { _, _ in },
           tombstone: { _ in }, copy: { _ in }, addMacTransaction: { _ in },
-          createTransaction: { _, _, _, _, _, _, _, _ in .saved }, createSplit: { _ in },
+          createTransaction: { _, _, _, _, _, _, _, _ in .saved }, createSplit: { _ in nil },
           tags: ledger.tags, revisionTags: ledger.revisionTags,
           review: LedgerReviewMode(
             waitingIDs: waiting, markReviewed: { _ in }, markAllReviewed: {}))

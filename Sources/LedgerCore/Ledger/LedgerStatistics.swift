@@ -120,7 +120,8 @@ public struct LedgerPeriodStatistics: Equatable, Sendable {
       // Everything up to the period end feeds the closing balance, so it is in the digest.
       digestLines.append("\(transaction.id) \(transaction.currentRevision.id)")
       guard period.contains(date) else { continue }
-      counts[draft.kind, default: 0] += 1
+      let kind = draft.reportKind
+      counts[kind, default: 0] += 1
       var signed = zero  // money in minus money out
       for effect in effects {
         signed =
@@ -130,22 +131,23 @@ public struct LedgerPeriodStatistics: Equatable, Sendable {
           }
       }
       let amount: ExactDecimal
-      switch draft.kind {
+      switch kind {
       case .income:
         amount = signed
         income = try income.adding(amount)
       case .expense:
+        // A refund raises the account, so it comes out negative and takes spending back.
         amount = try zero.subtracting(signed)
         expense = try expense.adding(amount)
       case .transfer, .adjustment:
         continue
       }
-      let key = draft.categoryID.flatMap { categoriesByID[$0] != nil ? $0 : nil }
+      let key = draft.reportCategoryID.flatMap { categoriesByID[$0] != nil ? $0 : nil }
         ?? Self.uncategorizedID
-      var entry = own[draft.kind, default: [:]][key] ?? (zero, [])
+      var entry = own[kind, default: [:]][key] ?? (zero, [])
       entry.amount = try entry.amount.adding(amount)
       entry.ids.append(transaction.id)
-      own[draft.kind, default: [:]][key] = entry
+      own[kind, default: [:]][key] = entry
     }
 
     var children: [String: [String]] = [:]
@@ -230,7 +232,8 @@ public struct LedgerPeriodStatistics: Equatable, Sendable {
     var expense = Array(repeating: zero, count: periods.count)
     for transaction in transactions where transaction.currentRevision.lifecycle == .active {
       let draft = transaction.currentRevision.draft
-      guard draft.kind == .income || draft.kind == .expense else { continue }
+      let kind = draft.reportKind
+      guard kind == .income || kind == .expense else { continue }
       let date = draft.occurredAt.localDateTime.date
       // Binary search for the period that contains `date`.
       var low = 0
@@ -249,7 +252,7 @@ public struct LedgerPeriodStatistics: Equatable, Sendable {
           case .decrease: try signed.subtracting(effect.amount.amount)
           }
       }
-      if draft.kind == .income {
+      if kind == .income {
         income[low] = try income[low].adding(signed)
       } else {
         expense[low] = try expense[low].subtracting(signed)
