@@ -372,6 +372,7 @@ public enum LedgerStoreLifecycle {
       try requirePath(url, matches: source.identity)
       try requireSourceCompanionsStillSafe(source, at: url)
       try requireLegacyMigrationSupported(source.descriptor)
+      try requireReceiptKey(trustKey, for: source.descriptor)
       try clearUnpublishedUpgradeState(source, at: url, lease: lease, hook: hook)
       var upgraded = try upgrade(source, at: url, lease: lease, hook: hook)
       upgraded.rolledBackInterruptedSave = repair == .rolledBackInterruptedSave
@@ -1889,7 +1890,7 @@ public enum LedgerStoreLifecycle {
 
   /// Builds the migrated ledger from the legacy ledger open at `descriptor`. The same input
   /// always gives the same bytes, which the upgrade's restart checks rely on.
-  private static func migratedImage(from descriptor: Int32, at _: URL) throws -> MigratedImage {
+  private static func migratedImage(from descriptor: Int32, at url: URL) throws -> MigratedImage {
     let source = try openReadOnlyDatabase(descriptor)
     defer { sqlite3_close(source) }
     try validateDatabase(source, as: .legacy)
@@ -1979,7 +1980,10 @@ public enum LedgerStoreLifecycle {
         throw sqlite3_errcode(destination) == SQLITE_FULL
           ? Error.insufficientSpace : Error.invalidStore
       }
-      try validateDatabase(destination, as: .current)
+      // The key an imported ledger's receipts were signed with is what proves them; without it the
+      // finished copy of a sound ledger would be refused.
+      try validateDatabase(
+        destination, as: .current, trustKey: try LedgerReceiptTrust.key(for: url, create: false))
     }
 
     let image = Darwin.open(scratch, O_RDWR | O_CLOEXEC | O_NOFOLLOW)
@@ -2076,6 +2080,19 @@ public enum LedgerStoreLifecycle {
     defer { sqlite3_close(database) }
     guard let release = legacyRelease(of: database) else { throw Error.invalidStore }
     try requireMigrationSupported(database, from: release)
+  }
+
+  /// The upgraded ledger is only published once its receipts verify, so a key that is missing or
+  /// belongs to another ledger is said now, before a large ledger is copied and migrated.
+  private static func requireReceiptKey(_ key: Data?, for descriptor: Int32) throws {
+    let database = try openReadOnlyDatabase(descriptor)
+    defer { sqlite3_close(database) }
+    switch LedgerReceiptTrust.fit(of: key, on: database) {
+    case .missing: throw Error.receiptKeyMissing
+    case .wrong: throw Error.receiptKeyMismatch
+    // A release from before signatures has none to read.
+    case .notNeeded, .right, nil: break
+    }
   }
 
   /// A release without receipt trust anchors has no external authenticator for the semantic

@@ -279,6 +279,51 @@ func wrongStoredKeyIsReplacedOnlyWhenTheRecoveryKeyOpensTheLedger() throws {
   }
 }
 
+// Every ledger from the version before is upgraded on first open, and the upgrade needs its key.
+@Test("a ledger from the version before says its key is missing or wrong before it is upgraded")
+func olderLedgerKeyIsCheckedBeforeTheUpgrade() throws {
+  let fixture = try V19Fixture(
+    artifactSHA256: CanonicalReceiptDigest.sha256(Data(UUID().uuidString.utf8)))
+  try withPersistedV19Ledger(version: 13, fixture: fixture) { url, _ in
+    let file = try #require(try LedgerReceiptTrust.recoveryKeyFile(for: url))
+    let saved = try LedgerReceiptTrust.recoveryKey(from: file, for: url)
+    defer { try? LedgerReceiptTrust.removeKeyForTesting(account: saved.account) }
+    let before = try Data(contentsOf: url)
+    func nothingWasWritten() throws -> Bool {
+      try Data(contentsOf: url) == before
+        && !FileManager.default.fileExists(
+          atPath: LedgerStoreLifecycle.recoveryImageURL(for: url).path)
+    }
+
+    try LedgerReceiptTrust.removeKeyForTesting(account: saved.account)
+    #expect(throws: LedgerStoreLifecycle.Error.receiptKeyMissing) {
+      _ = try LedgerStoreLifecycle.open(at: url)
+    }
+    #expect(try nothingWasWritten())
+
+    var wrong = saved.key
+    wrong[0] ^= 0x01
+    let forged = Data(
+      ([LedgerReceiptTrust.recoveryKeyHeader, saved.account, CanonicalReceiptDigest.hex(wrong), ""]
+        .joined(separator: "\n")).utf8)
+    #expect(throws: LedgerStore.Error.incompatibleCanonicalStore) {
+      try LedgerStore.installRecoveryKey(forged, for: url)
+    }
+    try LedgerReceiptTrust.installRecoveryKey(wrong, account: saved.account)
+    #expect(throws: LedgerStoreLifecycle.Error.receiptKeyMismatch) {
+      _ = try LedgerStoreLifecycle.open(at: url)
+    }
+    #expect(try nothingWasWritten())
+
+    // The recovery key saved for it brings it back, before and through the upgrade.
+    #expect(throws: LedgerReceiptTrustError.storedKeyIsWrong) {
+      try LedgerStore.installRecoveryKey(file, for: url)
+    }
+    try LedgerStore.installRecoveryKey(file, for: url, replacing: true)
+    #expect(try LedgerStoreLifecycle.open(at: url).disposition == .upgraded)
+  }
+}
+
 @Test("a replaced receipt key file is swapped whole and the old key is kept readable")
 func replacedReceiptKeyFileKeepsTheOldKey() throws {
   let directory = FileManager.default.temporaryDirectory
@@ -1591,7 +1636,7 @@ private func withPersistedV19Ledger(
   version: Int, includeCommitment: Bool = true, fixture given: V19Fixture? = nil,
   _ body: (URL, V19Fixture) throws -> Void
 ) throws {
-  guard version == 10 || version == CanonicalLedgerSchema.version else { throw ReplayError.sqlite }
+  guard [10, 13, CanonicalLedgerSchema.version].contains(version) else { throw ReplayError.sqlite }
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -1602,13 +1647,16 @@ private func withPersistedV19Ledger(
     #expect(try LedgerStoreLifecycle.inspect(at: url) == .upgradeRequired)
   } else {
     guard includeCommitment else { throw ReplayError.sqlite }
-    try materializeCurrentV19Fixture(at: url, fixture: fixture)
-    #expect(try LedgerStoreLifecycle.inspect(at: url) == .current)
+    try materializeCurrentV19Fixture(at: url, fixture: fixture, version: version)
+    #expect(
+      try LedgerStoreLifecycle.inspect(at: url) == (version == 13 ? .upgradeRequired : .current))
   }
   try body(url, fixture)
 }
 
-private func materializeCurrentV19Fixture(at url: URL, fixture: V19Fixture) throws {
+private func materializeCurrentV19Fixture(
+  at url: URL, fixture: V19Fixture, version: Int = CanonicalLedgerSchema.version
+) throws {
   guard
     let trustKey = try LedgerReceiptTrust.key(
       for: url, create: true, stableIdentity: fixture.receiptID)
@@ -1624,7 +1672,7 @@ private func materializeCurrentV19Fixture(at url: URL, fixture: V19Fixture) thro
     for statement in CanonicalLedgerSchema.v10ToV11MigrationStatements
       + CanonicalLedgerSchema.v11ToV12MigrationStatements
       + CanonicalLedgerSchema.v12ToV13MigrationStatements
-      + CanonicalLedgerSchema.v13ToV14MigrationStatements
+      + (version == 13 ? [] : CanonicalLedgerSchema.v13ToV14MigrationStatements)
     {
       try execute(database, statement)
     }
@@ -1636,8 +1684,8 @@ private func materializeCurrentV19Fixture(at url: URL, fixture: V19Fixture) thro
         '\(MoneyManagerV19Semantics.sourceSubjectSetField)', \(quote(sourceSubjectSet)), NULL);
       INSERT INTO ledger_transaction_source_literal VALUES (\(quote(revisionID)), 5,
         '\(MoneyManagerV19Semantics.sourceTimeZoneField)', 'fixed:0', NULL);
-      UPDATE ledger_meta SET value='\(CanonicalLedgerSchema.version)' WHERE key='schema_version';
-      UPDATE ledger_meta SET value='\(CanonicalLedgerSchema.fingerprint)' WHERE key='schema_fingerprint';
+      UPDATE ledger_meta SET value='\(version)' WHERE key='schema_version';
+      UPDATE ledger_meta SET value='\(version == 13 ? CanonicalLedgerSchema.legacyV13Fingerprint : CanonicalLedgerSchema.fingerprint)' WHERE key='schema_fingerprint';
       """)
     let integrity = try fixture.reconciliationHash()
     let signature = LedgerReceiptTrust.signature(

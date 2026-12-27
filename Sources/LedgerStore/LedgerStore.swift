@@ -396,7 +396,7 @@ public final class LedgerStore {
       guard wrong.allSatisfy({ signaturesFail(at: url, trustKey: $0) }) else {
         throw LedgerReceiptTrustError.conflictingKeys
       }
-      _ = try openReadOnly(at: url, trustKey: candidate.key)
+      try requireOpens(candidate.key, ledgerAt: url)
       // Two ledgers made from the same backup share one key account.
       for other in others where !sameLedgerFile(other, url) {
         guard (try? LedgerReceiptTrust.recoveryKey(from: file, for: other)) != nil else { continue }
@@ -409,7 +409,7 @@ public final class LedgerStore {
         wrong, with: candidate.key, account: candidate.account)
       return
     }
-    _ = try openReadOnly(at: url, trustKey: candidate.key)
+    try requireOpens(candidate.key, ledgerAt: url)
     try LedgerReceiptTrust.installRecoveryKey(candidate.key, account: candidate.account)
   }
 
@@ -424,10 +424,41 @@ public final class LedgerStore {
   /// True only when the ledger can be read, `trustKey` doesn't open it, and everything but the
   /// receipt signatures is sound. A ledger that can't be read says nothing about the key.
   private static func signaturesFail(at url: URL, trustKey: Data) -> Bool {
+    if let fit = fitForOlderLedger(trustKey, at: url) { return fit == .wrong }
     do {
       _ = try openReadOnly(at: url, trustKey: trustKey, wrongKeyIsMissing: true)
       return false
     } catch { return error as? Error == .receiptKeyMissing }
+  }
+
+  private static func requireOpens(_ key: Data, ledgerAt url: URL) throws {
+    if let fit = fitForOlderLedger(key, at: url) {
+      guard fit == .right else { throw Error.incompatibleCanonicalStore }
+    } else {
+      _ = try openReadOnly(at: url, trustKey: key)
+    }
+  }
+
+  /// How `key` fits a ledger saved by an earlier version, which can't be opened until it is
+  /// upgraded, and can't be upgraded without its key. The upgrade checks the rest of the file.
+  /// Nil for a ledger of this version, or one that can't be read.
+  private static func fitForOlderLedger(_ key: Data, at url: URL) -> LedgerReceiptTrust.KeyFit? {
+    guard (try? validateNoSQLiteCompanions(at: url)) != nil else { return nil }
+    var database: OpaquePointer?
+    defer { sqlite3_close(database) }
+    guard
+      sqlite3_open_v2(url.path, &database, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK
+        || {
+          sqlite3_close(database)
+          database = nil
+          return sqlite3_open_v2(url.path, &database, SQLITE_OPEN_READONLY, nil) == SQLITE_OK
+        }(), let database,
+      sqlite3_exec(database, "PRAGMA query_only=1", nil, nil, nil) == SQLITE_OK,
+      let version = scalarInt(
+        "SELECT CAST(value AS INTEGER) FROM ledger_meta WHERE key='schema_version'", on: database),
+      version < CanonicalLedgerSchema.version
+    else { return nil }
+    return LedgerReceiptTrust.fit(of: key, on: database)
   }
 
   private static func sameLedgerFile(_ left: URL, _ right: URL) -> Bool {
