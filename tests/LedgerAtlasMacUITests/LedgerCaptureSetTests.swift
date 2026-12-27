@@ -994,7 +994,6 @@ private final class PickBox {
   var ticks = 0
   var chosen = false
   var closeAttempts = 0
-  var titles: [String] = []
   init(menu: NSMenu) { self.menu = menu }
 }
 
@@ -1055,15 +1054,60 @@ extension MountedRoot {
     // The toolbar's menus sit beside the content, under the window's own frame view.
     // A picker's title and its accessibility label are both read, which doubles the name.
     let names = [label, "\(label), \(label)"]
-    let popUp =
-      popUps(in: content.superview ?? content).first {
+    let frameView = content.superview ?? content
+    func centre(of popUp: NSPopUpButton) -> NSPoint {
+      popUp.convert(NSPoint(x: popUp.bounds.midX, y: popUp.bounds.midY), to: nil)
+    }
+    func isUnderThePointer(_ popUp: NSPopUpButton) -> Bool {
+      guard !popUp.isHiddenOrHasHiddenAncestor, popUp.window === window,
+        let hit = frameView.hitTest(centre(of: popUp))
+      else { return false }
+      return hit.isDescendant(of: popUp) || popUp.isDescendant(of: hit)
+    }
+    // A toolbar that is laid out again can keep an old copy of its menu for a while. A press on
+    // that one lands on nothing, so the copies a mouse can reach come first.
+    func candidates() -> [NSPopUpButton] {
+      let named = popUps(in: frameView).filter {
         names.contains($0.accessibilityLabel() ?? "") || names.contains($0.accessibilityTitle() ?? "")
       }
-      ?? (unnamed.indices.contains(row) ? unnamed[row] : nil)
-    guard let popUp, let menu = popUp.menu else {
-      captureLog("no pop-up \(label) or \(row); \(ordered.count) pop-ups")
-      return false
+      if named.isEmpty { return unnamed.indices.contains(row) ? [unnamed[row]] : [] }
+      return named.filter(isUnderThePointer) + named.filter { !isUnderThePointer($0) }
     }
+    // A press can also come while the toolbar still moves, and then opens nothing: try again, as
+    // a person would. A menu the mouse can't reach stays shut every time.
+    for attempt in 1...3 {
+      let copies = candidates()
+      guard !copies.isEmpty else {
+        captureLog("no pop-up \(label) or \(row); \(ordered.count) pop-ups")
+        return false
+      }
+      for popUp in copies {
+        switch pick(title, in: popUp, at: centre(of: popUp)) {
+        case .chosen: return true
+        case .missing: return false
+        case .stayedShut:
+          let hit = frameView.hitTest(centre(of: popUp)).map { "\(type(of: $0))" } ?? "nothing"
+          captureLog(
+            "press \(attempt) opened no menu: pop-up at \(popUp.convert(popUp.bounds, to: nil)), "
+              + "hidden \(popUp.isHiddenOrHasHiddenAncestor), same window \(popUp.window === window), "
+              + "enabled \(popUp.isEnabled), under the pointer \(hit), window \(window.frame), "
+              + "key \(window.isKeyWindow), \(copies.count) copies")
+        }
+      }
+      pump(0.7)
+    }
+    if let folder = ProcessInfo.processInfo.environment["LEDGER_ATLAS_TEST_ARTIFACTS"] {
+      try? windowPNG(window)?.png.write(
+        to: URL(fileURLWithPath: folder).appendingPathComponent("menu-stayed-shut.png"))
+    }
+    return false
+  }
+
+  private enum MenuPick { case chosen, missing, stayedShut }
+
+  /// One press on the pop-up, and the item picked while its menu is open.
+  private func pick(_ title: String, in popUp: NSPopUpButton, at location: NSPoint) -> MenuPick {
+    guard let menu = popUp.menu else { return .stayedShut }
     // SwiftUI fills the menu only while it is open, so open it with a mouse press. The
     // press runs the menu's own tracking loop; a timer in that loop picks the item.
     let picked = PickBox(menu: menu)
@@ -1090,7 +1134,6 @@ extension MountedRoot {
           return false
         }
         if let index = menu.items.firstIndex(where: { $0.title == title }) {
-          picked.titles = menu.items.map(\.title)
           // Choose the item while the menu is open, as a click on it does.
           menu.performActionForItem(at: index)
           picked.chosen = true
@@ -1100,7 +1143,6 @@ extension MountedRoot {
       if finished { timer.invalidate() }
     }
     RunLoop.main.add(timer, forMode: .common)
-    let location = popUp.convert(NSPoint(x: popUp.bounds.midX, y: popUp.bounds.midY), to: nil)
     dropWaitingInput()
     // The press returns once the menu closes.
     if let press = NSEvent.mouseEvent(
@@ -1117,11 +1159,11 @@ extension MountedRoot {
     drainLog("menu closed")
     // The Escape that closed the menu, when the menu was already closing without it.
     dropWaitingInput()
-    guard picked.chosen else {
-      captureLog("pop-up \(row) has \(picked.titles), not \(title)")
-      return false
-    }
-    return true
+    if picked.chosen { return .chosen }
+    // The timer only runs while the menu is open.
+    guard picked.ticks > 0 else { return .stayedShut }
+    captureLog("the menu has \(menu.items.map(\.title)), not \(title)")
+    return .missing
   }
 }
 
