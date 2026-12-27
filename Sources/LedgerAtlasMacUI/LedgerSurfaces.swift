@@ -25,6 +25,29 @@ enum SearchResult: Identifiable {
     case .split(let purchase): purchase.occurredAt.localDateTime
     }
   }
+
+  /// Matches as Transactions entries, newest first, so a result reads like its row there. Lines
+  /// of a split purchase show as the whole purchase. Nothing asked finds nothing, so Search
+  /// opens on what it can do instead of listing the whole ledger (#288).
+  static func matching(
+    _ query: LedgerSearchQuery, in snapshot: LedgerStore.LedgerReadSnapshot
+  ) -> [SearchResult] {
+    guard query != LedgerSearchQuery() else { return [] }
+    let found = LedgerApplication.searchGroupingSplitPurchases(query, in: snapshot)
+    func names(_ pairs: [(String, String)]) -> [String: String] {
+      Dictionary(pairs, uniquingKeysWith: { first, _ in first })
+    }
+    let entries = LedgerBrowser(
+      transactions: found.transactions,
+      accountNames: names(snapshot.accounts.map { ($0.id, $0.name) }),
+      categoryNames: names(snapshot.categories.map { ($0.id, $0.name) }),
+      revisionTags: snapshot.revisionTags, tagNames: names(snapshot.tags.map { ($0.id, $0.name) })
+    ).entries.map(SearchResult.entry)
+    guard !found.splitPurchases.isEmpty else { return entries }
+    return (entries + found.splitPurchases.map(SearchResult.split)).sorted {
+      $0.occurredAt != $1.occurredAt ? $0.occurredAt > $1.occurredAt : $0.id < $1.id
+    }
+  }
 }
 
 struct SearchSurface: View {

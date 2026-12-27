@@ -49,7 +49,8 @@ public struct LedgerAtlasRootView: View {
     productSettings.reduceMotion(systemReduceMotion: reduceMotion)
   }
   @State private var pendingIntent: LedgerIntentRequest?
-  @State private var upcomingCache = UpcomingCache()
+  @State private var upcomingCache = LastValue<UpcomingKey, LedgerUpcoming>()
+  @State private var searchCache = LastValue<SearchKey, [SearchResult]>()
   @State private var isChoosingImportSource = false
   /// True from an approved import until the person moves on from its balance receipt.
   @State private var justImported = false
@@ -2110,24 +2111,12 @@ public struct LedgerAtlasRootView: View {
       rule: productSettings.periodRule)
   }
 
-  /// Search matches as Transactions entries, newest first, so a result reads like its row there.
-  /// Matching transactions newest first, with matching split-purchase lines shown as their
-  /// whole purchase, as on Transactions.
+  /// What Search shows, worked out once per snapshot and query, not on every render.
   private var searchResults: [SearchResult] {
+    let query = journey.searchQuery
     guard let snapshot = journey.snapshot else { return [] }
-    let found = LedgerApplication.searchGroupingSplitPurchases(journey.searchQuery, in: snapshot)
-    let entries = LedgerBrowser(
-      transactions: found.transactions,
-      accountNames: Dictionary(snapshot.accounts.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a }),
-      categoryNames: Dictionary(
-        snapshot.categories.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a }),
-      revisionTags: snapshot.revisionTags,
-      tagNames: Dictionary(snapshot.tags.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
-    ).entries.map(SearchResult.entry)
-    guard !found.splitPurchases.isEmpty else { return entries }
-    return (entries + found.splitPurchases.map(SearchResult.split)).sorted {
-      $0.occurredAt != $1.occurredAt ? $0.occurredAt > $1.occurredAt : $0.id < $1.id
-    }
+    let key = SearchKey(generation: journey.snapshotGeneration, query: query)
+    return searchCache.value(for: key) { SearchResult.matching(query, in: snapshot) }
   }
 
   private var splitListing: LedgerSplitPurchaseListing? {
@@ -2189,7 +2178,7 @@ public struct LedgerAtlasRootView: View {
   private func upcoming() -> LedgerUpcoming? {
     guard let snapshot = journey.snapshot else { return nil }
     let today = todayOverride?() ?? LedgerPeriodRule.today(in: productSettings.timeZone)
-    return upcomingCache.value(generation: journey.snapshotGeneration, today: today) {
+    return upcomingCache.value(for: UpcomingKey(generation: journey.snapshotGeneration, today: today)) {
       LedgerUpcoming(
         rules: snapshot.recurrenceRules, installmentPlans: snapshot.installmentPlans,
         transactions: snapshot.transactions, today: today)
@@ -2230,18 +2219,28 @@ public struct LedgerAtlasRootView: View {
   }
 }
 
-/// The last Upcoming list, kept while the snapshot and the day stay the same. A class, so
-/// filling it while the view renders doesn't trigger another render.
-@MainActor final class UpcomingCache {
-  private var key: (generation: Int, today: SourceLocalDate)?
-  private var cached: LedgerUpcoming?
+/// What Upcoming was worked out for.
+struct UpcomingKey: Equatable {
+  let generation: Int
+  let today: SourceLocalDate
+}
 
-  func value(
-    generation: Int, today: SourceLocalDate, make: () -> LedgerUpcoming
-  ) -> LedgerUpcoming {
-    if let key, key.generation == generation, key.today == today, let cached { return cached }
+/// What Search was worked out for.
+struct SearchKey: Equatable {
+  let generation: Int
+  let query: LedgerSearchQuery
+}
+
+/// The last value worked out, kept while its key stays the same. A class, so filling it while
+/// the view renders doesn't trigger another render.
+@MainActor final class LastValue<Key: Equatable, Value> {
+  private var key: Key?
+  private var cached: Value?
+
+  func value(for key: Key, make: () -> Value) -> Value {
+    if key == self.key, let cached { return cached }
     let value = make()
-    key = (generation, today)
+    self.key = key
     cached = value
     return value
   }
