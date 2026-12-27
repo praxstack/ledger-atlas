@@ -426,6 +426,8 @@ private func ownName(of element: NSObject) -> String? {
 func everyListRowOnEveryScreenIsSpoken(_ destination: AppDestination) async throws {
   let mounted = try await MountedRoot(showing: destination)
   defer { mounted.close() }
+  // Search opens on examples; its list is there once something is typed.
+  if destination == .search { try await mounted.search(for: "rent") }
   let (rows, lists) = mounted.accessibilityRows()
   // "Says something" means at least one word or a date (a day's section header), not only
   // punctuation or a lone number.
@@ -865,6 +867,20 @@ final class MountedRoot {
       if elements.count == previous, elements.count > 5, !showsNoLedgerPrompt { break }
       previous = elements.count
     }
+  }
+
+  /// Types into the Search screen's field, and waits for what it finds.
+  func search(for text: String) async throws {
+    func find(_ view: NSView) -> NSTextField? {
+      if let field = view as? NSTextField, field.isEditable { return field }
+      return view.subviews.lazy.compactMap(find).first
+    }
+    let field = try #require(window.contentView.flatMap(find), "Search has no field to type in")
+    #expect(window.makeFirstResponder(field))
+    field.currentEditor()?.insertText(text)
+    // The answer to a question waits for a pause in the typing.
+    pump(1)
+    try await settle()
   }
 
   /// Sends one key press to the window, as the keyboard would.

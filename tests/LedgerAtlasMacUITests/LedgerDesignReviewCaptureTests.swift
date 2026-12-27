@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Foundation
 import LedgerCore
+import LedgerStore
 import SwiftUI
 import Testing
 
@@ -10,9 +11,9 @@ import Testing
 // Synthetic data only: every capture shows the made-up demo ledger.
 
 /// The design-review set: every screen a person reaches from the sidebar, the Transactions
-/// screen with a row selected and its inspector open, the welcome screen and the lock screen,
-/// each in light and dark, with the window active so the title bar, toolbar and selection show
-/// as they do in use. These feed the screenshot council and the before/after page.
+/// screen with a row selected and its inspector open, the welcome screen, the lock screen and
+/// the forms that correct an entry, each in light and dark, with the window active so the title
+/// bar, toolbar and selection show as they do in use. These feed the screenshot council and the before/after page.
 ///
 /// The PNGs and an index go to `$LEDGER_ATLAS_TEST_ARTIFACTS/design-review`, which CI uploads
 /// as the `design-review` artifact. Each capture is checked the same way as the traceability
@@ -121,6 +122,38 @@ import Testing
   defer { locked.close() }
   try record(locked, "20-locked", note: "App Lock on: ledger content hidden until unlock.")
 
+  // The two forms that correct an entry, which no screen above opens.
+  let (ledger, expense) = try demoExpense()
+  let edit = EditEntryForm(
+    entry: expense, accounts: ledger.accounts, categories: ledger.categories,
+    transactions: ledger.transactions, hidesAmounts: false, onSave: { _, _ in nil })
+  let offered = RefundForm(
+    entry: expense, accounts: ledger.accounts, categories: ledger.categories,
+    transactions: ledger.transactions, hidesAmounts: false, onSave: { _ in nil })
+  let refund = try #require(offered)
+  let forms = [("21-edit-entry", AnyView(edit)), ("22-refund", AnyView(refund))]
+  for (name, form) in forms {
+    captureLog("review \(name)")
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 480, height: 460), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentViewController = NSHostingController(rootView: form)
+    defer { window.close() }
+    for appearance in CaptureAppearance.allCases {
+      window.appearance = NSAppearance(named: appearance.name)
+      activate(window)
+      pump(1)
+      let (png, method) = try #require(windowPNG(window), "\(name) could not be captured")
+      let file = "\(name)-\(appearance.rawValue).png"
+      try png.write(to: output.appendingPathComponent(file))
+      index.append([
+        "file": file, "screen": name, "appearance": appearance.rawValue,
+        "note": "The form over the entry list, on a demo expense.", "capture_method": method,
+      ])
+    }
+  }
+
   let data = try JSONSerialization.data(
     withJSONObject: ["captures": index, "window": ["width": 1000, "height": 700]],
     options: [.prettyPrinted, .sortedKeys])
@@ -129,6 +162,25 @@ import Testing
 }
 
 // MARK: - Helpers
+
+/// The demo ledger, and an expense in it that has a category.
+@MainActor
+func demoExpense() throws -> (
+  ledger: LedgerStore.LedgerReadSnapshot, entry: LedgerTransactionSnapshot
+) {
+  let demo = FileManager.default.temporaryDirectory.appendingPathComponent(
+    "demo-expense-\(UUID().uuidString).sqlite")
+  defer { try? FileManager.default.removeItem(at: demo) }
+  try LedgerDemoTour.makeDemoLedger(at: demo, withBalanceReceipt: false)
+  let ledger = try LedgerStore.openReadOnly(at: demo).readSnapshot()
+  let entry = try #require(
+    ledger.transactions.first {
+      let draft = $0.currentRevision.draft
+      return $0.currentRevision.lifecycle == .active && draft.kind == .expense && draft.categoryID != nil
+        && draft.effects.count == 1
+    })
+  return (ledger, entry)
+}
 
 private func reviewDirectory() throws -> URL {
   let base =
