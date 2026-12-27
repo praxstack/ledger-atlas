@@ -251,19 +251,28 @@ public struct ImportReviewSummary: Equatable, Sendable {
       && reconciliationCount != nil
       && reconciliationCount == expectedSubjectCount
       && workspaceReview.blockingCount == 0
+    let countsAbsent = [
+      workspaceReview.tableCount, workspaceReview.recordCount, workspaceReview.fieldCount,
+      workspaceReview.mappedCount, workspaceReview.preservedCount, workspaceReview.excludedCount,
+      workspaceReview.blockingCount,
+    ].allSatisfy { $0 == nil }
     let classificationOnly =
       workspaceReview.reportVersion == 1
       && workspaceReview.status == .classificationOnly
       && admitsPreparation
       && admitsContainer
       && diagnosticCodesValid
-      && workspaceReview.tableCount == nil
-      && workspaceReview.recordCount == nil
-      && workspaceReview.fieldCount == nil
-      && workspaceReview.mappedCount == nil
-      && workspaceReview.preservedCount == nil
-      && workspaceReview.excludedCount == nil
-      && workspaceReview.blockingCount == nil
+      && countsAbsent
+    // A file that isn't a backup this app reads. The reader's own reason is kept, so a problem
+    // report says why, not that the report itself was unreadable.
+    let refusalCodes = workspaceReview.diagnosticCodes.compactMap(ClassificationCode.init(rawValue:))
+    let refused =
+      workspaceReview.reportVersion == 1
+      && workspaceReview.status == .classificationOnly
+      && !admitsPreparation
+      && countsAbsent
+      && (1...4).contains(refusalCodes.count)
+      && refusalCodes.count == workspaceReview.diagnosticCodes.count
 
     if prepared {
       decision = .reviewable
@@ -300,6 +309,17 @@ public struct ImportReviewSummary: Equatable, Sendable {
       rows = [
         Row(label: "Classification status", value: "Classification only"),
         Row(label: "Source structure", value: "Not staged"),
+        Row(label: "Commit", value: "Not available"),
+      ]
+    } else if refused {
+      decision = .blocked
+      rows = [
+        Row(
+          label: "Classification status",
+          value: ClassificationStatusToken(rawValue: workspaceReview.classificationStatus.rawValue)?
+            .displayName ?? "Unrecognized status"),
+        Row(label: "Container", value: workspaceReview.container.rawValue),
+        Row(label: "Reason codes", value: refusalCodes.map(\.rawValue).joined(separator: ", ")),
         Row(label: "Commit", value: "Not available"),
       ]
     } else {
@@ -940,7 +960,7 @@ struct ImportReviewSurface: View {
   }
 
   private static let chooseBackupText =
-    "Choose a Money Manager backup. It is only read, never changed, and nothing is imported until you approve."
+    "Choose a Money Manager backup from Android; iPhone backups come with the next version. It is only read, never changed, and nothing is imported until you approve."
 
   private var approveTitle: String { update == nil ? "Approve import" : "Update ledger" }
 
