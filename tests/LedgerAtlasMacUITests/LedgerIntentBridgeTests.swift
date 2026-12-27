@@ -40,6 +40,17 @@ import Testing
   #expect(LedgerIntentBridge.consume(now: later) == nil)
 }
 
+/// A request an earlier version left in the settings, note and all, goes when this one starts.
+@MainActor
+@Test func aRequestSavedByAnEarlierVersionIsRemoved() throws {
+  let suite = "ledger-atlas-tests-\(UUID().uuidString)"
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  defaults.set(Data("synthetic".utf8), forKey: LedgerIntentBridge.earlierKey)
+  LedgerIntentBridge.removeRequestSavedByEarlierVersions(in: defaults)
+  #expect(defaults.object(forKey: LedgerIntentBridge.earlierKey) == nil)
+}
+
 /// #201: the ad-hoc build has no App Group, and a Shortcut's note must not land in a prefs file.
 @MainActor
 @Test func aQueuedRequestIsNeverWrittenToPreferences() throws {

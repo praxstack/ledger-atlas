@@ -35,7 +35,7 @@ public final class LedgerPortalController {
   @ObservationIgnored private var servedLedger: URL?
   /// Bumped when a start in progress must not go live (the ledger changed under it).
   @ObservationIgnored private var startGeneration = 0
-  @ObservationIgnored private var isStarting = false
+  @ObservationIgnored package private(set) var isStarting = false
 
   public init(portal: LedgerWebPortal = LedgerWebPortal()) {
     self.portal = portal
