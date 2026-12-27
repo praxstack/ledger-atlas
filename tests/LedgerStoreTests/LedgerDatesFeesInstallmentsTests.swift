@@ -481,11 +481,86 @@ private func makePlan(_ fixture: Fixture) throws -> LedgerInstallmentPlan {
       LedgerInstallmentPlan(
         id: plan.id, origin: plan.origin, accountID: plan.accountID, categoryID: plan.categoryID,
         principal: plan.principal, occurrenceCount: plan.occurrenceCount, lifecycle: .cancelled),
-      closing: { _ in payments }, createdAt: at(2))
+      setting: .tombstoned, of: { _ in payments }, createdAt: at(2))
   }
   let snapshot = try fixture.app.snapshot()
   #expect(snapshot.installmentPlans.first?.lifecycle == .active)
   #expect(snapshot.transactions.allSatisfy { $0.currentRevision.lifecycle == .active })
+}
+
+/// A plan stopped by mistake, or started again later, comes back whole.
+@Test func restoringAPlanBringsBackThePaymentsItsCancellingClosed() throws {
+  let fixture = try Fixture()
+  let utc = try #require(TimeZone(identifier: "UTC"))
+  let plan = try makePlan(fixture)
+  func noon(_ month: Int, _ day: Int) throws -> UTCInstant {
+    let date = DateComponents(
+      calendar: Calendar(identifier: .gregorian), timeZone: utc, year: 2026, month: month,
+      day: day, hour: 12
+    ).date
+    return at(Int64(try #require(date).timeIntervalSince1970 * 1_000))
+  }
+  func payment(_ month: Int) throws -> LedgerTransactionSnapshot {
+    let day = try day(2026, month, 10)
+    let found = try fixture.app.snapshot().transactions.first {
+      $0.currentRevision.draft.occurredAt.localDay == day
+    }
+    return try #require(found)
+  }
+  func delete(_ month: Int, at time: UTCInstant) throws {
+    let entry = try payment(month)
+    _ = try fixture.app.tombstoneTransaction(
+      transactionID: entry.id, expectedCurrentRevisionID: entry.currentRevision.id, createdAt: time)
+  }
+  #expect(throws: LedgerApplication.Error.self, "an active plan has nothing to restore") {
+    try fixture.app.restoreInstallmentPlan(id: plan.id, createdAt: noon(3, 11), timeZone: utc)
+  }
+
+  // June is deleted by hand, then the plan is cancelled after April's payment, and later that
+  // April payment is deleted too. Only May was closed by cancelling.
+  try delete(6, at: noon(3, 12))
+  try fixture.app.cancelInstallmentPlan(
+    id: plan.id, after: day(2026, 4, 12), createdAt: noon(4, 12))
+  try delete(4, at: noon(4, 20))
+  #expect(try fixture.spent() == "100")
+  let back = LedgerApplication.paymentsToReopen(
+    planID: plan.id, in: try fixture.app.snapshot().transactions, timeZone: utc)
+  let may = try payment(5)
+  #expect(back.map(\.id) == [may.id])
+
+  let restored = try fixture.app.restoreInstallmentPlan(
+    id: plan.id, createdAt: noon(7, 1), timeZone: utc)
+  #expect(restored == 1)
+  let snapshot = try fixture.app.snapshot()
+  #expect(snapshot.installmentPlans == [plan])
+  #expect(try fixture.spent() == "200")
+}
+
+/// Cancelled on the evening of 9 April in New York, when it was already 10 April in India: April's
+/// payment comes back in either place.
+@Test func aPlanRestoredInAnotherTimeZoneLosesNoPayment() throws {
+  let fixture = try Fixture()
+  let plan = try makePlan(fixture)
+  let newYork = try #require(TimeZone(identifier: "America/New_York"))
+  let india = try #require(TimeZone(identifier: "Asia/Kolkata"))
+  let evening = DateComponents(
+    calendar: Calendar(identifier: .gregorian), timeZone: newYork, year: 2026, month: 4, day: 9,
+    hour: 20
+  ).date
+  let cancelled = at(Int64(try #require(evening).timeIntervalSince1970 * 1_000))
+  let closed = try fixture.app.cancelInstallmentPlan(
+    id: plan.id, after: day(2026, 4, 9), createdAt: cancelled)
+  #expect(closed == 3)
+  let transactions = try fixture.app.snapshot().transactions
+  for zone in [newYork, india] {
+    let back = LedgerApplication.paymentsToReopen(
+      planID: plan.id, in: transactions, timeZone: zone)
+    #expect(back.count == 3, "\(zone.identifier)")
+  }
+  let restored = try fixture.app.restoreInstallmentPlan(
+    id: plan.id, createdAt: cancelled, timeZone: india)
+  #expect(restored == 3)
+  #expect(try fixture.spent() == "400")
 }
 
 /// #265: an account and the balance it starts with are saved together, or not at all.

@@ -2414,9 +2414,14 @@ public struct LedgerAtlasRootView: View {
             plan, firstPayment: occurredAt,
             createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
         },
-        onUpdate: { plan in
-          do { try journey.updateInstallmentPlan(plan) }
-          catch { journey.recordFailure("Installment plan could not be updated.", for: error) }
+        onRestorePlan: { plan in
+          do {
+            try journey.restoreInstallmentPlan(
+              id: plan.id,
+              createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
+          } catch {
+            journey.recordFailure("Installment plan could not be restored. Nothing was changed.", for: error)
+          }
         },
         onCancelPlan: { plan, day in
           do {
