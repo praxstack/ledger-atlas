@@ -148,6 +148,30 @@ private let stagingDigest = String(repeating: "d", count: 64)
   assertAbsent([marker], from: summary)
 }
 
+@Test func aRefusedFileKeepsTheReadersReason() {
+  func review(_ codes: [String]) -> ImportReviewSummary {
+    ImportReviewSummary(
+      workspaceReviewJSON: jsonData([
+        "reportVersion": 1,
+        "status": "classificationOnly",
+        "classificationStatus": "unsupported",
+        "container": "sqlite",
+        "diagnosticCodes": codes,
+        "familyMatch": false,
+      ]))
+  }
+  // A healthy database this app has no reader for.
+  let summary = review(["unknown_source_profile"])
+  #expect(summary.decision == .blocked)
+  #expect(summary.rows.contains(.init(label: "Classification status", value: "Unsupported")))
+  #expect(summary.rows.contains(.init(label: "Reason codes", value: "unknown_source_profile")))
+  assertAbsent(["Invalid metadata", "Unrecognized code"], from: summary)
+  #expect(summary.visibleText.contains("isn't a Money Manager backup"))
+
+  let marker = "Alice-999.99"
+  assertAbsent([marker], from: review(["unknown_source_profile", marker]))
+}
+
 @Test func workspaceReviewRejectsUnknownDuplicateAndInconsistentClassificationFields() {
   let unknown = ImportReviewSummary(
     workspaceReviewJSON: jsonData([

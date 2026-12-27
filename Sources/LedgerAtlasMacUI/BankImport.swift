@@ -115,6 +115,9 @@ struct BankImport: Equatable, Sendable {
     }
     guard let statement else { return nil }
     if statement.rows.isEmpty {
+      if statement.splitEntries > 0 {
+        return "Every entry in this file is divided over several categories, which can't be imported yet."
+      }
       return mapping == nil
         ? "This file has no entries to import."
         : "No line has a date and an amount in these columns. Choose other columns."
@@ -179,8 +182,12 @@ struct BankImport: Equatable, Sendable {
 
   static func entries(_ count: Int) -> String { count == 1 ? "1 entry" : "\(count) entries" }
 
+  /// Shown under "A plain amount is" when a file has both signs.
+  static let checkSigns =
+    "This file has amounts with and without a minus. Check a line you know in the list below: if money in and money out are swapped, change this."
+
   /// "42 new · 3 look like entries you already have · 12 imported before · 2 lines left out"
-  static func summary(_ plan: LedgerBankImportPlan, skipped: Int) -> String {
+  static func summary(_ plan: LedgerBankImportPlan, skipped: Int, splitEntries: Int = 0) -> String {
     let new = plan.count { $0 == .new }
     let before = plan.count { $0 == .alreadyImported }
     let unclear = plan.count { $0 == .directionUnclear }
@@ -194,6 +201,9 @@ struct BankImport: Equatable, Sendable {
       unclear > 0
         ? "\(unclear) \(unclear == 1 ? "doesn't" : "don't") say if money came in or went out" : nil,
       before > 0 ? "\(before) imported before" : nil,
+      splitEntries > 0
+        ? "\(splitEntries) divided over several categories left out: add \(splitEntries == 1 ? "it" : "them") by hand"
+        : nil,
       skipped > 0
         ? "\(skipped) \(skipped == 1 ? "line" : "lines") without an entry left out" : nil,
     ].compactMap { $0 }.joined(separator: " · ")

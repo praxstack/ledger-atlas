@@ -135,7 +135,9 @@ struct BankImportSheet: View {
         LedgerFormNote(problem, isProblem: true)
         Spacer(minLength: 0)
       } else if let plan {
-        Text(BankImport.summary(plan, skipped: statement?.skipped ?? 0))
+        Text(
+          BankImport.summary(
+            plan, skipped: statement?.skipped ?? 0, splitEntries: statement?.splitEntries ?? 0))
           .font(LedgerTheme.Typeface.secondary)
           .foregroundStyle(LedgerTheme.inkSecondary)
           .fixedSize(horizontal: false, vertical: true)
@@ -182,6 +184,7 @@ struct BankImportSheet: View {
           Text("Money out, as on a card statement").tag(true)
           Text("Money in").tag(false)
         }
+        if statement?.goesBothWays == true { LedgerFormNote(BankImport.checkSigns) }
       }
     } else if bankImport.dateOrderIsAmbiguous {
       orderPicker(mapped: false)
