@@ -597,7 +597,7 @@ extension LedgerReimport {
           try carryWhole(entry, replacements: replacements)
         }
       }
-      try refileRefunds(kept.map(\.entry))
+      try settleRefunds(kept.map(\.entry))
       if !old.source.events.isEmpty { plan.summary.newEntries = pairs.unclaimed.count }
       else { plan.summary.newEntries = newEntries.count - joined.count }
       findPossibleDuplicates(among: pairs.unclaimed)
@@ -607,17 +607,24 @@ extension LedgerReimport {
     }
 
     /// A refund made here follows its expense into the category the phone gave it, unless it was
-    /// filed somewhere else on purpose.
-    private mutating func refileRefunds(_ entries: [Entry]) throws {
+    /// filed somewhere else on purpose. An expense the phone lowered below what was refunded here
+    /// asks for a look: the app can't know which of the two is right.
+    private mutating func settleRefunds(_ entries: [Entry]) throws {
       let before = Dictionary(uniqueKeysWithValues: oldEntries.map { ($0.id, $0.current.draft) })
       let brought = Dictionary(uniqueKeysWithValues: newEntries.map { ($0.id, $0.current) })
       let carried = Dictionary(
         plan.carried.revisions.map { ($0.transactionID, $0) },
         uniquingKeysWith: { $0.revision > $1.revision ? $0 : $1 })
+      var refunded: [String: ExactDecimal] = [:]
       for entry in entries where entry.current.lifecycle == .active {
         guard let expenseID = entry.current.draft.refundedTransactionID,
-          let expense = before[expenseID],
-          entry.current.draft.reportCategoryID == expense.categoryID,
+          let expense = before[expenseID], let paid = expense.effects.first?.amount
+        else { continue }
+        for effect in entry.current.draft.effects where effect.amount.unitCode == paid.unitCode {
+          refunded[expenseID] = try (refunded[expenseID] ?? ExactDecimal("0"))
+            .adding(effect.amount.amount)
+        }
+        guard entry.current.draft.reportCategoryID == expense.categoryID,
           let movedID = plan.transactionIDs[expenseID],
           let moved = carried[movedID] ?? brought[movedID], moved.draft.kind == .expense,
           let refund = plan.transactionIDs[entry.id].flatMap({ carried[$0] }),
@@ -634,6 +641,15 @@ extension LedgerReimport {
             origin: draft.origin),
           lifecycle: .active, createdAt: max(refund.createdAt, moved.createdAt),
           tags: old.snapshot.revisionTags[entry.current.id])
+      }
+      for (expenseID, back) in refunded {
+        guard let was = before[expenseID]?.effects.first?.amount,
+          let movedID = plan.transactionIDs[expenseID],
+          let moved = carried[movedID] ?? brought[movedID],
+          let now = moved.draft.effects.first?.amount, now != was,
+          now.unitCode != was.unitCode || (now.amount < back && now.amount < was.amount)
+        else { continue }
+        if plan.reviewTransactionIDs.insert(movedID).inserted { plan.summary.conflicts += 1 }
       }
     }
 

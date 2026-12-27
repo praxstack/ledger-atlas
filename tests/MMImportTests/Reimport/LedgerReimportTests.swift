@@ -618,6 +618,25 @@ struct LedgerReimportTests {
       #expect(refund.draft.refundedTransactionID == moved.transactionID)
       #expect(refund.draft.reportCategoryID == moved.draft.categoryID)
 
+      // The phone lowers it below what came back: which of the two is right is for a person.
+      func lowered(to amount: String) throws -> Bool {
+        let new = try phone.importBackup(
+          "lowered-\(amount)",
+          changes: """
+            UPDATE INOUTCOME SET ZMONEY='\(amount)', IN_ZMONEY='\(amount)',
+              AMOUNT_ACCOUNT=\(amount), UTIME=1738900000000 WHERE uid='tx-expense';
+            """)
+        let outcome = try LedgerReimport.carryForward(from: old, to: new)
+        let current = try new.readSnapshot()
+        let expense = try phone.entry("tx-expense", in: current)
+        return outcome.reviewQueue.waitingIDs(in: current.transactions)
+          .contains(expense.transactionID)
+      }
+      let below = try lowered(to: "0.50")
+      let enough = try lowered(to: "2.00")
+      #expect(below)
+      #expect(!enough)
+
       // The phone deletes it: the refund would be money back from nothing, so it stays and asks.
       let gone = try phone.importBackup(
         "gone",
