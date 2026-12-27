@@ -44,6 +44,7 @@ Source: `LedgerTheme.swift`. Every colour resolves for light, dark, and both Inc
 | `washAccent`, `washPositive`, `washWarm` | `#5FD6DC` 16%, `#7FE3AE` 13%, `#FFC08A` 14.5% | `#1C8FB0` 34%, `#2CAA74` 19%, `#C45A30` 24% | The backdrop's three glows. Nothing under Increase Contrast. Their strength is capped: every text colour still reaches 4.5:1 anywhere on the field (`themeTextColoursStayReadableOverTheBackdrop`) |
 | `accent` | `#09747D` | `#4FC3CE` | Selection, focus, primary action |
 | `accentSoft` | accent 11% | accent 16% | Selected rows, provenance note |
+| `onSelection` | AppKit's selected-row text | same | Everything on a Transactions row the system fills with the person's accent colour (`ledgerRowInk`) |
 | `positive` | `#1B774A` | `#4CC985` | Money in |
 | `negative` | `#BA3E2B` | `#FF7A66` | Over budget, negative balance, errors |
 | `warning` | `#975B00` | `#F0A83C` | Needs review |
