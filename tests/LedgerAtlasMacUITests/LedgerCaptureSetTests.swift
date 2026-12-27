@@ -331,6 +331,46 @@ private func captureKeyStates(
       "Nothing due: the reminder still opens the entry form, and Upcoming says so."
     ),
   ]
+  // #174: a card's CSV with a payment in it. Purchases stay spending, and the sheet asks for a look
+  // at one known line. The pictures are for looking at; they are not part of the baseline.
+  captureLog("bank import")
+  let cardFile = """
+    Date,Merchant,Amount
+    14/11/2026,Blue Tokai Coffee,250.00
+    15/11/2026,Payment received,-5000.00
+    16/11/2026,Reliance Fresh,1840.00
+    """
+  let rewards = try #require(ledger.accounts.first { $0.name == "Rewards Card" })
+  let bankSheet = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 720, height: 620), styleMask: [.titled],
+    backing: .buffered, defer: false)
+  bankSheet.isReleasedWhenClosed = false
+  bankSheet.contentViewController = NSHostingController(
+    rootView: BankImportSheet(
+      bankImport: BankImport(
+        fileName: "card-november.csv", file: try LedgerBankFile(data: Data(cardFile.utf8)),
+        accounts: ledger.accounts, categories: ledger.categories, accountID: rewards.id),
+      transactions: ledger.transactions, save: { _, _ in }))
+  bankSheet.makeKeyAndOrderFront(nil)
+  defer { bankSheet.close() }
+  var bankText: [String] = []
+  for _ in 0..<40 {
+    try await Task.sleep(for: .milliseconds(200))
+    bankText = inProcessAccessibilityTree(of: bankSheet).map { "\($0.spokenName) \($0.value)" }
+    if bankText.contains(where: { $0.contains("Reliance Fresh") }) { break }
+  }
+  for appearance in CaptureAppearance.allCases {
+    bankSheet.appearance = NSAppearance(named: appearance.name)
+    pump(0.6)
+    let capture = try #require(windowPNG(bankSheet))
+    expectUsable(
+      capture.png, text: bankText,
+      expecting: ["Import a bank file", BankImport.checkSigns, "Reliance Fresh", "3 new"],
+      for: "bank-import")
+    try capture.png.write(
+      to: output.appendingPathComponent("look-bank-import-\(appearance.rawValue).png"))
+  }
+
   // #168: bulk edit. Three expenses selected show the bulk bar; the confirm sheet says how many
   // entries change, what stays the same and how to revert; the notice after it offers Revert.
   let rent = try #require(ledger.categories.first { $0.name == "Rent" })
