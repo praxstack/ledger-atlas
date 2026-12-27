@@ -371,6 +371,52 @@ private func captureKeyStates(
       to: output.appendingPathComponent("look-bank-import-\(appearance.rawValue).png"))
   }
 
+  // #307: the two tidying forms, also only for looking at.
+  captureLog("tidying forms")
+  let toSplit = try #require(
+    ledger.transactions.first {
+      $0.currentRevision.draft.kind == .expense && LedgerJourney.splitProblem(for: $0) == nil
+    })
+  let toMerge = try #require(ledger.categories.first { $0.name == "Entertainment" })
+  let tidying: [(name: String, view: AnyView, size: NSSize, expects: [String])] = [
+    (
+      "split-entry",
+      AnyView(
+        SplitPurchaseForm(
+          accounts: ledger.accounts, categories: ledger.categories,
+          splitting: toSplit.currentRevision, onSave: { _ in nil })),
+      NSSize(width: 560, height: 480), ["Split this entry", "Paid"]
+    ),
+    (
+      "merge-category",
+      AnyView(CategoryMergeForm(category: toMerge, snapshot: ledger, onMerge: { _ in })),
+      NSSize(width: 460, height: 260), ["Merge “Entertainment”", "Merge category"]
+    ),
+  ]
+  for form in tidying {
+    let sheet = NSWindow(
+      contentRect: NSRect(origin: .zero, size: form.size), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    sheet.isReleasedWhenClosed = false
+    sheet.contentViewController = NSHostingController(rootView: form.view)
+    sheet.makeKeyAndOrderFront(nil)
+    defer { sheet.close() }
+    var text: [String] = []
+    for _ in 0..<40 {
+      try await Task.sleep(for: .milliseconds(200))
+      text = inProcessAccessibilityTree(of: sheet).map { "\($0.spokenName) \($0.value)" }
+      if text.contains(where: { $0.contains(form.expects[0]) }) { break }
+    }
+    for appearance in CaptureAppearance.allCases {
+      sheet.appearance = NSAppearance(named: appearance.name)
+      pump(0.6)
+      let capture = try #require(windowPNG(sheet))
+      expectUsable(capture.png, text: text, expecting: form.expects, for: form.name)
+      try capture.png.write(
+        to: output.appendingPathComponent("look-\(form.name)-\(appearance.rawValue).png"))
+    }
+  }
+
   // #168: bulk edit. Three expenses selected show the bulk bar; the confirm sheet says how many
   // entries change, what stays the same and how to revert; the notice after it offers Revert.
   let rent = try #require(ledger.categories.first { $0.name == "Rent" })
