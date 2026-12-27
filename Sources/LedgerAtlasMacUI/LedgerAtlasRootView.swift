@@ -2008,8 +2008,8 @@ public struct LedgerAtlasRootView: View {
             for: ruleID, through: day,
             createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
         },
-        entered: LedgerUpcoming.enteredDates(in: journey.snapshot?.transactions ?? []),
-        open: openLedger, timeZone: productSettings.timeZone, upcoming: upcoming())
+        open: openLedger, timeZone: productSettings.timeZone, upcoming: upcoming(),
+        entered: LedgerUpcoming.enteredDates(in: journey.snapshot?.transactions ?? []))
       .id(selection)
     } else if selection == .installments {
       InstallmentsView(
