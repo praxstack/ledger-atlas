@@ -144,7 +144,7 @@ struct MoneyManagerV19DebitCardReplayTests {
       sidecar("ASSETS", "2", "cardAssetUid", "acct-b"),
       sidecar("ASSETGROUP", "1", "uid", "1"), sidecar("ASSETGROUP", "1", "TYPE", "1"),
       sidecar("ASSETGROUP", "3", "uid", "3"), sidecar("ASSETGROUP", "3", "TYPE", groupType),
-    ])
+    ], profileID: profile)
   }
 
   static func replay(

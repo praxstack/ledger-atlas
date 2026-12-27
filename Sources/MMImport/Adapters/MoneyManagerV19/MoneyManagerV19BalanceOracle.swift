@@ -176,6 +176,10 @@ enum MoneyManagerV19BalanceOracle {
         state.unavailable = "an entry's amount is not an exact decimal"
         continue
       }
+      guard !MoneyManagerV19Vocabulary.namesSeveralAmounts(row) else {
+        state.unavailable = "an entry names more than one amount"
+        continue
+      }
       do {
         state.sum = sign > 0 ? try state.sum.adding(amount) : try state.sum.subtracting(amount)
       } catch {
@@ -256,9 +260,8 @@ enum MoneyManagerV19BalanceOracle {
 
   private static func literal(_ record: MoneyManagerV19SourceRecord, _ aliases: [String]) -> String? {
     for alias in aliases {
-      guard let field = record.fields.first(where: { $0.name == alias }) else { continue }
-      return MoneyManagerV19Vocabulary.mappingLiteral(
-        storageClass: field.storageClass, payload: field.payload, value: field.value)
+      guard let field = record.fields.first(where: { $0.androidName == alias }) else { continue }
+      return field.literal
     }
     return nil
   }

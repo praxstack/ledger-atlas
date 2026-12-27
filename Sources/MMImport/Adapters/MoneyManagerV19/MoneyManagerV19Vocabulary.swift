@@ -34,13 +34,25 @@ extension MoneyManagerV19Semantics {
   static func literals(_ record: MoneyManagerV19SourceRecord) -> [String: String] {
     var values: [String: String] = [:]
     for field in record.fields {
-      if let literal = mappingLiteral(
-        storageClass: field.storageClass, payload: field.payload, value: field.value)
-      {
-        values[field.name] = values[field.name] ?? literal
+      if let literal = field.literal {
+        let name = field.androidName
+        values[name] = values[name] ?? literal
       }
     }
     return values
+  }
+
+  static func isIPhone(_ record: MoneyManagerV19SourceRecord) -> Bool {
+    record.fields.first?.provenance.profileID == MoneyManagerIPhoneLayout.profileID
+  }
+
+  /// The iPhone writes an entry's amount three times. They are equal on every row observed; when
+  /// they are not, which one moves the account is unknown.
+  static func namesSeveralAmounts(_ record: MoneyManagerV19SourceRecord) -> Bool {
+    guard isIPhone(record) else { return false }
+    let amounts = ["ZMONEY", "IN_ZMONEY", "AMOUNT_ACCOUNT"]
+      .compactMap { record.field(named: $0)?.literal }
+    return Set(amounts).count > 1
   }
 
   /// The debit-card rule over a staged backup's accounts and account groups.
@@ -77,7 +89,7 @@ extension MoneyManagerV19Semantics {
       .transferDirectionUnproven
     case .unresolvedCategory:
       .unresolvedCategory
-    case .missingRequiredField, .invalidObservedLiteral, .nonTextField:
+    case .missingRequiredField, .invalidObservedLiteral, .nonTextField, .severalAmounts:
       .unresolvedSourceBinding
     default:
       .opaqueSidecarPreserved
@@ -148,7 +160,7 @@ extension MoneyManagerV19Semantics {
   static func blocksLosslessCertification(_ reason: MoneyManagerV19BlockReason) -> Bool {
     switch reason {
     case .unknownTransactionType, .unsupportedTransactionType, .transferDirectionUnproven,
-      .flaggedDeleted, .missingRequiredField, .unresolvedCategory:
+      .flaggedDeleted, .missingRequiredField, .unresolvedCategory, .severalAmounts:
       true
     default:
       false

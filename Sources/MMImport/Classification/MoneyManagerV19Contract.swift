@@ -53,7 +53,15 @@ enum MoneyManagerV19Contract {
   /// core binding columns. A family file may omit whole optional tables (budgets, photos), but
   /// a core table without the column an event binds to is a different profile, not an empty
   /// ledger. `androidTables` stays the reference for the full contract checker.
-  static func isSatisfied(columnsByTable: [String: Set<String>]) -> Bool {
+  static func isSatisfied(
+    columnsByTable: [String: Set<String>], shape: SourceFamilyShape? = nil
+  ) -> Bool {
+    if shape == .moneyManagerIPhone {
+      return MoneyManagerIPhoneLayout.requiredColumns.allSatisfy { table, columns in
+        guard let present = columnsByTable[table] else { return false }
+        return columns.allSatisfy { present.contains($0.lowercased()) }
+      }
+    }
     for requirement in coreColumns {
       guard let table = requirement.tables.first(where: { columnsByTable[$0] != nil }),
         let present = columnsByTable[table]

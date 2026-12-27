@@ -949,18 +949,19 @@ public struct SQLiteCanonicalCommitter: Sendable {
       field.containerMember == provenance.locator.containerMember,
       field.declaredType == binding.declaredType,
       field.storageClass == binding.storageClass.rawValue,
-      observedV19Authorized
-        ? (binding.storageClass == .text || binding.storageClass == .integer)
-        : binding.storageClass == .text,
+      // A field without a literal, such as an Android REAL copy of an amount, never binds.
+      observedV19Authorized || binding.storageClass == .text,
       let literal = MoneyManagerV19Vocabulary.mappingLiteral(
+        profileID: manifest.profileID, table: table.name, column: field.columnName,
         storageClass: field.storageClass, payload: field.payload)
     else { return false }
+    let column = MoneyManagerV19Vocabulary.column(
+      field.columnName, table: table.name, profileID: manifest.profileID)
     if observedV19Authorized {
       if binding.semantic == .currency {
         return literal == event.amount.unitCode
           && MoneyManagerV19Vocabulary.currencyTables.contains(provenance.locator.table)
-          && MoneyManagerV19Vocabulary.isoAliases.contains(
-            provenance.locator.columnName ?? "")
+          && MoneyManagerV19Vocabulary.isoAliases.contains(column)
       }
       // A debit card's entry binds the card's `cardAssetUid` (#207); the observed-graph check
       // proves which card and group.
@@ -968,8 +969,7 @@ public struct SQLiteCanonicalCommitter: Sendable {
         return (try? StableCanonicalID.account(profileID: manifest.profileID, sourceAccountID: literal))
           == event.accountID
           && MoneyManagerV19Vocabulary.accountTables.contains(provenance.locator.table)
-          && MoneyManagerV19Vocabulary.cardAssetAliases.contains(
-            provenance.locator.columnName ?? "")
+          && MoneyManagerV19Vocabulary.cardAssetAliases.contains(column)
       }
       return true
     }
@@ -1018,12 +1018,17 @@ public struct SQLiteCanonicalCommitter: Sendable {
     func fields(for recordID: String) -> [StagedFieldTarget] {
       fieldsByRecord[recordID] ?? []
     }
+    let profileID = request.expectedManifest.profileID
     func literal(_ fields: [StagedFieldTarget], aliases: [String]) -> String? {
+      let table = fields.first.flatMap { graph.records[$0.recordID] }
+        .flatMap { graph.tables[$0.tableID]?.name } ?? ""
       for alias in aliases {
         guard let field = fields.first(where: {
-          $0.columnName.caseInsensitiveCompare(alias) == .orderedSame
+          MoneyManagerV19Vocabulary.column($0.columnName, table: table, profileID: profileID)
+            .caseInsensitiveCompare(alias) == .orderedSame
         }) else { continue }
         return MoneyManagerV19Vocabulary.mappingLiteral(
+          profileID: profileID, table: table, column: field.columnName,
           storageClass: field.storageClass, payload: field.payload)
       }
       return nil
@@ -1228,7 +1233,9 @@ public struct SQLiteCanonicalCommitter: Sendable {
       return .init(
         id: recordID, table: table,
         fields: (fieldsByRecord[recordID] ?? []).map {
-          .init(column: $0.columnName, storageClass: $0.storageClass, payload: $0.payload)
+          .init(
+            column: $0.columnName, table: table, profileID: request.expectedManifest.profileID,
+            storageClass: $0.storageClass, payload: $0.payload)
         })
     }
     let rules = Self.importedRecurrences(
@@ -2826,12 +2833,16 @@ public struct SQLiteCanonicalCommitter: Sendable {
   private func sourceIdentityAlreadyBound(
     _ event: CanonicalEconomicEvent, plan: TrustedCommitPlan, database: OpaquePointer
   ) throws -> Bool {
-    // Stable source uid detection belongs at this boundary.
+    // Stable source uid detection belongs at this boundary. An entry keeps its uid when the
+    // person moves from one kind of phone to another, so the other phone's rows count too.
     if let sidecars = plan.sidecarsByEvent[event.eventID],
       let uid = sidecars.first(where: { sidecar in
-        guard sidecar.provenance.locator.table == "INOUTCOME",
-          let columnName = sidecar.provenance.locator.columnName,
-          columnName.caseInsensitiveCompare("uid") == .orderedSame
+        let locator = sidecar.provenance.locator
+        guard MoneyManagerV19Vocabulary.transactionTables.contains(locator.table),
+          let sourceColumn = locator.columnName,
+          MoneyManagerV19Vocabulary.column(
+            sourceColumn, table: locator.table, profileID: sidecar.provenance.profileID
+          ).caseInsensitiveCompare("uid") == .orderedSame
         else { return false }
         return sidecar.storageClass == .text
       })
@@ -2840,15 +2851,15 @@ public struct SQLiteCanonicalCommitter: Sendable {
         SELECT count(*)
         FROM sidecar_reference s
         JOIN provenance_reference p ON p.provenance_id=s.provenance_id
-        WHERE p.profile_id=:profile AND p.adapter_version=:adapter
-          AND p.source_table='INOUTCOME' AND lower(p.source_column_name)='uid'
+        WHERE p.adapter_version=:adapter
+          AND ((p.source_table='INOUTCOME' AND lower(p.source_column_name)='uid')
+            OR (p.source_table='ZINOUTCOME' AND p.source_column_name='ZUID'))
           AND s.storage_class='text' AND s.payload=:payload
         """
       return try countRows(
         database, sql: sql,
         values: [
-          .text(event.amountProvenance.profileID), .text(event.amountProvenance.adapterVersion),
-          .blob(uid.payload),
+          .text(event.amountProvenance.adapterVersion), .blob(uid.payload),
         ]) > 0
     }
     let locator = event.amountProvenance.locator

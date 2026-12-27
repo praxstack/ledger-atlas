@@ -225,8 +225,17 @@ struct LedgerReimportTests {
       let result = try new.readSnapshot()
       let moved = try phone.entry("tx-expense", in: result)
       #expect(result.revisionTags[moved.id]?.tagIDs == [tag.id])
-      #expect(result.budgets == (try old.readSnapshot().budgets))
-      #expect(result.transactionTemplates == (try old.readSnapshot().transactionTemplates))
+      let foodNow = try #require(result.categories.first { $0.name == "Food" })
+      let walletNow = try #require(result.accounts.first { $0.name == "Wallet" })
+      let budget = try #require(result.budgets.first)
+      #expect(result.budgets.count == 1)
+      #expect(budget.name == "Food" && budget.categoryID == foodNow.id)
+      #expect(try budget.amount == phone.usd("50"))
+      let template = try #require(result.transactionTemplates.first)
+      #expect(result.transactionTemplates.count == 1)
+      #expect(template.name == "Coffee" && template.categoryID == foodNow.id)
+      #expect(template.accountID == walletNow.id)
+      #expect(try template.amount == phone.usd("4"))
       #expect(result.memos == (try old.readSnapshot().memos))
       let receipts = try new.receiptAttachments()
       #expect(receipts.map(\.id) == [receipt.id])
@@ -297,7 +306,8 @@ struct LedgerReimportTests {
       #expect(outcome.summary.macEntriesKept == 0)
       #expect(try new.readSnapshot().transactions.count == phoneCount)
       // Catching up afterwards doesn't add that day again.
-      let updated = try #require(try new.readSnapshot().recurrenceRules.first { $0.id == rule.id })
+      let ruleID = try phone.ruleID("rule-1", in: new)
+      let updated = try #require(try new.readSnapshot().recurrenceRules.first { $0.id == ruleID })
       #expect(updated.start > rule.start)
       _ = try LedgerApplication(store: new).generateOccurrences(
         updated, through: rule.start, createdAt: UTCInstant(epochMilliseconds: 1_741_200_000_000))
@@ -443,12 +453,14 @@ struct LedgerReimportTests {
         "new",
         changes: euroAccount
           + "UPDATE REPEATTRANSACTION SET assetUid='acct-eur', currencyUid='cur-eur' WHERE uid='rule-1';")
-      let fresh = try #require(try new.readSnapshot().recurrenceRules.first { $0.id == rule.id })
+      let ruleID = try phone.ruleID("rule-1", in: new)
+      let fresh = try #require(try new.readSnapshot().recurrenceRules.first { $0.id == ruleID })
       #expect(fresh.amount.unitCode == "EUR")
       _ = try LedgerReimport.carryForward(from: old, to: new)
-      let kept = try #require(try new.readSnapshot().recurrenceRules.first { $0.id == rule.id })
+      let kept = try #require(try new.readSnapshot().recurrenceRules.first { $0.id == ruleID })
       #expect(kept.amount == (try phone.usd("20.00")))
-      #expect(kept.accountID == rule.accountID)
+      let wallet = try new.readSnapshot().accounts.first { $0.name == "Wallet" }
+      #expect(kept.accountID == wallet?.id)
     }
   }
 
@@ -528,7 +540,8 @@ struct LedgerReimportTests {
         "new", changes: "DELETE FROM REPEATTRANSACTION WHERE uid='rule-1';")
       _ = try LedgerReimport.carryForward(from: old, to: new)
       let snapshot = try new.readSnapshot()
-      let kept = try #require(snapshot.recurrenceRules.first { $0.id == rule.id })
+      let ruleID = try phone.ruleID("rule-1", in: new)
+      let kept = try #require(snapshot.recurrenceRules.first { $0.id == ruleID })
       #expect(kept.amount == (try phone.usd("12.00")))
       #expect(snapshot.accounts.contains { $0.id == kept.accountID })
     }
@@ -704,6 +717,79 @@ struct LedgerReimportTests {
     }
   }
 
+  @Test("whichever phone the backups come from, nothing is there twice")
+  func everyMoveBetweenPhones() throws {
+    let moves = [
+      Move(from: .android, to: .iPhone), Move(from: .iPhone, to: .iPhone),
+      Move(from: .iPhone, to: .android),
+    ]
+    try withPhone(moves) { phone in
+      // Android keeps milliseconds, which an entry loses on its way to an iPhone.
+      let milliseconds = "UPDATE INOUTCOME SET ZDATE='1738547260123' WHERE uid='tx-expense';"
+      let old = try phone.importBackup("old", changes: milliseconds)
+      try phone.addExpense(to: old, amount: "7.25", day: 6, note: "typed here", key: "a")
+      let time = try SourceTemporal(
+        instant: UTCInstant(epochMilliseconds: 1_738_550_000_000),
+        localDateTime: SourceLocalDateTime(
+          date: SourceLocalDate(year: 2025, month: 2, day: 3), hour: 8, minute: 3, second: 20,
+          millisecond: 0), timeZone: SourceTimeZone(fixedOffsetSeconds: 19_800),
+        precision: .millisecond, resolvedOffsetSeconds: 19_800)
+      try phone.edit(old, "tx-expense") { try $0.changing(occurredAt: time) }
+      let before = try old.readSnapshot()
+      let new = try phone.importBackup(
+        "new", changes: milliseconds + SyntheticV19Backup.expense("tx-new", amount: "3.10"))
+      let outcome = try LedgerReimport.carryForward(from: old, to: new)
+      let after = try new.readSnapshot()
+      #expect(outcome.summary.newEntries == 1)
+      #expect(outcome.summary.macEntriesKept == 1)
+      #expect(outcome.summary.changedOnPhone == 0)
+      #expect(outcome.summary.removedOnPhone == 0)
+      #expect(outcome.summary.editsKept == 1)
+      #expect(outcome.summary.conflicts == 0)
+      #expect(outcome.summary.possibleDuplicates == 0)
+      #expect(after.transactions.count == before.transactions.count + 1)
+      #expect(after.accounts.count == before.accounts.count)
+      #expect(after.categories.count == before.categories.count)
+      #expect(after.accountGroups.count == before.accountGroups.count)
+      #expect(after.recurrenceRules.count == before.recurrenceRules.count)
+      #expect(Set(phone.shown(before)).isSubset(of: phone.shown(after)))
+      #expect(try phone.entry("tx-expense", in: after).draft.occurredAt == time)
+      // And back to the first kind of phone.
+      let back = try Phone(
+        directory: phone.directory, origin: phone.origin, move: Move(from: phone.move.to, to: phone.move.from)
+      ).importBackup(
+        "back", changes: milliseconds + SyntheticV19Backup.expense("tx-new", amount: "3.10"))
+      let returned = try LedgerReimport.carryForward(from: new, to: back)
+      #expect(returned.summary.newEntries == 0)
+      #expect(returned.summary.changedOnPhone == 0)
+      #expect(returned.summary.conflicts == 0)
+      #expect(try phone.shown(back.readSnapshot()) == phone.shown(after))
+      _ = try LedgerStore.openForMutation(at: phone.url("back"))
+    }
+  }
+
+  @Test("an entry edited on the old phone after moving to the new one asks for a look")
+  func oldPhoneStillUsed() throws {
+    try withPhone([Move(from: .android, to: .iPhone)]) { phone in
+      let old = try phone.importBackup(
+        "old",
+        changes: """
+          UPDATE INOUTCOME SET ZMONEY='15.00', IN_ZMONEY='15.00', AMOUNT_ACCOUNT=15.0,
+            UTIME=UTIME+5000 WHERE uid='tx-expense';
+          UPDATE INOUTCOME SET UTIME=UTIME+5000 WHERE uid='tx-income';
+          """)
+      let new = try phone.importBackup(
+        "new",
+        changes: SyntheticV19Backup.expense("tx-new", amount: "3.10"))
+      let outcome = try LedgerReimport.carryForward(from: old, to: new)
+      #expect(outcome.summary.newEntries == 1)
+      #expect(outcome.summary.changedOnPhone == 1)
+      #expect(outcome.summary.conflicts == 1)
+      let expense = try phone.entry("tx-expense", in: new.readSnapshot())
+      #expect(outcome.reviewQueue.revisionByTransaction == [expense.transactionID: expense.id])
+    }
+  }
+
   @Test("a refund made on the Mac follows its expense into the category the phone gave it")
   func refundFollowsThePhone() throws {
     try withPhone { phone in
@@ -806,10 +892,27 @@ struct LedgerReimportTests {
 
 // MARK: - Helpers
 
+private enum Maker { case android, iPhone }
+
+/// The phone the ledger was first imported from, and the one its later backups come from.
+private struct Move {
+  let from: Maker
+  let to: Maker
+
+  /// Every test runs on one Android phone and for a move from it to an iPhone. The other two
+  /// take as long again, so one test checks them; LEDGER_ATLAS_ALL_PHONES=1 runs
+  /// every test on all four.
+  static let all =
+    [Move(from: .android, to: .android), Move(from: .android, to: .iPhone)]
+    + (ProcessInfo.processInfo.environment["LEDGER_ATLAS_ALL_PHONES"] == nil
+      ? [] : [Move(from: .iPhone, to: .iPhone), Move(from: .iPhone, to: .android)])
+}
+
 /// One synthetic phone and the ledgers imported from its backups.
 private struct Phone {
   let directory: URL
   let origin: LedgerOrigin
+  var move = Move(from: .android, to: .android)
   let png = Data(
     [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] + (0..<64).map { UInt8($0) })
 
@@ -825,7 +928,12 @@ private struct Phone {
 
   func importBackup(_ name: String, changes: String? = nil) throws -> LedgerStore {
     let backup = directory.appendingPathComponent("\(name).mmbak")
-    try SyntheticV19Backup.write(to: backup, marker: name, changes: changes)
+    // The first backup comes from the first phone, every later one from the second.
+    if name == "old" ? move.from == .iPhone : move.to == .iPhone {
+      try SyntheticIPhoneBackup.write(to: backup, marker: name, androidChanges: changes)
+    } else {
+      try SyntheticV19Backup.write(to: backup, marker: name, changes: changes)
+    }
     let workspace = ImportWorkspace()
     let preparation = try workspace.prepare(
       .init(
@@ -880,6 +988,12 @@ private struct Phone {
       createdAt: UTCInstant(epochMilliseconds: 1_738_800_000_000))
   }
 
+  /// The ID `store` gives a phone rule, which depends on the kind of phone.
+  func ruleID(_ uid: String, in store: LedgerStore) throws -> String {
+    try MoneyManagerV19Vocabulary.recurrenceRuleID(
+      profileID: #require(store.importedSource().profileID), sourceRuleUID: uid)
+  }
+
   func edit(
     _ store: LedgerStore, _ uid: String, tags: LedgerTagLinks? = nil,
     _ change: (LedgerTransactionDraft) throws -> LedgerTransactionDraft
@@ -900,21 +1014,37 @@ private struct Phone {
 
   /// What the person sees of every entry, without IDs, which differ from backup to backup.
   func shown(_ snapshot: LedgerStore.LedgerReadSnapshot) -> [String] {
-    snapshot.transactions.map {
+    let names = Dictionary(
+      uniqueKeysWithValues: snapshot.accounts.map { ($0.id, $0.name) }
+        + snapshot.categories.map { ($0.id, $0.name) })
+    return snapshot.transactions.map {
       let draft = $0.currentRevision.draft
-      return "\($0.currentRevision.lifecycle) \(draft.kind) \(draft.effects) \(draft.categoryID ?? "")"
+      let effects = draft.effects.map {
+        "\(names[$0.accountID] ?? "?") \($0.direction) \($0.amount.amount.description)"
+      }.sorted()
+      return "\($0.currentRevision.lifecycle) \(draft.kind) \(effects)"
+        + " \(draft.categoryID.flatMap { names[$0] } ?? "")"
         + " \(draft.occurredAt.localDay) \(draft.note ?? "")"
     }.sorted()
   }
 }
 
-private func withPhone(_ body: (Phone) throws -> Void) throws {
-  // SQLite refuses a path through a symlink, and macOS puts temporary files behind one.
-  let directory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-    .appendingPathComponent(UUID().uuidString)
-  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-  defer { try? FileManager.default.removeItem(at: directory) }
-  try body(Phone(directory: directory, origin: .macNative()))
+/// Runs `body` for each kind of phone and for a person who changed from one kind to the other.
+private func withPhone(
+  _ moves: [Move] = Move.all, _ body: (Phone) throws -> Void
+) throws {
+  for move in moves {
+    // SQLite refuses a path through a symlink, and macOS puts temporary files behind one.
+    let directory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+      .appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    do {
+      try body(Phone(directory: directory, origin: .macNative(), move: move))
+    } catch {
+      Issue.record(error, "from \(move.from) to \(move.to)")
+    }
+  }
 }
 
 extension LedgerTransactionDraft {

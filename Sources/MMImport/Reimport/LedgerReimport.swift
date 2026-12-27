@@ -164,6 +164,7 @@ extension LedgerReimport {
       var lostLatest = false
       let newest = new.source.latestChange ?? .min
       var changed = false
+      var savedEarlier = false
       for event in old.source.events.values {
         guard let match = newByKey[event.key] else {
           if let changedAt = event.changedAt, changedAt > newest { lostLatest = true }
@@ -171,7 +172,7 @@ extension LedgerReimport {
         }
         shared += 1
         if let before = event.changedAt, let after = match.changedAt {
-          guard after >= before else { throw Refusal.olderBackup }
+          if after < before { savedEarlier = true }
           if after > before { changed = true }
         }
       }
@@ -183,6 +184,10 @@ extension LedgerReimport {
       let addsNothingNewer = newByKey.values.allSatisfy {
         known.contains($0.key) || ($0.changedAt ?? .max) <= lastSeen
       }
+      // One phone never saves an entry earlier than it did before. After moving to the other
+      // kind of phone a few times may differ, which alone doesn't make the backup an old one.
+      let movedPhones = old.source.profileID != new.source.profileID
+      if savedEarlier, !movedPhones || (!changed && addsNothingNewer) { throw Refusal.olderBackup }
       plan.summary.mayBeOlder = lostLatest && !changed && addsNothingNewer
     }
 
@@ -591,6 +596,13 @@ extension LedgerReimport {
         if let phone {
           if !joined.contains(entry.id), entry.phoneChanged(to: phone, ids: ids) {
             plan.summary.changedOnPhone += 1
+            // Someone who changed phones and kept using the old one: which is right is theirs
+            // to say.
+            if let before = entry.source?.changedAt, let after = phone.source?.changedAt,
+              after < before, plan.reviewTransactionIDs.insert(phone.id).inserted
+            {
+              plan.summary.conflicts += 1
+            }
           }
           try carry(
             entry, onto: phone,
@@ -805,7 +817,8 @@ extension LedgerReimport {
           || differ(base.note, mine.note, theirs.note)
       }
       return differ(baseMovement, movement, phoneMovement)
-        || differ(base.occurredAt, mine.occurredAt, theirs.occurredAt)
+        || (!LedgerReimport.sameSecond(base.occurredAt, theirs.occurredAt)
+          && differ(base.occurredAt, mine.occurredAt, theirs.occurredAt))
         || (entry.categoryUID != phone.categoryUID
           && differ(baseCategory, category, theirs.categoryID))
         || (entry.source?.note != phone.source?.note && mine.note != base.note

@@ -56,6 +56,14 @@ extension LedgerReimport {
     return Movement(before, effects: effects) == Movement(after, effects: after.effects)
   }
 
+  /// An entry's time loses its part of a second when it moves from an Android phone to an iPhone.
+  static func sameSecond(_ one: SourceTemporal, _ other: SourceTemporal) -> Bool {
+    func second(_ time: SourceTemporal) -> Int64 {
+      Int64((Double(time.instant.epochMilliseconds) / 1_000).rounded(.down))
+    }
+    return one.timeZone == other.timeZone && second(one) == second(other)
+  }
+
   /// Whether two drafts read the same to the person.
   static func sameShown(
     _ one: LedgerTransactionDraft, _ other: LedgerTransactionDraft, ignoringLiterals: Bool = false

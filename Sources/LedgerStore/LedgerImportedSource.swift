@@ -8,18 +8,21 @@ import LedgerCore
 /// updating from a newer backup uses it to match the two backups row by row.
 package struct LedgerImportedSource: Sendable {
   package struct Field: Sendable {
+    /// The column's Android name, whichever phone wrote the backup.
     package let column: String
     package let storageClass: String
     package let payload: Data
+    package let literal: String?
 
-    package init(column: String, storageClass: String, payload: Data) {
-      self.column = column
+    package init(
+      column: String, table: String, profileID: String, storageClass: String, payload: Data
+    ) {
+      self.column = MoneyManagerV19Semantics.column(column, table: table, profileID: profileID)
       self.storageClass = storageClass
       self.payload = payload
-    }
-
-    package var literal: String? {
-      MoneyManagerV19Semantics.mappingLiteral(storageClass: storageClass, payload: payload)
+      literal = MoneyManagerV19Semantics.mappingLiteral(
+        profileID: profileID, table: table, column: column, storageClass: storageClass,
+        payload: payload)
     }
   }
 
@@ -142,15 +145,16 @@ extension LedgerStore {
     -> [String: LedgerImportedSource.Event]
   {
     typealias Semantics = MoneyManagerV19Semantics
-    let columns = Set(
-      Semantics.uidAliases + Semantics.noteAliases + Semantics.descriptionAliases
-        + Semantics.categoryAliases + Semantics.changedAtAliases)
+    let columns = Semantics.sourceColumns(
+      Set(
+        Semantics.uidAliases + Semantics.noteAliases + Semantics.descriptionAliases
+          + Semantics.categoryAliases + Semantics.changedAtAliases))
     var literals: [String: [String: String]] = [:]
     var recordKeys: [String: String] = [:]
     try eachKeptField(
       """
       SELECT s.event_id, p.source_table, p.source_record_key, p.source_column_name,
-        s.storage_class, s.payload
+        s.storage_class, s.payload, p.profile_id
       FROM main.sidecar_reference s
       JOIN main.provenance_reference p ON p.provenance_id=s.provenance_id
       WHERE p.source_table IN (\(quoted(Semantics.transactionTables)))
@@ -187,7 +191,7 @@ extension LedgerStore {
     try eachKeptField(
       """
       SELECT a.source_subject_id, a.source_table, coalesce(a.source_record_key, ''),
-        p.source_column_name, y.storage_class, y.payload
+        p.source_column_name, y.storage_class, y.payload, p.profile_id
       FROM main.receipt_preservation_anchor a
       JOIN main.receipt_preservation_payload y
         ON y.idempotency_key=a.idempotency_key AND y.anchor_id=a.anchor_id
@@ -223,11 +227,16 @@ extension LedgerStore {
     while result == SQLITE_ROW {
       guard let owner = text(statement, column: 0), let table = text(statement, column: 1),
         let key = text(statement, column: 2), let column = text(statement, column: 3),
-        let storageClass = text(statement, column: 4)
+        let storageClass = text(statement, column: 4),
+        let profileID = text(statement, column: 6)
       else { throw Error.incompatibleCanonicalStore }
       let count = Int(sqlite3_column_bytes(statement, 5))
       let payload = sqlite3_column_blob(statement, 5).map { Data(bytes: $0, count: count) } ?? Data()
-      body(owner, table, key, .init(column: column, storageClass: storageClass, payload: payload))
+      body(
+        owner, table, key,
+        .init(
+          column: column, table: table, profileID: profileID, storageClass: storageClass,
+          payload: payload))
       result = sqlite3_step(statement)
     }
     guard result == SQLITE_DONE else { throw Error.incompatibleCanonicalStore }
