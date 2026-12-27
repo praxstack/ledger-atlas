@@ -23,6 +23,22 @@ enum OverviewWording {
     return "Not counting \(units.count) \(units.count == 1 ? "account" : "accounts") in \(currency)."
   }
 
+  /// Everything counted, in the screen's currency, while exchange rates are on (#295). Nil when
+  /// they are off or no other currency has anything in it.
+  static func withOtherCurrencies(
+    _ model: OverviewModel, rates: LedgerExchangeRates?, formatter: LedgerDisplayFormatter
+  ) -> String? {
+    guard let rates, model.netByUnit.keys.contains(where: { $0 != model.unitCode }) else {
+      return nil
+    }
+    let missing = model.netByUnit.keys.filter { !rates.covers($0) }.sorted()
+    guard missing.isEmpty else { return ExchangeRateWording.missing(missing) }
+    return rates.estimate(model.netByUnit, in: model.unitCode).map {
+      ExchangeRateWording.estimate(
+        formatter.parts($0).withoutFraction.text, day: formatter.date(rates.day))
+    }
+  }
+
   /// The closes worth drawing: from the first month that has a figure. A ledger that began in
   /// June has no net worth in January, and a flat line at zero says it had one. At least two
   /// points stay, so there is a line to draw.
