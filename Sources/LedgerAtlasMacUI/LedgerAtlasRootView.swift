@@ -171,6 +171,7 @@ public struct LedgerAtlasRootView: View {
         guard case .success(let urls) = result, let url = urls.first else { return }
         importBackup(from: url)
       }
+      .modifier(LedgerUndoRegistration(journey: journey))
       .modifier(
         BankImportFlow(
           journey: journey, isLocked: appLock.isLocked, focusedAccountID: focusedAccountID,

@@ -59,6 +59,7 @@ public final class LedgerJourney {
     didSet {
       snapshotGeneration &+= 1
       syncReview()
+      noteEntryChange(since: oldValue)
     }
   }
   /// Changes whenever `snapshot` is replaced, so views can react without comparing snapshots.
@@ -79,8 +80,14 @@ public final class LedgerJourney {
   public private(set) var searchQuery = LedgerSearchQuery()
   public private(set) var lastFailure: String?
   /// The last bulk change (#168), until it is reverted, another replaces it or the ledger
-  /// closes. Edit › Revert Bulk Change and the notice under the ledger revert it.
+  /// closes. The notice under the ledger reverts it.
   public private(set) var lastBulkEdit: LedgerBulkEditReceipt?
+  /// What the last command did to the entries, for Edit › Undo (#174). The window registers each
+  /// new one; the number tells two alike apart. Nil once another ledger is open.
+  package private(set) var lastEntryChange: (number: Int, change: LedgerEntryChange)?
+  private var entryChangeCount = 0
+  /// The change being written is itself an undo or redo, which registers its own way back.
+  private var isUndoing = false
   public var reduceMotion: Bool = false
   public var isEditing: Bool { editingApplication != nil }
   public var isSourceTimeZoneSelectionLocked: Bool { phase == .reviewing || phase == .imported }
@@ -721,14 +728,14 @@ public final class LedgerJourney {
       written: { _ in self.lastBulkEdit = nil })
   }
 
-  /// Deletes one entry the way a bulk delete does, so Undo Delete can take it back: a transfer
+  /// Deletes one entry the way a bulk delete does, so it can be taken back in one step: a transfer
   /// goes with its fee, a split line with its purchase.
   public func deleteTransaction(_ transactionID: String, createdAt: UTCInstant) async throws {
     try await applyBulkEdit(
       planBulkEdit(.delete, transactionIDs: [transactionID]), createdAt: createdAt)
   }
 
-  /// Deletes a split purchase with every line, so Undo Delete can take it back.
+  /// Deletes a split purchase with every line, so it can be taken back in one step.
   public func deleteSplit(purchaseID: String, createdAt: UTCInstant) async throws {
     guard
       let line = snapshot?.transactions.first(where: { entry in
@@ -786,6 +793,47 @@ public final class LedgerJourney {
     written(try outcome.value.get())
     guard outcome.snapshot != nil else { throw LedgerApplication.Error.invalidCommand }
     lastFailure = nil
+  }
+
+  // MARK: Undo (#174)
+
+  /// Every command reads the ledger again when it is done, so comparing the two readings says
+  /// what it did, whichever command it was.
+  private func noteEntryChange(since old: LedgerStore.LedgerReadSnapshot?) {
+    guard let snapshot else {
+      lastEntryChange = nil
+      return
+    }
+    guard let old, isEditing, !isUndoing,
+      let change = try? LedgerEntryChange.between(old, snapshot)
+    else { return }
+    entryChangeCount += 1
+    lastEntryChange = (entryChangeCount, change)
+  }
+
+  /// Takes a change back, or does it again when given its reverse. Off the main thread, because
+  /// it can be an import of thousands of entries.
+  package func undo(_ change: LedgerEntryChange, createdAt: UTCInstant) async throws {
+    if !isEditing { try performBeginEditing() }
+    isUndoing = true
+    defer { isUndoing = false }
+    try await writeInBackground(
+      .revertingBulkEdit(count: change.entries.count), "Undoing a change",
+      write: { try $0.undo(change, createdAt: createdAt) }, written: { _ in })
+    // The notice offers to revert a bulk change only while that still stands.
+    if let last = lastBulkEdit, let snapshot {
+      let current = Set(snapshot.transactions.map(\.currentRevision.id))
+      if !last.entries.allSatisfy({ current.contains($0.afterRevisionID) }) { lastBulkEdit = nil }
+    }
+  }
+
+  package static func undoMessage(for error: any Error) -> String {
+    if case LedgerEntryChangeRefusal.changedSince(let count) = error {
+      return count == 1
+        ? "Not undone: the entry was changed again since, so nothing was touched."
+        : "Not undone: \(count) of the entries were changed again since, so nothing was touched."
+    }
+    return "Not undone, and nothing was changed. The account or category it used may be closed now."
   }
 
   /// Lets go of the last bulk change's receipt: the person dismissed the notice.

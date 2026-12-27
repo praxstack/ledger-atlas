@@ -154,19 +154,18 @@ private func temporaryDirectory() throws -> URL {
 
   let plan = try journey.planBulkEdit(.delete, transactionIDs: ids)
   #expect(BulkEditWording.question(plan, categories: [], tags: []) == "Delete 3 entries?")
-  #expect(BulkEditWording.details(plan).last?.contains("Undo Delete") == true)
+  #expect(BulkEditWording.details(plan).last?.contains("Edit › Undo") == true)
   try await journey.applyBulkEdit(plan, createdAt: UTCInstant(epochMilliseconds: 11))
   #expect(open().isEmpty)
   let receipt = try #require(journey.lastBulkEdit)
   #expect(BulkEditWording.done(receipt, categories: [], tags: []) == "3 entries deleted.")
-  #expect(BulkEditWording.undoTitle(receipt.change) == "Undo Delete")
   try await journey.revertLastBulkEdit(createdAt: UTCInstant(epochMilliseconds: 12))
   #expect(open() == Set(ids))
   #expect(
     journey.snapshot?.transactions.map(\.currentRevision.draft)
       == before.map(\.currentRevision.draft))
 
-  // One entry, deleted from the list: Undo Delete is there for it too, and restoring it by hand
+  // One entry, deleted from the list: the notice offers to undo it too, and restoring it by hand
   // takes the offer away.
   try await journey.deleteTransaction(ids[0], createdAt: UTCInstant(epochMilliseconds: 13))
   #expect(open() == Set(ids.dropFirst()))
@@ -216,4 +215,42 @@ private func temporaryDirectory() throws -> URL {
   #expect(journey.lastBulkEdit?.entries.count == 2)
   try await journey.revertLastBulkEdit(createdAt: UTCInstant(epochMilliseconds: 22))
   #expect(purchases() == 1)
+}
+
+/// #174: every command says what it did, so Edit › Undo can take it back, whichever it was.
+@MainActor
+@Test func theJourneyNotesWhatEachCommandDidAndTakesItBack() async throws {
+  let directory = try temporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let (journey, food, ids) = try bulkLedger(in: directory)
+  #expect(journey.lastEntryChange?.number == 3)
+  #expect(journey.lastEntryChange?.change.name == "Add Entry")
+  func categories() -> [String?] {
+    journey.snapshot?.transactions.map(\.currentRevision.draft.categoryID) ?? []
+  }
+
+  try await journey.applyBulkEdit(
+    journey.planBulkEdit(.category(food.id), transactionIDs: ids),
+    createdAt: UTCInstant(epochMilliseconds: 10))
+  let change = try #require(journey.lastEntryChange)
+  #expect(change.number == 4)
+  #expect(change.change.name == "Edit 3 Entries")
+
+  // Taking it back is not itself the last command, and the notice under the list goes.
+  try await journey.undo(change.change, createdAt: UTCInstant(epochMilliseconds: 11))
+  #expect(categories() == [nil, nil, nil])
+  #expect(journey.lastEntryChange?.number == 4)
+  #expect(journey.lastBulkEdit == nil)
+  try await journey.undo(change.change.reversed, createdAt: UTCInstant(epochMilliseconds: 12))
+  #expect(categories() == [food.id, food.id, food.id])
+
+  // Changed since: refused in words, with nothing touched.
+  try await journey.deleteTransaction(ids[0], createdAt: UTCInstant(epochMilliseconds: 13))
+  await #expect(throws: LedgerEntryChangeRefusal.changedSince(count: 1)) {
+    try await journey.undo(change.change, createdAt: UTCInstant(epochMilliseconds: 14))
+  }
+  #expect(categories() == [food.id, food.id, food.id])
+  #expect(
+    LedgerJourney.undoMessage(for: LedgerEntryChangeRefusal.changedSince(count: 1))
+      == "Not undone: the entry was changed again since, so nothing was touched.")
 }

@@ -272,12 +272,6 @@ struct LedgerView: View {
         BulkEditRefusedSheet(message: message)
       }
     }
-    .focusedSceneValue(
-      \.revertBulkEdit,
-      lastBulkEdit != nil && revertBulkEdit != nil && bulkWork == nil
-        ? RevertBulkEditAction(
-          title: BulkEditWording.undoTitle(lastBulkEdit?.change), perform: { revertBulkEdit?() })
-        : nil)
     .onChange(of: selectedID) { startAmountEdit() }
     .onChange(of: formatter.hidesAmounts) { startAmountEdit() }
     .onChange(of: isEditing) { _, editing in

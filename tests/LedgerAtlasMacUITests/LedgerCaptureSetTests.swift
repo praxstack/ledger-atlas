@@ -361,7 +361,7 @@ private func captureKeyStates(
       AnyView(
         BulkEditConfirmSheet(
           plan: bulkPlan, categories: ledger.categories, tags: ledger.tags, confirm: {})),
-      NSSize(width: 480, height: 280), ["Set the category to Rent on 3 entries?", "Revert Bulk Change"],
+      NSSize(width: 480, height: 280), ["Set the category to Rent on 3 entries?", "Edit › Undo"],
       "The confirm sheet states the count, what stays the same and the one-step revert."
     ),
     (
@@ -369,7 +369,7 @@ private func captureKeyStates(
       AnyView(
         BulkEditConfirmSheet(
           plan: deletePlan, categories: ledger.categories, tags: ledger.tags, confirm: {})),
-      NSSize(width: 480, height: 280), ["Delete 3 entries?", "Undo Delete"],
+      NSSize(width: 480, height: 280), ["Delete 3 entries?", "Edit › Undo"],
       "Deleting several entries asks first, and says how to bring them back (#236)."
     ),
     (

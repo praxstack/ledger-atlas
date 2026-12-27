@@ -42,7 +42,6 @@ struct LedgerAtlasMacApp: App {
       LedgerGoCommands()
       LedgerHideAmountsCommands()
       LedgerViewExportCommands()
-      BulkEditCommands()
     }
   }
 }

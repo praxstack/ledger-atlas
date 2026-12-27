@@ -25,7 +25,7 @@ public struct LedgerApplication: LedgerClient {
     case packageTooLarge
   }
 
-  private let store: LedgerStore
+  let store: LedgerStore
 
   public init(store: LedgerStore) {
     self.store = store

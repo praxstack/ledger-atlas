@@ -80,14 +80,9 @@ enum BulkEditWording {
     }
     lines.append(
       deletes
-        ? "They leave every balance, total and budget. Nothing is erased: \(undoTitle(.delete)) brings them all back in one step, and a deleted entry can be restored at any time."
-        : "Amounts, dates, accounts and notes don't change. Each entry keeps its earlier version in its history, and Edit › Revert Bulk Change undoes all of it in one step.")
+        ? "They leave every balance, total and budget. Nothing is erased: Edit › Undo brings them all back in one step, and a deleted entry can be restored at any time."
+        : "Amounts, dates, accounts and notes don't change. Each entry keeps its earlier version in its history, and Edit › Undo takes all of it back in one step.")
     return lines
-  }
-
-  /// The menu command that takes the last bulk change back.
-  static func undoTitle(_ change: LedgerBulkChange?) -> String {
-    change == .delete ? "Undo Delete" : "Revert Bulk Change"
   }
 
   static func entries(_ count: Int) -> String { count == 1 ? "1 entry" : "\(count) entries" }
@@ -229,8 +224,8 @@ struct BulkEditNotice: View {
         .buttonStyle(LedgerSecondaryButtonStyle())
         .help(
           isDelete
-            ? "Bring back everything just deleted (Edit › Undo Delete)"
-            : "Give every entry back the category and tags it had (Edit › Revert Bulk Change)")
+            ? "Bring back everything just deleted"
+            : "Give every entry back the category and tags it had")
       Button {
         dismiss()
       } label: {
@@ -246,28 +241,5 @@ struct BulkEditNotice: View {
     .background(LedgerTheme.recessed)
     .overlay(alignment: .top) { Divider().overlay(LedgerTheme.hairline) }
     .accessibilityElement(children: .contain)
-  }
-}
-
-/// Edit › Revert Bulk Change, while a ledger view with a bulk change to revert is in front.
-struct RevertBulkEditAction {
-  let title: String
-  let perform: @MainActor () -> Void
-}
-
-extension FocusedValues {
-  @Entry var revertBulkEdit: RevertBulkEditAction?
-}
-
-public struct BulkEditCommands: Commands {
-  @FocusedValue(\.revertBulkEdit) private var revert
-
-  public init() {}
-
-  public var body: some Commands {
-    CommandGroup(after: .undoRedo) {
-      Button(revert?.title ?? BulkEditWording.undoTitle(nil)) { revert?.perform() }
-        .disabled(revert == nil)
-    }
   }
 }

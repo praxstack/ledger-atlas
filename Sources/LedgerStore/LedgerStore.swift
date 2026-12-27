@@ -1037,6 +1037,37 @@ public final class LedgerStore {
     try setLifecycle(.active, of: requests)
   }
 
+  /// One entry's part in a change that corrects, closes and reopens entries together.
+  enum EntryStep {
+    case correct(CorrectTransactionRequest)
+    case close(TombstoneTransactionRequest)
+    case reopen(ReopenTransactionRequest)
+
+    var transactionID: String {
+      switch self {
+      case .correct(let request): request.transactionID
+      case .close(let request), .reopen(let request): request.transactionID
+      }
+    }
+  }
+
+  /// Writes every step in one database transaction, or none of them.
+  func changeEntries(_ steps: [EntryStep]) throws {
+    guard !steps.isEmpty, Set(steps.map(\.transactionID)).count == steps.count else {
+      throw Error.incompatibleCanonicalStore
+    }
+    _ = try mutate { snapshot in
+      let lookup = try revisionLookup(in: snapshot)
+      return try steps.map { step in
+        switch step {
+        case .correct(let request): try applyCorrection(request, in: snapshot, lookup: lookup)
+        case .close(let request): try applyLifecycle(.tombstoned, to: request, lookup: lookup)
+        case .reopen(let request): try applyLifecycle(.active, to: request, lookup: lookup)
+        }
+      }[0]
+    }
+  }
+
   private func setLifecycle(
     _ lifecycle: LedgerLifecycleState, of requests: [TombstoneTransactionRequest]
   ) throws -> [MutationResult] {

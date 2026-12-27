@@ -58,8 +58,8 @@ Swift feedback comes from the `CI` workflow on the pull request.
   nothing due.
 - **Bulk edit (#168, touches data: use a copy of a ledger).** On Transactions, Begin editing,
   then ⌘-click three entries: the bar above the list says "3 selected". Choose **Set Category ›**
-  a category; the sheet says how many entries change and that Edit › Revert Bulk Change undoes
-  it. Confirm, check the three rows, then **Revert This Bulk Change**: each row has its old
+  a category; the sheet says how many entries change and that Edit › Undo takes it
+  back. Confirm, check the three rows, then **Revert This Bulk Change**: each row has its old
   category back. Select a transfer with an expense and set a category: it is refused with
   nothing changed.
 
