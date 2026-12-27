@@ -98,6 +98,7 @@ struct SettingsSurface: View {
   /// A fixed "today" for the example and the current-month line, so screen captures in tests
   /// don't change with the calendar. Nil in the app: today in the chosen time zone.
   var today: SourceLocalDate? = nil
+  @AppStorage(LedgerQuickEntry.shownKey) private var showsQuickEntry = false
   @State private var passcodeForm: PasscodeForm.Mode?
   @State private var message: String?
   @State private var secretStorage = LedgerSecretStorage.current
@@ -307,6 +308,11 @@ struct SettingsSurface: View {
         .focused($focusedField, equals: .reminderHour)
         fieldError(.reminderHour)
         Text("macOS asks for your permission the first time. Reminders never include amounts or names.")
+          .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
+      }
+      Section("Menu bar") {
+        Toggle("Quick entry in the menu bar", isOn: $showsQuickEntry)
+        Text("Adds income or an expense from any app while Ledger Atlas is open. It is empty while the app is locked.")
           .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
       }
       Section("Support") {

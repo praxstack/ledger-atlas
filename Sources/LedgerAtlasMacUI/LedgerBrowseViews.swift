@@ -28,6 +28,8 @@ struct LedgerBrowseList: View {
   var closeSplit: ((LedgerSplitPurchase) -> Void)?
   /// A bulk change on the given entries (#168). Nil while the ledger is read-only.
   var bulkEdit: ((LedgerBulkChange, [String]) -> Void)?
+  /// Opens the entry form on a day the calendar shows as empty (#174).
+  var addEntry: ((SourceLocalDate) -> Void)?
 
   @Environment(\.ledgerFormatter) private var formatter
   @Environment(\.ledgerToday) private var today
@@ -53,6 +55,7 @@ struct LedgerBrowseList: View {
   @State private var selectionTotals: [LedgerBrowseTotal] = []
   @State private var calendarMonth: LedgerBrowseMonth?
   @State private var calendarDays: [LedgerBrowseDay] = []
+  @State private var emptyDays: [SourceLocalDate] = []
   /// True until the first index of this ledger is built; large ledgers build off the main thread.
   @State private var isLoading = true
   /// Bumped on every rebuild so a slower, older build never replaces a newer one.
@@ -445,7 +448,8 @@ struct LedgerBrowseList: View {
   @ViewBuilder private var calendarGrid: some View {
     if let calendarMonth {
       LedgerCalendarMonth(
-        month: calendarMonth, days: calendarDays, selectedDay: $filter.day, show: showMonth)
+        month: calendarMonth, days: calendarDays, selectedDay: $filter.day, show: showMonth,
+        emptyDays: emptyDays, addEntry: addEntry)
     }
   }
 
@@ -1015,6 +1019,17 @@ struct LedgerBrowseList: View {
     guard mode == .calendar, let calendarMonth else { return }
     calendarDays = browser.calendar(
       year: calendarMonth.year, month: calendarMonth.month, filter: filter)
+    // Under a filter, a day without a match isn't a day without an entry.
+    var others = filter
+    others.day = nil
+    emptyDays =
+      addEntry == nil || others.isActive
+      ? []
+      : LedgerMonthGrid.emptyDays(
+        in: calendarMonth,
+        entriesOn: transactions.lazy.filter { $0.currentRevision.lifecycle == .active }
+          .map(\.currentRevision.draft.occurredAt.localDay),
+        today: today ?? LedgerPeriodRule.today(in: .current))
   }
 
   // MARK: Text

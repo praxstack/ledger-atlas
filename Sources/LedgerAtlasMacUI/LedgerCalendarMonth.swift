@@ -16,6 +16,9 @@ struct LedgerCalendarMonth: View {
   let days: [LedgerBrowseDay]
   @Binding var selectedDay: SourceLocalDate?
   let show: (LedgerBrowseMonth) -> Void
+  /// Days that went by without an entry (#174); pressing one adds an entry on it.
+  var emptyDays: [SourceLocalDate] = []
+  var addEntry: ((SourceLocalDate) -> Void)? = nil
 
   @Environment(\.ledgerFormatter) private var formatter
   @Environment(\.ledgerToday) private var today
@@ -45,6 +48,8 @@ struct LedgerCalendarMonth: View {
             if let date = cell.day {
               if let day = byDate[date] {
                 dayButton(day, unit: unit, largest: largest)
+              } else if let addEntry, emptyDays.contains(date) {
+                missingDay(date, add: addEntry)
               } else {
                 emptyDay(date)
               }
@@ -52,6 +57,11 @@ struct LedgerCalendarMonth: View {
               Color.clear.frame(height: Self.squareHeight).accessibilityHidden(true)
             }
           }
+        }
+        if addEntry != nil, let text = LedgerMonthGrid.emptyDaysText(emptyDays.count) {
+          Text(text)
+            .font(LedgerTheme.Typeface.caption)
+            .foregroundStyle(LedgerTheme.inkSecondary)
         }
       }
     }
@@ -142,6 +152,36 @@ struct LedgerCalendarMonth: View {
     .accessibilityLabel(spoken)
     .accessibilityHint(isSelected ? "Shows the whole month again." : "Shows only this day below.")
     .accessibilityAddTraits(isSelected ? .isSelected : [])
+  }
+
+  /// A dashed square: nothing was written down that day, which may be right or may be a gap.
+  private func missingDay(_ date: SourceLocalDate, add: @escaping (SourceLocalDate) -> Void)
+    -> some View
+  {
+    let spoken = "\(formatter.date(date, style: .full)), no entries"
+    return Button {
+      add(date)
+    } label: {
+      HStack {
+        dayNumber(date, quiet: true)
+        Spacer(minLength: 0)
+        Image(systemName: "plus")
+          .font(LedgerTheme.Typeface.caption)
+          .foregroundStyle(LedgerTheme.inkTertiary)
+      }
+      .padding(.horizontal, LedgerTheme.Space.s)
+      .frame(maxWidth: .infinity, minHeight: Self.squareHeight)
+      .overlay {
+        RoundedRectangle(cornerRadius: LedgerTheme.Radius.control)
+          .strokeBorder(LedgerTheme.hairline, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+      }
+      .ledgerHoverHighlight(radius: LedgerTheme.Radius.control)
+      .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .help("Add an entry on \(formatter.date(date, style: .long))")
+    .accessibilityLabel(spoken)
+    .accessibilityHint("Adds an entry on this day.")
   }
 
   private func emptyDay(_ date: SourceLocalDate) -> some View {

@@ -58,6 +58,34 @@ struct LedgerMonthGrid: Equatable, Sendable {
     return LedgerBrowseMonth(containing: newest ?? today)
   }
 
+  /// The days of `month` that went by without an entry (#174), so a forgotten one can be found.
+  /// Nothing is missing before the first entry, and today isn't over yet.
+  static func emptyDays(
+    in month: LedgerBrowseMonth, entriesOn dates: some Sequence<SourceLocalDate>,
+    today: SourceLocalDate
+  ) -> [SourceLocalDate] {
+    var first: SourceLocalDate?
+    var used = Set<Int>()
+    for date in dates {
+      if first.map({ date < $0 }) ?? true { first = date }
+      if month.contains(date) { used.insert(date.day) }
+    }
+    guard let first, (1...12).contains(month.month) else { return [] }
+    return (1...LedgerPeriodRule.daysInMonth(year: month.year, month: month.month))
+      .filter { !used.contains($0) }
+      .compactMap { try? SourceLocalDate(year: month.year, month: month.month, day: $0) }
+      .filter { first < $0 && $0 < today }
+  }
+
+  /// "6 days without an entry", or nil when none is missing.
+  static func emptyDaysText(_ count: Int) -> String? {
+    count == 0
+      ? nil
+      : count == 1
+        ? "1 day without an entry. Press it to add what's missing."
+        : "\(count) days without an entry. Press one to add what's missing."
+  }
+
   /// The currency a square shows when there is room for one: the one used on most days of the
   /// month, the first by code when several tie.
   static func leadingUnit(of days: [LedgerBrowseDay]) -> String? {

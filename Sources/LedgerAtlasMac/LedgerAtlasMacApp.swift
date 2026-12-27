@@ -5,6 +5,7 @@ import SwiftUI
 @main
 struct LedgerAtlasMacApp: App {
   @NSApplicationDelegateAdaptor(LedgerAtlasAppDelegate.self) private var appDelegate
+  @AppStorage(LedgerQuickEntry.shownKey) private var showsQuickEntry = false
 
   var body: some Scene {
     // One window only. Each root view owns its own lock, session and save queue, so a second
@@ -42,6 +43,22 @@ struct LedgerAtlasMacApp: App {
       LedgerGoCommands()
       LedgerHideAmountsCommands()
       LedgerViewExportCommands()
+    }
+
+    MenuBarExtra("New transaction", systemImage: "plus.forwardslash.minus", isInserted: $showsQuickEntry) {
+      QuickEntryPanel()
+    }
+    .menuBarExtraStyle(.window)
+  }
+}
+
+private struct QuickEntryPanel: View {
+  @Environment(\.openWindow) private var openWindow
+
+  var body: some View {
+    LedgerQuickEntryPanel {
+      openWindow(id: "main")
+      NSApplication.shared.activate(ignoringOtherApps: true)
     }
   }
 }

@@ -173,6 +173,9 @@ public struct LedgerAtlasRootView: View {
       }
       .modifier(LedgerUndoRegistration(journey: journey))
       .modifier(
+        LedgerQuickEntryDesk(
+          journey: journey, isLocked: appLock.isLocked, settings: productSettings))
+      .modifier(
         BankImportFlow(
           journey: journey, isLocked: appLock.isLocked, focusedAccountID: focusedAccountID,
           finished: { message in

@@ -75,6 +75,8 @@ struct LedgerView: View {
   @State private var showingSplitForm = false
   /// + New was pressed while read-only: the form opens once editing has begun.
   @State private var opensFormWhenEditing = false
+  /// The day that form starts on, when it was asked for on an empty day of the calendar.
+  @State private var formDay: SourceLocalDate?
 
   /// In To Review, every entry that isn't waiting is hidden too.
   private var hiddenIDs: Set<String> {
@@ -122,7 +124,8 @@ struct LedgerView: View {
             bulkEdit: isEditing && planBulkEdit != nil
               ? { (change: LedgerBulkChange, ids: [String]) in
                 bulkPrompt = planBulkEdit?(change, ids)
-              } : nil)
+              } : nil,
+            addEntry: review == nil ? { (day: SourceLocalDate) in startEntry(on: day) } : nil)
         if let lifecycleMessage {
           Text(lifecycleMessage)
             .font(LedgerTheme.Typeface.caption)
@@ -209,7 +212,7 @@ struct LedgerView: View {
       EntryFormWithUpcoming(
         form: NativeTransactionForm(
           accounts: accounts, categories: categories, intent: intentRequest, tags: tags,
-          entries: transactions,
+          entries: transactions, day: request.day,
           onSave: { submissionID, amount, kind, accountID, categoryID, note, day, links in
             let result = createTransaction(
               submissionID, amount, kind, accountID, categoryID, note, day, links)
@@ -277,7 +280,7 @@ struct LedgerView: View {
     .onChange(of: isEditing) { _, editing in
       guard editing, opensFormWhenEditing else { return }
       opensFormWhenEditing = false
-      entryForm = EntryFormRequest()
+      entryForm = EntryFormRequest(day: formDay)
     }
     .onDisappear { opensFormWhenEditing = false }
     .onAppear { presentIntentIfNeeded() }
@@ -313,11 +316,14 @@ struct LedgerView: View {
   }
 
   /// Opens the entry form. Read-only, it begins editing first.
-  private func startEntry() {
+  private func startEntry() { startEntry(on: nil) }
+
+  private func startEntry(on day: SourceLocalDate?) {
     if isEditing {
-      entryForm = EntryFormRequest()
+      entryForm = EntryFormRequest(day: day)
       return
     }
+    formDay = day
     opensFormWhenEditing = true
     beginEditing()
     // If editing can't begin (ledger busy or locked), forget the request, so a later Edit
@@ -520,6 +526,8 @@ struct LedgerView: View {
 struct EntryFormRequest: Identifiable {
   let id = UUID()
   var upcoming: LedgerUpcoming? = nil
+  /// The day the entry happened, when the calendar asked for one.
+  var day: SourceLocalDate? = nil
 }
 
 /// The entry form, with Upcoming beside it when the daily reminder opened it (#171).
