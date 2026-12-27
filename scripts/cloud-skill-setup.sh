@@ -111,8 +111,8 @@ ANTHROPIC_SKILLS_REF="${ANTHROPIC_SKILLS_REF:-ca45fc496a3436251f191354091d557da3
 # ---- pins: Prax's repos. Pinned for repeatable builds; `main` follows the branch. ----
 PSTACK_REF="${PSTACK_REF:-465182b4ddffe141eeca774ee2c22d72f684553c}"
 TSTACK_REF="${TSTACK_REF:-6c53ef1e427b55718e3eedfe6c4ce8a7f0269d5b}"
-PERSONAS_REF="${PERSONAS_REF:-b47380c9b254ab26c655ef04dd69b9795b2bccfa}"
-LIBRARY_REF="${LIBRARY_REF:-963b8e0832bb9ff0ad96bbf768060650d57f6991}"
+PERSONAS_REF="${PERSONAS_REF:-64e1384177afb9721688ed965db26c512f1b42a2}"
+LIBRARY_REF="${LIBRARY_REF:-81983acff019bad75c064aa9ddeafc9bd8bcc475}"
 
 # ---- curated lists ----
 EXTRA_SKILLS="${EXTRA_SKILLS:-api-design api-and-interface-design accessibility animation
