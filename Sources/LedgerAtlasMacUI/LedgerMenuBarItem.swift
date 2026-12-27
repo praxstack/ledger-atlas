@@ -145,7 +145,9 @@ public final class LedgerMenuBarItem: NSObject, NSWindowDelegate {
   /// The app quits with its one window, so while it runs the window is there, if not in front.
   private static func openApp() {
     NSApplication.shared.activate(ignoringOtherApps: true)
-    let window = NSApplication.shared.windows.first { $0.canBecomeMain }
+    let window = NSApplication.shared.windows.first {
+      $0.canBecomeMain || $0.isMiniaturized
+    }
     if window?.isMiniaturized == true { window?.deminiaturize(nil) }
     window?.makeKeyAndOrderFront(nil)
   }
