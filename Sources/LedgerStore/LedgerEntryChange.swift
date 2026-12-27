@@ -50,7 +50,8 @@ public struct LedgerEntryChange: Equatable, Sendable {
         transactionID: transaction.id, before: try was.flatMap { try state(of: $0, in: old) },
         after: try state(of: now, in: new),
         closedAs: now.lifecycle == .tombstoned && was?.lifecycle == .active
-          && was?.draft.effects != now.draft.effects ? now.draft : nil)
+          && (was?.draft.effects != now.draft.effects
+            || lineID(was?.draft) != lineID(now.draft)) ? now.draft : nil)
       if entry.before != entry.after { entries.append(entry) }
     }
     guard !entries.isEmpty, old.installmentPlans == new.installmentPlans else { return nil }
@@ -59,6 +60,10 @@ public struct LedgerEntryChange: Equatable, Sendable {
     guard !new.categories.contains(where: { $0.lifecycle != .active && open.contains($0.id) })
     else { return nil }
     return LedgerEntryChange(entries: entries)
+  }
+
+  private static func lineID(_ draft: LedgerTransactionDraft?) -> String? {
+    draft?.sourceLiterals.first { $0.field == "split.lineID" }?.literal
   }
 
   static func state(

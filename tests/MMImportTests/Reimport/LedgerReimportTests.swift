@@ -1252,9 +1252,13 @@ struct LedgerReimportTests {
           note: $0.note, roundingPolicy: $0.roundingPolicy, sourceLiterals: $0.sourceLiterals,
           origin: $0.origin)
       }
+      // An update that changes nothing keeps the choice, and still knows it was made here.
+      let same = try phone.importBackup("same")
+      #expect(try LedgerReimport.carryForward(from: old, to: same).summary.editsKept == 1)
+      #expect(try phone.entry("tx-expense", in: same.readSnapshot()).draft.categoryID == nil)
       let new = try phone.importBackup(
         "new", changes: "UPDATE INOUTCOME SET IS_DEL=1 WHERE uid='tx-expense';")
-      let outcome = try LedgerReimport.carryForward(from: old, to: new)
+      let outcome = try LedgerReimport.carryForward(from: same, to: new)
       #expect(outcome.summary.conflicts == 1 && outcome.summary.removedOnPhone == 0)
       #expect(
         try outcome.reviewQueue.waitingIDs(in: new.readSnapshot().transactions).count == 1)
@@ -1394,6 +1398,12 @@ struct LedgerReimportTests {
           (SELECT ZDATE, WDATE, assetUid FROM INOUTCOME WHERE uid='tx-expense')
           WHERE uid='tx-again';
         """
+      if split {
+        // The phone still has the first one, so another like it is just another one.
+        let both = try phone.importBackup("both", changes: String(again.dropFirst(gone.count)))
+        #expect(
+          try LedgerReimport.carryForward(from: old, to: both).summary.possibleDuplicates == 0)
+      }
       let without = try phone.importBackup("without", changes: gone)
       #expect(
         try LedgerReimport.carryForward(from: old, to: without).summary.possibleDuplicates == 0)

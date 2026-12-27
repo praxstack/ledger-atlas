@@ -250,21 +250,24 @@ struct LedgerSplitEntryTests {
     #expect(literals.contains { $0.field == "recurrence.date" && $0.literal == "2026-03-10" })
   }
 
-  @Test("taking off the first line keeps the entry the phone knows")
-  func firstLineRemoved() throws {
+  @Test(
+    "taking off the first line keeps the entry the phone knows",
+    arguments: [["50", "30", "20"], ["40", "40", "20"]])
+  func firstLineRemoved(amounts: [String]) throws {
     let f = try Tidy()
     defer { f.done() }
     let paid = try f.spend(20, "100", f.food)
     let id = paid.transactionID
-    let purchase = try f.split(paid, [("50", f.food), ("30", f.home), ("20", f.snacks)])
+    let purchase = try f.split(
+      paid, [(amounts[0], f.food), (amounts[1], f.home), (amounts[2], f.snacks)])
     let old = try f.app.snapshot()
+    let rest = try f.inr(amounts[0] == "50" ? "50" : "60")
     let left = Array(purchase.lines.dropFirst())
     let smaller = try LedgerSplitDraft(
-      id: purchase.id, accountID: purchase.accountID, parentAmount: f.inr("50"), lines: left,
+      id: purchase.id, accountID: purchase.accountID, parentAmount: rest, lines: left,
       occurredAt: purchase.occurredAt, note: purchase.note, origin: purchase.origin)
     let edited = try f.app.editSplit(smaller, createdAt: at(20))
-    let half = try f.inr("50")
-    #expect(edited.lines == left && edited.parentAmount == half)
+    #expect(edited.lines == left && edited.parentAmount == rest)
     let first = try f.current(id).currentRevision
     #expect(first.lifecycle == .active && first.draft.categoryID == f.home.id)
     #expect(try f.app.editSplit(smaller, createdAt: at(21)) == edited)
@@ -273,7 +276,7 @@ struct LedgerSplitEntryTests {
     let gone = try #require(
       try f.app.snapshot().transactions.first { $0.currentRevision.lifecycle == .tombstoned })
     #expect(gone.currentRevision.draft.categoryID == f.food.id)
-    #expect(gone.currentRevision.draft.effects[0].amount == (try f.inr("50")))
+    #expect(gone.currentRevision.draft.effects[0].amount == (try f.inr(amounts[0])))
     try f.app.undo(change, createdAt: at(22))
     #expect(try f.app.splitPurchases() == [purchase])
     try f.app.undo(change.reversed, createdAt: at(23))

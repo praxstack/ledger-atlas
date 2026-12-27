@@ -863,8 +863,9 @@ extension LedgerReimport {
         }
         let draft = try LedgerTransactionDraft(
           effects: movedHere ? effects : theirs.effects,
-          // Each line of a split was filed here, also one that kept the phone's category.
-          categoryID: usable(
+          // Each line of a split was filed here, also one that kept the phone's category. "No
+          // Category" is a choice too.
+          categoryID: baseCategory != nil && category == nil ? nil : usable(
             mine.isSplitLineDraft
               ? category : merged(base: baseCategory, mac: category, phone: theirs.categoryID),
             kind: kind,
@@ -1039,7 +1040,11 @@ extension LedgerReimport {
           }.sorted()
       }
       var onlyHere: [[String]: [String]] = [:]
-      var purchases: Set<String> = []
+      // Purchases already compared as one payment, or that the phone still has as one.
+      var purchases = Set(
+        oldEntries.filter { pairs.phoneEntry[$0.id] != nil }.compactMap {
+          $0.current.draft.splitPurchaseID
+        })
       for entry in oldEntries.sorted(by: { $0.id < $1.id })
       where pairs.phoneEntry[entry.id] == nil && plan.transactionIDs[entry.id] != nil
         && entry.current.lifecycle == .active
