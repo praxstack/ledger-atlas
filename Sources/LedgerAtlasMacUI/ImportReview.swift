@@ -819,6 +819,7 @@ struct ImportReviewSurface: View {
   @Binding var sourceTimeZoneIdentifier: String
   let timeZoneLocked: Bool
   let backgroundWork: LedgerJourney.BackgroundWork?
+  var importStep: LedgerJourney.ImportStep?
   let canApprove: Bool
   let chooseBackup: () -> Void
   let approve: () -> Void
@@ -833,6 +834,11 @@ struct ImportReviewSurface: View {
   var newImport: LedgerNewImport?
   /// Leaves the review without writing anything; nil when there is nothing to leave.
   var cancel: (() -> Void)?
+
+  private var status: ImportReviewWording.Status {
+    ImportReviewWording.status(
+      of: summary, imported: balanceReceipt != nil, work: backgroundWork)
+  }
 
   private var decisionTint: Color {
     if balanceReceipt != nil { return LedgerTheme.positive }
@@ -855,7 +861,11 @@ struct ImportReviewSurface: View {
         LedgerUpdateReviewView(update: update)
       } else {
         if balanceReceipt == nil { header }
-        decisionCard
+        switch status {
+        case .imported, .verdict: decisionCard
+        case .working(let work): ImportProgressView(work: work, step: importStep).ledgerCard()
+        case .nothing: EmptyView()
+        }
         if let newImport {
           contentsCard(newImport.contents)
           if let receipt = newImport.receipt {
@@ -940,7 +950,7 @@ struct ImportReviewSurface: View {
   /// The reader's own codes and counts, for a problem report. Nothing to show before a backup
   /// is chosen.
   private var showsTechnicalDetails: Bool {
-    balanceReceipt != nil || newImport != nil || summary.decision == .blocked
+    balanceReceipt != nil || newImport != nil || status == .verdict(.blocked)
   }
 
   private var metadataCard: some View {
@@ -1018,7 +1028,8 @@ struct ImportReviewSurface: View {
             .disabled(backgroundWork != nil)
         }
       }
-      if let backgroundWork {
+      // The card at the top has it while a backup is being read.
+      if let backgroundWork, status != .working(backgroundWork) {
         ImportProgressView(work: backgroundWork)
       }
     }

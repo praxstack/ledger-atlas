@@ -2079,7 +2079,7 @@ public struct LedgerAtlasRootView: View {
         failure: journey.lastFailure,
         sourceTimeZoneIdentifier: $sourceTimeZoneIdentifier,
         timeZoneLocked: journey.isSourceTimeZoneSelectionLocked || journey.backgroundWork != nil,
-        backgroundWork: journey.backgroundWork,
+        backgroundWork: journey.backgroundWork, importStep: journey.importStep,
         canApprove: journey.phase == .reviewing,
         chooseBackup: { isChoosingImportSource = true },
         approve: { Task { await approveImport() } },
