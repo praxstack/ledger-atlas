@@ -536,6 +536,33 @@ private func makePlan(_ fixture: Fixture) throws -> LedgerInstallmentPlan {
   #expect(try fixture.spent() == "200")
 }
 
+/// Cancelled on the evening of 9 April in New York, when it was already 10 April in India: April's
+/// payment comes back in either place.
+@Test func aPlanRestoredInAnotherTimeZoneLosesNoPayment() throws {
+  let fixture = try Fixture()
+  let plan = try makePlan(fixture)
+  let newYork = try #require(TimeZone(identifier: "America/New_York"))
+  let india = try #require(TimeZone(identifier: "Asia/Kolkata"))
+  let evening = DateComponents(
+    calendar: Calendar(identifier: .gregorian), timeZone: newYork, year: 2026, month: 4, day: 9,
+    hour: 20
+  ).date
+  let cancelled = at(Int64(try #require(evening).timeIntervalSince1970 * 1_000))
+  let closed = try fixture.app.cancelInstallmentPlan(
+    id: plan.id, after: day(2026, 4, 9), createdAt: cancelled)
+  #expect(closed == 3)
+  let transactions = try fixture.app.snapshot().transactions
+  for zone in [newYork, india] {
+    let back = LedgerApplication.paymentsToReopen(
+      planID: plan.id, in: transactions, timeZone: zone)
+    #expect(back.count == 3, "\(zone.identifier)")
+  }
+  let restored = try fixture.app.restoreInstallmentPlan(
+    id: plan.id, createdAt: cancelled, timeZone: india)
+  #expect(restored == 3)
+  #expect(try fixture.spent() == "400")
+}
+
 /// #265: an account and the balance it starts with are saved together, or not at all.
 @Test func anOpeningBalanceThatCannotBeSavedLeavesNoAccount() throws {
   let fixture = try Fixture()
