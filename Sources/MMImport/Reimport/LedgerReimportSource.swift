@@ -244,12 +244,12 @@ extension LedgerReimport {
   /// list order either. Money Manager always has groups, so a ledger with none of them is such an
   /// import; for a phone without any, `orders`, what the ledger has now, tells the two apart.
   ///
-  /// Imports up to v1.1.0 dropped the phone's marks. `marks`, what the ledger has now, tells: if
-  /// most accounts the phone marked don't have their mark, that import never wrote them, and the
-  /// person has at most set some by hand since.
+  /// Imports up to v1.1.0 dropped the phone's marks. `marksApplied` is what the receipt of that
+  /// import says. Without a receipt `marks`, what the ledger has now, has to tell: if most
+  /// accounts the phone marked don't have their mark, that import never wrote them.
   static func phoneAccounts(
     _ source: LedgerImportedSource, groups: [String: LedgerAccountGroup], orders: [String: Int],
-    marks: [String: LedgerImportedSource.AccountMarks]
+    marks: [String: LedgerImportedSource.AccountMarks], marksApplied: Bool?
   ) throws -> [String: PhoneAccount] {
     guard let profileID = source.profileID else { return [:] }
     var accounts: [String: PhoneAccount] = [:]
@@ -270,7 +270,10 @@ extension LedgerReimport {
       for id in accounts.keys { accounts[id]?.displayOrder = 0 }
     }
     let marked = accounts.filter { $0.value.marks != .none && marks[$0.key] != nil }
-    if marked.count(where: { marks[$0.key] == $0.value.marks }) * 2 <= marked.count {
+    let applied =
+      marksApplied
+      ?? (marked.count(where: { marks[$0.key] == $0.value.marks }) * 2 > marked.count)
+    if !applied {
       for id in accounts.keys { accounts[id]?.marks = .none }
     }
     return accounts

@@ -173,6 +173,9 @@ public struct ImportBalanceReceipt: Codable, Equatable, Sendable {
   /// The titles of the phone's repeats that the import could not set up, empty for one without
   /// a title. Nil in a receipt saved before they were listed.
   public let leftOutRepeats: [String]?
+  /// True when the import closed, hid and left out the accounts the phone does. Nil in a receipt
+  /// saved by v1.1.0 or earlier, which imported them as ordinary accounts.
+  public let accountMarksApplied: Bool?
 
   public static let v19SourceRule =
     "A Money Manager backup stores no balances. Each Money Manager figure is the backup's own entries added up the way the app counts them (income, transfers in and balance increases add; expenses, transfers out and balance decreases subtract), read from the backup, never from this ledger."
@@ -180,7 +183,8 @@ public struct ImportBalanceReceipt: Codable, Equatable, Sendable {
   public init(
     formatVersion: Int = Self.currentFormatVersion, importedAtEpochMilliseconds: Int64,
     throughDay: String?, sourceRule: String = Self.v19SourceRule, importID: String? = nil,
-    rows: [Row], leftOutRepeats: [String]? = nil
+    rows: [Row], leftOutRepeats: [String]? = nil,
+    accountMarksApplied: Bool? = nil
   ) {
     self.formatVersion = formatVersion
     self.importedAtEpochMilliseconds = importedAtEpochMilliseconds
@@ -189,6 +193,7 @@ public struct ImportBalanceReceipt: Codable, Equatable, Sendable {
     self.importID = importID
     self.rows = rows
     self.leftOutRepeats = leftOutRepeats
+    self.accountMarksApplied = accountMarksApplied
   }
 
   /// Says which repeats have to be set up by hand. Their entries so far are in the ledger.
@@ -293,7 +298,7 @@ public struct ImportBalanceReceipt: Codable, Equatable, Sendable {
       leftOutRepeats: recurrenceRules.map { rules in
         let carried = Set(rules.map(\.id))
         return source.repeatTitles.filter { !carried.contains($0.key) }.values.sorted()
-      })
+      }, accountMarksApplied: true)
   }
 
   // MARK: Saved as PDF
@@ -404,6 +409,17 @@ public struct ImportBalanceReceipt: Codable, Equatable, Sendable {
   ) -> ImportBalanceReceipt? {
     guard let receipt = read(besideLedgerAt: ledgerURL) else { return nil }
     return receipt.describes(accounts: accounts, latestImportID: latestImportID) ? receipt : nil
+  }
+
+  /// Whether the import behind the ledger at `ledgerURL` applied the phone's account marks. Nil
+  /// when no receipt of that import says.
+  public static func accountMarksApplied(besideLedgerAt ledgerURL: URL, latestImportID: String?)
+    -> Bool?
+  {
+    guard let receipt = read(besideLedgerAt: ledgerURL), let latestImportID,
+      receipt.importID == latestImportID
+    else { return nil }
+    return receipt.accountMarksApplied ?? false
   }
 
   /// True when the receipt was made for the import `latestImportID` names and describes

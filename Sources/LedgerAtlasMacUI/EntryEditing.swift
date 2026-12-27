@@ -50,10 +50,10 @@ struct EntryEditFields: Equatable {
   /// what the entry has.
   init(_ edit: LedgerEntryEdit, hidesAmounts: Bool) {
     type = edit.type
-    amount = hidesAmounts ? "" : edit.amount.rawLiteral
+    amount = hidesAmounts ? "" : EntryAmount.text(edit.amount)
     accountID = edit.accountID
     counterAccountID = edit.counterAccountID ?? ""
-    received = hidesAmounts ? "" : edit.received?.rawLiteral ?? ""
+    received = hidesAmounts ? "" : edit.received.map(EntryAmount.text) ?? ""
     categoryID = edit.categoryID
     day = edit.day
     note = edit.note ?? ""
@@ -77,7 +77,7 @@ struct EntryEditFields: Equatable {
       edit.note = trimmed.isEmpty ? nil : trimmed
     }
     if !(hidesAmounts && amount.isEmpty) {
-      guard let value = EntryAmount.value(amount) else { return .problem(EntryAmount.problem) }
+      guard let value = EntryAmount.value(amount, unlessStill: original.amount) else { return .problem(EntryAmount.problem) }
       edit.amount = value
     }
     guard type == .transfer else { return .edit(edit) }
@@ -87,7 +87,7 @@ struct EntryEditFields: Equatable {
       return .edit(edit)
     }
     if hidesAmounts, received.isEmpty, original.received != nil { return .edit(edit) }
-    guard let value = EntryAmount.value(received) else {
+    guard let value = EntryAmount.value(received, unlessStill: original.received) else {
       return .problem(
         received.isEmpty
           ? "These accounts use different currencies. Enter the amount received too."
@@ -101,6 +101,16 @@ struct EntryEditFields: Equatable {
 /// Reads a typed amount for an entry.
 enum EntryAmount {
   static let problem = "Write the amount as a number above zero, like 1,250 or 1250.50."
+
+  /// How a field starts: a stored amount without a phone's binary tail.
+  static func text(_ stored: ExactDecimal) -> String { stored.withoutBinaryNoise.rawLiteral }
+
+  /// What was typed, or `stored` exactly when the field still holds its text. Editing only a
+  /// note must not change the amount, and refunding all that is left must not be a hair over it.
+  static func value(_ text: String, unlessStill stored: ExactDecimal?) -> ExactDecimal? {
+    if let stored, text == Self.text(stored) { return stored }
+    return value(text)
+  }
 
   static func value(_ text: String) -> ExactDecimal? {
     guard let literal = AmountInput.literal(text), let value = try? ExactDecimal(literal),

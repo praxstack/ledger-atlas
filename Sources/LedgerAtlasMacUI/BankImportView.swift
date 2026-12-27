@@ -301,8 +301,8 @@ struct BankImportSheet: View {
   private func amount(_ item: LedgerBankImportPlan.Item) -> String {
     guard let unit = bankImport.account?.currencyUnit,
       let amount = try? CurrencyAmount(unitCode: unit, amount: item.row.amount)
-    else { return item.row.amount.rawLiteral }
-    return formatter.amount(amount)
+    else { return formatter.plain(item.row.amount) }
+    return formatter.parts(amount).text
   }
 
   private var buttons: some View {

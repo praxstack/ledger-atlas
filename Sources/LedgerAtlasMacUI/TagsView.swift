@@ -591,7 +591,7 @@ struct TemplateForm: View {
       initialValue: template?.accountID ?? accounts.first { $0.lifecycle == .active }?.id)
     _counterAccountID = State(initialValue: template?.counterAccountID)
     _categoryID = State(initialValue: template?.categoryID)
-    _amount = State(initialValue: template?.amount.amount.rawLiteral ?? "")
+    _amount = State(initialValue: template.map { EntryAmount.text($0.amount.amount) } ?? "")
     _note = State(initialValue: template?.note ?? "")
     _selectedTags = State(initialValue: Set(template?.tags.tagIDs ?? []))
   }

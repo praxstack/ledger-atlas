@@ -55,7 +55,9 @@ package struct LedgerUpdate: Sendable {
         importID: new.latestImportID(), recurrenceRules: imported.recurrenceRules)
       let old = try LedgerStore.openReadOnly(at: ledger)
       let outcome = try LedgerReimport.carryForward(
-        from: old, to: new, waitingForReview: waitingForReview)
+        from: old, to: new, waitingForReview: waitingForReview,
+        oldHasPhoneMarks: ImportBalanceReceipt.accountMarksApplied(
+          besideLedgerAt: ledger, latestImportID: old.latestImportID()))
       let balances = try balances(before: old.readSnapshot(), after: new.readSnapshot())
       guard try FileVersion(of: ledger) == version else { throw Failure.ledgerChanged }
       return LedgerUpdate(

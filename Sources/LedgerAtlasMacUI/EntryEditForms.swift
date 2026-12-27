@@ -188,7 +188,7 @@ struct RefundForm: View {
     let category = draft.categoryID.flatMap { id in categories.first { $0.id == id }?.name }
     title = [category, draft.note].compactMap { $0 }.joined(separator: ", ")
     _amount = State(
-      initialValue: hidesAmounts || !left.amount.isPositive ? "" : left.amount.rawLiteral)
+      initialValue: hidesAmounts || !left.amount.isPositive ? "" : EntryAmount.text(left.amount))
     let choices = EntryAccounts.choices(accounts)
     _accountID = State(
       initialValue: (choices.first { $0.id == paidFrom } ?? choices.first)?.id ?? "")
@@ -214,7 +214,7 @@ struct RefundForm: View {
   private func save() {
     var value: ExactDecimal?
     if !(formatter.hidesAmounts && amount.isEmpty) {
-      value = EntryAmount.value(amount)
+      value = EntryAmount.value(amount, unlessStill: left.amount)
       guard value != nil else {
         problem = EntryAmount.problem
         return

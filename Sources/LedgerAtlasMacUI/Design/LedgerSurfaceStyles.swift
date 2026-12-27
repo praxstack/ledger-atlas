@@ -210,13 +210,16 @@ struct LedgerGlassModifier: ViewModifier {
   }
 }
 
-/// A filled button gives a little under the pointer while it is held down.
+/// A filled button gives a little under the pointer while it is held down, and fades while it
+/// can't be used: a custom style loses the system's own disabled look.
 struct LedgerPressFeedback: ViewModifier {
   let isPressed: Bool
   @Environment(\.ledgerReduceMotion) private var reduceMotion
+  @Environment(\.isEnabled) private var isEnabled
 
   func body(content: Content) -> some View {
     content
+      .opacity(isEnabled ? 1 : 0.45)
       .scaleEffect(isPressed && !reduceMotion ? 0.97 : 1)
       .animation(MotionPolicy.pressAnimation(reduceMotion: reduceMotion), value: isPressed)
   }
