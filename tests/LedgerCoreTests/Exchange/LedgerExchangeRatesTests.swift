@@ -35,6 +35,9 @@ private let usual = "<Cube currency='USD' rate='1.25'/><Cube currency='INR' rate
   // Broken off, rates outside the day, rates only in a comment, and a document type.
   Data("<Cube time='2026-12-24'><Cube currency='USD' rate='1.25'/>".utf8),
   Data("<Cube><Cube currency='USD' rate='1.25'/><Cube time='2026-12-24'/></Cube>".utf8),
+  Data(
+    "<Cube><Cube time='2026-12-24'><Cube currency='USD' rate='1.25'/></Cube><Cube currency='INR' rate='100'/></Cube>"
+      .utf8),
   file("<!-- \(usual) -->"),
   Data("<!DOCTYPE Cube><Cube time='2026-12-24'><Cube currency='USD' rate='1.25'/></Cube>".utf8),
 ])

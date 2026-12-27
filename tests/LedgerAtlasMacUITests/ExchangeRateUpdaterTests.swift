@@ -140,6 +140,11 @@ func exchangeRatesUpdateAsOftenAsChosen(
     #expect(updater.failed == isRefused, "\(day)")
     #expect(updater.rates?.day.day == 26 && updater.rates?.day.year == 2026)
   }
+  // The Mac's clock is set back, so the rates here are from the future: a right file replaces them.
+  bench.clock -= 2 * 86_400
+  bench.answer = file("2026-12-24")
+  await updater.update()
+  #expect(!updater.failed && updater.rates?.day.day == 24)
 }
 
 @MainActor

@@ -96,6 +96,8 @@ private final class ECBDailyFileReader: NSObject, XMLParserDelegate {
   var rates: [String: ExactDecimal] = [:]
   /// Counted too, because Linux's parser calls a file that breaks off complete.
   var openElements = 0
+  /// How deep the day's own element is, while it is open. Only rates inside it are the day's.
+  private var dayDepth: Int?
 
   func parser(
     _ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
@@ -106,9 +108,10 @@ private final class ECBDailyFileReader: NSObject, XMLParserDelegate {
     if let time = attributes["time"] {
       guard day == nil, let read = Self.day(time) else { return parser.abortParsing() }
       day = read
+      dayDepth = openElements
     }
     guard let currency = attributes["currency"] else { return }
-    guard day != nil, let literal = attributes["rate"], literal.utf8.count <= 32,
+    guard dayDepth != nil, let literal = attributes["rate"], literal.utf8.count <= 32,
       let rate = try? ExactDecimal(literal), rates[currency] == nil
     else { return parser.abortParsing() }
     rates[currency] = rate
@@ -118,6 +121,7 @@ private final class ECBDailyFileReader: NSObject, XMLParserDelegate {
     _ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?,
     qualifiedName: String?
   ) {
+    if openElements == dayDepth { dayDepth = nil }
     openElements -= 1
   }
 

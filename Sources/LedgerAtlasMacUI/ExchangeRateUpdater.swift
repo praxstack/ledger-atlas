@@ -115,10 +115,13 @@ final class ExchangeRateUpdater {
 
 extension ExchangeRateUpdater {
   /// A day that hasn't begun anywhere, or one before the rates already here, means the wrong file.
-  /// The same day again is usual: the bank publishes nothing at weekends.
+  /// The same day again is usual: the bank publishes nothing at weekends. Rates here that are
+  /// themselves from the future say nothing, or they would keep every right file out.
   private func isPlausible(_ read: LedgerExchangeRates) -> Bool {
     let latest = LedgerPeriodRule.today(in: TimeZone(secondsFromGMT: 14 * 3_600)!, now: now())
-    return read.day <= latest && read.day >= (rates?.day ?? read.day)
+    guard read.day <= latest else { return false }
+    guard let here = rates?.day, here <= latest else { return true }
+    return read.day >= here
   }
 }
 
