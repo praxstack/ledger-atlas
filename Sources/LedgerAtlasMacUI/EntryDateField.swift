@@ -63,28 +63,16 @@ struct ChangeDateForm: View {
   }
 
   var body: some View {
-    Form {
-      Text("Change date").font(LedgerTheme.Typeface.cardTitle).foregroundStyle(LedgerTheme.ink)
+    LedgerFormSheet(
+      "Change date", canConfirm: day != original, width: 360,
+      save: {
+        onSave(day)
+        dismiss()
+      }
+    ) {
       EntryDateField(day: $day)
-      if let companion {
-        Text(companion)
-          .font(LedgerTheme.Typeface.caption)
-          .foregroundStyle(LedgerTheme.inkSecondary)
-      }
-      HStack {
-        Button("Cancel", role: .cancel) { dismiss() }
-          .keyboardShortcut(.cancelAction)
-        Spacer()
-        Button("Save") {
-          onSave(day)
-          dismiss()
-        }
-        .keyboardShortcut(.defaultAction)
-        .disabled(day == original)
-      }
+      if let companion { LedgerFormNote(companion) }
     }
-    .padding(20)
-    .frame(width: 360)
     .accessibilityElement(children: .contain)
   }
 }

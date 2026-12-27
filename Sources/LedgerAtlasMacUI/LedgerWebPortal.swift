@@ -54,6 +54,9 @@ public final class LedgerWebPortal: @unchecked Sendable {
   private var gate: LedgerWebGate?
   private var source: LedgerWebPageSource?
   private var endpointURL: URL?
+  /// Ends a `start` that is still waiting for its listener. `stop` runs it, because a listener
+  /// that was let go may never report that it was cancelled (#195).
+  private var endStart: (@Sendable () -> Void)?
   private var connections: [ObjectIdentifier: NWConnection] = [:]
   private var pathMonitor: NWPathMonitor?
   private var networkFingerprint: String?
@@ -106,27 +109,30 @@ public final class LedgerWebPortal: @unchecked Sendable {
     } catch {
       throw Error.couldNotBind
     }
-    lock.withLock {
-      self.listener = listener
-      self.source = pages
-    }
     return try await withCheckedThrowingContinuation { continuation in
       let gate = PortalContinuationGate()
+      lock.withLock {
+        self.listener = listener
+        self.source = pages
+        self.endStart = {
+          if gate.claim() { continuation.resume(throwing: Error.couldNotBind) }
+        }
+      }
       listener.stateUpdateHandler = { [weak self, weak listener] state in
         guard let self else { return }
         switch state {
         case .ready:
-          guard let port = listener?.port, gate.claim() else { return }
+          guard let listener, let port = listener.port, gate.claim() else { return }
           let web = LedgerWebGate(authority: "\(Self.dotted(host)):\(port.rawValue)")
-          self.lock.withLock {
-            self.gate = web
-            self.endpointURL = web.pairingURL
+          // A stop() can land while this event is on its way; the view must not come up then.
+          guard self.goLive(web, on: listener) else {
+            continuation.resume(throwing: Error.couldNotBind)
+            return
           }
           self.armIdleTimer()
           if scope == .homeNetwork { self.watchNetwork() }
           continuation.resume(returning: web.pairingURL)
         case .failed, .cancelled:
-          // Cancelled covers a stop() that lands before the listener is ready.
           guard gate.claim() else { return }
           self.stop()
           continuation.resume(throwing: Error.couldNotBind)
@@ -141,9 +147,22 @@ public final class LedgerWebPortal: @unchecked Sendable {
     }
   }
 
+  /// Publishes the pairing address, unless `listener` was stopped or replaced meanwhile.
+  func goLive(_ web: LedgerWebGate, on listener: NWListener) -> Bool {
+    lock.withLock {
+      guard self.listener === listener else { return false }
+      gate = web
+      endpointURL = web.pairingURL
+      endStart = nil
+      return true
+    }
+  }
+
   public func stop() {
-    let wasRunning: Bool = lock.withLock {
+    let (wasRunning, endStart) = lock.withLock { () -> (Bool, (@Sendable () -> Void)?) in
       let running = listener != nil
+      let endStart = self.endStart
+      self.endStart = nil
       listener?.cancel()
       listener = nil
       idleWork?.cancel()
@@ -157,8 +176,9 @@ public final class LedgerWebPortal: @unchecked Sendable {
       gate?.forgetSessions()
       gate = nil
       source = nil
-      return running
+      return (running, endStart)
     }
+    endStart?()
     if wasRunning { onStop?() }
   }
 

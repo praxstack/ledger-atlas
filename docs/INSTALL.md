@@ -114,11 +114,21 @@ Download the new DMG and drag the new **Ledger Atlas** into Applications, replac
 one. Your ledgers stay where they are. Approve the new version once in
 **Privacy & Security**, as in step 3.
 
+The first time a new version opens a ledger with imported Money Manager history, it checks all of
+that history again. With a large import this can take a minute or more. After that it opens
+quickly until the next update.
+
 ## Uninstalling
 
 1. Drag **Ledger Atlas** from Applications to the Trash.
-2. Your ledgers are **not** deleted. To remove them too, first save any backups you want, then delete
+2. Your ledgers are **not** deleted. To remove them too, first save any backups you want, and a
+   recovery key if they hold imported history (see above), then delete
    `~/Library/Containers/com.praxstack.ledgeratlas`.
+3. If they exist, also delete `~/Library/Containers/com.praxstack.ledgeratlas.widget` and
+   `~/Library/Group Containers/group.com.praxstack.ledgeratlas`. They belong to the widget and
+   hold no ledgers.
+4. Only if you chose the Keychain in **Settings › Privacy**: open **Keychain Access**, search for
+   `com.praxstack.ledger` and delete what it finds.
 
 ## Something went wrong?
 

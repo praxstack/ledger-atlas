@@ -86,12 +86,10 @@ extension MoneyManagerV19Semantics {
 
   // MARK: Recurring rules (REPEATTRANSACTION)
 
-  static let recurrenceTables: Set<String> = ["REPEATTRANSACTION", "ZREPEATTRANSACTION"]
   static let repeatTypeAliases = ["REPEAT_TYPE", "ZREPEATTYPE"]
   static let nextDateAliases = ["NEXT_DATE", "ZNEXTDATE"]
   static let endDateAliases = ["END_DATE", "ZENDDATE"]
   static let recurrenceAmountAliases = ["AMOUNT_SUB", "ZAMOUNTSUB"]
-  static let deletedAliases = ["IS_DEL", "ZISDEL"]
   static let toAssetAliases = ["toAssetUid", "TO_ASSET_UID", "ZTOASSETUID"]
 
   /// Observed REPEAT_TYPE codes that a Ledger Atlas rule can express exactly. Weekend (10) has

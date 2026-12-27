@@ -1,6 +1,6 @@
 # Ledger Atlas durable context
 
-Updated: 2026-12-26, for v1.0.1
+Updated: 2026-12-26, for v1.0.2
 Status: the Mac app ships as GitHub releases, signed ad hoc and not notarized. v1.0.0, the first
 full release, came out on 2026-12-25; test builds and candidates are pre-releases.
 
@@ -55,7 +55,8 @@ The app is native Swift 6.2 for macOS 15 or later (ADR 0012).
 - **Builds are signed ad hoc, not notarized.** There is no paid Apple Developer account. As a
   result the widget cannot read the shared App Group, and people approve each version once in
   System Settings. The release notes also list Shortcuts as off in these builds; the App Intents
-  are compiled in, and their hand-off is unproven there (#201).
+  are compiled in and hand over in the app's memory, without the App Group (#201), but no one has
+  run them on a Mac yet.
 - **Secrets are private files by default.** The passcode verifier and receipt keys sit in the
   container; the Mac's Keychain is optional (#154, #156). A recovery key moves receipt trust to
   another Mac (#217).
@@ -96,7 +97,7 @@ describes, never here.
 - **Mac app (DMG)** (`.github/workflows/mac-app.yml`) builds, launches and tours the app from its
   DMG. It publishes a release only when CI passed on the same commit.
 - `docs/RELEASING.md` is the release checklist.
-- CI builds with Xcode 26, whose compiler was Swift 6.3.3 in December 2026; the package needs Swift
+- CI builds with the Xcode in `.xcode-version` (26.6, Swift 6.3.3); the package needs Swift
   6.2 tools. A newer local compiler can accept code that CI rejects.
 
 ## Release-one contract

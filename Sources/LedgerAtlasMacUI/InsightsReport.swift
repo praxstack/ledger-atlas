@@ -108,6 +108,51 @@ public struct InsightsReport: Equatable, Sendable {
     return period.start
   }
 
+  /// Categories the way a person reads them: the largest first, each with its subcategories under
+  /// it, largest first too. The report's own order (the category list's) stays for the PDF.
+  static func byAmount(_ rows: [LedgerCategoryStatistic]) -> [LedgerCategoryStatistic] {
+    let ids = Set(rows.map(\.id))
+    let children = Dictionary(grouping: rows) { row in
+      row.parentID.flatMap { ids.contains($0) && $0 != row.id ? $0 : nil }
+    }
+    func sorted(_ parent: String?) -> [LedgerCategoryStatistic] {
+      (children[parent] ?? []).sorted {
+        $0.totalAmount == $1.totalAmount ? $0.name < $1.name : $0.totalAmount > $1.totalAmount
+      }
+    }
+    var result: [LedgerCategoryStatistic] = []
+    var pending = Array(sorted(nil).reversed())
+    while let row = pending.popLast() {
+      result.append(row)
+      pending += sorted(row.id).reversed()
+    }
+    return result
+  }
+
+  /// What the figures are made of, in a sentence. Transfers and adjustments are only explained
+  /// when there are some.
+  static func makeup(_ statistics: LedgerPeriodStatistics) -> String {
+    makeup(
+      income: statistics.incomeCount, expense: statistics.expenseCount,
+      transfers: statistics.transferCount, adjustments: statistics.adjustmentCount)
+  }
+
+  static func makeup(income: Int, expense: Int, transfers: Int, adjustments: Int) -> String {
+    var text =
+      income + expense == 0
+      ? "Nothing came in or went out."
+      : "From \(ledgerCount(income, "entry", "entries")) of money in and \(expense) of spending."
+    let left = [
+      transfers > 0 ? ledgerCount(transfers, "transfer", "transfers") : nil,
+      adjustments > 0 ? ledgerCount(adjustments, "balance adjustment", "balance adjustments") : nil,
+    ].compactMap { $0 }
+    if !left.isEmpty {
+      let one = transfers + adjustments == 1
+      text += " Not counted: \(left.joined(separator: " and ")), because \(one ? "it is" : "they are") neither."
+    }
+    return text
+  }
+
   /// "Nov 2026" style for a month that starts on the 1st, the date range otherwise, or the year.
   public func title(_ formatter: LedgerDisplayFormatter) -> String {
     Self.title(of: period, kind: kind, formatter)

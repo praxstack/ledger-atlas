@@ -148,7 +148,7 @@ struct SettingsSurface: View {
         settings.remindersEnabled = false
         settings.save()
         draft.remindersEnabled = false
-        message = "Notifications were not authorized. You can allow them in System Settings > Notifications."
+        message = "macOS did not allow notifications. You can allow them in System Settings > Notifications."
       } else {
         message = enabled ? String(format: "Daily reminder scheduled for %02d:00.", hour) : "Daily reminder off."
       }
@@ -165,7 +165,10 @@ struct SettingsSurface: View {
   private var example: String {
     let formatter = LedgerDisplayFormatter(settings: draft)
     let today = self.today ?? LedgerPeriodRule.today(in: draft.timeZone)
-    guard let amount = try? CurrencyAmount(unitCode: "USD", amount: ExactDecimal("1234.5")) else {
+    // The format's own currency, and an amount long enough to show how it groups digits.
+    let unit = Locale(identifier: draft.localeIdentifier).currency?.identifier ?? "USD"
+    let literal = unit == "JPY" ? "1234567" : "1234567.5"
+    guard let amount = try? CurrencyAmount(unitCode: unit, amount: ExactDecimal(literal)) else {
       return formatter.date(today)
     }
     return "\(formatter.amount(amount)) · \(formatter.date(today))"
@@ -200,9 +203,9 @@ struct SettingsSurface: View {
   var body: some View {
     Form {
       Section("Privacy") {
-        LabeledContent("Application lock", value: lock.hasPasscode ? "Enabled" : "Not configured")
+        LabeledContent("App lock", value: lock.hasPasscode ? "On" : "Off")
         Text(
-          "Financial content is redacted in the app and widget while locked. The lock hides the open ledger; it does not encrypt ledger files on disk."
+          "Hides everything in the app and its widget until you enter your passcode. It does not encrypt the ledger files on disk."
         )
         .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
         if lock.hasPasscode {
@@ -228,26 +231,41 @@ struct SettingsSurface: View {
         )
         .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
       }
-      Section("Accessibility") {
-        Picker("Motion", selection: $draft.motion) {
-          Text("Follow macOS").tag(LedgerProductSettings.Motion.followSystem)
-          Text("Always reduce").tag(LedgerProductSettings.Motion.reduced)
-        }
-        LabeledContent("macOS Reduce Motion", value: reducedMotion ? "On" : "Off")
-        Text("Keyboard navigation and explicit VoiceOver labels are used throughout the app.")
-          .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
-      }
-      Section("Presentation") {
+      Section("Look") {
         Picker("Appearance", selection: $draft.appearance) {
-          Text("System").tag(LedgerProductSettings.Appearance.system)
+          Text("Follow macOS").tag(LedgerProductSettings.Appearance.system)
           Text("Light").tag(LedgerProductSettings.Appearance.light)
           Text("Dark").tag(LedgerProductSettings.Appearance.dark)
         }
-        Picker("Locale", selection: $draft.localeIdentifier) {
+        Picker("Amount colours", selection: $draft.amountColors) {
+          Text("Income green").tag(LedgerProductSettings.AmountColors.incomeGreen)
+          Text("Income green, expense red").tag(LedgerProductSettings.AmountColors.incomeGreenExpenseRed)
+          Text("Income blue, expense red").tag(LedgerProductSettings.AmountColors.incomeBlueExpenseRed)
+          Text("No colour").tag(LedgerProductSettings.AmountColors.monochrome)
+        }
+        Picker("Motion", selection: $draft.motion) {
+          Text("Follow macOS (\(reducedMotion ? "reduced" : "full"))")
+            .tag(LedgerProductSettings.Motion.followSystem)
+          Text("Always reduce").tag(LedgerProductSettings.Motion.reduced)
+        }
+        Picker("Start screen", selection: $draft.startScreen) {
+          ForEach(LedgerProductSettings.startScreenChoices) { Text($0.sidebarTitle).tag($0) }
+        }
+        .focused($focusedField, equals: .startScreen)
+        fieldError(.startScreen)
+        Toggle("Hide amounts", isOn: $draft.hidesAmounts)
+          .accessibilityHint("Shows every amount on screen as bullets. Shift Command H turns it on or off.")
+        Text(LedgerProductSettings.hideAmountsScope)
+          .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
+      }
+      Section("Dates and numbers") {
+        Picker("Format", selection: $draft.localeIdentifier) {
           ForEach(Self.locales) { Text($0.name).tag($0.id) }
         }
         .focused($focusedField, equals: .localeIdentifier)
         fieldError(.localeIdentifier)
+        LabeledContent("Example", value: example)
+          .accessibilityLabel("Example: \(example)")
         Picker("Time zone", selection: $draft.timeZoneIdentifier) {
           Text("Follow macOS (\(TimeZone.current.identifier))").tag(String?.none)
           ForEach(TimeZoneChoices.identifiers(including: draft.timeZoneIdentifier), id: \.self) {
@@ -256,30 +274,11 @@ struct SettingsSurface: View {
         }
         .focused($focusedField, equals: .timeZoneIdentifier)
         fieldError(.timeZoneIdentifier)
-        Picker("Amount colours", selection: $draft.amountColors) {
-          Text("Income green").tag(LedgerProductSettings.AmountColors.incomeGreen)
-          Text("Income green, expense red").tag(LedgerProductSettings.AmountColors.incomeGreenExpenseRed)
-          Text("Income blue, expense red").tag(LedgerProductSettings.AmountColors.incomeBlueExpenseRed)
-          Text("No colour").tag(LedgerProductSettings.AmountColors.monochrome)
-        }
-        Toggle("Hide amounts", isOn: $draft.hidesAmounts)
-          .accessibilityHint("Shows every amount on screen as bullets. Shift Command H turns it on or off.")
-        Text(LedgerProductSettings.hideAmountsScope)
+        Text("These change how amounts and dates look. What is stored never changes.")
           .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
-        Picker("Start screen", selection: $draft.startScreen) {
-          ForEach(LedgerProductSettings.startScreenChoices) { Text($0.sidebarTitle).tag($0) }
-        }
-        .focused($focusedField, equals: .startScreen)
-        fieldError(.startScreen)
-        LabeledContent("Example", value: example)
-          .accessibilityLabel("Example: \(example)")
-        Text(
-          "Locale and time zone change how amounts and dates look. Stored amounts and dates never change, and displayed text is never read back as data."
-        )
-        .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
       }
-      Section("Report periods") {
-        Picker("First weekday", selection: $draft.firstWeekday) {
+      Section("Weeks and months") {
+        Picker("Week starts on", selection: $draft.firstWeekday) {
           ForEach(1...7, id: \.self) { Text(Self.weekdayName($0)).tag($0) }
         }
         .focused($focusedField, equals: .firstWeekday)
@@ -291,9 +290,9 @@ struct SettingsSurface: View {
         .accessibilityValue(String(draft.periodStartDay))
         .focused($focusedField, equals: .periodStartDay)
         fieldError(.periodStartDay)
-        LabeledContent("Current month", value: currentPeriod)
+        LabeledContent("This month", value: currentPeriod)
         Toggle("Carry over unspent budget and balance", isOn: $draft.carryOverEnabled)
-        Text("Months shorter than the start day begin on their last day, so every period has a boundary.")
+        Text("A month shorter than the start day begins on its last day.")
           .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
       }
       Section("Notifications") {
@@ -304,17 +303,20 @@ struct SettingsSurface: View {
         .disabled(!draft.remindersEnabled)
         .focused($focusedField, equals: .reminderHour)
         fieldError(.reminderHour)
-        Text("Reminders are scheduled only after macOS authorization. They never include amounts or names.")
+        Text("macOS asks for your permission the first time. Reminders never include amounts or names.")
           .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
       }
       Section("Support") {
-        Button("Export content-free diagnostics", action: exportDiagnostics)
-        Text("The file contains schema versions and counts only. It excludes financial values, names, notes, and paths.")
+        Button("Export diagnostics…", action: exportDiagnostics)
+        Text("For reporting a problem. The file holds version numbers and counts only: no amounts, names, notes or file paths.")
           .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
       }
-      if let message { LedgerStatusLine(status: message) }
     }
     .formStyle(.grouped)
+    // Under the form, not at its end: the end is off screen when a passcode is set at the top.
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if let message { LedgerActionBar { LedgerStatusLine(status: message) } }
+    }
     .navigationTitle("Settings")
     .onAppear { draft = settings }
     .onChange(of: settings) { _, value in if draft != value { draft = value } }
@@ -341,17 +343,17 @@ struct SettingsSurface: View {
           switch mode {
           case .set:
             try lock.setPasscode(passcode)
-            message = "Application lock enabled."
+            message = "App lock is on."
           case .change:
             try lock.changePasscode(current: current, to: passcode)
             message = "Passcode changed."
           case .remove:
             try lock.removePasscode(current: current)
-            message = "Application lock removed."
+            message = "App lock is off."
           }
           return nil
         } catch LedgerAppLock.Error.invalidPasscode {
-          return "Use an ASCII passcode between 4 and 128 characters."
+          return "Use 4 to 128 plain letters, digits or symbols, without accents or emoji."
         } catch LedgerAppLock.Error.incorrectPasscode {
           return lock.lockoutMessage ?? "The current passcode was not accepted."
         } catch LedgerAppLock.Error.authenticationRequired {
@@ -391,8 +393,10 @@ struct PasscodeForm: View {
   @State private var error: String?
 
   var body: some View {
-    Form {
-      Text(mode.title).font(LedgerTheme.Typeface.cardTitle).foregroundStyle(LedgerTheme.ink)
+    LedgerFormSheet(
+      mode.title, confirm: mode.title,
+      canConfirm: canSubmit, width: 380, save: submit
+    ) {
       if mode.needsCurrent {
         SecureField("Current passcode", text: $current).textContentType(.password)
       }
@@ -401,27 +405,20 @@ struct PasscodeForm: View {
         SecureField("Confirm new passcode", text: $confirmation).textContentType(.newPassword)
       }
       if let error { LedgerStatusLine(failure: error) }
-      HStack {
-        Button("Cancel", role: .cancel) { dismiss() }
-        Spacer()
-        Button(mode == .remove ? "Remove" : "Save", role: mode == .remove ? .destructive : nil) {
-          guard !mode.needsNew || passcode == confirmation else {
-            error = "Passcodes do not match."
-            return
-          }
-          if let message = save(current, passcode) {
-            error = message
-          } else {
-            dismiss()
-          }
-        }
-        .keyboardShortcut(.defaultAction)
-        .disabled(!canSubmit)
-      }
     }
-    .padding(20)
-    .frame(width: 380)
     .accessibilityElement(children: .contain)
+  }
+
+  private func submit() {
+    guard !mode.needsNew || passcode == confirmation else {
+      error = "The two new passcodes are different."
+      return
+    }
+    if let message = save(current, passcode) {
+      error = message
+    } else {
+      dismiss()
+    }
   }
 
   private var canSubmit: Bool {

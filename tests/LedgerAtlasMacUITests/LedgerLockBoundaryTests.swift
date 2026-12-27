@@ -56,16 +56,16 @@ import Vision
       defer { window.close() }
       var text = try await waitForRenderedText("Ledger Atlas is locked", in: window)
       #expect(text.contains("Passcode"))
-      #expect(!text.contains("Application lock"))
+      #expect(!text.contains("App lock"))
       #expect(!text.contains("Synthetic Lock Marker"))
       #expect(!lock.unlock(with: "wrong"))
       text = try await waitForRenderedText("Ledger Atlas is locked", in: window)
       #expect(!text.contains("Synthetic Lock Marker"))
       #expect(lock.unlock(with: "synthetic-correct"))
       text = try await waitForRenderedText(
-        destination == .settings ? "Application lock" : "Synthetic Lock Marker", in: window)
+        destination == .settings ? "App lock" : "Synthetic Lock Marker", in: window)
       #expect(!text.contains("Ledger Atlas is locked"))
-      if destination == .settings { #expect(text.contains("Enabled")) }
+      if destination == .settings { #expect(text.contains("Change passcode")) }
       window.close()
     }
   }

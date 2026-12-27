@@ -41,6 +41,14 @@ public enum MoneyManagerV19Semantics {
   public static let amountAliases = ["ZMONEY", "AMOUNT", "ZAMOUNT"]
   public static let wdateAliases = ["WDATE", "ZWDATE"]
   public static let zdateAliases = ["ZDATE"]
+  /// An entry's note and its longer description, and when the phone last saved the entry.
+  public static let noteAliases = ["ZCONTENT", "ZZCONTENT", "NOTE", "ZNOTE"]
+  public static let descriptionAliases = ["ZDATA", "ZZDATA"]
+  public static let changedAtAliases = ["UTIME", "ZUTIME"]
+  /// Where an account, account group or category stands in the phone's list.
+  public static let displayOrderAliases = ["ORDERSEQ", "ORDER_SEQ", "ZORDERSEQ"]
+  public static let deletedAliases = ["IS_DEL", "ZISDEL"]
+  public static let recurrenceTables: Set<String> = ["REPEATTRANSACTION", "ZREPEATTRANSACTION"]
   /// Built-in category the app writes when the user edits an account balance. It has no
   /// category row. Owner-described and data-backed on 2026-11-01; see
   /// docs/compatibility/money-manager-v19-schema-contract.md.
@@ -68,6 +76,9 @@ public enum MoneyManagerV19Semantics {
   public static let assetGroupTables: Set<String> = ["ASSETGROUP", "ZASSETGROUP"]
   public static let groupUIDAliases = ["groupUid", "GROUP_UID", "ZGROUPUID"]
   public static let groupTypeAliases = ["TYPE", "ZTYPE"]
+  /// A category's own kind: `0` income, `1` expense.
+  public static let categoryTypeAliases = ["TYPE", "ZTYPE"]
+  public static let assetGroupNameAliases = ["ACC_GROUP_NAME", "ZACCGROUPNAME", "NAME", "ZNAME"]
   public static let cardAssetAliases = ["cardAssetUid", "CARD_ASSET_UID", "ZCARDASSETUID"]
   /// `ASSETGROUP.TYPE` of the Debit Card group.
   public static let debitCardGroupType = "3"

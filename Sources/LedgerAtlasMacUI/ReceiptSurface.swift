@@ -40,9 +40,9 @@ struct ReceiptSurface: View {
       } else {
         // The window title already names the screen; no second large title in the content.
         HStack(spacing: LedgerTheme.Space.m) {
-          if !journey.isEditing {
-            LedgerStatusLine(status: "Open a ledger for editing to add or link receipts.")
-          }
+          Text(ledgerCount(receipts.count, "receipt", "receipts"))
+            .font(LedgerTheme.Typeface.caption)
+            .foregroundStyle(LedgerTheme.inkTertiary)
           Spacer(minLength: LedgerTheme.Space.s)
           progress
           if journey.isEditing {
@@ -63,7 +63,7 @@ struct ReceiptSurface: View {
           } else {
             LedgerEmptyState(
               "Choose a receipt", systemImage: "doc.text.viewfinder",
-              message: "Pick one from the list to link it to a transaction or record an expense from it.")
+              message: "Pick one from the list to see it and the transaction it belongs to.")
           }
         }
         .padding(.horizontal, LedgerTheme.Space.l)
@@ -92,6 +92,9 @@ struct ReceiptSurface: View {
       isDropTarget = $0 && journey.isEditing
     }
     .ledgerCanvas()
+    .ledgerEditToolbar(
+      "receipts", isShown: !journey.isEditing && journey.snapshot != nil && !receipts.isEmpty,
+      begin: { try? journey.performBeginEditing() })
     .navigationTitle("Receipts")
     .task(id: journey.snapshotGeneration) { reload() }
     .onChange(of: formatter.hidesAmounts) { reload() }
@@ -117,7 +120,7 @@ struct ReceiptSurface: View {
         "No receipts yet", systemImage: "receipt",
         message: journey.isEditing
           ? "Drop a photo or PDF here, then link it to a transaction or record an expense from it."
-          : "Keep the photo or PDF beside the expense it belongs to. Begin editing to add one."
+          : "Keep the photo or PDF beside the expense it belongs to."
       ) {
         if journey.isEditing {
           Button("Add receipt…", action: chooseReceipt)
@@ -125,9 +128,12 @@ struct ReceiptSurface: View {
             .disabled(isWorking)
             .accessibilityLabel("Add receipt")
         } else if journey.snapshot != nil {
-          Button("Begin editing") { try? journey.performBeginEditing() }
-            .buttonStyle(LedgerSecondaryButtonStyle())
-            .accessibilityLabel("Begin editing receipts")
+          Button("Add receipt…") {
+            try? journey.performBeginEditing()
+            if journey.isEditing { chooseReceipt() }
+          }
+          .buttonStyle(LedgerPrimaryButtonStyle())
+          .accessibilityLabel("Add receipt")
         }
         progress
       }
@@ -198,12 +204,15 @@ struct ReceiptSurface: View {
     VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
       LedgerCardHeader(Self.title(for: receipt)) {
         Text(
-          "\(ByteCountFormatter.string(fromByteCount: Int64(receipt.byteCount), countStyle: .file)) · SHA-256 \(receipt.sha256.prefix(12))…"
+          ByteCountFormatter.string(fromByteCount: Int64(receipt.byteCount), countStyle: .file)
         ).monospacedDigit()
+      }
+      ReceiptPreview(receiptID: receipt.id, isPDF: receipt.mediaType == .pdf) {
+        try? journey.receiptBytes(receipt.id)
       }
       if receipt.lifecycle == .tombstoned {
         LedgerStatusLine(
-          status: "Removed. It can't be linked or added again; its bytes stay in this ledger and its backups.")
+          status: "Removed. It can't be linked or added again. The file itself stays in this ledger and its backups.")
       } else if journey.isEditing {
         linkChooser
         Button("Save link") { saveLink(receipt) }
@@ -213,12 +222,15 @@ struct ReceiptSurface: View {
         LedgerRowDivider()
         if receipt.mediaType == .pdf {
           LedgerStatusLine(status: "Text recognition reads images only. Fill in the expense yourself.")
+        } else if formatter.hidesAmounts {
+          // The text is the receipt again, prices included.
+          LedgerStatusLine(status: "Show amounts to read the text on this receipt.")
         } else {
           Button("Read text on this Mac") { recognize(receipt) }
             .buttonStyle(LedgerSecondaryButtonStyle())
             .disabled(isWorking)
         }
-        if let draft, draft.attachmentID == receipt.id { suggestions(draft) }
+        if let draft, draft.attachmentID == receipt.id, !formatter.hidesAmounts { suggestions(draft) }
         expenseForm(for: receipt)
 
         LedgerRowDivider()
@@ -226,6 +238,8 @@ struct ReceiptSurface: View {
           .buttonStyle(LedgerDestructiveButtonStyle())
           .accessibilityHint("Permanent: a removed receipt can't be linked or added again.")
           .disabled(isWorking)
+      } else {
+        LedgerKeyValue("Transaction", linkText(for: receipt))
       }
     }
   }
@@ -239,7 +253,9 @@ struct ReceiptSurface: View {
       HStack {
         TextField("Search transactions", text: $linkSearch)
           .accessibilityLabel("Search transactions to link")
-        Button("Not linked") { linkTarget = nil }
+        if linkTarget != nil {
+          Button("Unlink") { linkTarget = nil }.buttonStyle(LedgerSecondaryButtonStyle())
+        }
       }
       let matches = Self.matches(linkSearch, in: transactionRows)
       if !matches.isEmpty {
@@ -286,6 +302,7 @@ struct ReceiptSurface: View {
           Text("Amounts found (pick the total):")
           ForEach(candidates, id: \.self) { candidate in
             Button(candidate) { amount = candidate }
+              .buttonStyle(LedgerSecondaryButtonStyle())
               .accessibilityHint("Uses this as the amount. Nothing is recorded until you confirm.")
           }
         }
@@ -481,7 +498,7 @@ struct ReceiptSurface: View {
     do {
       try journey.removeReceipt(receipt.id)
       reload()
-      status = "Receipt removed. It can't be linked or added again; its bytes stay in this ledger and its backups."
+      status = "Receipt removed. It can't be linked or added again. The file itself stays in this ledger and its backups."
     } catch {
       status = "The receipt could not be removed."
     }

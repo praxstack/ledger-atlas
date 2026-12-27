@@ -96,7 +96,7 @@ extension LedgerJourney {
         continue
       }
       do { try generateOccurrences(rule, through: day, createdAt: createdAt) } catch {
-        problems.append("\(name) couldn't be added.")
+        problems.append(Self.failureMessage(for: error, otherwise: "\(name) couldn't be added."))
       }
     }
     return DueEntriesResult(
@@ -120,7 +120,7 @@ extension LedgerJourney {
     return nil
   }
 
-  private func saving(otherwise message: String = FormText.notSaved, _ save: () throws -> Void)
+  private func saving(otherwise message: String? = nil, _ save: () throws -> Void)
     -> String?
   {
     do {
@@ -129,7 +129,8 @@ extension LedgerJourney {
     } catch LedgerStore.Error.revisionConflict {
       return "This changed since you opened it. Close this form and edit it again."
     } catch {
-      return message
+      return message.map { Self.failureMessage(for: error, otherwise: $0) }
+        ?? FormText.notSaved(for: error)
     }
   }
 }

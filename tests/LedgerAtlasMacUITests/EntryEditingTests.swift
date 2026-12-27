@@ -287,3 +287,10 @@ private func withFixture(_ body: (Fixture) throws -> Void) throws {
     }
   }
 }
+
+@Test func aFullDiskIsNamedInsteadOfBlamingTheForm() {
+  let full = FormText.notSaved(for: LedgerStore.Error.storageFull)
+  #expect(full.hasPrefix("Not saved; everything you typed is still here. The disk is full."))
+  #expect(LedgerJourney.entryEditMessage(for: LedgerStore.Error.storageFull) == full)
+  #expect(FormText.notSaved(for: LedgerStore.Error.duplicateTagName) == FormText.notSaved)
+}

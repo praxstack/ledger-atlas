@@ -86,8 +86,9 @@ struct EditEntryForm: View {
   }
 
   var body: some View {
-    Form {
-      LedgerFormTitle("Edit \(original.type.rawValue)")
+    LedgerFormSheet(
+      "Edit \(original.type.rawValue)", width: 460, problem: problem, save: save
+    ) {
       if allowsTypeChange {
         Picker("Type", selection: $fields.type) {
           ForEach([LedgerEntryType.expense, .income, .refund], id: \.self) {
@@ -110,21 +111,8 @@ struct EditEntryForm: View {
       EntryDateField(day: $fields.day)
       if let companion, fields.day != original.day { LedgerFormNote(companion) }
       TextField("Note (optional)", text: $fields.note)
-      if let problem {
-        LedgerFormNote(problem, isProblem: true)
-      } else {
-        LedgerFormNote("The earlier version stays in the entry's history.")
-      }
-      HStack {
-        Button("Cancel", role: .cancel) { dismiss() }
-          .keyboardShortcut(.cancelAction)
-        Spacer()
-        Button("Save") { save() }
-          .keyboardShortcut(.defaultAction)
-      }
+      LedgerFormNote("The earlier version stays in the entry's history.")
     }
-    .padding(20)
-    .frame(width: 460)
     .onChange(of: fields.type) { _, type in dropCategoryThatNoLongerFits(type) }
     .accessibilityElement(children: .contain)
   }
@@ -204,8 +192,9 @@ struct RefundForm: View {
   }
 
   var body: some View {
-    Form {
-      LedgerFormTitle("Refund")
+    LedgerFormSheet(
+      "Refund", confirm: "Save Refund", canConfirm: !accountID.isEmpty, problem: problem, save: save
+    ) {
       if !title.isEmpty { LedgerFormNote("For \(title)") }
       TextField(
         "Amount", text: $amount,
@@ -214,22 +203,8 @@ struct RefundForm: View {
         title: "Into account", accounts: EntryAccounts.choices(accounts), selection: $accountID)
       EntryDateField(day: $day)
       TextField("Note (optional)", text: $note)
-      if let problem {
-        LedgerFormNote(problem, isProblem: true)
-      } else {
-        LedgerFormNote("Takes this off what you spent in its category. It isn't counted as income.")
-      }
-      HStack {
-        Button("Cancel", role: .cancel) { dismiss() }
-          .keyboardShortcut(.cancelAction)
-        Spacer()
-        Button("Save Refund") { save() }
-          .keyboardShortcut(.defaultAction)
-          .disabled(accountID.isEmpty)
-      }
+      LedgerFormNote("Takes this off what you spent in its category. It isn't counted as income.")
     }
-    .padding(20)
-    .frame(width: 420)
     .accessibilityElement(children: .contain)
   }
 

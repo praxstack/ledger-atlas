@@ -274,6 +274,22 @@ struct LedgerBrowserTests {
     #expect(browser.calendar(year: 2026, month: 3).isEmpty)
   }
 
+  @Test("the calendar's month limits its entries and totals, and is not an active filter")
+  func calendarMonthLimitsEntries() throws {
+    let browser = LedgerBrowser(transactions: try Self.sample())
+    let february = LedgerBrowseFilter(month: .init(year: 2026, month: 2))
+    #expect(!february.isActive)
+    let shown = browser.page(mode: .calendar, filter: february, pageIndex: 0)
+    let days = browser.calendar(year: 2026, month: 2)
+    #expect(shown.matchCount == days.reduce(0) { $0 + $1.count })
+    #expect(shown.entries.allSatisfy { $0.occurredAt.date.year == 2026 && $0.occurredAt.date.month == 2 })
+    // The strip of days is the whole month whichever month or day is being looked at.
+    #expect(browser.calendar(year: 2026, month: 2, filter: .init(month: .init(year: 2025, month: 1))) == days)
+    let empty = LedgerBrowseFilter(month: .init(year: 2026, month: 3))
+    #expect(browser.page(mode: .calendar, filter: empty, pageIndex: 0).matchCount == 0)
+    #expect(browser.totals(mode: .calendar, filter: empty).isEmpty)
+  }
+
   @Test("a 100,000-entry ledger stays paged and fast")
   func largeLedgerStaysPaged() throws {
     let units = ["USD", "EUR", "INR"]

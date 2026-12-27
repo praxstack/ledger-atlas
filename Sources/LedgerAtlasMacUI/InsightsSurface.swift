@@ -99,14 +99,12 @@ struct InsightsSurface: View {
     LedgerCardColumn(maxWidth: 820) {
       if let report {
         periodCard(report)
-        categoryCard("Expense by category", report.statistics.expenseCategories, report: report)
-        categoryCard("Income by category", report.statistics.incomeCategories, report: report)
+        categoryCard("Spending by category", report.statistics.expenseCategories, report: report)
+        categoryCard("Money in by category", report.statistics.incomeCategories, report: report)
         trendCard(report)
-        statementCard(report)
       }
-      accessibleTableCard
-      statusCard
-      exportCard
+      statementCard(report)
+      figuresCard
     }
     .task(id: reportKey) {
       guard let snapshot else {
@@ -167,7 +165,7 @@ struct InsightsSurface: View {
           Button {
             move(-1)
           } label: {
-            Image(systemName: "chevron.left").frame(width: 22, height: 22)
+            Image(systemName: "chevron.left")
           }
           .accessibilityLabel("Previous \(kind.title.lowercased())")
           Text(title)
@@ -178,7 +176,7 @@ struct InsightsSurface: View {
           Button {
             move(1)
           } label: {
-            Image(systemName: "chevron.right").frame(width: 22, height: 22)
+            Image(systemName: "chevron.right")
           }
           .accessibilityLabel("Next \(kind.title.lowercased())")
         }
@@ -200,16 +198,14 @@ struct InsightsSurface: View {
       }
       .accessibilityElement(children: .combine)
       HStack(alignment: .top, spacing: LedgerTheme.Space.xxl) {
-        figure("Income", s.income, report.unitCode)
-        figure("Expense", s.expense, report.unitCode)
+        figure("Money in", s.income, report.unitCode)
+        figure("Spending", s.expense, report.unitCode)
         if let balance = s.closingBalance {
           figure("Balance at end", balance.net, report.unitCode, negativeIsAlert: true)
         }
         Spacer(minLength: 0)
       }
-      Text(
-        "\(s.incomeCount) income and \(s.expenseCount) expense entries. Transfers (\(s.transferCount)) and adjustments (\(s.adjustmentCount)) move money between accounts and are not counted as income or expense."
-      )
+      Text(InsightsReport.makeup(s))
       .font(LedgerTheme.Typeface.caption)
       .foregroundStyle(LedgerTheme.inkTertiary)
       // About 70 characters a line; the full width ran to 115.
@@ -242,6 +238,7 @@ struct InsightsSurface: View {
     _ title: String, _ rows: [LedgerCategoryStatistic], report: InsightsReport
   ) -> some View {
     if !rows.isEmpty {
+      let rows = InsightsReport.byAmount(rows)
       let top = rows.filter { $0.depth == 0 }
       let largest = top.map(\.totalAmount).max().map(Self.double) ?? 0
       VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
@@ -255,7 +252,7 @@ struct InsightsSurface: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(
-              "\(row.name), \(money(row.totalAmount, report.unitCode)), \(row.totalCount) entries"
+              "\(row.name), \(money(row.totalAmount, report.unitCode)), \(ledgerCount(row.totalCount, "entry", "entries"))"
             )
             .accessibilityHint("Shows the entries behind this amount.")
             if row.id != rows.last?.id { LedgerRowDivider() }
@@ -290,11 +287,11 @@ struct InsightsSurface: View {
           .foregroundStyle(topLevel ? LedgerTheme.ink : LedgerTheme.inkSecondary)
           .lineLimit(1)
         Spacer(minLength: LedgerTheme.Space.s)
-        Text("\(row.totalCount)")
+        Text(ledgerCount(row.totalCount, "entry", "entries"))
           .font(LedgerTheme.Typeface.caption)
           .monospacedDigit()
           .foregroundStyle(LedgerTheme.inkTertiary)
-          .frame(minWidth: 28, alignment: .trailing)
+          .fixedSize()
         if let amount = try? CurrencyAmount(unitCode: report.unitCode, amount: row.totalAmount) {
           MoneyText(amount, size: .row, sign: .never, tone: topLevel ? .neutral : .secondary)
             .frame(minWidth: 120, alignment: .trailing)
@@ -313,30 +310,31 @@ struct InsightsSurface: View {
     .padding(.leading, CGFloat(row.depth) * LedgerTheme.Space.l)
     .padding(.vertical, LedgerTheme.Space.s)
     .contentShape(.rect)
+    .ledgerHoverHighlight(outset: LedgerTheme.Space.xs)
   }
 
   // MARK: Trend
 
   private func trendCard(_ report: InsightsReport) -> some View {
     VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
-      LedgerCardHeader("Trend") { Text("\(report.trend.count) \(report.kind == .year ? "years" : "months")") }
+      LedgerCardHeader("Trend") { Text(report.kind == .year ? ledgerCount(report.trend.count, "year", "years") : ledgerCount(report.trend.count, "month", "months")) }
       HStack(spacing: LedgerTheme.Space.l) {
-        legend("Income", LedgerTheme.positive)
-        legend("Expense", LedgerTheme.ink)
+        legend("Money in", LedgerTheme.positive)
+        legend("Spending", LedgerTheme.ink)
       }
       Chart {
         ForEach(report.trend) { point in
           BarMark(
             x: .value("Period", label(point.period.start, report.kind)),
             y: .value("Amount", Self.double(point.income)), width: .ratio(0.7))
-          .foregroundStyle(by: .value("Kind", "Income"))
-          .position(by: .value("Kind", "Income"))
+          .foregroundStyle(by: .value("Kind", "Money in"))
+          .position(by: .value("Kind", "Money in"))
           .cornerRadius(2.5)
           BarMark(
             x: .value("Period", label(point.period.start, report.kind)),
             y: .value("Amount", Self.double(point.expense)), width: .ratio(0.7))
-          .foregroundStyle(by: .value("Kind", "Expense"))
-          .position(by: .value("Kind", "Expense"))
+          .foregroundStyle(by: .value("Kind", "Spending"))
+          .position(by: .value("Kind", "Spending"))
           .cornerRadius(2.5)
         }
         // The period under the pointer: a rule through it and its figures beside it.
@@ -352,7 +350,7 @@ struct InsightsSurface: View {
         }
       }
       .chartXSelection(value: $trendSelection)
-      .chartForegroundStyleScale(["Income": LedgerTheme.positive, "Expense": LedgerTheme.ink])
+      .chartForegroundStyleScale(["Money in": LedgerTheme.positive, "Spending": LedgerTheme.ink])
       .chartLegend(.hidden)
       .chartXAxis {
         AxisMarks { _ in
@@ -373,23 +371,24 @@ struct InsightsSurface: View {
       }
       .frame(height: 180)
       .accessibilityElement(children: .ignore)
-      .accessibilityLabel("Trend chart, income and expense by \(report.kind == .year ? "year" : "month")")
+      .accessibilityLabel("Trend chart, money in and spending by \(report.kind == .year ? "year" : "month")")
       .accessibilityValue(trendSummary(report))
       Grid(alignment: .trailing, horizontalSpacing: LedgerTheme.Space.l, verticalSpacing: LedgerTheme.Space.s) {
         GridRow {
-          Text("Period").gridColumnAlignment(.leading)
-          Text("Income")
-          Text("Expense")
+          // The first column takes the spare room, so the table is as wide as the chart over it.
+          Text("Period").frame(maxWidth: .infinity, alignment: .leading)
+          Text("Money in")
+          Text("Spending")
           Text("Net")
         }
         .font(LedgerTheme.Typeface.captionEmphasis)
         .foregroundStyle(LedgerTheme.inkTertiary)
         ForEach(report.trend) { point in
           GridRow {
-            Text(label(point.period.start, report.kind))
+            Text(InsightsReport.title(of: point.period, kind: report.kind, formatter))
               .font(LedgerTheme.Typeface.secondary)
               .foregroundStyle(LedgerTheme.inkSecondary)
-              .gridColumnAlignment(.leading)
+              .frame(maxWidth: .infinity, alignment: .leading)
             trendFigure(point.income, report.unitCode)
             trendFigure(point.expense, report.unitCode)
             trendFigure(point.net, report.unitCode, negativeIsAlert: true)
@@ -401,20 +400,20 @@ struct InsightsSurface: View {
     .ledgerCard()
   }
 
-  /// Income, expense and net for the period under the pointer: a small solid card, so it stays
+  /// Money in, spending and net for the period under the pointer: a small solid card, so it stays
   /// sharp over the bars.
   private func trendReadout(_ point: LedgerTrendPoint, _ report: InsightsReport) -> some View {
     VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
-      Text(label(point.period.start, report.kind))
+      Text(InsightsReport.title(of: point.period, kind: report.kind, formatter))
         .font(LedgerTheme.Typeface.captionEmphasis)
         .foregroundStyle(LedgerTheme.inkSecondary)
       Grid(alignment: .trailing, horizontalSpacing: LedgerTheme.Space.m, verticalSpacing: LedgerTheme.Space.xxs) {
         GridRow {
-          Text("Income").gridColumnAlignment(.leading)
+          Text("Money in").gridColumnAlignment(.leading)
           trendFigure(point.income, report.unitCode)
         }
         GridRow {
-          Text("Expense")
+          Text("Spending")
           trendFigure(point.expense, report.unitCode)
         }
         GridRow {
@@ -440,7 +439,7 @@ struct InsightsSurface: View {
 
   private func trendSummary(_ report: InsightsReport) -> String {
     report.trend.map { point in
-      "\(label(point.period.start, report.kind)): income \(money(point.income, report.unitCode)), expense \(money(point.expense, report.unitCode))"
+      "\(InsightsReport.title(of: point.period, kind: report.kind, formatter)): money in \(money(point.income, report.unitCode)), spending \(money(point.expense, report.unitCode))"
     }.joined(separator: ". ")
   }
 
@@ -453,77 +452,63 @@ struct InsightsSurface: View {
 
   // MARK: Statement, table, status, export
 
-  private func statementCard(_ report: InsightsReport) -> some View {
-    let title = report.title(formatter)
-    return VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
-      LedgerCardHeader("Statement for \(title)")
-      Toggle("Hide category names in the PDF", isOn: $hideNamesInPDF)
-        .font(LedgerTheme.Typeface.secondary)
-        .foregroundStyle(LedgerTheme.ink)
+  /// Both PDFs in one place: the period on screen, and everything.
+  private func statementCard(_ report: InsightsReport?) -> some View {
+    VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
+      LedgerCardHeader("PDF statements")
       HStack(spacing: LedgerTheme.Space.s) {
-        Button("Export PDF for \(title)") {
-          exportPeriodPDF?(report, title, hideNamesInPDF)
+        if let report {
+          let title = report.title(formatter)
+          Button("Export PDF for \(title)") {
+            exportPeriodPDF?(report, title, hideNamesInPDF)
+          }
+          .buttonStyle(LedgerPrimaryButtonStyle())
+          .disabled(exportPeriodPDF == nil)
         }
-        .buttonStyle(LedgerPrimaryButtonStyle())
-        .disabled(exportPeriodPDF == nil)
+        Button("Export all-time PDF", action: exportPDF)
+          .buttonStyle(LedgerSecondaryButtonStyle())
+      }
+      if let report {
+        Toggle("Hide category names in the \(report.title(formatter)) PDF", isOn: $hideNamesInPDF)
+          .font(LedgerTheme.Typeface.secondary)
+          .foregroundStyle(LedgerTheme.ink)
       }
       if formatter.hidesAmounts {
         Text(LedgerProductSettings.hideAmountsExportNotice)
           .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
       }
-      Text("Snapshot \(report.statistics.snapshotDigest.prefix(16)). The screen and the PDF show the same snapshot.")
-        .font(LedgerTheme.Typeface.caption)
-        .foregroundStyle(LedgerTheme.inkTertiary)
-        .textSelection(.enabled)
     }
     .ledgerCard()
   }
 
-  private var accessibleTableCard: some View {
-    VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
-      LedgerCardHeader("Accessible table")
+  /// The whole ledger's figures as text, folded: they repeat what the cards show, for anyone who
+  /// wants to copy them or check the ledger's make-up.
+  private var figuresCard: some View {
+    LedgerDisclosureCard(
+      "All-time figures", detail: "Every total as text, and what this ledger is made of"
+    ) {
       // The table is every figure again as text, so while amounts are hidden it says so
       // instead of showing a wall of masks (#173).
       let shownTable = formatter.hidesAmounts ? LedgerProductSettings.hiddenTableNotice : table
-      Text(shownTable)
-        .font(LedgerTheme.Typeface.mono)
-        .foregroundStyle(LedgerTheme.ink)
-        .textSelection(.enabled)
-        .accessibilityLabel(shownTable)
-        .accessibilityAddTraits(.isStaticText)
-    }
-    .ledgerCard()
-  }
-
-  private var statusCard: some View {
-    VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
-      LedgerCardHeader("Status")
-      VStack(alignment: .leading, spacing: 0) {
-        ForEach(rows) { row in
-          LedgerKeyValue(row.title, row.detail)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(row.title), \(row.detail)")
-          if row.id != rows.last?.id { LedgerRowDivider() }
+      VStack(alignment: .leading, spacing: LedgerTheme.Space.l) {
+        Text(shownTable)
+          .font(LedgerTheme.Typeface.mono)
+          .foregroundStyle(LedgerTheme.ink)
+          .textSelection(.enabled)
+          .accessibilityLabel(shownTable)
+          .accessibilityAddTraits(.isStaticText)
+        VStack(alignment: .leading, spacing: 0) {
+          ForEach(rows) { row in
+            LedgerKeyValue(row.title, row.detail)
+              .accessibilityElement(children: .combine)
+              .accessibilityLabel("\(row.title), \(row.detail)")
+            if row.id != rows.last?.id { LedgerRowDivider() }
+          }
         }
-      }
-      .padding(.horizontal, LedgerTheme.Space.m)
-      .ledgerGroupBox()
-    }
-    .ledgerCard()
-  }
-
-  private var exportCard: some View {
-    VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
-      LedgerCardHeader("Export")
-      Button("Export PDF statement", action: exportPDF)
-        .buttonStyle(LedgerSecondaryButtonStyle())
-        .accessibilityLabel("Export PDF statement")
-      if formatter.hidesAmounts {
-        Text(LedgerProductSettings.hideAmountsExportNotice)
-          .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
+        .padding(.horizontal, LedgerTheme.Space.m)
+        .ledgerGroupBox()
       }
     }
-    .ledgerCard()
   }
 
   private func money(_ value: ExactDecimal, _ unit: String) -> String {
@@ -531,9 +516,9 @@ struct InsightsSurface: View {
       ?? formatter.plain(value, unitCode: unit)
   }
 
+  /// The chart's axis: "Nov", or "2026" for years. Six months in a row never share a name.
   private func label(_ start: SourceLocalDate, _ kind: InsightsPeriodKind) -> String {
-    kind == .year
-      ? String(start.year) : String(format: "%04d-%02d", start.year, start.month)
+    kind == .year ? String(start.year) : formatter.shortMonth(start)
   }
 
   private func move(_ offset: Int) {
@@ -577,7 +562,7 @@ struct InsightsDrillDown: View {
             Text(formatter.date(draft.occurredAt.localDateTime.date))
               .font(LedgerTheme.Typeface.bodyEmphasis)
               .foregroundStyle(LedgerTheme.ink)
-            Text(draft.note ?? draft.reportCategoryID.flatMap { names[$0] } ?? draft.kindName)
+            Text(draft.note ?? draft.reportCategoryID.flatMap { names[$0] } ?? draft.kindName.capitalized)
               .font(LedgerTheme.Typeface.caption)
               .foregroundStyle(LedgerTheme.inkTertiary)
               .lineLimit(1)

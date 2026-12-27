@@ -231,7 +231,7 @@ extension LedgerJourney {
       "These accounts use different currencies. Enter the amount received too."
     case LedgerStore.Error.revisionConflict:
       "This transaction changed since you opened it. Close this form and edit it again."
-    default: "Not saved. Nothing was changed; everything you typed is still here."
+    default: FormText.notSaved(for: error)
     }
   }
 }

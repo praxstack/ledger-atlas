@@ -39,6 +39,24 @@ private func answers(_ url: URL) async -> Bool {
   #expect(await answers(again))
 }
 
+/// #195: a lock or a stop while the listener is coming up ends the start, instead of leaving
+/// "Starting…" on screen or a pairing link nothing answers.
+@MainActor
+@Test func lockingWhileThePortalStartsEndsTheStart() async throws {
+  let controller = LedgerPortalController(portal: LedgerWebPortal(idleTimeout: 60))
+  defer { controller.stop() }
+  let start = Task { try await controller.start(scope: .thisMac, ledger: ledger("a"), pages: pages) }
+  await Task.yield()  // the start runs up to its wait for the listener
+  controller.lockDidChange(isLocked: true)
+  await #expect(throws: LedgerPortalController.Error.locked) { _ = try await start.value }
+  #expect(!controller.isRunning)
+
+  // The next start isn't blocked by the one that was cut off.
+  controller.lockDidChange(isLocked: false)
+  let url = try await controller.start(scope: .thisMac, ledger: ledger("a"), pages: pages)
+  #expect(await answers(url))
+}
+
 @MainActor
 @Test func portalStopsWhenADifferentLedgerOpensOrTheLedgerCloses() async throws {
   let controller = LedgerPortalController(portal: LedgerWebPortal(idleTimeout: 60))

@@ -115,6 +115,7 @@ if grep -q "toolbar at .*: hidden" "$LOG"; then FAULT="a toolbar button is in th
 grep -q "import check: backup recognised true" "$LOG" || { echo "import check: Open Ledger did not recognise the backup"; exit 1; }
 grep -q "import check: approve imported, 1 transactions" "$LOG" || { echo "import check: the import did not finish"; exit 1; }
 grep -q "import check: reopen opened failure=none" "$LOG" || { echo "import check: the imported ledger did not reopen"; exit 1; }
+grep -q "import check: deleted 1 of 1 imported" "$LOG" || { echo "import check: an imported entry could not be deleted"; exit 1; }
 
 # Second launch: a full-size made-up backup (7,500 entries, like a real phone's), imported and
 # reopened by the shipped app. The app can only read its own container, so the backup goes in
@@ -137,6 +138,8 @@ cat "$FULL_LOG"
 grep -q "import check: backup recognised true" "$FULL_LOG" || { echo "full-size import: backup not recognised"; exit 1; }
 grep -q "import check: approve imported, $EXPECTED transactions" "$FULL_LOG" || { echo "full-size import: the import did not finish with $EXPECTED transactions"; exit 1; }
 grep -q "import check: reopen opened failure=none" "$FULL_LOG" || { echo "full-size import: the imported ledger did not reopen"; exit 1; }
+# One ordinary entry and one transfer, as the backup brought them.
+grep -q "import check: deleted 2 of 2 imported" "$FULL_LOG" || { echo "full-size import: an imported entry could not be deleted"; exit 1; }
 # Loose time limits, so a large slowdown fails CI. The times are seconds since the check began
 # (on Linux: about 95 s to import and 130 s to reopen).
 elapsed() { grep -o "import check: $1 .* after [0-9.]*s" "$FULL_LOG" | sed -E 's/.* after ([0-9]+)\..*/\1/'; }

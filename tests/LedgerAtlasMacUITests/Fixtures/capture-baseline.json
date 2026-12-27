@@ -82,62 +82,62 @@
   "09-accounts.overview-upper.cards.totals-dark.png" : {
     "lines" : 264,
     "looks" : "82e262c3c3c3e3a0",
-    "text" : "7b06eb0db0c9a7a7c45a033a0c1093bbf65039f623ddecf1baa98620f1bdc5a8"
+    "text" : "da65149ccea121bad4649f0bba70c11e67c21263fa2c64f789480988adf15122"
   },
   "09-accounts.overview-upper.cards.totals-light.png" : {
     "lines" : 264,
     "looks" : "923cbc3430301192",
-    "text" : "7b06eb0db0c9a7a7c45a033a0c1093bbf65039f623ddecf1baa98620f1bdc5a8"
+    "text" : "da65149ccea121bad4649f0bba70c11e67c21263fa2c64f789480988adf15122"
   },
   "10-accounts.overview-cards.savings.groups-dark.png" : {
     "lines" : 266,
     "looks" : "82e262c3c3c3c3a8",
-    "text" : "caa56e8f616fdc2e8d34d41436088cb43031961733f56bf1d87d0f6c4a5a1fab"
+    "text" : "b8a55ffd54a610da7bfa393adddae2b9d17d68c4889d74aba6609e0bcc232d79"
   },
   "10-accounts.overview-cards.savings.groups-light.png" : {
     "lines" : 266,
     "looks" : "923cbc3430301092",
-    "text" : "caa56e8f616fdc2e8d34d41436088cb43031961733f56bf1d87d0f6c4a5a1fab"
+    "text" : "b8a55ffd54a610da7bfa393adddae2b9d17d68c4889d74aba6609e0bcc232d79"
   },
   "11-accounts.overview-lower.groups.active_scroll-dark.png" : {
     "lines" : 265,
     "looks" : "82e262c2c3c3c3a0",
-    "text" : "064efe3ac4cb05eef880e05665c76d4aab9b49a00c6abfded3a391791b08449a"
+    "text" : "2c07e349e92ccd76f602f09e0734b7c4281e2b123af8aa51632c372bd3a00c79"
   },
   "11-accounts.overview-lower.groups.active_scroll-light.png" : {
     "lines" : 265,
     "looks" : "923cbc3030301092",
-    "text" : "064efe3ac4cb05eef880e05665c76d4aab9b49a00c6abfded3a391791b08449a"
+    "text" : "2c07e349e92ccd76f602f09e0734b7c4281e2b123af8aa51632c372bd3a00c79"
   },
   "12-accounts.overview-restored.chrome-dark.png" : {
     "lines" : 264,
     "looks" : "82e262c3c3c3e3a0",
-    "text" : "7b06eb0db0c9a7a7c45a033a0c1093bbf65039f623ddecf1baa98620f1bdc5a8"
+    "text" : "da65149ccea121bad4649f0bba70c11e67c21263fa2c64f789480988adf15122"
   },
   "12-accounts.overview-restored.chrome-light.png" : {
     "lines" : 264,
     "looks" : "923cbc3430301192",
-    "text" : "7b06eb0db0c9a7a7c45a033a0c1093bbf65039f623ddecf1baa98620f1bdc5a8"
+    "text" : "da65149ccea121bad4649f0bba70c11e67c21263fa2c64f789480988adf15122"
   },
   "13-accounts.overview-investments.others.boundary-dark.png" : {
     "lines" : 265,
     "looks" : "82e262c2c3c3c3a0",
-    "text" : "064efe3ac4cb05eef880e05665c76d4aab9b49a00c6abfded3a391791b08449a"
+    "text" : "2c07e349e92ccd76f602f09e0734b7c4281e2b123af8aa51632c372bd3a00c79"
   },
   "13-accounts.overview-investments.others.boundary-light.png" : {
     "lines" : 265,
     "looks" : "923cbc3030301092",
-    "text" : "064efe3ac4cb05eef880e05665c76d4aab9b49a00c6abfded3a391791b08449a"
+    "text" : "2c07e349e92ccd76f602f09e0734b7c4281e2b123af8aa51632c372bd3a00c79"
   },
   "14-accounts.account_info-existing.edit-dark.png" : {
     "lines" : 173,
     "looks" : "82e260e3e1c362a0",
-    "text" : "44b8967fe4c0e711864f8802d471ab2a19f93d73b333cbdb4edcc3cec73b3bdf"
+    "text" : "265cc282d80b745e5422909b30015ace2e0f79f10f142aeb7e0b7ea5599b4e1e"
   },
   "14-accounts.account_info-existing.edit-light.png" : {
     "lines" : 173,
     "looks" : "823cb8787830119a",
-    "text" : "44b8967fe4c0e711864f8802d471ab2a19f93d73b333cbdb4edcc3cec73b3bdf"
+    "text" : "265cc282d80b745e5422909b30015ace2e0f79f10f142aeb7e0b7ea5599b4e1e"
   },
   "15-settings.configuration-index-dark.png" : {
     "lines" : 286,
@@ -152,72 +152,72 @@
   "16-settings.accounts-index-dark.png" : {
     "lines" : 286,
     "looks" : "82e262c7c7c7e6a0",
-    "text" : "5278c648f897fb7dbd7abd575898d9ae3b905c3abc327e53e6a2ebc231107326"
+    "text" : "16717f3620aebcdbf8cd7af39db9a6523d740c26c5f27ffd793536f7a3fcdc63"
   },
   "16-settings.accounts-index-light.png" : {
     "lines" : 286,
     "looks" : "923cb8303030199a",
-    "text" : "5278c648f897fb7dbd7abd575898d9ae3b905c3abc327e53e6a2ebc231107326"
+    "text" : "16717f3620aebcdbf8cd7af39db9a6523d740c26c5f27ffd793536f7a3fcdc63"
   },
   "17-settings.account_groups-edit.reorder.protected-dark.png" : {
     "lines" : 288,
     "looks" : "82e262c6c7c7c3a0",
-    "text" : "700ab66c6463ead13535a1fbfe470bfb0c9a9646d3812719858f9e914006f3c1"
+    "text" : "bdd399f25c25f3bb8b8dba8bcfb437e528afa51658fe95d851258f140cb49f72"
   },
   "17-settings.account_groups-edit.reorder.protected-light.png" : {
     "lines" : 288,
     "looks" : "923cb8313030189a",
-    "text" : "700ab66c6463ead13535a1fbfe470bfb0c9a9646d3812719858f9e914006f3c1"
+    "text" : "bdd399f25c25f3bb8b8dba8bcfb437e528afa51658fe95d851258f140cb49f72"
   },
   "18-settings.account_list-upper.hidden_variant-dark.png" : {
     "lines" : 286,
     "looks" : "82e262c7c7c7e6a0",
-    "text" : "5278c648f897fb7dbd7abd575898d9ae3b905c3abc327e53e6a2ebc231107326"
+    "text" : "16717f3620aebcdbf8cd7af39db9a6523d740c26c5f27ffd793536f7a3fcdc63"
   },
   "18-settings.account_list-upper.hidden_variant-light.png" : {
     "lines" : 286,
     "looks" : "923cb8303030199a",
-    "text" : "5278c648f897fb7dbd7abd575898d9ae3b905c3abc327e53e6a2ebc231107326"
+    "text" : "16717f3620aebcdbf8cd7af39db9a6523d740c26c5f27ffd793536f7a3fcdc63"
   },
   "19-settings.account_list-tail-dark.png" : {
     "lines" : 287,
     "looks" : "82e262c6c7c7c3a2",
-    "text" : "bcd1c6027bbb508230251299de08407bb79d5ccbd2bdfabb6c111e4355550087"
+    "text" : "e19f7ab606503ffecc83cecec2fcc1d383dd999f0672d82fe7ca000ff6e24fbc"
   },
   "19-settings.account_list-tail-light.png" : {
     "lines" : 287,
     "looks" : "923cb8313030109a",
-    "text" : "bcd1c6027bbb508230251299de08407bb79d5ccbd2bdfabb6c111e4355550087"
+    "text" : "e19f7ab606503ffecc83cecec2fcc1d383dd999f0672d82fe7ca000ff6e24fbc"
   },
   "20-accounts.add-group_picker.open-dark.png" : {
-    "lines" : 171,
-    "looks" : "82e260e3f3c762a0",
-    "text" : "571cc4e446a34f6e06d296ba244e48f3ac514acac13538772032850485531464"
+    "lines" : 179,
+    "looks" : "82e270f3f1d366a0",
+    "text" : "f4480845ef15b78e56f0d686b2c152e1a78d6419481abf68be607d8d65c2c4ba"
   },
   "20-accounts.add-group_picker.open-light.png" : {
-    "lines" : 171,
-    "looks" : "823cb8786830119a",
-    "text" : "571cc4e446a34f6e06d296ba244e48f3ac514acac13538772032850485531464"
+    "lines" : 179,
+    "looks" : "821cb8686828119a",
+    "text" : "f4480845ef15b78e56f0d686b2c152e1a78d6419481abf68be607d8d65c2c4ba"
   },
   "21-accounts.add-name.focused-dark.png" : {
-    "lines" : 171,
-    "looks" : "82e260e3f3c762a0",
-    "text" : "571cc4e446a34f6e06d296ba244e48f3ac514acac13538772032850485531464"
+    "lines" : 179,
+    "looks" : "82e270f3f1d366a0",
+    "text" : "f4480845ef15b78e56f0d686b2c152e1a78d6419481abf68be607d8d65c2c4ba"
   },
   "21-accounts.add-name.focused-light.png" : {
-    "lines" : 171,
-    "looks" : "823cb8786830119a",
-    "text" : "571cc4e446a34f6e06d296ba244e48f3ac514acac13538772032850485531464"
+    "lines" : 179,
+    "looks" : "821cb8686828119a",
+    "text" : "f4480845ef15b78e56f0d686b2c152e1a78d6419481abf68be607d8d65c2c4ba"
   },
   "22-accounts.account_info-savings.edit-dark.png" : {
     "lines" : 173,
     "looks" : "82e260f3e1c362a0",
-    "text" : "8e1c97761dbcf2f1f83a573fe6cb923cffb80fbc471aa2ef65269172b65026a6"
+    "text" : "42c8f037e4d7da1e830346050f0fb936b12a4e4274deb28cd6b7ee4fad85eeeb"
   },
   "22-accounts.account_info-savings.edit-light.png" : {
     "lines" : 173,
     "looks" : "823cb8787830119a",
-    "text" : "8e1c97761dbcf2f1f83a573fe6cb923cffb80fbc471aa2ef65269172b65026a6"
+    "text" : "42c8f037e4d7da1e830346050f0fb936b12a4e4274deb28cd6b7ee4fad85eeeb"
   },
   "23-security.set_passcode-first_entry.empty-dark.png" : {
     "lines" : 163,
@@ -292,12 +292,12 @@
   "key-empty-dark.png" : {
     "lines" : 69,
     "looks" : "8699b81919989880",
-    "text" : "2bc4c88e679571d69f376c41b3617a1a1e7d2058392145089ab0befee2cad6c2"
+    "text" : "3694de7f552e110f83a8924202ba155ee684c74bd5a7b50c599a841a774a49f2"
   },
   "key-empty-light.png" : {
     "lines" : 69,
     "looks" : "9a67c78787434782",
-    "text" : "2bc4c88e679571d69f376c41b3617a1a1e7d2058392145089ab0befee2cad6c2"
+    "text" : "3694de7f552e110f83a8924202ba155ee684c74bd5a7b50c599a841a774a49f2"
   },
   "key-entry-suggestion-dark.png" : {
     "lines" : 22,

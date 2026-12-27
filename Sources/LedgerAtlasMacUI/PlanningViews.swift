@@ -4,25 +4,6 @@ import LedgerCore
 import LedgerStore
 import SwiftUI
 
-/// The end of every form: what is wrong, then Cancel and Save.
-struct LedgerFormButtons: View {
-  let problem: String?
-  let title: String
-  let save: () -> Void
-  @Environment(\.dismiss) private var dismiss
-
-  var body: some View {
-    if let problem { LedgerFormNote(problem, isProblem: true) }
-    HStack {
-      Button("Cancel", role: .cancel) { dismiss() }
-        .keyboardShortcut(.cancelAction)
-      Spacer()
-      Button(title, action: save)
-        .keyboardShortcut(.defaultAction)
-    }
-  }
-}
-
 /// An amount as typed. With amounts hidden a field that is being changed starts empty.
 struct LedgerAmountField: View {
   let title: String
@@ -62,6 +43,8 @@ struct RecurrenceView: View {
   @State private var form: FormRequest?
   @State private var result: LedgerJourney.DueEntriesResult?
   @State private var problem: String?
+  /// New was pressed while read-only: the form opens once editing has begun.
+  @State private var opensFormWhenEditing = false
 
   /// One opening of the form: a new rule, or the rule being changed.
   private struct FormRequest: Identifiable {
@@ -79,6 +62,11 @@ struct RecurrenceView: View {
       }.count
   }
 
+  /// What went wrong last, here or elsewhere, or a result that left something out.
+  private var failure: String? {
+    problem ?? lastFailure ?? result.flatMap { $0.problems.isEmpty ? nil : $0.message }
+  }
+
   var body: some View {
     let today = upcoming?.today ?? LedgerPeriodRule.today(in: timeZone)
     let due = Self.dueCount(upcoming)
@@ -91,40 +79,47 @@ struct RecurrenceView: View {
             .frame(width: 320)
         }
       }
-      LedgerActionBar {
-        if isEditing {
-          Button("New recurrence") { form = FormRequest() }.buttonStyle(LedgerPrimaryButtonStyle())
-          if due > 0 {
-            Button(due == 1 ? "Add 1 due entry" : "Add all \(due) due entries") {
-              problem = nil
-              result = onGenerate(nil, today)
+      if state.isLoaded, failure != nil || result != nil || (isEditing && !rules.isEmpty) {
+        LedgerActionBar {
+          if isEditing, !rules.isEmpty {
+            Button("New recurrence") { form = FormRequest() }
+              .buttonStyle(LedgerPrimaryButtonStyle())
+            if due > 0 {
+              Button(due == 1 ? "Add 1 due entry" : "Add all \(due) due entries") {
+                problem = nil
+                result = onGenerate(nil, today)
+              }
+              .buttonStyle(LedgerSecondaryButtonStyle())
             }
-            .buttonStyle(LedgerSecondaryButtonStyle())
           }
-        } else if !rules.isEmpty || state.isLoaded {
-          Button("Begin editing", action: beginEditing).buttonStyle(LedgerSecondaryButtonStyle())
-        } else {
-          Button("Open Ledger…", action: open).buttonStyle(LedgerPrimaryButtonStyle())
-        }
-        if let failure = problem ?? lastFailure {
-          LedgerStatusLine(failure: failure)
-        } else if let result {
-          if result.problems.isEmpty {
+          if let failure {
+            LedgerStatusLine(failure: failure)
+          } else if let result {
             LedgerStatusLine(status: result.message)
-          } else {
-            LedgerStatusLine(failure: result.message)
           }
         }
       }
     }
+    .ledgerEditToolbar(
+      "recurring entries", isShown: !isEditing && state.isLoaded && !rules.isEmpty, begin: beginEditing)
     .ledgerCanvas()
     .navigationTitle("Recurring")
+    .ledgerOpensForm($opensFormWhenEditing, isEditing: isEditing) { form = FormRequest() }
     .sheet(item: $form) { request in
       RecurrenceForm(
         accounts: accounts, categories: categories, rule: request.rule,
         entered: request.rule.flatMap { entered[$0.id] } ?? [], today: today,
         hidesAmounts: formatter.hidesAmounts,
         onSave: { request.rule == nil ? onCreate($0) : onUpdate($0) })
+    }
+  }
+
+  private func startNew() {
+    if isEditing {
+      form = FormRequest()
+    } else {
+      opensFormWhenEditing = true
+      beginEditing()
     }
   }
 
@@ -138,7 +133,9 @@ struct RecurrenceView: View {
       PlanningEmptyView(
         title: "Nothing recurring yet", systemImage: "repeat",
         message: "Set up rent, salary and subscriptions once. When one is due, add it here with one click.",
-        state: state, isEditing: isEditing, failure: lastFailure, open: open)
+        newTitle: "New recurrence",
+        canCreate: PlanningEmptyView.canCreate(accounts: accounts, categories: categories),
+        state: state, failure: lastFailure, create: startNew, open: open)
     } else {
       List(rules, id: \.id) { rule in
         RecurrenceRow(
@@ -278,8 +275,10 @@ private struct RecurrenceForm: View {
   }
 
   var body: some View {
-    Form {
-      LedgerFormTitle(rule == nil ? "New recurring entry" : "Edit recurring entry")
+    LedgerFormSheet(
+      rule == nil ? "New recurring entry" : "Edit recurring entry",
+      confirm: rule == nil ? "Create" : "Save", width: 460, problem: problem, save: save
+    ) {
       Picker("Type", selection: $fields.kind) {
         Text("Expense").tag(LedgerEntryType.expense)
         Text("Income").tag(LedgerEntryType.income)
@@ -296,10 +295,7 @@ private struct RecurrenceForm: View {
       if rule != nil {
         LedgerFormNote("Changes what is added from now on. Entries already added stay as they are.")
       }
-      LedgerFormButtons(problem: problem, title: rule == nil ? "Create" : "Save", save: save)
     }
-    .padding(20)
-    .frame(width: 460)
     .onChange(of: fields.kind) { _, kind in
       let wanted: LedgerCategoryKind = kind == .income ? .income : .expense
       if categories.first(where: { $0.id == fields.categoryID })?.kind != wanted {
@@ -370,14 +366,18 @@ struct InstallmentsView: View {
     let payments: Int
   }
   @State private var showingForm = false
+  /// New was pressed while read-only: the form opens once editing has begun.
+  @State private var opensFormWhenEditing = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       if plans.isEmpty {
         PlanningEmptyView(
-          title: "No installment plans", systemImage: "calendar.badge.clock",
+          title: "No installment plans yet", systemImage: "calendar.badge.clock",
           message: "Split one purchase into exact monthly entries that add up to the price.",
-          state: state, isEditing: isEditing, failure: lastFailure, open: open)
+          newTitle: "New installment plan",
+          canCreate: PlanningEmptyView.canCreate(accounts: accounts, categories: categories),
+          state: state, failure: lastFailure, create: startNew, open: open)
       } else {
         let progress = today.map {
           PlanningInsights.installmentProgress(plans: plans, transactions: transactions, today: $0)
@@ -411,19 +411,20 @@ struct InstallmentsView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
       }
-      LedgerActionBar {
-        if isEditing {
-          Button("New installment plan") { showingForm = true }.buttonStyle(LedgerPrimaryButtonStyle())
-        } else if !plans.isEmpty || state.isLoaded {
-          Button("Begin editing", action: beginEditing).buttonStyle(LedgerSecondaryButtonStyle())
-        } else {
-          Button("Open Ledger…", action: open).buttonStyle(LedgerPrimaryButtonStyle())
+      if state.isLoaded, lastFailure != nil || (isEditing && !plans.isEmpty) {
+        LedgerActionBar {
+          if isEditing, !plans.isEmpty {
+            Button("New installment plan") { showingForm = true }.buttonStyle(LedgerPrimaryButtonStyle())
+          }
+          LedgerStatusLine(failure: lastFailure)
         }
-        if let lastFailure { LedgerStatusLine(failure: lastFailure) }
       }
     }
+    .ledgerEditToolbar(
+      "installment plans", isShown: !isEditing && state.isLoaded && !plans.isEmpty, begin: beginEditing)
     .ledgerCanvas()
     .navigationTitle("Installments")
+    .ledgerOpensForm($opensFormWhenEditing, isEditing: isEditing) { showingForm = true }
     .sheet(isPresented: $showingForm) {
       InstallmentForm(accounts: accounts, categories: categories, onSave: onCreate)
     }
@@ -439,6 +440,15 @@ struct InstallmentsView: View {
       Button("Keep plan", role: .cancel) { cancelling = nil }
     } message: { item in
       Text(Self.cancelMessage(payments: item.payments))
+    }
+  }
+
+  private func startNew() {
+    if isEditing {
+      showingForm = true
+    } else {
+      opensFormWhenEditing = true
+      beginEditing()
     }
   }
 
@@ -566,8 +576,7 @@ private struct InstallmentForm: View {
   }
 
   var body: some View {
-    Form {
-      LedgerFormTitle("New installment plan")
+    LedgerFormSheet("New installment plan", confirm: "Create", problem: problem, save: save) {
       LedgerAmountField(title: "Total amount", text: $fields.principal)
       TextField("Number of monthly payments", text: $fields.count)
       EntryAccountPicker(
@@ -576,9 +585,7 @@ private struct InstallmentForm: View {
         categories: categories, kind: .expense, selection: $fields.categoryID)
       EntryDateField("First payment", day: $fields.firstDay)
       LedgerFormNote("Adds every payment now, one a month, adding up to exactly the total.")
-      LedgerFormButtons(problem: problem, title: "Create", save: save)
     }
-    .padding(20).frame(width: 420)
     .accessibilityElement(children: .contain)
   }
 
@@ -612,9 +619,9 @@ struct BudgetsView: View {
   let open: () -> Void
   @State private var form: FormRequest?
   @State private var problem: String?
-  @State private var suggestionWhenEditing: PlanningInsights.BudgetSuggestion?
-  /// Forgets `suggestionWhenEditing` when editing doesn't begin.
-  @State private var expiry: Task<Void, Never>?
+  /// A form was asked for while read-only: `formWhenEditing` opens once editing has begun.
+  @State private var opensFormWhenEditing = false
+  @State private var formWhenEditing: FormRequest?
 
   /// One opening of the budget form: empty, filled in from a suggestion, or for a change.
   private struct FormRequest: Identifiable {
@@ -649,8 +656,11 @@ struct BudgetsView: View {
     VStack(alignment: .leading, spacing: 0) {
       if budgets.isEmpty {
         PlanningEmptyView(
-          title: "No budgets", message: "Create a category budget and choose whether unused amounts roll over.",
-          state: state, isEditing: isEditing, failure: lastFailure, open: open)
+          title: "No budgets yet",
+          message: "Set what a category may cost each month, and see how much is left as you spend.",
+          newTitle: "New budget",
+          canCreate: PlanningEmptyView.canCreate(accounts: accounts, categories: categories),
+          state: state, failure: lastFailure, create: { start() }, open: open)
         // The first step, made from what the ledger already shows.
         if let nextBudget {
           BudgetSuggestionRow(suggestion: nextBudget) { start(nextBudget) }
@@ -680,7 +690,8 @@ struct BudgetsView: View {
             let days = PlanningInsights.spendingByDay(
               categoryIDs: summary.categoryIDs, unit: summary.available.unitCode, from: period.start,
               through: period.end, transactions: transactions, accounts: accounts)
-            if !days.isEmpty {
+            // Nothing spent yet this period: an empty chart would say less than no card.
+            if days.contains(where: { OverviewModel.double($0.spent) != 0 }) {
               BudgetDaysCard(days: days, summary: summary).modifier(LedgerCardRow())
             }
           }
@@ -692,17 +703,17 @@ struct BudgetsView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
       }
-      LedgerActionBar {
-        if isEditing {
-          Button("New budget") { form = FormRequest() }.buttonStyle(LedgerPrimaryButtonStyle())
-        } else if !budgets.isEmpty || state.isLoaded {
-          Button("Begin editing", action: beginEditing).buttonStyle(LedgerSecondaryButtonStyle())
-        } else {
-          Button("Open Ledger…", action: open).buttonStyle(LedgerPrimaryButtonStyle())
+      if state.isLoaded, problem ?? lastFailure != nil || (isEditing && !budgets.isEmpty) {
+        LedgerActionBar {
+          if isEditing, !budgets.isEmpty {
+            Button("New budget") { start() }.buttonStyle(LedgerPrimaryButtonStyle())
+          }
+          LedgerStatusLine(failure: problem ?? lastFailure)
         }
-        if let failure = problem ?? lastFailure { LedgerStatusLine(failure: failure) }
       }
     }
+    .ledgerEditToolbar(
+      "budgets", isShown: !isEditing && state.isLoaded && !budgets.isEmpty, begin: beginEditing)
     .ledgerCanvas()
     .navigationTitle("Budgets")
     .sheet(item: $form) { request in
@@ -712,11 +723,7 @@ struct BudgetsView: View {
         hidesAmounts: formatter.hidesAmounts,
         onSave: { request.budget == nil ? onCreate($0) : onUpdate($0) })
     }
-    .onChange(of: isEditing) { _, editing in
-      guard editing, let suggestion = suggestionWhenEditing else { return }
-      suggestionWhenEditing = nil
-      form = FormRequest(suggestion: suggestion)
-    }
+    .ledgerOpensForm($opensFormWhenEditing, isEditing: isEditing) { form = formWhenEditing }
   }
 
   /// The currency most open accounts use, for a suggestion before there is any budget.
@@ -732,20 +739,16 @@ struct BudgetsView: View {
       unit: unit, today: today)
   }
 
-  /// Opens the form filled in with the suggestion. Read-only, it begins editing first.
-  private func start(_ suggestion: PlanningInsights.BudgetSuggestion) {
+  /// Opens the form, filled in when it starts from a suggestion. Read-only, it begins editing
+  /// first.
+  private func start(_ suggestion: PlanningInsights.BudgetSuggestion? = nil) {
+    let request = FormRequest(suggestion: suggestion)
     if isEditing {
-      form = FormRequest(suggestion: suggestion)
-      return
-    }
-    suggestionWhenEditing = suggestion
-    expiry?.cancel()
-    beginEditing()
-    // If editing can't begin (ledger busy or locked), forget the request, so a later Begin
-    // editing never pops the form up unasked.
-    expiry = Task {
-      try? await Task.sleep(for: .seconds(3))
-      if !Task.isCancelled { suggestionWhenEditing = nil }
+      form = request
+    } else {
+      formWhenEditing = request
+      opensFormWhenEditing = true
+      beginEditing()
     }
   }
 
@@ -1271,8 +1274,10 @@ private struct BudgetForm: View {
   }
 
   var body: some View {
-    Form {
-      LedgerFormTitle(budget == nil ? "New budget" : "Edit budget")
+    LedgerFormSheet(
+      budget == nil ? "New budget" : "Edit budget", confirm: budget == nil ? "Create" : "Save",
+      width: 440, problem: problem, save: save
+    ) {
       Picker("Category", selection: $fields.categoryID) {
         if fields.categoryID.isEmpty { Text("Choose category…").tag("") }
         ForEach(
@@ -1301,9 +1306,7 @@ private struct BudgetForm: View {
       if budget != nil, fields.rollover {
         LedgerFormNote("What rolls over is worked out again, from the start and with this limit.")
       }
-      LedgerFormButtons(problem: problem, title: budget == nil ? "Create" : "Save", save: save)
     }
-    .padding(20).frame(width: 440)
     .accessibilityElement(children: .contain)
   }
 
@@ -1317,21 +1320,40 @@ private struct BudgetForm: View {
   }
 }
 
+/// A planning screen with nothing on it yet: what it is for and the button that makes the first
+/// one, or why there is no ledger.
 private struct PlanningEmptyView: View {
   let title: String
   var systemImage = "calendar.badge.plus"
-  /// What the screen is for, then how to start.
   let message: String
-  var action = "Begin editing to add one."
+  /// "New budget".
+  let newTitle: String
+  /// These all record into an account and a category.
+  let canCreate: Bool
   let state: LedgerSession.State
-  let isEditing: Bool
   let failure: String?
+  let create: () -> Void
   let open: () -> Void
 
   var body: some View {
-    LedgerSessionEmptyState(
-      state: state, title: title, systemImage: systemImage,
-      message: isEditing ? message : "\(message) \(action)", failure: failure, open: open)
+    if state.isLoaded {
+      LedgerEmptyState(
+        title, systemImage: systemImage,
+        message: canCreate ? message : "\(message) Add an account and a category first."
+      ) {
+        Button(newTitle, action: create)
+          .buttonStyle(LedgerPrimaryButtonStyle())
+          .disabled(!canCreate)
+      }
+    } else {
+      LedgerSessionEmptyState(
+        state: state, title: title, systemImage: systemImage, message: "", failure: failure, open: open)
+    }
+  }
+
+  static func canCreate(accounts: [LedgerAccount], categories: [LedgerCategory]) -> Bool {
+    accounts.contains { $0.lifecycle == .active }
+      && categories.contains { $0.lifecycle == .active && !$0.hidden }
   }
 }
 

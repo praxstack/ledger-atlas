@@ -18,6 +18,12 @@ enum FormText {
 
   static let chooseAccount = "Choose an account."
   static let notSaved = "Not saved. Check the form and try again; everything you typed is still here."
+
+  /// `notSaved`, or the Mac's own reason when the form isn't what is wrong.
+  static func notSaved(for error: any Error) -> String {
+    let reason = LedgerJourney.failureMessage(for: error, otherwise: "")
+    return reason.isEmpty ? notSaved : "Not saved; everything you typed is still here." + reason
+  }
 }
 
 /// Local keys for things made on this Mac.

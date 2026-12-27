@@ -41,7 +41,7 @@ import Testing
     testingLoader: { _ in presentation }, testingScopeStarter: { _ in true },
     testingScopeStopper: { _ in stops.increment() })
   #expect(session.open(try #require(journey.ledgerURL), requiresSecurityScope: true))
-  for _ in 0..<100 where session.screen == .loading { try? await Task.sleep(for: .milliseconds(1)) }
+  for _ in 0..<5_000 where session.screen == .loading { try? await Task.sleep(for: .milliseconds(1)) }
 
   let publisher = RedactedWidgetProjectionPublisher(write: { _ in
     throw CocoaError(.fileWriteNoPermission)
@@ -76,7 +76,7 @@ import Testing
     canonicalDatabaseURL: directory.appendingPathComponent("canonical.sqlite"),
     sourceTimeZone: SourceTimeZone(fixedOffsetSeconds: 0))
   try LedgerShell.approve(journey, into: session)
-  for _ in 0..<200 where session.screen == .loading {
+  for _ in 0..<5_000 where session.screen == .loading {
     try? await Task.sleep(for: .milliseconds(1))
   }
   let ledgerURL = try #require(journey.ledgerURL)
@@ -568,7 +568,7 @@ import Testing
   try LedgerShell.approve(journey, into: session)
   #expect(journey.phase == .imported)
   #expect(journey.ledgerURL != nil)
-  for _ in 0..<200 where session.screen == .loading {
+  for _ in 0..<5_000 where session.screen == .loading {
     try? await Task.sleep(for: .milliseconds(1))
   }
   guard case .loaded(let presentation) = session.state else {

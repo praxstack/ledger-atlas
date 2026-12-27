@@ -173,6 +173,15 @@ public struct LedgerDisplayFormatter: Sendable {
     templated("MMMMyyyy", date)
   }
 
+  /// "Mon" for a calendar column, in the display locale. 1 = Sunday … 7 = Saturday.
+  public func shortWeekday(_ weekday: Int) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = locale
+    formatter.calendar = Calendar(identifier: .gregorian)
+    let symbols = formatter.shortStandaloneWeekdaySymbols ?? []
+    return symbols.indices.contains(weekday - 1) ? symbols[weekday - 1] : ""
+  }
+
   private func templated(_ template: String, _ date: SourceLocalDate) -> String {
     let formatter = DateFormatter()
     formatter.locale = locale
@@ -216,4 +225,9 @@ public struct LedgerDisplayFormatter: Sendable {
     let days = LedgerPeriodRule.days(from: date)
     return Date(timeIntervalSince1970: TimeInterval(days) * 86_400 + 43_200)
   }
+}
+
+/// "1 category", "4 categories": a count that agrees with its noun.
+func ledgerCount(_ count: Int, _ one: String, _ many: String) -> String {
+  "\(count) \(count == 1 ? one : many)"
 }

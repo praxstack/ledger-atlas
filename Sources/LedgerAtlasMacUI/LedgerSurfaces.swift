@@ -470,37 +470,45 @@ struct BackupSurface: View {
         if lastFailure != nil || status != nil {
           LedgerStatusLine(failure: lastFailure, status: status).textSelection(.enabled)
         }
+        Button(rows.isEmpty ? "Open ledger…" : "Open another ledger…", action: open)
+          .buttonStyle(LedgerSecondaryButtonStyle())
       }
       .ledgerCard()
 
       VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
-        LedgerCardHeader("Backups") { Text("Exact copies of this ledger") }
-        Text("A 1:1 backup is the ledger file as it is, receipts included. Restoring one replaces the open ledger with that copy.")
+        LedgerCardHeader("Back up") { Text("An exact copy") }
+        Text("A 1:1 backup is your whole ledger in one file, receipts included. Keep it on another disk. Restoring one replaces the open ledger with that copy.")
           .font(LedgerTheme.Typeface.secondary)
           .foregroundStyle(LedgerTheme.inkSecondary)
           .fixedSize(horizontal: false, vertical: true)
-        HStack(spacing: LedgerTheme.Space.s) {
+        LedgerButtonRow {
           Button("Save 1:1 backup…", action: saveBackup)
             .buttonStyle(LedgerPrimaryButtonStyle())
             .accessibilityLabel("Save 1:1 backup")
           Button("Restore backup…", action: restoreBackup)
             .buttonStyle(LedgerSecondaryButtonStyle())
             .accessibilityLabel("Restore backup")
-          Button("Open ledger…", action: open)
-            .buttonStyle(LedgerSecondaryButtonStyle())
         }
         if let saveRecoveryKey {
+          LedgerRowDivider()
+          Text("Moving to another Mac? A ledger with imported history also needs its recovery key there.")
+            .font(LedgerTheme.Typeface.secondary)
+            .foregroundStyle(LedgerTheme.inkSecondary)
+            .fixedSize(horizontal: false, vertical: true)
           Button("Save recovery key…", action: saveRecoveryKey)
             .buttonStyle(LedgerSecondaryButtonStyle())
             .accessibilityLabel("Save recovery key")
-            .help("A ledger with imported history needs this key to open on another Mac.")
         }
       }
       .ledgerCard()
 
       VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
-        LedgerCardHeader("Portable packages") { Text("For moving between Macs") }
-        HStack(spacing: LedgerTheme.Space.s) {
+        LedgerCardHeader("Portable package") { Text("A smaller file, without receipts") }
+        Text("Moves a ledger to another Mac, or merges one into this ledger. For a ledger with receipts, or a very large one, use a 1:1 backup.")
+          .font(LedgerTheme.Typeface.secondary)
+          .foregroundStyle(LedgerTheme.inkSecondary)
+          .fixedSize(horizontal: false, vertical: true)
+        LedgerButtonRow {
           Button("Export portable package…", action: exportPackage)
             .buttonStyle(LedgerSecondaryButtonStyle())
             .accessibilityLabel("Export portable package")
@@ -522,8 +530,8 @@ struct BackupSurface: View {
 
       if exportXLSX != nil || importXLSX != nil {
         VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
-          LedgerCardHeader("Spreadsheets") { Text("Excel workbooks") }
-          HStack(spacing: LedgerTheme.Space.s) {
+          LedgerCardHeader("Spreadsheet") { Text("Excel or Numbers") }
+          LedgerButtonRow {
             if let exportXLSX {
               Button("Export spreadsheet…", action: exportXLSX).buttonStyle(LedgerSecondaryButtonStyle())
             }

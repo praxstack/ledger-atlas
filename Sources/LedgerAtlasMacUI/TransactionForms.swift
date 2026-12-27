@@ -90,7 +90,7 @@ struct NativeTransactionForm: View {
   }
 
   var body: some View {
-    Form {
+    Group {
       if activeAccounts.isEmpty {
         LedgerEmptyState(
           "No open accounts", systemImage: "rectangle.stack",
@@ -98,96 +98,18 @@ struct NativeTransactionForm: View {
         ) {
           Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
         }
+        .padding(LedgerTheme.Space.xl)
+        .frame(width: 460)
       } else {
-        TextField("Amount", text: $entry.amount)
-          .focused($amountFocused)
-        Picker("Type", selection: $kind) {
-          ForEach([LedgerEntryType.expense, .income, .refund], id: \.self) {
-            Text($0.title).tag($0)
-          }
-        }
-        if kind == .refund {
-          LedgerFormNote("Money back from something you bought. It lowers what you spent in its category.")
-        }
-        Picker(
-          "Account",
-          selection: Binding(
-            get: { accountID }, set: { accountID = $0; entry.accountChosen = true })
+        // Escape closes; Return saves and starts the next entry with the account kept.
+        LedgerFormSheet(
+          "New transaction", cancel: entry.savedCount == 0 ? "Cancel" : "Done", canConfirm: canSave,
+          width: 460, problem: entry.saveError, save: save
         ) {
-          ForEach(activeAccounts, id: \.id) { account in
-            Text("\(account.name) (\(account.currencyUnit))").tag(account.id)
-          }
-        }
-        Picker(
-          "Category",
-          selection: Binding(
-            get: { entry.categoryID }, set: { entry.categoryID = $0; entry.categoryChosen = true })
-        ) {
-          Text("No category").tag(String?.none)
-          ForEach(availableCategories, id: \.id) { category in
-            Text(CategoryPresentation.label(category, in: categories)).tag(Optional(category.id))
-          }
-        }
-        EntryDateField(
-          day: Binding(
-            get: { day },
-            set: {
-              day = $0
-              dayChosen = true
-            }))
-        TextField("Note (optional)", text: $entry.note)
-        if let suggestionText {
-          Text(suggestionText)
-            .font(LedgerTheme.Typeface.caption)
-            .foregroundStyle(LedgerTheme.inkSecondary)
-            .accessibilityLabel(suggestionText)
-        }
-        let activeTags = AnnotationPresentation.selectableTags(tags, keeping: [])
-        if !activeTags.isEmpty {
-          Section("Tags") {
-            ForEach(activeTags, id: \.id) { tag in
-              Toggle(
-                tag.name,
-                isOn: Binding(
-                  get: { entry.selectedTags.contains(tag.id) },
-                  set: {
-                    if $0 { entry.selectedTags.insert(tag.id) } else { entry.selectedTags.remove(tag.id) }
-                  }))
-            }
-          }
-        }
-        if let error = entry.saveError {
-          Text(error)
-            .font(LedgerTheme.Typeface.caption)
-            .foregroundStyle(LedgerTheme.negative)
-            .fixedSize(horizontal: false, vertical: true)
-        } else if let notice = entry.saveNotice {
-          Text(notice)
-            .font(LedgerTheme.Typeface.caption)
-            .foregroundStyle(LedgerTheme.inkSecondary)
-            .fixedSize(horizontal: false, vertical: true)
-        } else if entry.savedCount > 0 {
-          Text(
-            entry.savedCount == 1
-              ? "Saved. Enter the next one." : "Saved \(entry.savedCount). Enter the next one.")
-            .font(LedgerTheme.Typeface.caption)
-            .foregroundStyle(LedgerTheme.inkSecondary)
-        }
-        HStack {
-          // Escape closes; Return saves and starts the next entry with the account kept.
-          Button(entry.savedCount == 0 ? "Cancel" : "Done", role: .cancel) { dismiss() }
-            .keyboardShortcut(.cancelAction)
-          Spacer()
-          Button("Save") { save() }
-            .keyboardShortcut(.defaultAction)
-            .disabled(
-              isSaving || entry.amount.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                || accountID.isEmpty)
+          entryFields
         }
       }
     }
-    .padding(20)
-    .frame(width: 460)
     .onAppear {
       if accountID.isEmpty {
         accountID =
@@ -212,6 +134,55 @@ struct NativeTransactionForm: View {
       await suggest()
     }
     .accessibilityElement(children: .contain)
+  }
+
+  private var canSave: Bool {
+    !isSaving && FormText.trimmed(entry.amount) != nil && !accountID.isEmpty
+  }
+
+  @ViewBuilder private var entryFields: some View {
+    TextField("Amount", text: $entry.amount)
+      .focused($amountFocused)
+    Picker("Type", selection: $kind) {
+      ForEach([LedgerEntryType.expense, .income, .refund], id: \.self) {
+        Text($0.title).tag($0)
+      }
+    }
+    if kind == .refund {
+      LedgerFormNote("Money back from something you bought. It lowers what you spent in its category.")
+    }
+    Picker(
+      "Account",
+      selection: Binding(get: { accountID }, set: { accountID = $0; entry.accountChosen = true })
+    ) {
+      ForEach(activeAccounts, id: \.id) { Text(EntryAccounts.label($0)).tag($0.id) }
+    }
+    Picker(
+      "Category",
+      selection: Binding(
+        get: { entry.categoryID }, set: { entry.categoryID = $0; entry.categoryChosen = true })
+    ) {
+      Text("No category").tag(String?.none)
+      ForEach(availableCategories, id: \.id) { category in
+        Text(CategoryPresentation.label(category, in: categories)).tag(Optional(category.id))
+      }
+    }
+    EntryDateField(day: Binding(get: { day }, set: { day = $0; dayChosen = true }))
+    TextField("Note (optional)", text: $entry.note)
+    if let suggestionText { LedgerFormNote(suggestionText) }
+    let activeTags = AnnotationPresentation.selectableTags(tags, keeping: [])
+    if !activeTags.isEmpty {
+      LabeledContent("Tags") { LedgerTagToggles(tags: activeTags, selected: $entry.selectedTags) }
+    }
+    if entry.saveError == nil {
+      if let notice = entry.saveNotice {
+        LedgerFormNote(notice)
+      } else if entry.savedCount > 0 {
+        LedgerFormNote(
+          entry.savedCount == 1
+            ? "Saved. Enter the next one." : "Saved \(entry.savedCount). Enter the next one.")
+      }
+    }
   }
 
   /// A memo and kind as the matcher sees them: a case or spacing edit is the same memo, so it
@@ -375,7 +346,7 @@ struct SplitPurchaseForm: View {
 
   var body: some View {
     let available = availableCategories
-    Form {
+    Group {
       if accountChoices.isEmpty || available.isEmpty {
         LedgerEmptyState(
           "Split purchase needs setup", systemImage: "square.split.2x1",
@@ -383,25 +354,25 @@ struct SplitPurchaseForm: View {
         ) {
           Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
         }
+        .padding(LedgerTheme.Space.xl)
+        .frame(width: 560)
       } else {
-        LedgerFormTitle(existing == nil ? "New split purchase" : "Edit split purchase")
-        LedgerAmountField(
-          title: "Total (optional)", text: $fields.total, keepsWhenEmpty: existing != nil)
-        EntryAccountPicker(
-          title: "Account", accounts: accountChoices, selection: $fields.accountID)
-        EntryDateField(day: $fields.day)
-        TextField("Purchase note (optional)", text: $fields.note)
-        lines(available)
-        if problem == nil, let mismatch {
-          LedgerFormNote(mismatch)
+        LedgerFormSheet(
+          existing == nil ? "New split purchase" : "Edit split purchase",
+          confirm: existing == nil ? "Save split purchase" : "Save changes", width: 560,
+          problem: problem, save: save
+        ) {
+          LedgerAmountField(
+            title: "Total (optional)", text: $fields.total, keepsWhenEmpty: existing != nil)
+          EntryAccountPicker(
+            title: "Account", accounts: accountChoices, selection: $fields.accountID)
+          EntryDateField(day: $fields.day)
+          TextField("Purchase note (optional)", text: $fields.note)
+          lines(available)
+          if problem == nil, let mismatch { LedgerFormNote(mismatch) }
         }
-        LedgerFormButtons(
-          problem: problem, title: existing == nil ? "Save split purchase" : "Save changes",
-          save: save)
       }
     }
-    .padding(20)
-    .frame(width: 560)
     .accessibilityElement(children: .contain)
   }
 

@@ -463,7 +463,10 @@ private func makeStoreWithAccountForRevisionTests() throws
   for url in [notSQLite, oldSchema, unhealthy, wal] {
     #expect(chmod(url.path, mode_t(S_IRUSR | S_IWUSR)) == 0)
     let before = try Data(contentsOf: url)
-    #expect(throws: LedgerStore.Error.incompatibleCanonicalStore) {
+    #expect(
+      throws: url == oldSchema
+        ? LedgerStore.Error.schemaMismatch : LedgerStore.Error.incompatibleCanonicalStore
+    ) {
       try LedgerStore.openForMutation(at: url)
     }
     #expect(try Data(contentsOf: url) == before)
@@ -930,7 +933,7 @@ private func makeStoreWithAccountForRevisionTests() throws
   let second = try LedgerStore.openForMutation(at: fixture.url)
 
   _ = try first.performAtomically { _ in
-    #expect(throws: LedgerStore.Error.sqliteFailure(code: SQLITE_BUSY)) {
+    #expect(throws: LedgerStore.Error.busy) {
       try second.performAtomically { _ in () }
     }
     _ = try LedgerStore.openReadOnly(at: fixture.url).readSnapshot()
