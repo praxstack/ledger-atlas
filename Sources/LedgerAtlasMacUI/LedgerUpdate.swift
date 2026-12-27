@@ -52,7 +52,7 @@ package struct LedgerUpdate: Sendable {
         source: workspace.sourceBalances(prepared), accounts: imported.accounts,
         transactions: imported.transactions,
         importedAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
-        importID: new.latestImportID())
+        importID: new.latestImportID(), recurrenceRules: imported.recurrenceRules)
       let old = try LedgerStore.openReadOnly(at: ledger)
       let outcome = try LedgerReimport.carryForward(
         from: old, to: new, waitingForReview: waitingForReview)
@@ -137,6 +137,25 @@ package enum LedgerUpdateWording {
 
   package static let mayBeOlder =
     "The newest entries of this ledger are missing from the backup, and the backup has nothing newer. If you deleted those entries on the phone, go ahead. If not, make a new backup on the phone first."
+
+  package static func mayMissEntries(_ count: Int) -> String {
+    let entries = count == 1 ? "1 entry of this ledger isn't" : "\(count) entries of this ledger aren't"
+    return
+      "\(entries) in this backup, which comes from the other kind of phone, so the update removes \(count == 1 ? "it" : "them"). If you deleted \(count == 1 ? "it" : "them") on the phone, go ahead. If you kept using the old phone after moving, \(count == 1 ? "it" : "they") may be only there."
+  }
+
+  /// What the person must confirm before the update replaces anything, if something looks wrong.
+  package static func warning(_ summary: LedgerReimport.Summary, ledger: String) -> (
+    title: String, text: String
+  )? {
+    if summary.mayBeOlder { return ("This backup may be older than “\(ledger)”", mayBeOlder) }
+    if summary.mayMissEntries {
+      return (
+        "This backup lacks entries of “\(ledger)”", mayMissEntries(summary.removedOnPhone)
+      )
+    }
+    return nil
+  }
 
   package static func failureTitle(_ error: any Error) -> String {
     error as? LedgerUpdate.Failure == .updatedButNotOpened

@@ -160,13 +160,13 @@ private let stagingDigest = String(repeating: "d", count: 64)
         "familyMatch": false,
       ]))
   }
-  // What an iPhone backup gives: a healthy database this app has no reader for.
+  // A healthy database this app has no reader for.
   let summary = review(["unknown_source_profile"])
   #expect(summary.decision == .blocked)
   #expect(summary.rows.contains(.init(label: "Classification status", value: "Unsupported")))
   #expect(summary.rows.contains(.init(label: "Reason codes", value: "unknown_source_profile")))
   assertAbsent(["Invalid metadata", "Unrecognized code"], from: summary)
-  #expect(summary.visibleText.contains("can't read iPhone backups yet"))
+  #expect(summary.visibleText.contains("isn't a Money Manager backup"))
 
   let marker = "Alice-999.99"
   assertAbsent([marker], from: review(["unknown_source_profile", marker]))

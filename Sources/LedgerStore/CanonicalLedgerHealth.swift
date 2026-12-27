@@ -1203,12 +1203,14 @@ package enum CanonicalLedgerHealth {
         sidecarReferences: sidecarReferences)
       let retained = try retainedSemanticFields(
         database, eventID: eventID, receipt: receipt, bindings: bindings)
-      try validateGenericRetainedSemantics(event: event, fields: retained)
+      try validateGenericRetainedSemantics(
+        event: event, fields: retained, profileID: identity.profileID)
       if retainedAccounts == nil,
         let account = bindings.first(where: { $0.semantic == .account }),
         MoneyManagerV19Semantics.accountTables.contains(account.provenance.locator.table)
       {
-        retainedAccounts = try self.retainedAccounts(database, receipt: receipt)
+        retainedAccounts = try self.retainedAccounts(
+          database, receipt: receipt, profileID: identity.profileID)
       }
       guard
         MoneyManagerV19Semantics.validateReplay(
@@ -1223,9 +1225,9 @@ package enum CanonicalLedgerHealth {
 
   /// The receipt's retained account and account-group fields, for a debit-card entry's account
   /// proof (#207). Accounts and groups are never event records, so the receipt owns them.
-  private static func retainedAccounts(_ database: OpaquePointer, receipt: String) throws
-    -> MoneyManagerV19Semantics.RetainedAccounts
-  {
+  private static func retainedAccounts(
+    _ database: OpaquePointer, receipt: String, profileID: String
+  ) throws -> MoneyManagerV19Semantics.RetainedAccounts {
     let tables = MoneyManagerV19Semantics.accountTables
       .union(MoneyManagerV19Semantics.assetGroupTables)
     var fields: [MoneyManagerV19Semantics.RetainedSidecar] = []
@@ -1246,7 +1248,7 @@ package enum CanonicalLedgerHealth {
           storageClass: try enumValue(CanonicalFieldStorageClass.self, row.text(5)),
           payload: row.blob(6)))
     }
-    return MoneyManagerV19Semantics.RetainedAccounts(fields: fields)
+    return MoneyManagerV19Semantics.RetainedAccounts(fields: fields, profileID: profileID)
   }
 
   /// Event sidecars and receipt-owned payloads are the only retained source bytes health may
@@ -1287,10 +1289,12 @@ package enum CanonicalLedgerHealth {
   }
 
   private static func validateGenericRetainedSemantics(
-    event: CanonicalEconomicEvent, fields: [MoneyManagerV19Semantics.RetainedField]
+    event: CanonicalEconomicEvent, fields: [MoneyManagerV19Semantics.RetainedField],
+    profileID: String
   ) throws {
     for field in fields {
       let literal = MoneyManagerV19Semantics.mappingLiteral(
+        profileID: profileID, table: field.locator.table, column: field.locator.columnName ?? "",
         storageClass: field.storageClass, payload: field.payload)
       switch field.semantic {
       case .amount:

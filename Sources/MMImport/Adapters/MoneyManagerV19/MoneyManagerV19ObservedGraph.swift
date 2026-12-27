@@ -43,11 +43,18 @@ enum MoneyManagerV19ObservedGraph {
       recordIDsByTable[record.tableID, default: []].append(recordID)
     }
 
+    let profileID = request.expectedManifest.profileID
+    func table(_ field: StagedFieldTarget) -> String {
+      graph.records[field.recordID].flatMap { graph.tables[$0.tableID]?.name } ?? ""
+    }
+    // By Android name, whichever phone wrote the backup.
     func fields(for recordID: String) throws -> [String: (String, StagedFieldTarget)] {
       var result: [String: (String, StagedFieldTarget)] = [:]
       for fieldID in fieldIDsByRecord[recordID] ?? [] {
         guard let field = graph.fields[fieldID] else { throw CanonicalCommitError.unsafeMapping }
-        guard result.updateValue((fieldID, field), forKey: field.columnName) == nil else {
+        let column = MoneyManagerV19Vocabulary.column(
+          field.columnName, table: table(field), profileID: profileID)
+        guard result.updateValue((fieldID, field), forKey: column) == nil else {
           throw CanonicalCommitError.unsafeMapping
         }
       }
@@ -56,6 +63,7 @@ enum MoneyManagerV19ObservedGraph {
     func mappingLiteral(_ value: (String, StagedFieldTarget)?) -> String? {
       guard let field = value?.1 else { return nil }
       return MoneyManagerV19Vocabulary.mappingLiteral(
+        profileID: profileID, table: table(field), column: field.columnName,
         storageClass: field.storageClass, payload: field.payload)
     }
     func aliased(
@@ -209,7 +217,9 @@ enum MoneyManagerV19ObservedGraph {
             guard
               MoneyManagerV19Vocabulary.currencyTables.contains(binding.provenance.locator.table),
               MoneyManagerV19Vocabulary.isoAliases.contains(
-                binding.provenance.locator.columnName ?? ""),
+                MoneyManagerV19Vocabulary.column(
+                  binding.provenance.locator.columnName ?? "",
+                  table: binding.provenance.locator.table, profileID: profileID)),
               binding.provenance.locator.recordKey.isEmpty == false
             else { throw CanonicalCommitError.unsafeMapping }
             continue

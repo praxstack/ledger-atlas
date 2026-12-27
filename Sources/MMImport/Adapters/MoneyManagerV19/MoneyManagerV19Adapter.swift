@@ -139,10 +139,11 @@ public enum MoneyManagerV19Adapter {
         try CanonicalEconomicEvent(
           eventID: StableCanonicalID.event(sourceRecordID: mapped.sourceRecordID, effectOrdinal: 0),
           accountID: StableCanonicalID.account(
-            profileID: input.manifest.profileID, sourceAccountID: account.value),
+            profileID: input.manifest.profileID, sourceAccountID: account.literal ?? account.value),
           kind: mapped.kind.canonical,
           amount: CurrencyAmount(
-            unitCode: mapped.currency.value, amount: ExactDecimal(amount.value)),
+            unitCode: mapped.currency.literal ?? mapped.currency.value,
+            amount: ExactDecimal(amount.literal ?? amount.value)),
           occurredAt: temporal, sourceRecordID: mapped.sourceRecordID,
           amountProvenance: amount.provenance, sourceBindings: bindings,
           sidecarReferences: sidecars))
@@ -383,9 +384,9 @@ public enum MoneyManagerV19Adapter {
   ) throws -> MoneyManagerV19ObservedEntity {
     let expected: Set<String> =
       switch kind {
-      case .account: ["ASSETS", "ZASSETS"]
-      case .category: ["ZCATEGORY", "CATEGORY"]
-      case .currency: ["CURRENCY", "ZCURRENCY"]
+      case .account: MoneyManagerV19Vocabulary.accountTables
+      case .category: MoneyManagerV19Vocabulary.categoryTables
+      case .currency: MoneyManagerV19Vocabulary.currencyTables
       }
     guard expected.contains(record.tableName) else {
       throw MoneyManagerV19AdapterError.invalidSourceRecord
@@ -461,7 +462,8 @@ public enum MoneyManagerV19Adapter {
     let tables = Dictionary(grouping: rows, by: \.tableName)
     return .init(
       manifest: expected, stagingDigest: digest,
-      assets: tables["ASSETS", default: []] + tables["ZASSETS", default: []],
+      assets: tables["ASSETS", default: []] + tables["ZASSETS", default: []]
+        + tables["ZASSET", default: []],
       categories: tables["ZCATEGORY", default: []] + tables["CATEGORY", default: []],
       currencies: tables["CURRENCY", default: []] + tables["ZCURRENCY", default: []],
       transactions: tables["INOUTCOME", default: []] + tables["ZINOUTCOME", default: []],
@@ -680,7 +682,7 @@ public enum MoneyManagerV19Adapter {
     if let deleted = sourceField(record, aliases: MoneyManagerV19Vocabulary.deletedAliases)
       .flatMap(mappingLiteral), !deleted.isEmpty, deleted != "0"
     {
-      return preserve(.flaggedDeleted)
+      return preserve(MoneyManagerV19Vocabulary.isIPhone(record) ? .deletedOnPhone : .flaggedDeleted)
     }
     let categoryLiteral = sourceField(
       record, aliases: MoneyManagerV19Vocabulary.categoryAliases
@@ -705,6 +707,9 @@ public enum MoneyManagerV19Adapter {
       (try? CurrencyAmount(unitCode: mappingLiteral(currency) ?? currency.value, amount: decimal))
         != nil
     else { return preserve(.missingRequiredField) }
+    if MoneyManagerV19Vocabulary.namesSeveralAmounts(record) {
+      return preserve(.severalAmounts)
+    }
     if let categoryLiteral, !isTransfer {
       guard MoneyManagerV19Vocabulary.categoryResolves(categoryLiteral, known: categoryUIDs) else {
         return preserve(.unresolvedCategory)
@@ -743,8 +748,7 @@ public enum MoneyManagerV19Adapter {
   }
 
   private static func mappingLiteral(_ field: MoneyManagerV19SourceField) -> String? {
-    MoneyManagerV19Vocabulary.mappingLiteral(
-      storageClass: field.storageClass, payload: field.payload, value: field.value)
+    field.literal
   }
 
   private static func parseDay(_ literal: String) -> SourceLocalDate? {
@@ -799,6 +803,18 @@ public struct MoneyManagerV19SourceField: Equatable, Sendable {
   public let provenance: FieldProvenance
   public let declaredType: String?
   public let storageClass: CanonicalFieldStorageClass
+  /// The column's Android name, which every rule looks fields up by.
+  let androidName: String
+  /// What the field says, read the way the phone that wrote it means it.
+  var literal: String? {
+    guard provenance.profileID != MoneyManagerIPhoneLayout.profileID else {
+      return MoneyManagerV19Vocabulary.mappingLiteral(
+        profileID: provenance.profileID, table: provenance.locator.table, column: name,
+        storageClass: storageClass, payload: payload)
+    }
+    return MoneyManagerV19Vocabulary.mappingLiteral(
+      storageClass: storageClass, payload: payload, value: value)
+  }
   public init(
     name: String, value: String, provenance: FieldProvenance, declaredType: String?,
     storageClass: CanonicalFieldStorageClass
@@ -807,6 +823,8 @@ public struct MoneyManagerV19SourceField: Equatable, Sendable {
       CanonicalIdentifier.isValid(provenance.deterministicID)
     else { throw MoneyManagerV19AdapterError.invalidSourceRecord }
     self.name = name
+    self.androidName = MoneyManagerV19Vocabulary.column(
+      name, table: provenance.locator.table, profileID: provenance.profileID)
     self.value = value
     self.payload = Data(value.utf8)
     self.provenance = provenance
@@ -823,6 +841,8 @@ public struct MoneyManagerV19SourceField: Equatable, Sendable {
       CanonicalIdentifier.isValid(provenance.deterministicID)
     else { throw MoneyManagerV19AdapterError.invalidSourceRecord }
     self.name = name
+    self.androidName = MoneyManagerV19Vocabulary.column(
+      name, table: provenance.locator.table, profileID: provenance.profileID)
     self.value = String(data: payload, encoding: .utf8) ?? ""
     self.payload = payload
     self.provenance = provenance
@@ -845,8 +865,8 @@ public struct MoneyManagerV19SourceRecord: Equatable, Sendable {
     self.sourceRecordID = sourceRecordID
     self.fields = fields.sorted { $0.name < $1.name }
   }
-  fileprivate func field(named name: String) -> MoneyManagerV19SourceField? {
-    fields.first { $0.name == name }
+  func field(named name: String) -> MoneyManagerV19SourceField? {
+    fields.first { $0.androidName == name }
   }
 }
 
@@ -897,7 +917,12 @@ public enum MoneyManagerV19BlockReason: String, Equatable, Sendable {
     sameAccountTransfer,
     /// The row carries a deletion flag. Money Manager removes deleted transactions instead of
     /// flagging them (observed), so a flagged row is unexplained: preserved, never imported.
-    flaggedDeleted
+    flaggedDeleted,
+    /// The iPhone app keeps an entry the person deleted and flags it. Kept as a source record.
+    deletedOnPhone,
+    /// The row names different amounts, and no backup has shown yet which one moves the
+    /// account. Seen only as a possibility of the iPhone layout, for entries in another currency.
+    severalAmounts
 }
 
 /// The two source records of one transfer, matched on their shared group id.

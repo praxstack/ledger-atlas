@@ -213,6 +213,10 @@ struct LedgerUpdateTests {
       LedgerUpdateWording.failure(LedgerStore.Error.storageFull, ledger: "Home")
         .contains("The disk is full"))
     #expect(!LedgerUpdateWording.suggestsNewLedger(LedgerReimport.Refusal.olderBackup))
+    #expect(LedgerUpdateWording.warning(.init(), ledger: "Home") == nil)
+    #expect(
+      LedgerUpdateWording.mayMissEntries(1).hasPrefix("1 entry of this ledger isn't in this backup"))
+    #expect(LedgerUpdateWording.mayMissEntries(3).contains("the update removes them"))
   }
 
   /// A ledger called Home, imported from the first synthetic backup and open in a journey.

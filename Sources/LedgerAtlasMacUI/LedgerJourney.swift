@@ -2254,7 +2254,7 @@ public final class LedgerJourney {
       }
       if !accounts.isEmpty { return accounts }
       return Self.preservedRows(
-        snapshot.preservedSource, tables: ["ASSETS", "ZASSETS"], title: "Preserved account")
+        snapshot.preservedSource, tables: ["ASSETS", "ZASSETS", "ZASSET"], title: "Preserved account")
     case .onboarding:
       return [
         SurfaceRow(

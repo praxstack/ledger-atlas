@@ -326,6 +326,8 @@ struct ObservedV19FullSchemaImportTests {
     #expect(MoneyManagerV19Vocabulary.categoryResolves("-4", known: []))
     #expect(!MoneyManagerV19Vocabulary.categoryResolves("missing", known: ["cat-food"]))
     #expect(MoneyManagerV19Vocabulary.recurrence(forRepeatType: "1")?.frequency == .monthly)
+    #expect(MoneyManagerV19Vocabulary.recurrence(forRepeatType: "4")?.frequency == .monthly)
+    #expect(MoneyManagerV19Vocabulary.recurrence(forRepeatType: "4")?.interval == 4)
     #expect(MoneyManagerV19Vocabulary.recurrence(forRepeatType: "7")?.interval == 2)
     #expect(MoneyManagerV19Vocabulary.recurrence(forRepeatType: "17")?.frequency == .yearly)
     #expect(MoneyManagerV19Vocabulary.recurrence(forRepeatType: "10") == nil)

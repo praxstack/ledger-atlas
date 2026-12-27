@@ -1,4 +1,5 @@
 import Foundation
+import LedgerAdapterSemantics
 
 public enum SourceContainer: String, Codable, Sendable {
   case sqlite
@@ -35,6 +36,7 @@ public enum SourceFamilyShape: String, Codable, Equatable, Sendable {
   case moneyManagerAndroidV19 = "money-manager-android-v19-family-shape"
   case moneyManagerIOSV19 = "money-manager-ios-v19-family-shape"
   case moneyManagerMacV19 = "money-manager-macos-v19-family-shape"
+  case moneyManagerIPhone = "money-manager-ios-core-data-family-shape"
 }
 
 public struct SourceProfile: Codable, Equatable, Sendable {
@@ -106,10 +108,21 @@ public struct SourceProfile: Codable, Equatable, Sendable {
     familyShape: .moneyManagerMacV19
   )
 
+  /// The iPhone app's own backup: a Core Data store, which leaves SQLite's version numbers at 0.
+  /// Its tables and columns tell it apart. Not a named schema cell and not a lossless certificate.
+  public static let moneyManagerIPhoneFamily = SourceProfile(
+    identifier: MoneyManagerIPhoneLayout.profileID,
+    applicationID: 0,
+    userVersion: 0,
+    schemaSHA256: "",
+    familyShape: .moneyManagerIPhone
+  )
+
   public static var moneyManagerImportProfiles: [SourceProfile] {
     [
       .observedAndroidV19, .syntheticMoneyManagerV19TextSubset,
       .moneyManagerAndroidV19Family, .moneyManagerIOSV19Family, .moneyManagerMacV19Family,
+      .moneyManagerIPhoneFamily,
     ]
   }
 }

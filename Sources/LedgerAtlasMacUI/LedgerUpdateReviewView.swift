@@ -30,8 +30,8 @@ struct LedgerUpdateReviewView: View {
       .font(LedgerTheme.Typeface.secondary)
       .foregroundStyle(LedgerTheme.inkSecondary)
       .fixedSize(horizontal: false, vertical: true)
-      if update.summary.mayBeOlder {
-        Label(LedgerUpdateWording.mayBeOlder, systemImage: "exclamationmark.triangle")
+      if let warning = LedgerUpdateWording.warning(update.summary, ledger: update.ledgerName) {
+        Label(warning.text, systemImage: "exclamationmark.triangle")
           .font(LedgerTheme.Typeface.secondary)
           .foregroundStyle(LedgerTheme.warning)
           .fixedSize(horizontal: false, vertical: true)

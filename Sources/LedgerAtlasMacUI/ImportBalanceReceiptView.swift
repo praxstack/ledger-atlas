@@ -50,6 +50,13 @@ struct ImportBalanceReceiptView: View {
         }
       }
 
+      if let note = receipt.leftOutRepeatsNote {
+        Label(note, systemImage: "repeat")
+          .font(LedgerTheme.Typeface.body)
+          .foregroundStyle(LedgerTheme.ink)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+
       Text(receipt.sourceRule)
         .font(LedgerTheme.Typeface.caption)
         .foregroundStyle(LedgerTheme.inkTertiary)
@@ -241,11 +248,7 @@ struct ImportBalanceReceiptView: View {
       let entries = row.debitCardEntryCount == 1 ? "1 entry" : "\(row.debitCardEntryCount) entries"
       notes.append("Money Manager counts \(entries) made with a linked debit card in this account.")
     }
-    if row.notImportedEntryCount > 0 {
-      let entries = row.notImportedEntryCount == 1 ? "1 entry" : "\(row.notImportedEntryCount) entries"
-      notes.append(
-        "Money Manager also counts \(entries) that the import kept as preserved source instead of moving money here.")
-    }
+    notes += row.leftOutNotes
     return notes.isEmpty ? nil : notes.joined(separator: " ")
   }
 

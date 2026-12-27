@@ -1,13 +1,13 @@
 {
   "01-transactions.daily-dark.populated.root-dark.png" : {
-    "lines" : 490,
-    "looks" : "aa8ac343c3c3e998",
-    "text" : "747c0ae5ed8dc955c59a67bc15e5603afc13336f75aefa325b14af36f40dc8fa"
+    "lines" : 498,
+    "looks" : "b088c343c3c3e998",
+    "text" : "90442b7a9b163e2637cf4035b4932caf130e78706b832fb278028a552f0667e8"
   },
   "01-transactions.daily-dark.populated.root-light.png" : {
-    "lines" : 490,
-    "looks" : "9411bcb830b01586",
-    "text" : "747c0ae5ed8dc955c59a67bc15e5603afc13336f75aefa325b14af36f40dc8fa"
+    "lines" : 498,
+    "looks" : "9a11bcb830b01586",
+    "text" : "90442b7a9b163e2637cf4035b4932caf130e78706b832fb278028a552f0667e8"
   },
   "02-statistics.overview-monthly.expense-dark.png" : {
     "lines" : 324,
@@ -302,12 +302,12 @@
   "key-empty-dark.png" : {
     "lines" : 73,
     "looks" : "8ab4b9399999b998",
-    "text" : "8794fdaf6ac9bc38c270d33b626a17c2158ff6109c9a46a4acacc9046d066398"
+    "text" : "d194d08c3584502e0327840c086eb83cd0e134a6582ba0566834b1185efd913e"
   },
   "key-empty-light.png" : {
     "lines" : 73,
     "looks" : "924bc6c6c6860686",
-    "text" : "8794fdaf6ac9bc38c270d33b626a17c2158ff6109c9a46a4acacc9046d066398"
+    "text" : "d194d08c3584502e0327840c086eb83cd0e134a6582ba0566834b1185efd913e"
   },
   "key-entry-suggestion-dark.png" : {
     "lines" : 23,
