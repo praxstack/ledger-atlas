@@ -115,6 +115,8 @@ if grep -q "toolbar at .*: hidden" "$LOG"; then FAULT="a toolbar button is in th
 grep -q "import check: backup recognised true" "$LOG" || { echo "import check: Open Ledger did not recognise the backup"; exit 1; }
 grep -q "import check: approve imported, 1 transactions" "$LOG" || { echo "import check: the import did not finish"; exit 1; }
 grep -q "import check: reopen opened failure=none" "$LOG" || { echo "import check: the imported ledger did not reopen"; exit 1; }
+# Releases before the update screens (#174) don't log this check.
+! grep -q "import check: update" "$LOG" || grep -q "import check: update imported, 3 transactions, same name true" "$LOG" || { echo "import check: the newer backup did not update the ledger"; exit 1; }
 
 # Second launch: a full-size made-up backup (7,500 entries, like a real phone's), imported and
 # reopened by the shipped app. The app can only read its own container, so the backup goes in

@@ -424,12 +424,13 @@ public struct LedgerAtlasRootView: View {
     }
     let canonical =
       update?.ledger ?? LedgerLocations.availableURL(named: "Money Manager import", in: ledgers)
+    let updating = update != nil
     handedOff = true
     Task {
       defer { url.stopAccessingSecurityScopedResource() }
       await journey.selectSourceInBackground(
         url, stagingDatabaseURL: directory.appendingPathComponent("stage.sqlite"),
-        canonicalDatabaseURL: canonical, sourceTimeZone: sourceTimeZone, updating: update != nil)
+        canonicalDatabaseURL: canonical, sourceTimeZone: sourceTimeZone, updating: updating)
       explainStoppedUpdate(backup: url)
     }
   }
@@ -922,9 +923,35 @@ public struct LedgerAtlasRootView: View {
       log(
         "import check: reopen \(outcome.kind) failure=\(outcome.failure.map { "\($0)" } ?? "none") after \(seconds()) \(outcome.message ?? "")"
       )
+      if given == nil, let imported { try await runUpdateCheck(log, ledger: imported, in: folder) }
       log("import check: widget \(widgetProjectionPublisher == nil ? "off in this build" : "on")")
     } catch {
       log("import check: failed \(error)")
+    }
+  }
+
+  /// Updates the ledger the import check made from a newer backup of the same phone (#174).
+  private func runUpdateCheck(_ log: (String) -> Void, ledger: URL, in folder: URL) async throws {
+    guard let target = journey.updatableLedger else {
+      return log("import check: update failed: the imported ledger can't be updated")
+    }
+    let backup = folder.appendingPathComponent("MM(newer).mmbak")
+    try LedgerDemoTour.writeMoneyManagerBackup(to: backup, newer: true)
+    selection = .importReview
+    await journey.selectSourceInBackground(
+      backup, stagingDatabaseURL: folder.appendingPathComponent("newer-stage.sqlite"), canonicalDatabaseURL: target.ledger,
+      sourceTimeZone: target.timeZone, updating: true)
+    log("showing 90-update-review.png")
+    try await Task.sleep(for: .milliseconds(2_500))
+    await approveImport()
+    log(
+      "import check: update \(journey.phase), \(journey.snapshot?.transactions.count ?? -1) transactions, same name \(journey.ledgerURL == ledger) \(journey.lastFailure ?? "")"
+    )
+    // The ledger as it was before the update is kept beside it; this check made both.
+    let stem = ledger.deletingPathExtension().lastPathComponent
+    for kept in LedgerLocations.ledgers(in: ledger.deletingLastPathComponent())
+    where kept.name.hasPrefix("\(stem) before ") {
+      LedgerLocations.removeLedgerFiles(at: kept.url)
     }
   }
 

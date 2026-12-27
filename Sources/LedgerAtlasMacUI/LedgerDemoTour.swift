@@ -53,7 +53,7 @@ package enum LedgerDemoTour {
   }
 
   /// A made-up Money Manager v19 backup: one account, one category, one expense.
-  package static func writeMoneyManagerBackup(to url: URL) throws {
+  package static func writeMoneyManagerBackup(to url: URL, newer: Bool = false) throws {
     var database: OpaquePointer?
     guard sqlite3_open(url.path, &database) == SQLITE_OK, let database else {
       sqlite3_close(database)
@@ -69,7 +69,14 @@ package enum LedgerDemoTour {
       INSERT INTO CURRENCY VALUES ('currency', 'USD');
       INSERT INTO INOUTCOME VALUES ('transaction', 'asset', 'currency', '1', 'category', '12.30', '2025-02-03', '1738547200000', 'demo');
       """
-    guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else {
+    // What happened on the phone since: one entry corrected and two added.
+    let changes = """
+      UPDATE INOUTCOME SET ZMONEY='14.80' WHERE uid='transaction';
+      INSERT INTO INOUTCOME VALUES
+        ('second', 'asset', 'currency', '1', 'category', '4.00', '2025-02-04', '1738633600000', 'lunch'),
+        ('third', 'asset', 'currency', '1', 'category', '9.50', '2025-02-05', '1738720000000', 'cab');
+      """
+    guard sqlite3_exec(database, newer ? sql + changes : sql, nil, nil, nil) == SQLITE_OK else {
       throw CocoaError(.fileWriteUnknown)
     }
   }

@@ -2949,7 +2949,7 @@ public final class LedgerStore {
 
   /// The typed failure for a SQLite code that says the Mac, not the ledger, stopped the work.
   /// `SQLITE_CANTOPEN` is left out: the pinned VFS returns it for files it refuses (ADR 0010).
-  static func storageFailure(_ code: Int32) -> Error? {
+  package static func storageFailure(_ code: Int32) -> Error? {
     switch code & 0xff {
     case SQLITE_BUSY, SQLITE_LOCKED: .busy
     case SQLITE_FULL: .storageFull
