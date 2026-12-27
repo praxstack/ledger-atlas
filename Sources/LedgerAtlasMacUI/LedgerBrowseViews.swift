@@ -60,7 +60,7 @@ struct LedgerBrowseList: View {
   @State private var totals: [LedgerBrowseTotal] = []
   /// The floating totals' measured height; the list leaves that much room under its last row.
   @State private var totalsBarHeight: CGFloat = 0
-  /// How many entries the view matches across all pages, for "Select All N".
+  /// How many entries the view matches across all pages, for "Select all N".
   @State private var matchCount = 0
   /// What the selected entries add up to, when more than one is selected (#237).
   @State private var selectionTotals: [LedgerBrowseTotal] = []
@@ -879,7 +879,7 @@ struct LedgerBrowseList: View {
               + (formatter.hidesAmounts ? LedgerDisplayFormatter.hiddenAmountLabel : total))
       }
       if selectedIDs.count < matchCount {
-        Button("Select All \(matchCount)") { selectAllMatching() }
+        Button("Select all \(matchCount)") { selectAllMatching() }
           .buttonStyle(LedgerSecondaryButtonStyle())
           .fixedSize()
           .help("Select every entry this view shows, on every page")
@@ -908,21 +908,21 @@ struct LedgerBrowseList: View {
           Image(systemName: "xmark")
         }
         .buttonStyle(.borderless)
-        .accessibilityLabel("Clear Selection")
-        .help("Clear Selection")
+        .accessibilityLabel("Clear selection")
+        .help("Clear selection")
       } else {
-        Button("Clear Selection") { selectedIDs = [] }
+        Button("Clear selection") { selectedIDs = [] }
           .buttonStyle(LedgerSecondaryButtonStyle())
           .fixedSize()
       }
     }
   }
 
-  /// Set Category, Add Tag, Remove Tag and Delete. Each keeps its visible title as its spoken name.
+  /// Set category, Add tag, Remove tag and Delete. Each keeps its visible title as its spoken name.
   @ViewBuilder private func bulkMenus(
     _ bulkEdit: @escaping (LedgerBulkChange, [String]) -> Void, _ ids: [String]
   ) -> some View {
-    Menu("Set Category") {
+    Menu("Set category") {
       Button("No Category") { bulkEdit(.category(nil), ids) }
       Divider()
       ForEach(bulkCategories, id: \.id) { category in
@@ -933,8 +933,8 @@ struct LedgerBrowseList: View {
     }
     .fixedSize()
     .help("Set the category of the selected entries")
-    .accessibilityLabel("Set Category")
-    Menu("Add Tag") {
+    .accessibilityLabel("Set category")
+    Menu("Add tag") {
       ForEach(tags.filter { $0.lifecycle == .active }, id: \.id) { tag in
         Button(tag.name) { bulkEdit(.addTag(tag.id), ids) }
       }
@@ -942,8 +942,8 @@ struct LedgerBrowseList: View {
     .fixedSize()
     .disabled(!tags.contains { $0.lifecycle == .active })
     .help("Add a tag to the selected entries")
-    .accessibilityLabel("Add Tag")
-    Menu("Remove Tag") {
+    .accessibilityLabel("Add tag")
+    Menu("Remove tag") {
       ForEach(tags, id: \.id) { tag in
         Button(tag.name) { bulkEdit(.removeTag(tag.id), ids) }
       }
@@ -951,7 +951,7 @@ struct LedgerBrowseList: View {
     .fixedSize()
     .disabled(tags.isEmpty)
     .help("Remove a tag from the selected entries")
-    .accessibilityLabel("Remove Tag")
+    .accessibilityLabel("Remove tag")
     Button("Delete…", role: .destructive) { bulkEdit(.delete, ids) }
       .fixedSize()
       .help("Delete the selected entries. You can bring them back.")

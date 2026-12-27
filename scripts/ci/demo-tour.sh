@@ -116,6 +116,7 @@ if grep -qE "layout .*: no window|toolbar: no window" "$LOG" || ! grep -q "toolb
 if grep -q "layout .*overflow" "$LOG"; then FAULT="a screen is taller than its window"; fi
 if grep -q "layout .*band" "$LOG"; then FAULT="the title bar's plate hangs over a screen"; fi
 if grep -q "toolbar at .*: hidden" "$LOG"; then FAULT="a toolbar button is in the overflow menu at the default width"; fi
+if grep -q "menu bar entry: not open" "$LOG"; then FAULT="the menu bar item did not open its form"; fi
 # The import check: a made-up Money Manager backup, imported and reopened by the shipped app.
 grep -q "import check: backup recognised true" "$LOG" || { echo "import check: Open Ledger did not recognise the backup"; exit 1; }
 grep -q "import check: approve imported, 1 transactions" "$LOG" || { echo "import check: the import did not finish"; exit 1; }

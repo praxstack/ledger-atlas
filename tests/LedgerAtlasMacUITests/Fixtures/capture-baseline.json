@@ -282,22 +282,22 @@
   "key-bulk-done-dark.png" : {
     "lines" : 178,
     "looks" : "a6a088a929892082",
-    "text" : "40948a8d8668579dda850185ee9c9e60320bbc26f057b78bdfcd55b15fa0576f"
+    "text" : "7c6187749337d3b1b73523f69af50cf9254141d02779c839e4b9b20b93e984b0"
   },
   "key-bulk-done-light.png" : {
     "lines" : 178,
     "looks" : "dc594140c0405998",
-    "text" : "40948a8d8668579dda850185ee9c9e60320bbc26f057b78bdfcd55b15fa0576f"
+    "text" : "7c6187749337d3b1b73523f69af50cf9254141d02779c839e4b9b20b93e984b0"
   },
   "key-bulk-selection-dark.png" : {
     "lines" : 183,
     "looks" : "a6a1a889a9a929a0",
-    "text" : "eb5fd61043a5ff5b91cfbce6e4f11e4f623b4ab27ce06af2855ffa238e00fd0e"
+    "text" : "143db907dbc47fa117ca51b6e690777a1a13428486561fc5589a831ce182f105"
   },
   "key-bulk-selection-light.png" : {
     "lines" : 183,
     "looks" : "985943464640519a",
-    "text" : "eb5fd61043a5ff5b91cfbce6e4f11e4f623b4ab27ce06af2855ffa238e00fd0e"
+    "text" : "143db907dbc47fa117ca51b6e690777a1a13428486561fc5589a831ce182f105"
   },
   "key-empty-dark.png" : {
     "lines" : 73,

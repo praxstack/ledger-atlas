@@ -355,7 +355,7 @@ private func captureKeyStates(
       // Wide enough for the full bar beside the inspector; a narrower window folds the three
       // changes into one Change menu.
       NSSize(width: 1340, height: 600), [
-        "3 selected", "Selection total: Spending", "Set Category", "Add Tag", "Remove Tag",
+        "3 selected", "Selection total: Spending", "Set category", "Add tag", "Remove tag",
         "Delete selected entries",
       ],
       "Several entries selected: the bulk bar says how many, what they add up to (#237), and"
@@ -391,8 +391,8 @@ private func captureKeyStates(
           }
         }),
       NSSize(width: 1240, height: 600),
-      ["Category set to Rent on 3 entries.", "Revert This Bulk Change"],
-      "After a bulk change: what changed, and Revert This Bulk Change."
+      ["Category set to Rent on 3 entries.", "Undo"],
+      "After a bulk change: what changed, and Undo."
     ),
   ]
   // #238: To Review with three entries the app added, and with nothing waiting.

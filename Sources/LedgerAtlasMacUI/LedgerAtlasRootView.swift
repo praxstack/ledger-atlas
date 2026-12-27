@@ -977,6 +977,16 @@ public struct LedgerAtlasRootView: View {
       log("showing \(number + 1)-ledger-default-width.png")
       try await Task.sleep(for: .milliseconds(2_500))
       log(LedgerDemoTour.toolbarReport())
+      // Quick entry from the menu bar, turned on for one photograph.
+      UserDefaults.standard.set(true, forKey: LedgerQuickEntry.shownKey)
+      LedgerMenuBarItem.shared.update()
+      try await Task.sleep(for: .milliseconds(1_000))
+      LedgerMenuBarItem.shared.pressed()
+      log("showing \(number + 2)-menu-bar-entry.png")
+      try await Task.sleep(for: .milliseconds(2_500))
+      log("menu bar entry: \(LedgerMenuBarItem.shared.popover?.isShown == true ? "open" : "not open")")
+      UserDefaults.standard.removeObject(forKey: LedgerQuickEntry.shownKey)
+      LedgerMenuBarItem.shared.update()
       try lines.joined(separator: "\n").write(
         to: output.appendingPathComponent("tour.txt"), atomically: true, encoding: .utf8)
       await runImportCheck(log)

@@ -137,18 +137,25 @@ struct BulkEditConfirmSheet: View {
         Button("Cancel", role: .cancel) { dismiss() }
           .keyboardShortcut(.cancelAction)
           .buttonStyle(LedgerSecondaryButtonStyle())
-        Button(
-          "\(plan.change == .delete ? "Delete" : "Change") \(BulkEditWording.entries(plan.changeCount))"
-        ) {
-          confirm()
-          dismiss()
+        let count = BulkEditWording.entries(plan.changeCount)
+        if plan.change == .delete {
+          // Red, and not what Return does: a delete is meant, not confirmed by habit.
+          Button("Delete \(count)", role: .destructive, action: confirmAndClose)
+            .buttonStyle(LedgerDestructiveButtonStyle())
+        } else {
+          Button("Change \(count)", action: confirmAndClose)
+            .keyboardShortcut(.defaultAction)
+            .buttonStyle(LedgerPrimaryButtonStyle())
         }
-        .keyboardShortcut(.defaultAction)
-        .buttonStyle(LedgerPrimaryButtonStyle())
       }
     }
     .padding(LedgerTheme.Space.xl)
     .frame(width: 440)
+  }
+
+  private func confirmAndClose() {
+    confirm()
+    dismiss()
   }
 }
 
@@ -220,7 +227,7 @@ struct BulkEditNotice: View {
         .foregroundStyle(LedgerTheme.ink)
         .lineLimit(2)
       Spacer(minLength: LedgerTheme.Space.s)
-      Button(isDelete ? "Undo Delete" : "Revert This Bulk Change", action: revert)
+      Button("Undo", action: revert)
         .buttonStyle(LedgerSecondaryButtonStyle())
         .help(
           isDelete
