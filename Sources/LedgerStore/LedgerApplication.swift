@@ -2052,10 +2052,10 @@ private func decodePackageShape(
   let budgets = try maps("budgets").map { row in
     try exactKeys(
       row,
-      [
+      Set([
         "id", "originID", "originLabel", "name", "categoryID", "amount", "unit", "period",
         "rollover", "startYear", "startMonth", "startDay", "lifecycle",
-      ].union(includePlans ? ["cycleDays"] : []))
+      ]).union(includePlans ? ["cycleDays"] : []))
     return try LedgerBudget(
       id: string(row, "id"),
       origin: origin(row),

@@ -687,7 +687,7 @@ func snapshotReloadsPreservedSourceAfterAnotherConnectionWrites() throws {
     try withSQLite(url) { database in
       try execute(
         database,
-        "UPDATE sidecar_reference SET payload=X'2A2A' WHERE rowid=(SELECT min(rowid) FROM sidecar_reference);"
+        "UPDATE sidecar_reference SET payload=X'2A2A' WHERE sidecar_id=(SELECT min(sidecar_id) FROM sidecar_reference);"
       )
     }
     let after = try store.readSnapshot().preservedSource

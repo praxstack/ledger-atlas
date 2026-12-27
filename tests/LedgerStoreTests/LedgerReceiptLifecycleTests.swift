@@ -136,8 +136,8 @@ private func expense(on accountID: String, _ app: LedgerApplication) throws -> S
       #expect(receipts.first { $0.id == linked.id }?.transactionID == transactionID)
       #expect(receipts.first { $0.id == removed.id }?.lifecycle == .tombstoned)
       #expect(try store.receiptBytes(linked.id) == png)
-      // A removed receipt keeps its bytes in v1; delete-forever is a later feature.
-      #expect(try store.receiptBytes(removed.id) == jpeg)
+      // A removed photo is erased, so no copy can carry it (#120).
+      #expect(throws: LedgerStore.Error.receiptRemoved) { try store.receiptBytes(removed.id) }
     }
 
     // The restored ledger is a normal writable ledger.

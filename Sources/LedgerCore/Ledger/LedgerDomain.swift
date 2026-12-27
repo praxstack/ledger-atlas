@@ -382,6 +382,11 @@ public enum StableLedgerID {
     return digest(["ledger-atlas:v1:budget", origin.id, localKey])
   }
 
+  public static func goal(origin: LedgerOrigin, localKey: String) throws -> String {
+    guard CanonicalIdentifier.isValid(localKey) else { throw LedgerDomainError.invalidIdentifier }
+    return digest(["ledger-atlas:v1:goal", origin.id, localKey])
+  }
+
   public static func installmentPlan(origin: LedgerOrigin, localKey: String) throws -> String {
     guard CanonicalIdentifier.isValid(localKey) else { throw LedgerDomainError.invalidIdentifier }
     return digest(["ledger-atlas:v1:installment-plan", origin.id, localKey])

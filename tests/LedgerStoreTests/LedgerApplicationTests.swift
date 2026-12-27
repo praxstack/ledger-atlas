@@ -3055,6 +3055,15 @@ func activityReportCountsEachTransferOncePerTransaction(_ scenario: String) thro
 }
 
 /// A current package object without the keys v4 added, the shape every older format decodes.
+func removingV5PackageKeys(_ object: [String: Any]) -> [String: Any] {
+  var object = object
+  for key in ["accountStatements", "goals", "receipts"] { object.removeValue(forKey: key) }
+  if let budgets = object["budgets"] as? [[String: Any]] {
+    object["budgets"] = budgets.map { row in row.filter { $0.key != "cycleDays" } }
+  }
+  return object
+}
+
 func removingV4PackageKeys(_ object: [String: Any]) -> [String: Any] {
   func strip(_ value: Any) -> Any {
     if var row = value as? [String: Any] {
@@ -3067,7 +3076,7 @@ func removingV4PackageKeys(_ object: [String: Any]) -> [String: Any] {
     if let rows = value as? [Any] { return rows.map(strip) }
     return value
   }
-  var object = object
+  var object = removingV5PackageKeys(object)
   object.removeValue(forKey: "importGraph")
   return object.mapValues(strip)
 }

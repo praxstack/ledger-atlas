@@ -2041,10 +2041,17 @@ public enum LedgerStoreLifecycle {
         else { throw Error.invalidStore }
       }
       guard execute(destination, "COMMIT") else { throw Error.invalidStore }
-      if path.contains(where: \.freesPages) {
-        guard execute(destination, "VACUUM") else { throw Error.invalidStore }
+      guard path.contains(where: \.freesPages) else { return try serialized(destination) }
+      // Packing in memory clears the commit counts that `matchInMemoryHeader` copies from the
+      // source. No build packed in memory, so there is nothing to agree with there.
+      guard execute(destination, "VACUUM") else { throw Error.invalidStore }
+      var image = try serialized(destination)
+      var original = [UInt8](repeating: 0, count: 100)
+      guard pread(descriptor, &original, 100, 0) == 100, image.count >= 100 else {
+        throw Error.invalidStore
       }
-      return try serialized(destination)
+      for range in [24..<28, 92..<100] { image.replaceSubrange(range, with: original[range]) }
+      return image
     }
   #endif
 
