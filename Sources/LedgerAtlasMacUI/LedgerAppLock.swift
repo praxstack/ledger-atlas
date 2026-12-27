@@ -32,11 +32,20 @@ public final class LedgerAppLock {
     let seconds: TimeInterval
     /// The running time when the wait began.
     let startedAt: TimeInterval
+    /// Which start of the Mac that running time belongs to. Missing in state saved by an earlier
+    /// version, or when the system won't say.
+    var startup: String?
 
-    func remaining(at uptime: TimeInterval) -> TimeInterval {
+    func isFromEarlierStart(at uptime: TimeInterval, startup: String?) -> Bool {
+      if uptime < startedAt { return true }
+      guard let startup, let mine = self.startup else { return false }
+      return startup != mine
+    }
+
+    func remaining(at uptime: TimeInterval, startup: String?) -> TimeInterval {
       // Running time restarts with the Mac; then at least `uptime` seconds have passed. This never
       // counts more time than really passed, so a restart can only make the wait longer.
-      seconds - (uptime >= startedAt ? uptime - startedAt : uptime)
+      seconds - (isFromEarlierStart(at: uptime, startup: startup) ? uptime : uptime - startedAt)
     }
   }
 
@@ -50,6 +59,7 @@ public final class LedgerAppLock {
 
   private let now: @MainActor () -> Date
   private let uptime: @MainActor () -> TimeInterval
+  private let startup: String?
   private let authenticate: @MainActor () async -> Bool
   private let write: Writer
   private let kdfIterations: UInt32
@@ -68,6 +78,7 @@ public final class LedgerAppLock {
     writer: Writer? = nil,
     now: @escaping @MainActor () -> Date = { .now },
     uptime: @escaping @MainActor () -> TimeInterval = LedgerAppLock.secondsSinceStartup,
+    startup: String? = LedgerAppLock.startupIdentifier(),
     authenticate: (@MainActor () async -> Bool)? = nil,
     kdfIterations: UInt32 = LedgerAppLock.defaultKDFIterations
   ) {
@@ -75,6 +86,7 @@ public final class LedgerAppLock {
     write = writer ?? { try Storage().write($0, $1) }
     self.now = now
     self.uptime = uptime
+    self.startup = startup
     self.kdfIterations = max(1, kdfIterations)
     self.authenticate = authenticate ?? Self.authenticateWithBiometrics
     do {
@@ -263,7 +275,7 @@ public final class LedgerAppLock {
     if failedAttempts >= 5 {
       let seconds: TimeInterval = failedAttempts >= 10 ? 15 * 60 : 60
       lockedUntil = now().addingTimeInterval(seconds)
-      wait = Wait(seconds: seconds, startedAt: uptime())
+      wait = Wait(seconds: seconds, startedAt: uptime(), startup: startup)
     }
     if lockApp { isLocked = true }
     _ = save(PersistedState(
@@ -286,9 +298,9 @@ public final class LedgerAppLock {
   /// come back once the Mac has run for as long as it had when the wait began.
   private func settleWaitAfterRestart() {
     let uptime = uptime()
-    guard let saved = wait, uptime < saved.startedAt else { return }
-    let remaining = saved.remaining(at: uptime)
-    wait = remaining > 0 ? Wait(seconds: remaining, startedAt: uptime) : nil
+    guard let saved = wait, saved.isFromEarlierStart(at: uptime, startup: startup) else { return }
+    let remaining = saved.remaining(at: uptime, startup: startup)
+    wait = remaining > 0 ? Wait(seconds: remaining, startedAt: uptime, startup: startup) : nil
     if wait == nil { lockedUntil = nil }
     let state = PersistedState(
       failedAttempts: failedAttempts, lockedUntil: lockedUntil, locked: isLocked, wait: wait)
@@ -299,12 +311,21 @@ public final class LedgerAppLock {
   private var isLockoutActive: Bool { lockoutRemaining > 0 }
 
   private var lockoutRemaining: TimeInterval {
-    wait?.remaining(at: uptime()) ?? lockedUntil?.timeIntervalSince(now()) ?? 0
+    wait?.remaining(at: uptime(), startup: startup) ?? lockedUntil?.timeIntervalSince(now()) ?? 0
   }
 
   /// Seconds since the Mac started, sleep included. Nobody can set this clock.
   nonisolated public static func secondsSinceStartup() -> TimeInterval {
     TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000
+  }
+
+  /// Names this start of the Mac; the next restart has another name.
+  nonisolated public static func startupIdentifier() -> String? {
+    var text = [UInt8](repeating: 0, count: 64)
+    var length = text.count
+    guard sysctlbyname("kern.bootsessionuuid", &text, &length, nil, 0) == 0 else { return nil }
+    let name = text.prefix(length).prefix { $0 != 0 }
+    return name.isEmpty ? nil : String(decoding: name, as: UTF8.self)
   }
 
   private func save(_ state: PersistedState) -> Bool {

@@ -565,6 +565,9 @@ public final class LedgerJourney {
   nonisolated package static func failureMessage(for error: Error, otherwise message: String)
     -> String
   {
+    if error is SavedButNotShown {
+      return "Your change was saved, but the ledger could not be read again, so this screen is behind. Open the ledger again to see it."
+    }
     if case MoneyManagerV19AdapterError.timeZoneMismatch(let days, let entries, let fitting) = error {
       return ImportReviewWording.timeZoneMismatch(days: days, of: entries, fitting: fitting)
     }
@@ -935,7 +938,7 @@ public final class LedgerJourney {
       _ = try application.correctDate(
         transactionID: transactionID, expectedCurrentRevisionID: current.id, day: day,
         createdAt: createdAt)
-      snapshot = try application.snapshot()
+      try showSaved(application)
     } catch {
       snapshot = try? application.snapshot()
       throw error
@@ -952,7 +955,7 @@ public final class LedgerJourney {
       _ = try application.editEntry(
         transactionID: transactionID, expectedCurrentRevisionID: expectedRevisionID, to: edit,
         createdAt: createdAt)
-      snapshot = try application.snapshot()
+      try showSaved(application)
       lastFailure = nil
     } catch {
       snapshot = try? application.snapshot()
@@ -973,7 +976,7 @@ public final class LedgerJourney {
         _ = try application.tombstoneTransaction(
           transactionID: transactionID, expectedCurrentRevisionID: current.id, createdAt: createdAt)
       }
-      snapshot = try application.snapshot()
+      try showSaved(application)
     } catch {
       snapshot = try? application.snapshot()
       throw error
@@ -1007,7 +1010,7 @@ public final class LedgerJourney {
     ).map { String(format: "%02x", $0) }.joined()
     let revision = try application.createTransaction(
       idempotencyKey: key, draft: draft, createdAt: createdAt, tags: tags)
-    snapshot = try application.snapshot()
+    try showSaved(application)
     return revision
   }
 
@@ -1689,8 +1692,20 @@ public final class LedgerJourney {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     let revision = try application.createTransaction(
       idempotencyKey: idempotencyKey, draft: draft, createdAt: createdAt, tags: tags)
-    snapshot = try application.snapshot()
+    try showSaved(application)
     return revision
+  }
+
+  /// The change is in the ledger, but the ledger could not be read again to show it.
+  struct SavedButNotShown: Error {}
+
+  /// Shows the ledger as it is after a save. A save that went in must never be reported as
+  /// "Nothing was changed" because the read after it failed.
+  private func showSaved(_ application: LedgerApplication) throws {
+    do { snapshot = try application.snapshot() } catch {
+      guard let again = try? application.snapshot() else { throw SavedButNotShown() }
+      snapshot = again
+    }
   }
 
   /// Reads the open ledger again, for work that must not start from a stale screen.
@@ -1702,76 +1717,86 @@ public final class LedgerJourney {
   public func createAccount(_ account: LedgerAccount) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.createAccount(account)
-    snapshot = try application.snapshot()
+    try showSaved(application)
+  }
+
+  func createAccount(
+    _ account: LedgerAccount, openingKey: String, opening: LedgerTransactionDraft,
+    createdAt: UTCInstant
+  ) throws {
+    guard let application else { throw LedgerApplication.Error.invalidCommand }
+    try application.createAccount(
+      account, openingKey: openingKey, opening: opening, createdAt: createdAt)
+    try showSaved(application)
   }
 
   public func createAccountGroup(_ group: LedgerAccountGroup) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.createAccountGroup(group)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func updateAccount(_ account: LedgerAccount) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.updateAccount(account)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func updateAccountGroup(_ group: LedgerAccountGroup) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.updateAccountGroup(group)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func tombstoneAccount(_ accountID: String) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.tombstoneAccount(accountID)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func createCategory(_ category: LedgerCategory) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.createCategory(category)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func updateCategory(_ category: LedgerCategory) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.updateCategory(category)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func tombstoneCategory(_ categoryID: String) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.tombstoneCategory(categoryID)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func createTag(_ tag: LedgerTag) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.createTag(tag)
-    snapshot = try application.snapshot()
+    try showSaved(application)
     lastFailure = nil
   }
 
   public func updateTag(_ tag: LedgerTag) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.updateTag(tag)
-    snapshot = try application.snapshot()
+    try showSaved(application)
     lastFailure = nil
   }
 
   public func saveTransactionTemplate(_ template: LedgerTransactionTemplate) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.saveTransactionTemplate(template)
-    snapshot = try application.snapshot()
+    try showSaved(application)
     lastFailure = nil
   }
 
   public func saveMemo(_ memo: LedgerMemo) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.saveMemo(memo)
-    snapshot = try application.snapshot()
+    try showSaved(application)
     lastFailure = nil
   }
 
@@ -1951,7 +1976,7 @@ public final class LedgerJourney {
         destinationAmount: destinationAmount, conversion: conversion, fee: fee,
         feeAccountID: feeAccountID, feeCategoryID: feeCategoryID, occurredAt: occurredAt,
         origin: origin, createdAt: createdAt)
-      snapshot = try application.snapshot()
+      try showSaved(application)
       return result
     } catch {
       snapshot = try? application.snapshot()
@@ -1969,7 +1994,7 @@ public final class LedgerJourney {
       let result = try application.createSplit(
         idempotencyKey: idempotencyKey, accountID: accountID, parentAmount: parentAmount,
         components: components, occurredAt: occurredAt, origin: origin, createdAt: createdAt)
-      snapshot = try application.snapshot()
+      try showSaved(application)
       return result
     } catch {
       snapshot = try? application.snapshot()
@@ -1983,7 +2008,7 @@ public final class LedgerJourney {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     do {
       let purchase = try application.createSplit(draft, createdAt: createdAt)
-      snapshot = try application.snapshot()
+      try showSaved(application)
       return purchase
     } catch {
       snapshot = try? application.snapshot()
@@ -1997,7 +2022,7 @@ public final class LedgerJourney {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     do {
       let purchase = try application.editSplit(draft, createdAt: createdAt)
-      snapshot = try application.snapshot()
+      try showSaved(application)
       lastFailure = nil
       return purchase
     } catch {
@@ -2010,7 +2035,7 @@ public final class LedgerJourney {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     do {
       try application.closeSplit(purchaseID: purchaseID, createdAt: createdAt)
-      snapshot = try application.snapshot()
+      try showSaved(application)
       lastFailure = nil
     } catch {
       snapshot = try? application.snapshot()
@@ -2032,25 +2057,25 @@ public final class LedgerJourney {
   public func createRecurrence(_ rule: LedgerRecurrenceRule) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.createRecurrence(rule)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func createBudget(_ budget: LedgerBudget) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.createBudget(budget)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func updateBudget(_ budget: LedgerBudget) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.updateBudget(budget)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func updateInstallmentPlan(_ plan: LedgerInstallmentPlan) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.updateInstallmentPlan(plan)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   /// Cancels a plan and closes its payments dated after `today` (#266).
@@ -2059,13 +2084,13 @@ public final class LedgerJourney {
   ) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.cancelInstallmentPlan(id: id, after: today, createdAt: createdAt)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func updateRecurrence(_ rule: LedgerRecurrenceRule, scope: LedgerEditScope) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.updateRecurrence(rule, scope: scope)
-    snapshot = try application.snapshot()
+    try showSaved(application)
   }
 
   public func generateOccurrences(
@@ -2105,7 +2130,7 @@ public final class LedgerJourney {
     guard !isWritingInBackground else { throw LedgerApplication.Error.invalidCommand }
     if let application, ledgerURL == url {
       try application.importPackage(manifest: manifest, payload: payload)
-      snapshot = try application.snapshot()
+      try showSaved(application)
       balanceReceipt = Self.savedReceipt(
         at: url, store: readableStore, snapshot: snapshot)
       clearReviewQueue()
@@ -2117,7 +2142,7 @@ public final class LedgerJourney {
     try application.importPackage(manifest: manifest, payload: payload)
     mutableStore = store
     self.editingApplication = application
-    snapshot = try application.snapshot()
+    try showSaved(application)
     balanceReceipt = Self.savedReceipt(at: url, store: store, snapshot: snapshot)
     canonicalURL = url
     ledgerURL = url
@@ -2136,7 +2161,7 @@ public final class LedgerJourney {
       _ = try application.correctTransaction(
         transactionID: transactionID, expectedCurrentRevisionID: expectedRevisionID, draft: draft,
         createdAt: createdAt, tags: tags)
-      snapshot = try application.snapshot()
+      try showSaved(application)
     } catch {
       snapshot = try? application.snapshot()
       throw error

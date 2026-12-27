@@ -160,6 +160,13 @@ private func day(_ year: Int, _ month: Int, _ day: Int) -> SourceLocalDate {
   let instant = Date(timeIntervalSince1970: 1_793_490_600)  // 2026-10-31T23:50:00Z
   #expect(LedgerPeriodRule.today(in: TimeZone(identifier: "UTC")!, now: instant) == day(2026, 10, 31))
   #expect(LedgerPeriodRule.today(in: TimeZone(identifier: "Asia/Kolkata")!, now: instant) == day(2026, 11, 1))
+  // The day also ends at that zone's midnight, which is when balances are looked at again.
+  for zone in ["UTC", "Asia/Kolkata", "America/Los_Angeles"].compactMap(TimeZone.init(identifier:)) {
+    let end = instant.addingTimeInterval(LedgerPeriodRule.secondsUntilTomorrow(in: zone, now: instant))
+    let today = LedgerPeriodRule.today(in: zone, now: instant)
+    #expect(LedgerPeriodRule.today(in: zone, now: end.addingTimeInterval(-1)) == today)
+    #expect(LedgerPeriodRule.today(in: zone, now: end) > today)
+  }
 
   // Civil-day arithmetic round-trips from year 1 to 9999.
   for offset in stride(from: -719_162, through: 2_932_896, by: 997) {

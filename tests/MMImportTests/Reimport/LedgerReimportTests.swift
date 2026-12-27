@@ -396,6 +396,30 @@ struct LedgerReimportTests {
     }
   }
 
+  @Test("reordering most accounts on the Mac doesn't freeze the ones left alone")
+  func accountOrderMostlyMovedOnTheMac() throws {
+    try withPhone { phone in
+      let third =
+        "DELETE FROM ASSETGROUP; INSERT INTO ASSETS (uid, NIC_NAME, ZDATA, groupUid, currencyUid, ORDERSEQ) VALUES ('acct-c', 'Savings', '0', '1', 'cur-main', 3);"
+      let old = try phone.importBackup("old", changes: third)
+      let app = LedgerApplication(store: old)
+      for account in try old.readSnapshot().accounts where account.name != "Wallet" {
+        try app.updateAccount(
+          LedgerAccount(
+            id: account.id, name: account.name, currencyUnit: account.currencyUnit,
+            origin: account.origin, lifecycle: account.lifecycle, groupID: account.groupID,
+            displayOrder: account.name == "Bank" ? 3 : 2, hidden: account.hidden,
+            includeInTotals: account.includeInTotals, variant: account.variant))
+      }
+      let new = try phone.importBackup(
+        "new", changes: third + "UPDATE ASSETS SET ORDERSEQ=9 WHERE uid='acct-a';")
+      _ = try LedgerReimport.carryForward(from: old, to: new)
+      let orders = Dictionary(
+        uniqueKeysWithValues: try new.readSnapshot().accounts.map { ($0.name, $0.displayOrder) })
+      #expect(orders == ["Wallet": 9, "Bank": 3, "Savings": 2])
+    }
+  }
+
   @Test("a repeating rule never pairs one side's amount with the other's currency")
   func ruleMovedToAnotherCurrency() throws {
     try withPhone { phone in
@@ -590,6 +614,35 @@ struct LedgerReimportTests {
       let both = try phone.entry("rule-1_\(day)_1", in: again.readSnapshot())
       #expect(both.draft.effects[0].amount == (try phone.usd("11.00")))
       #expect(both.draft.categoryID == fromPhone.categoryID)
+    }
+  }
+
+  @Test("a repeat given different notes on each side keeps the Mac's and asks for a look")
+  func repeatWithDifferentNotes() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old")
+      let app = LedgerApplication(store: old)
+      let rule = try #require(try old.readSnapshot().recurrenceRules.first)
+      let made = try app.generateOccurrences(
+        rule, through: rule.start, createdAt: UTCInstant(epochMilliseconds: 1_741_100_000_000))
+      _ = try app.correctTransaction(
+        transactionID: made[0].transactionID, expectedCurrentRevisionID: made[0].id,
+        draft: made[0].draft.changing(note: "From the Mac"),
+        createdAt: UTCInstant(epochMilliseconds: 1_741_200_000_000))
+      let day = LedgerUpcoming.literal(for: rule.start)
+      let new = try phone.importBackup(
+        "new",
+        changes: SyntheticV19Backup.expense(
+          "rule-1_\(day)_1", amount: "9.99", category: "cat-food", day: day, at: 1_741_000_000_000)
+          + "UPDATE INOUTCOME SET ZCONTENT='From the phone' WHERE uid='rule-1_\(day)_1';")
+      let fromPhone = try phone.entry("rule-1_\(day)_1", in: new.readSnapshot()).draft.note
+      let outcome = try LedgerReimport.carryForward(from: old, to: new)
+      let snapshot = try new.readSnapshot()
+      let entry = try phone.entry("rule-1_\(day)_1", in: snapshot)
+      #expect(fromPhone == "From the phone")
+      #expect(entry.draft.note == "From the Mac")
+      #expect(outcome.summary.conflicts == 1)
+      #expect(outcome.reviewQueue.waitingIDs(in: snapshot.transactions) == [entry.transactionID])
     }
   }
 

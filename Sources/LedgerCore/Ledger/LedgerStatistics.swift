@@ -186,11 +186,18 @@ public struct LedgerPeriodStatistics: Equatable, Sendable {
       $0.currentRevision.lifecycle == .active
         && $0.currentRevision.draft.occurredAt.localDateTime.date < period.end
     }
+    let balanceAccounts = try LedgerNetWorthHistory.countedAccountIDs(
+      accounts: Array(counted.values), transactions: transactions, through: today)
     let sheet = try LedgerAccountBalanceSheet(
       accounts: Array(counted.values), transactions: balanceTransactions,
-      counting: try LedgerNetWorthHistory.countedAccountIDs(
-        accounts: Array(counted.values), transactions: transactions, through: today))
+      counting: balanceAccounts)
     self.closingBalance = sheet.summaries.first { $0.unitCode == unitCode }
+    // The balance rests on entries from before the period and on which closed accounts count
+    // today, so it goes in as a figure: two reports with one identifier never show two balances.
+    if let closingBalance {
+      let ids = balanceAccounts.intersection(counted.keys).sorted().joined(separator: ",")
+      digestLines.append("balance \(closingBalance.net.rawLiteral) \(ids)")
+    }
 
     for account in counted.values {
       digestLines.append("account \(account.id) \(account.currencyUnit) \(account.variant.rawValue)")
@@ -198,7 +205,7 @@ public struct LedgerPeriodStatistics: Equatable, Sendable {
     for row in expenseCategories + incomeCategories where row.id != Self.uncategorizedID {
       digestLines.append("category \(row.id) \(parents[row.id] ?? "-") \(row.name)")
     }
-    let header = "ledger-atlas.statistics.v2\n\(unitCode)\n\(Self.text(period.start))\n\(Self.text(period.end))\n"
+    let header = "ledger-atlas.statistics.v3\n\(unitCode)\n\(Self.text(period.start))\n\(Self.text(period.end))\n"
     let body = Set(digestLines).sorted().joined(separator: "\n")
     self.snapshotDigest = SHA256.hash(data: Data((header + body).utf8))
       .map { String(format: "%02x", $0) }.joined()

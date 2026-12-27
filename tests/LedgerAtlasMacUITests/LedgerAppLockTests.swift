@@ -120,6 +120,28 @@ private let testIterations: UInt32 = 1_000
   #expect(lock.failedAttempts == 0 && lock.lockedUntil == nil)
 }
 
+/// The app opened again long after a restart, once the Mac has run longer than when the wait
+/// began: the wait is over, not starting afresh.
+@MainActor
+@Test func aRestartIsNoticedHoweverLongTheMacHasRunSince() throws {
+  var storage: [String: Data] = [:]
+  func open(uptime: TimeInterval, startup: String?) -> LedgerAppLock {
+    LedgerAppLock(
+      reader: { storage[$0] }, writer: { storage[$0] = $1 },
+      now: { Date(timeIntervalSince1970: 1_800_000_000) }, uptime: { uptime }, startup: startup,
+      kdfIterations: testIterations)
+  }
+  let lock = open(uptime: 5_000, startup: "first")
+  try lock.setPasscode("correct")
+  for _ in 0..<5 { #expect(!lock.unlock(with: "wrong")) }
+  #expect(
+    open(uptime: 5_000, startup: "first").lockoutMessage
+      == "Too many attempts. Try again in 60 seconds.")
+  let restarted = open(uptime: 5_000, startup: "second")
+  #expect(restarted.lockoutMessage == nil)
+  #expect(restarted.unlock(with: "correct"))
+}
+
 /// #205: the wait runs on the Mac's running time, so its clock can't be used to skip it.
 @MainActor
 @Test func changingTheMacsClockNeitherEndsNorStretchesTheLockout() throws {

@@ -43,6 +43,15 @@ public struct LedgerApplication: LedgerClient {
     try store.createAccount(account)
   }
 
+  /// Creates an account and the entry that gives it its opening balance, in one step.
+  public func createAccount(
+    _ account: LedgerAccount, openingKey: String, opening: LedgerTransactionDraft,
+    createdAt: UTCInstant
+  ) throws {
+    _ = try store.createAccount(
+      account, opening: .init(idempotencyKey: openingKey, draft: opening, createdAt: createdAt))
+  }
+
   public func createAccountGroup(_ group: LedgerAccountGroup) throws {
     try store.createAccountGroup(group)
   }
@@ -949,18 +958,13 @@ public struct LedgerApplication: LedgerClient {
     guard let plan = current.installmentPlans.first(where: { $0.id == id }),
       plan.lifecycle != .completed
     else { throw Error.invalidCommand }
-    let payments = Self.paymentsToClose(planID: id, after: today, in: current.transactions)
-    try store.persistInstallment(
+    return try store.persistInstallment(
       LedgerInstallmentPlan(
         id: plan.id, origin: plan.origin, accountID: plan.accountID, categoryID: plan.categoryID,
         principal: plan.principal, occurrenceCount: plan.occurrenceCount,
         completedCount: plan.completedCount, lifecycle: .cancelled),
-      closing: payments.map {
-        .init(
-          transactionID: $0.id, expectedCurrentRevisionID: $0.currentRevision.id,
-          createdAt: createdAt)
-      })
-    return payments.count
+      closing: { Self.paymentsToClose(planID: id, after: today, in: $0.transactions) },
+      createdAt: createdAt)
   }
 
   public func search(_ query: LedgerSearchQuery) throws -> [LedgerTransactionSnapshot] {

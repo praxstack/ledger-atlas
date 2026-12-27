@@ -32,9 +32,13 @@ struct InsightsSurface: View {
 
   private var formatter: LedgerDisplayFormatter { LedgerDisplayFormatter(settings: settings) }
 
+  @Environment(\.ledgerToday) private var ledgerToday
+  private var today: SourceLocalDate {
+    ledgerToday ?? LedgerPeriodRule.today(in: settings.timeZone)
+  }
+
   private var day: SourceLocalDate {
     if let anchor { return anchor }
-    let today = LedgerPeriodRule.today(in: settings.timeZone)
     guard let snapshot else { return today }
     return InsightsReport.openingDay(in: snapshot, today: today, kind, rule: settings.periodRule)
   }
@@ -61,7 +65,7 @@ struct InsightsSurface: View {
       }
     }
     return InsightsReportKey(
-      kind: kind, day: day, unitCode: unitCode, rule: settings.periodRule,
+      kind: kind, day: day, unitCode: unitCode, rule: settings.periodRule, today: today,
       hasLedger: snapshot != nil, ledger: ledger.finalize())
   }
 
@@ -112,11 +116,10 @@ struct InsightsSurface: View {
         return
       }
       let key = reportKey
-      let today = LedgerPeriodRule.today(in: settings.timeZone)
       let built = await Task.detached(priority: .userInitiated) {
         try? InsightsReport(
           snapshot: snapshot, kind: key.kind, containing: key.day, unitCode: key.unitCode,
-          rule: key.rule, today: today)
+          rule: key.rule, today: key.today)
       }.value
       // A newer key started its own task; this result is for an older one.
       guard !Task.isCancelled else { return }
@@ -593,6 +596,8 @@ struct InsightsReportKey: Hashable, Sendable {
   let day: SourceLocalDate
   let unitCode: String?
   let rule: LedgerPeriodRule
+  /// Which closed accounts a balance counts is judged as of today.
+  let today: SourceLocalDate
   let hasLedger: Bool
   let ledger: Int
 }

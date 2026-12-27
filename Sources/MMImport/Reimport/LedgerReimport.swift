@@ -745,6 +745,7 @@ extension LedgerReimport {
             ? baseCategory != nil && baseCategory != theirs.categoryID
               && category != theirs.categoryID
             : differ(baseCategory, category, theirs.categoryID))
+          || differ(base.note, mine.note, theirs.note)
       }
       return differ(baseMovement, movement, phoneMovement)
         || differ(base.occurredAt, mine.occurredAt, theirs.occurredAt)

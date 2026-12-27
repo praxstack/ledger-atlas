@@ -317,6 +317,14 @@ public struct LedgerAtlasRootView: View {
     .onReceive(
       NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)
     ) { _ in dayChanges += 1 }
+    // The system speaks of its own midnight; the zone in Settings can have another.
+    .task(id: productSettings.timeZone) {
+      while !Task.isCancelled {
+        let wait = LedgerPeriodRule.secondsUntilTomorrow(in: productSettings.timeZone)
+        guard (try? await Task.sleep(for: .seconds(wait))) != nil else { return }
+        dayChanges += 1
+      }
+    }
     .modifier(
       SavedLedgerUpdates(
         openLedger: journey.ledgerURL, isLocked: appLock.isLocked, open: openSavedLedger))
@@ -2268,8 +2276,6 @@ public struct LedgerAtlasRootView: View {
             try journey.createAccount(
               account, openingBalance: opening.amount, on: opening.day,
               createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
-          } catch is LedgerJourney.OpeningBalanceNotSaved {
-            journey.recordFailure(LedgerJourney.openingBalanceFailureMessage)
           } catch { journey.recordFailure("Account could not be created.", for: error) }
         },
         createGroup: { group in

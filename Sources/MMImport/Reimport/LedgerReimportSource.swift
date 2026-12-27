@@ -209,7 +209,8 @@ extension LedgerReimport {
   }
 
   /// `groups` are the phone groups that import wrote. Imports before groups came along wrote no
-  /// list order either; `orders` is what the ledger has now and tells the two apart.
+  /// list order either. Money Manager always has groups, so a ledger with none of them is such an
+  /// import; for a phone without any, `orders`, what the ledger has now, tells the two apart.
   static func phoneAccounts(
     _ source: LedgerImportedSource, groups: [String: LedgerAccountGroup], orders: [String: Int]
   ) throws -> [String: PhoneAccount] {
@@ -227,7 +228,8 @@ extension LedgerReimport {
     }
     let ordered = accounts.filter { $0.value.displayOrder != 0 && orders[$0.key] != nil }
     let followed = ordered.filter { orders[$0.key] == $0.value.displayOrder }.count
-    if groups.isEmpty, followed * 2 < ordered.count {
+    let wroteNoOrder = phoneGroups(source).isEmpty ? followed == 0 : groups.isEmpty
+    if wroteNoOrder {
       accounts = accounts.mapValues { .init(name: $0.name, groupID: $0.groupID, displayOrder: 0) }
     }
     return accounts

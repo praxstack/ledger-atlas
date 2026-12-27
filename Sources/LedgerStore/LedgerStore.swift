@@ -920,7 +920,8 @@ public final class LedgerStore {
 
   private static func insertNew(
     _ revision: LedgerTransactionRevision, tags: LedgerTagLinks = .empty,
-    in snapshot: LedgerReadSnapshot, on database: OpaquePointer
+    newAccount: LedgerAccount? = nil, in snapshot: LedgerReadSnapshot,
+    on database: OpaquePointer
   ) throws -> MutationResult {
     // A repeated submission (same idempotency key and content) returns what is stored, even
     // when it arrives later with a newer timestamp. Its tags must match too.
@@ -934,7 +935,7 @@ public final class LedgerStore {
       throw Error.incompatibleCanonicalStore
     }
     try Self.ensureOrigin(revision.draft.origin, on: database)
-    try validateReferences(revision, in: snapshot, on: database)
+    try validateReferences(revision, newAccount: newAccount, in: snapshot, on: database)
     try run(
       "INSERT INTO main.ledger_transaction(transaction_id, current_revision_id) VALUES (?, ?)",
       values: [.text(revision.transactionID), .text(revision.id)], on: database)
@@ -1175,23 +1176,44 @@ public final class LedgerStore {
 
   public func createAccount(_ account: LedgerAccount) throws {
     _ = try mutate { snapshot in
-      if snapshot.accounts.contains(where: { $0.id == account.id }) {
-        guard snapshot.accounts.contains(where: { $0 == account }) else {
-          throw Error.incompatibleCanonicalStore
-        }
-        return try Self.placeholderResult(origin: account.origin, status: .unchanged)
-      }
-      try Self.ensureAccountGroup(account.groupID, in: snapshot)
-      try Self.ensureOrigin(account.origin, on: database)
-      try Self.run(
-        "INSERT INTO main.ledger_account(account_id, name, currency_unit, origin_id, lifecycle) VALUES (?, ?, ?, ?, ?)",
-        values: [
-            .text(account.id), .text(account.name), .text(account.currencyUnit),
-            .text(account.origin.id), .text(account.lifecycle.rawValue),
-          ], on: database)
-      try Self.writeAccountPreferences(account, on: database)
-      return try Self.placeholderResult(origin: account.origin)
+      try Self.placeholderResult(
+        origin: account.origin,
+        status: try Self.insertNew(account, in: snapshot, on: database) ? .committed : .unchanged)
     }
+  }
+
+  /// Creates an account together with the entry that gives it its opening balance: both are
+  /// written, or neither.
+  public func createAccount(
+    _ account: LedgerAccount, opening: CreateTransactionRequest
+  ) throws -> MutationResult {
+    let revision = try preparedRevision(for: opening)
+    return try mutate { snapshot in
+      let added = try Self.insertNew(account, in: snapshot, on: database)
+      return try Self.insertNew(
+        revision, tags: opening.tags, newAccount: added ? account : nil, in: snapshot,
+        on: database)
+    }
+  }
+
+  /// Answers false when the ledger already holds this exact account.
+  private static func insertNew(
+    _ account: LedgerAccount, in snapshot: LedgerReadSnapshot, on database: OpaquePointer
+  ) throws -> Bool {
+    if let existing = snapshot.accounts.first(where: { $0.id == account.id }) {
+      guard existing == account else { throw Error.incompatibleCanonicalStore }
+      return false
+    }
+    try ensureAccountGroup(account.groupID, in: snapshot)
+    try ensureOrigin(account.origin, on: database)
+    try run(
+      "INSERT INTO main.ledger_account(account_id, name, currency_unit, origin_id, lifecycle) VALUES (?, ?, ?, ?, ?)",
+      values: [
+        .text(account.id), .text(account.name), .text(account.currencyUnit),
+        .text(account.origin.id), .text(account.lifecycle.rawValue),
+      ], on: database)
+    try writeAccountPreferences(account, on: database)
+    return true
   }
 
   public func createAccountGroup(_ group: LedgerAccountGroup) throws {
@@ -1348,20 +1370,33 @@ public final class LedgerStore {
 
   /// Saves a plan and closes the payments it no longer makes, in one database transaction: the
   /// plan never reads as cancelled while its payments still count, or the other way round (#266).
+  ///
+  /// `payments` is asked under the write lock, so an entry another program moved meanwhile is
+  /// seen where it is now. Answers how many it closed.
   public func persistInstallment(
-    _ plan: LedgerInstallmentPlan, closing payments: [TombstoneTransactionRequest]
-  ) throws {
-    guard Set(payments.map(\.transactionID)).count == payments.count else {
-      throw Error.incompatibleCanonicalStore
-    }
+    _ plan: LedgerInstallmentPlan,
+    closing payments: (LedgerReadSnapshot) -> [LedgerTransactionSnapshot], createdAt: UTCInstant
+  ) throws -> Int {
+    var closed = 0
     _ = try mutate { snapshot in
       let lookup = try revisionLookup(in: snapshot)
-      for payment in payments {
-        _ = try applyLifecycle(.tombstoned, to: payment, lookup: lookup)
+      let payments = payments(snapshot)
+      guard Set(payments.map(\.id)).count == payments.count else {
+        throw Error.incompatibleCanonicalStore
       }
+      for payment in payments {
+        _ = try applyLifecycle(
+          .tombstoned,
+          to: .init(
+            transactionID: payment.id, expectedCurrentRevisionID: payment.currentRevision.id,
+            createdAt: createdAt),
+          lookup: lookup)
+      }
+      closed = payments.count
       try Self.writeInstallment(plan, on: database)
       return try Self.placeholderResult(origin: plan.origin)
     }
+    return closed
   }
 
   public func createInstallment(
@@ -2920,12 +2955,13 @@ public final class LedgerStore {
   /// (#271).
   private static func validateReferences(
     _ revision: LedgerTransactionRevision, correcting predecessor: LedgerTransactionRevision? = nil,
-    in snapshot: LedgerReadSnapshot,
+    newAccount: LedgerAccount? = nil, in snapshot: LedgerReadSnapshot,
     on database: OpaquePointer
   ) throws {
+    let accounts = snapshot.accounts + (newAccount.map { [$0] } ?? [])
     guard
       revision.draft.effects.allSatisfy({ effect in
-        snapshot.accounts.contains {
+        accounts.contains {
           $0.id == effect.accountID && $0.currencyUnit == effect.amount.unitCode
             && $0.lifecycle == .active
         }

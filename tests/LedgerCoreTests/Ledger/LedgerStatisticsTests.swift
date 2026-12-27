@@ -260,6 +260,29 @@ struct LedgerStatisticsTests {
     #expect(before.snapshotDigest != after.snapshotDigest)
   }
 
+  @Test("a balance that changes because an account closed changes the snapshot digest")
+  func digestCoversTheClosingBalance() throws {
+    let cash = try account("a")
+    let old = try account("b")
+    let closed = try LedgerAccount(
+      id: old.id, name: old.name, currencyUnit: old.currencyUnit, origin: origin,
+      lifecycle: .tombstoned)
+    let entries = [
+      try transaction("1", kind: .income, [(cash, .increase, "10")]),
+      try transaction("2", kind: .income, [(old, .increase, "500")]),
+    ]
+    func report(_ accounts: [LedgerAccount]) throws -> LedgerPeriodStatistics {
+      try LedgerPeriodStatistics(
+        accounts: accounts, categories: [], transactions: entries, unitCode: "INR",
+        period: november())
+    }
+    let before = try report([cash, old])
+    let after = try report([cash, closed])
+    #expect(before.closingBalance?.net == (try decimal("510")))
+    #expect(after.closingBalance?.net == (try decimal("10")))
+    #expect(before.snapshotDigest != after.snapshotDigest)
+  }
+
   @Test("an entry in another currency on a counted account counts in that currency")
   func foreignCurrencyEffectsCountInTheirOwnCurrency() throws {
     let cash = try account("a")
