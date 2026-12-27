@@ -4,9 +4,9 @@ import LedgerCore
 /// The answer to a `LedgerQuestion`, added up from the entries it lists. No model takes part:
 /// every figure is exact and the entries behind it are shown under it.
 ///
-/// It follows Insights' rules, so the two never disagree: live entries on accounts that count in
-/// totals, transfers and adjustments left out, a category together with its subcategories.
-/// Naming an account asks about that account even when it is left out of totals.
+/// It follows Insights' rules, so the two never disagree: live entries on every account,
+/// transfers and adjustments left out, a category together with its subcategories.
+/// Naming an account asks about that account only.
 struct LedgerAnswer: Equatable, Sendable {
   struct Month: Equatable, Sendable, Identifiable {
     let start: SourceLocalDate
@@ -65,7 +65,7 @@ struct LedgerAnswer: Equatable, Sendable {
     tags: [LedgerTag], transactions: [LedgerTransactionSnapshot],
     revisionTags: [String: LedgerTagLinks], today: SourceLocalDate
   ) {
-    let counted = question.account?.ids ?? Set(accounts.filter(\.countsInActivity).map(\.id))
+    let counted = question.account?.ids ?? Set(accounts.map(\.id))
     let accountNames = Dictionary(accounts.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
     let categoryNames = Dictionary(categories.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
     let tagNames = Dictionary(tags.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })

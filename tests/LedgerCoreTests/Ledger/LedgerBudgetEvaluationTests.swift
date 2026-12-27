@@ -171,8 +171,8 @@ struct LedgerBudgetEvaluationTests {
     #expect(foodTotal?.totalAmount == status.spent)
   }
 
-  @Test("accounts left out of totals don't spend a budget (#192)")
-  func excludedAccountsDoNotCount() throws {
+  @Test("spending on an account left out of totals still uses the budget, as reports count it")
+  func excludedAccountsCount() throws {
     let excluded = try LedgerAccount(
       id: Self.hidden, name: "Parents' card", currencyUnit: "USD", origin: Self.origin,
       includeInTotals: false)
@@ -184,7 +184,7 @@ struct LedgerBudgetEvaluationTests {
       try Self.budget(start: Self.date(2026, 3, 1)).status(
         on: Self.date(2026, 3, 15), transactions: transactions,
         accounts: [Self.cash, excluded], categories: Self.categories))
-    #expect(status.spent.rawLiteral == "10")
+    #expect(status.spent.rawLiteral == "510")
   }
 
   @Test("categories that point at each other are still counted once, and never loop")

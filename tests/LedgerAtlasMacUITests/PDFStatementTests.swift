@@ -108,18 +108,21 @@ private func snapshot(
   #expect(try Data(contentsOf: url).starts(with: Data("%PDF".utf8)))
 }
 
-@Test func statementSkipsCurrenciesThatOnlyExcludedAccountsUse() throws {
+@Test func statementListsCurrenciesOfUncountedAccountsOnlyWithEntries() throws {
   let dollars = try account("a", "USD")
   let hiddenEuros = try account("b", "EUR", hidden: true)
   let excludedPounds = try account("c", "GBP", includeInTotals: false)
+  let unused = snapshot([dollars, hiddenEuros, excludedPounds], [])
+  #expect(LedgerStatement.unitCodes(in: unused) == ["USD"])
   let ledger = snapshot(
     [dollars, hiddenEuros, excludedPounds],
     [
       try posted("1", hiddenEuros, .increase, "7", .income),
       try posted("2", excludedPounds, .increase, "9", .income),
     ])
-  #expect(LedgerStatement.unitCodes(in: ledger) == ["USD"])
-  #expect(try LedgerStatement(snapshot: ledger).text.contains("Net: 0 USD"))
+  #expect(LedgerStatement.unitCodes(in: ledger) == ["EUR", "GBP", "USD"])
+  let text = try LedgerStatement(snapshot: ledger).text
+  #expect(text.contains("Net: 7 EUR") && text.contains("Net: 9 GBP"))
 }
 
 @Test func emptyLedgerStatementStillListsRecordCounts() throws {

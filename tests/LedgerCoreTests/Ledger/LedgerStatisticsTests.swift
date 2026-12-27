@@ -153,7 +153,8 @@ struct LedgerStatisticsTests {
     let statistics = try LedgerPeriodStatistics(
       accounts: [cash, bank, dollars, excluded], categories: [], transactions: transactions,
       unitCode: "INR", period: november())
-    #expect(statistics.expense == (try decimal("100")))
+    // Spending on an account left out of the totals is still spending, as on the phone.
+    #expect(statistics.expense == (try decimal("111")))
     #expect(statistics.income == (try decimal("0")))
     #expect(statistics.transferCount == 1)
     #expect(statistics.adjustmentCount == 1)

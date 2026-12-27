@@ -57,6 +57,58 @@ struct LedgerUpdateTests {
     #expect(home.journey.snapshot?.transactions.count == 3)
   }
 
+  /// One or two marked accounts are too few to tell from the ledger alone who changed them, so the
+  /// receipt beside it says whether the import wrote the phone's marks.
+  @Test(arguments: [1, 2])
+  func accountMarksAreCorrectedOnceAndAChoiceOnTheMacIsKept(_ marked: Int) async throws {
+    let home = try await Home()
+    defer { home.remove() }
+    let changes =
+      Self.newerBackup
+      + "ALTER TABLE ASSETS ADD COLUMN ZDATA2 TEXT; UPDATE ASSETS SET ZDATA2='1';"
+      + (marked == 1
+        ? ""
+        : """
+        INSERT INTO ASSETS VALUES ('asset2', '1');
+        INSERT INTO INOUTCOME VALUES ('third', 'asset2', 'currency', '1', 'category', '4.00', '2025-02-04', '1738633600000', 'lunch');
+        """)
+    func update() async throws -> LedgerReimport.Summary {
+      await home.importBackup(changes: changes)
+      let summary = try #require(home.journey.pendingUpdate).summary
+      try #require(await home.journey.approveInBackground(into: LedgerSession()))
+      return summary
+    }
+    func leftOut() throws -> Int {
+      try #require(home.journey.snapshot).accounts.count { !$0.includeInTotals }
+    }
+    func countAgain(_ limit: Int) throws {
+      let store = try LedgerStore.openForMutation(at: home.ledger)
+      for account in try store.readSnapshot().accounts.filter({ !$0.includeInTotals }).prefix(limit) {
+        try LedgerApplication(store: store).updateAccount(
+          try #require(account.changing(includeInTotals: true)))
+      }
+    }
+    _ = try await update()
+    #expect(try leftOut() == marked)
+
+    // Counted again by hand: the same backup doesn't undo that, however often it comes.
+    try countAgain(1)
+    for _ in 1...2 {
+      #expect(try await update().accountMarksChanged == 0)
+      #expect(try leftOut() == marked - 1)
+    }
+
+    // What v1.1.0 leaves: every account counted, and a receipt that doesn't mention marks.
+    try countAgain(marked)
+    let url = ImportBalanceReceipt.sidecarURL(forLedgerAt: home.ledger)
+    var receipt = try #require(
+      try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    #expect(receipt.removeValue(forKey: "accountMarksApplied") as? Bool == true)
+    try JSONSerialization.data(withJSONObject: receipt).write(to: url)
+    #expect(try await update().accountMarksChanged == marked)
+    #expect(try leftOut() == marked)
+  }
+
   /// What waits in To Review is only written in the list beside the ledger.
   @Test func anUpdateThatCannotSaveToReviewReplacesNothing() async throws {
     let home = try await Home()
@@ -209,6 +261,11 @@ struct LedgerUpdateTests {
     #expect(LedgerUpdate.keptName("Home", on: day) == "Home before 26 Dec 2026")
     #expect(LedgerUpdateWording.rows(.init()).isEmpty)
     #expect(LedgerUpdateWording.bringsNothing(.init()))
+    // The same backup again can correct accounts an older import counted (v1.1.0 and before).
+    var marks = LedgerReimport.Summary()
+    marks.accountMarksChanged = 2
+    #expect(!LedgerUpdateWording.bringsNothing(marks))
+    #expect(LedgerUpdateWording.rows(marks).map(\.label) == ["Accounts set as on the phone"])
     #expect(
       LedgerUpdateWording.failure(LedgerStore.Error.storageFull, ledger: "Home")
         .contains("The disk is full"))
@@ -217,6 +274,25 @@ struct LedgerUpdateTests {
     #expect(
       LedgerUpdateWording.mayMissEntries(1).hasPrefix("1 entry of this ledger isn't in this backup"))
     #expect(LedgerUpdateWording.mayMissEntries(3).contains("the update removes them"))
+  }
+
+  /// An entry the phone still has isn't called deleted there, and one left out for its amount is
+  /// named before the update is approved (#302).
+  @Test func theReviewNamesEntriesLeftOutForTheirAmount() async throws {
+    let home = try await Home()
+    defer { home.remove() }
+    await home.importBackup(changes: Self.newerBackup)
+    #expect(await home.journey.approveInBackground(into: LedgerSession()))
+    await home.importBackup(
+      changes: Self.newerBackup
+        + "UPDATE INOUTCOME SET ZMONEY='-12.30' WHERE uid='transaction';")
+    #expect(home.journey.lastFailure == nil)
+    let update = try #require(home.journey.pendingUpdate)
+    let rows = LedgerUpdateWording.rows(update.summary, receipt: update.receipt)
+    let labels = rows.map(\.label)
+    #expect(labels == ["Can't be imported any more", "Left out of asset"])
+    #expect(rows.last?.detail?.contains("“synthetic” on 3 Feb 2025") == true)
+    #expect(!LedgerUpdateWording.bringsNothing(update.summary))
   }
 
   /// A ledger called Home, imported from the first synthetic backup and open in a journey.

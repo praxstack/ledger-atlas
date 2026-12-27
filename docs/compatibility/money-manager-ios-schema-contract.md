@@ -54,11 +54,13 @@ A part of a millisecond is dropped, never rounded, so an entry cannot move to th
 is still checked against `ZTXDATESTR` in the time zone the person picked. An entry that came from an
 Android phone has lost its milliseconds on the iPhone; an update does not take that for an edit.
 
-### Deleted accounts
+### Deleted, hidden and left-out accounts
 
-`ZZDATA` says whether an account is shown (0), deleted (1) or hidden (3), as `ZDATA` does on Android.
-`ZISDEL` held the same number on every observed account that has a `ZZDATA`, so it is kept and not
-read. An account with an empty `ZZDATA` counts as shown.
+`ZISDEL` says whether an account is shown (0), deleted (1) or hidden (3), as `ZDATA` does on Android,
+and `ZISREFLECT` 1 leaves it out of the totals, as `ZDATA2` does. `ZZDATA` and `ZZDATA2` are what an
+Android phone last wrote: the iPhone keeps them and does not update them, so they are kept and not
+read. Only `ZISREFLECT` gives the totals the iPhone shows; `ZZDATA2` disagreed on accounts changed
+after the move. An account where these are empty is shown and counts.
 
 ### Deleted entries
 
@@ -85,6 +87,7 @@ A backup without one of these columns is refused before anything is read from it
 ## What the person is told
 
 Nothing is left out in silence. The balance review, before and after approval, says for each account
-which entries the import kept only as source: a transfer from an account to itself, or an entry it can't
-read. It says why an account has no figure to compare, such as a debit card, for which Money Manager
-keeps no balance. It names every live repeat whose schedule Ledger Atlas can't express exactly.
+which entries the import kept only as source: a transfer from an account to itself, an entry with an
+amount of 0 or below (by title and day), or an entry it can't read. It says why an account has no
+figure to compare, such as a debit card, for which Money Manager keeps no balance. It names every
+live repeat whose schedule Ledger Atlas can't express exactly.

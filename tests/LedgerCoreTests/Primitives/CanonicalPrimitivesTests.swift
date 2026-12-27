@@ -18,6 +18,22 @@ import Testing
       == ExactDecimal("0.13"))
 }
 
+@Test func binaryNoiseIsDroppedOnlyPastEightDecimals() throws {
+  let cases = [
+    ("12345.75000000000582", "12345.75"), ("-135790.99999999999418", "-135791"),
+    ("0.00000000000582", "0"), ("-0.00000000000582", "0"),
+    ("1234.0200000000000000", "1234.02"),
+    // Eight decimals or fewer can be typed, so they stay.
+    ("0.12345678", "0.12345678"), ("-10.125", "-10.125"), ("420.00", "420"),
+  ]
+  for (stored, meant) in cases {
+    #expect(try ExactDecimal(stored).withoutBinaryNoise.description == meant, "\(stored)")
+  }
+  // A clean value keeps the digits it was typed with.
+  #expect(try ExactDecimal("420.00").withoutBinaryNoise.rawLiteral == "420.00")
+  #expect(try !ExactDecimal("-0.00000000000582").withoutBinaryNoise.isNegative)
+}
+
 @Test func exactDecimalBoundaryIsClosedUnderIdentityOperations() throws {
   let literal = "0." + String(repeating: "0", count: ExactDecimal.maximumScale - 1) + "1"
   let boundary = try ExactDecimal(literal)

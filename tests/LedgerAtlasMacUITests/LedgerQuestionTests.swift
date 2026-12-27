@@ -283,15 +283,15 @@ struct LedgerQuestionTests {
   @Test("spending adds up exactly, by Insights' rules, next to the month before")
   func spent() throws {
     let answer = try Self.answer("how much did I spend on food last month?")
-    // Not the closed entry, not the dollars, not the card left out of totals.
-    let expected = try Self.inr("150.50")
+    // Not the closed entry, not the dollars. The card left out of totals still counts as spending.
+    let expected = try Self.inr("1149.50")
     let before = try Self.inr("80")
     #expect(answer.amount == expected)
-    #expect(answer.count == 2)
+    #expect(answer.count == 3)
     #expect(answer.hasOtherCurrencies)
     #expect(answer.previous == before)
     #expect(answer.question.period.previous?.words == "the month before")
-    #expect(answer.transactionIDs == [Self.entries[0].id, Self.entries[1].id])
+    #expect(Set(answer.transactionIDs) == Set([0, 1, 7].map { Self.entries[$0].id }))
     #expect(answer.months.isEmpty)
   }
 
@@ -338,14 +338,14 @@ struct LedgerQuestionTests {
   @Test("a count that mixes income and spending says its sum is a difference")
   func mixedCount() throws {
     let both = try Self.answer("how many transactions did I make last month")
-    let net = try Self.inr("65849.50")
-    #expect(both.count == 4)
+    let net = try Self.inr("64850.50")
+    #expect(both.count == 5)
     #expect(both.isNet)
     #expect(both.amount == net)
     // "Expenses" and "pay" name one direction, so their sum is plain spending.
     let expenses = try Self.answer("how many expenses last month")
-    let spent = try Self.inr("24150.50")
-    #expect(expenses.count == 3)
+    let spent = try Self.inr("25149.50")
+    #expect(expenses.count == 4)
     #expect(!expenses.isNet)
     #expect(expenses.amount == spent)
   }
@@ -406,7 +406,7 @@ struct LedgerQuestionTests {
   func averageFromTheStart() throws {
     // Food began in September, and this ledger in December 2026: ten whole months of 2027.
     let year = try Self.answer("average spending on food this year")
-    let expected = try Self.inr("23")
+    let expected = try Self.inr("123")
     #expect(year.amount == expected)
     #expect(year.averagedMonths == 10)
     // Only this month has entries: their sum, and no average.
@@ -423,12 +423,12 @@ struct LedgerQuestionTests {
 
   @Test("an average counts whole months only and says it is rounded")
   func average() throws {
-    // September 80 and October 150.50; November is not over.
+    // September 80 and October 1,149.50; November is not over.
     let answer = try Self.answer("how much do I spend a month on food")
-    let expected = try Self.inr("115")
+    let expected = try Self.inr("615")
     #expect(answer.amount == expected)
     #expect(answer.isRounded)
-    #expect(answer.count == 3)
+    #expect(answer.count == 4)
   }
 
   @Test("categories come largest first with their share")

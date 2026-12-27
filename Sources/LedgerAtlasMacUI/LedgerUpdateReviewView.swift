@@ -40,7 +40,7 @@ struct LedgerUpdateReviewView: View {
   }
 
   @ViewBuilder private var changesCard: some View {
-    let rows = LedgerUpdateWording.rows(update.summary)
+    let rows = LedgerUpdateWording.rows(update.summary, receipt: update.receipt)
     if !rows.isEmpty {
       VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
         LedgerCardHeader("What changes")

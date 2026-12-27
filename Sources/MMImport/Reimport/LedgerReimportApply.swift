@@ -12,14 +12,17 @@ extension LedgerReimport {
 
   /// Lays the Mac's work from `old` on `new`, a ledger freshly imported from a newer backup of
   /// the same phone that nobody has edited yet. `old` is only read. On an error `new` is left
-  /// as it was imported.
+  /// as it was imported. `oldHasPhoneMarks` is what the receipt beside `old` says
+  /// (`ImportBalanceReceipt.accountMarksApplied`).
   public static func carryForward(
-    from old: LedgerStore, to new: LedgerStore, waitingForReview: LedgerReviewQueue = .init()
+    from old: LedgerStore, to new: LedgerStore, waitingForReview: LedgerReviewQueue = .init(),
+    oldHasPhoneMarks: Bool? = nil
   ) throws -> Outcome {
     let before = try old.reimportSide()
     let plan = try plan(
       old: before, new: try new.reimportSide(),
-      waitingForReview: waitingForReview.waitingIDs(in: before.snapshot.transactions))
+      waitingForReview: waitingForReview.waitingIDs(in: before.snapshot.transactions),
+      oldHasPhoneMarks: oldHasPhoneMarks)
     try new.carryForward(plan.carried, receiptsFrom: old)
     return Outcome(summary: plan.summary, reviewQueue: plan.reviewQueue)
   }
