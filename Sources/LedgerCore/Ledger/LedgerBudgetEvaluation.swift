@@ -51,7 +51,7 @@ extension LedgerBudget {
     let currentEnd = try LedgerSchedule.addingDays(-1, to: periodStart(starts.count))
 
     let zero = try ExactDecimal("0")
-    let counted = Set(accounts.filter(\.countsInTotals).map(\.id))
+    let counted = Set(accounts.filter(\.countsInActivity).map(\.id))
     let watched = watchedCategoryIDs(in: categories)
     var spentByPeriod = [ExactDecimal](repeating: zero, count: starts.count)
     for transaction in transactions {

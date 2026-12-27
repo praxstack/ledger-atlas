@@ -164,6 +164,21 @@ private struct MergeFixture {
   let again = try LedgerApplication.mergedPackage(
     current: try result.exportPackage(), incoming: try backup.exportPackage())
   #expect(again.summary.isEmpty)
+
+  // Renaming the kept tag, and even giving another tag its old name, keeps them joined.
+  try result.updateTag(
+    LedgerTag(id: mine.id, name: "Holidays", origin: mine.origin, lifecycle: .active))
+  try result.createTag(try tag("9", "Trip"))
+  let later = try backup.createTransaction(
+    idempotencyKey: key("4"), draft: fixture.draft("8.50"),
+    createdAt: UTCInstant(epochMilliseconds: 3), tags: LedgerTagLinks([theirs.id]))
+  let third = try LedgerApplication.mergedPackage(
+    current: try result.exportPackage(), incoming: try backup.exportPackage())
+  #expect(third.summary.addedTransactions == 1)
+  #expect(third.summary.addedOther == 0)
+  let last = LedgerApplication(store: try makeMergeStore())
+  try last.importPackage(manifest: third.manifest, payload: third.payload)
+  #expect(try last.snapshot().tags(forRevision: later.id) == LedgerTagLinks([mine.id]))
 }
 
 @Test func mergingLedgersThatEditedTheSameHistoryDifferentlyIsRefused() throws {

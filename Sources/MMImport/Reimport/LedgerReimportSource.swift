@@ -57,13 +57,15 @@ extension LedgerReimport {
   }
 
   /// Whether two drafts read the same to the person.
-  static func sameShown(_ one: LedgerTransactionDraft, _ other: LedgerTransactionDraft) -> Bool {
+  static func sameShown(
+    _ one: LedgerTransactionDraft, _ other: LedgerTransactionDraft, ignoringLiterals: Bool = false
+  ) -> Bool {
     func literals(_ draft: LedgerTransactionDraft) -> [LedgerSourceLiteral] {
       draft.sourceLiterals.filter { !$0.field.hasPrefix("import.") }
     }
     return Movement(one, effects: one.effects) == Movement(other, effects: other.effects)
       && one.categoryID == other.categoryID && one.occurredAt == other.occurredAt
-      && one.note == other.note && literals(one) == literals(other)
+      && one.note == other.note && (ignoringLiterals || literals(one) == literals(other))
   }
 
   /// What an entry does to the accounts.
@@ -206,10 +208,10 @@ extension LedgerReimport {
     let displayOrder: Int
   }
 
-  /// `groups` are the phone groups that import wrote. An import with none wrote no list order
-  /// either.
+  /// `groups` are the phone groups that import wrote. Imports before groups came along wrote no
+  /// list order either; `orders` is what the ledger has now and tells the two apart.
   static func phoneAccounts(
-    _ source: LedgerImportedSource, groups: [String: LedgerAccountGroup]
+    _ source: LedgerImportedSource, groups: [String: LedgerAccountGroup], orders: [String: Int]
   ) throws -> [String: PhoneAccount] {
     guard let profileID = source.profileID else { return [:] }
     var accounts: [String: PhoneAccount] = [:]
@@ -221,7 +223,12 @@ extension LedgerReimport {
       accounts[try StableCanonicalID.account(profileID: profileID, sourceAccountID: uid)] =
         PhoneAccount(
           name: record.text(Vocabulary.nameAliases) ?? uid, groupID: groupID,
-          displayOrder: groups.isEmpty ? 0 : LedgerImportedSource.displayOrder(record))
+          displayOrder: LedgerImportedSource.displayOrder(record))
+    }
+    let ordered = accounts.filter { $0.value.displayOrder != 0 && orders[$0.key] != nil }
+    let followed = ordered.filter { orders[$0.key] == $0.value.displayOrder }.count
+    if groups.isEmpty, followed * 2 < ordered.count {
+      accounts = accounts.mapValues { .init(name: $0.name, groupID: $0.groupID, displayOrder: 0) }
     }
     return accounts
   }
@@ -240,7 +247,8 @@ extension LedgerReimport {
     var categories: [String: PhoneCategory] = [:]
     for record in source.records(in: Vocabulary.categoryTables) {
       guard let uid = record.text(Vocabulary.uidAliases) else { continue }
-      let parent = record.text(Vocabulary.parentCategoryAliases).flatMap { $0 == "0" ? nil : $0 }
+      let parent = SQLiteCanonicalCommitter.normalizedParentUID(
+        record.text(Vocabulary.parentCategoryAliases))
       let id = try StableCanonicalID.category(profileID: profileID, sourceCategoryID: uid)
       categories[id] = PhoneCategory(
         id: id, uid: uid, recordID: record.id, name: record.text(Vocabulary.nameAliases) ?? uid,

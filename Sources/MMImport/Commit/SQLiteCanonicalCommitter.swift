@@ -1136,7 +1136,7 @@ public struct SQLiteCanonicalCommitter: Sendable {
       let sourceFields = fields(for: sourceRecordID)
       guard let uid = nonEmpty(literal(sourceFields, aliases: MoneyManagerV19Vocabulary.uidAliases))
       else { throw CanonicalCommitError.unsafeMapping }
-      let parentUID = normalizedParentUID(
+      let parentUID = Self.normalizedParentUID(
         nonEmpty(literal(sourceFields, aliases: MoneyManagerV19Vocabulary.parentCategoryAliases)))
       guard parentUID != uid, parentUID == nil || categoryRecordIDsByUID[parentUID!] != nil
       else { throw CanonicalCommitError.unsafeMapping }
@@ -1327,7 +1327,7 @@ public struct SQLiteCanonicalCommitter: Sendable {
     return rules
   }
 
-  private func normalizedParentUID(_ value: String?) -> String? {
+  static func normalizedParentUID(_ value: String?) -> String? {
     guard let value else { return nil }
     switch value.trimmingCharacters(in: .whitespacesAndNewlines) {
     case "", "0", "-1", "NULL", "null": return nil

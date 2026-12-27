@@ -87,6 +87,7 @@ public final class LedgerAppLock {
         failedAttempts = min(10, max(0, state.failedAttempts))
         lockedUntil = state.lockedUntil
         wait = state.wait
+        settleWaitAfterRestart()
       }
     } catch {
       isLocked = true
@@ -279,6 +280,20 @@ public final class LedgerAppLock {
     let remaining = Int(lockoutRemaining.rounded(.up))
     guard remaining > 0 else { return nil }
     return "Too many attempts. Try again in \(remaining) seconds."
+  }
+
+  /// A wait saved before the Mac restarted counts on from this start. Left as saved, it would
+  /// come back once the Mac has run for as long as it had when the wait began.
+  private func settleWaitAfterRestart() {
+    let uptime = uptime()
+    guard let saved = wait, uptime < saved.startedAt else { return }
+    let remaining = saved.remaining(at: uptime)
+    wait = remaining > 0 ? Wait(seconds: remaining, startedAt: uptime) : nil
+    if wait == nil { lockedUntil = nil }
+    let state = PersistedState(
+      failedAttempts: failedAttempts, lockedUntil: lockedUntil, locked: isLocked, wait: wait)
+    // If this can't be saved now, the next start settles it again.
+    if let data = try? JSONEncoder().encode(state) { try? write(Self.stateAccount, data) }
   }
 
   private var isLockoutActive: Bool { lockoutRemaining > 0 }

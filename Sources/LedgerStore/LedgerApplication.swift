@@ -800,6 +800,46 @@ public struct LedgerApplication: LedgerClient {
     try store.persistInstallment(plan)
   }
 
+  /// The payments cancelling a plan on `today` closes: its open ones dated after that day.
+  /// What was due by then was paid, so it stays.
+  public static func paymentsToClose(
+    planID: String, after today: SourceLocalDate, in transactions: [LedgerTransactionSnapshot]
+  ) -> [LedgerTransactionSnapshot] {
+    transactions.filter { transaction in
+      let revision = transaction.currentRevision
+      return revision.lifecycle == .active && revision.draft.occurredAt.localDay > today
+        && revision.draft.sourceLiterals.contains {
+          $0.field == "installment.planID" && $0.literal == planID
+        }
+    }
+  }
+
+  /// Cancels a plan and closes the payments it still had ahead (#266). Those payments are real
+  /// entries, so leaving them would keep taking money the person no longer owes. A plan already
+  /// cancelled may still have some, left by versions before 1.1.
+  /// Returns how many it closed.
+  @discardableResult
+  public func cancelInstallmentPlan(
+    id: String, after today: SourceLocalDate, createdAt: UTCInstant
+  ) throws -> Int {
+    let current = try snapshot()
+    guard let plan = current.installmentPlans.first(where: { $0.id == id }),
+      plan.lifecycle != .completed
+    else { throw Error.invalidCommand }
+    let payments = Self.paymentsToClose(planID: id, after: today, in: current.transactions)
+    try store.persistInstallment(
+      LedgerInstallmentPlan(
+        id: plan.id, origin: plan.origin, accountID: plan.accountID, categoryID: plan.categoryID,
+        principal: plan.principal, occurrenceCount: plan.occurrenceCount,
+        completedCount: plan.completedCount, lifecycle: .cancelled),
+      closing: payments.map {
+        .init(
+          transactionID: $0.id, expectedCurrentRevisionID: $0.currentRevision.id,
+          createdAt: createdAt)
+      })
+    return payments.count
+  }
+
   public func search(_ query: LedgerSearchQuery) throws -> [LedgerTransactionSnapshot] {
     Self.search(query, in: try store.readSnapshot())
   }
@@ -942,9 +982,7 @@ public struct LedgerApplication: LedgerClient {
       let draft = transaction.currentRevision.draft
       let matching = draft.effects.filter {
         $0.amount.unitCode == unitCode
-          && accounts[$0.accountID].map {
-            $0.lifecycle == .active && !$0.hidden && $0.includeInTotals
-          } == true
+          && accounts[$0.accountID]?.countsInActivity == true
       }
       guard !matching.isEmpty else { continue }
       var entry = totals[draft.kind] ?? (zero, zero, 0)
@@ -1004,9 +1042,7 @@ public struct LedgerApplication: LedgerClient {
       let counted: LedgerEffectDirection = draft.kind == .income ? .increase : .decrease
       let matching = draft.effects.filter {
         $0.amount.unitCode == unitCode
-          && accounts[$0.accountID].map {
-            $0.lifecycle == .active && !$0.hidden && $0.includeInTotals
-          } == true
+          && accounts[$0.accountID]?.countsInActivity == true
       }
       guard !matching.isEmpty else { continue }
       var ancestors: Set<String> = []
@@ -2129,6 +2165,30 @@ extension LedgerApplication {
           ? try snapshot.transactionTemplates.map { try $0.reorigined(kept($0.origin)) } : []))
   }
 
+  /// Tags of one ledger that stand for another tag in the other, by what shared revisions say.
+  private static func tagsJoinedEarlier(
+    mine: [String: LedgerTagLinks], theirs: [String: LedgerTagLinks], myTags: Set<String>,
+    theirTags: Set<String>
+  ) -> [String: String] {
+    var joined: [String: String] = [:]
+    var found = true
+    while found {
+      found = false
+      for (revisionID, links) in theirs {
+        guard let kept = mine[revisionID] else { continue }
+        let renamed = Set(links.tagIDs.map { joined[$0] ?? $0 })
+        let extra = renamed.subtracting(kept.tagIDs)
+        let missing = Set(kept.tagIDs).subtracting(renamed)
+        guard extra.count == 1, missing.count == 1, let from = extra.first, let to = missing.first,
+          !myTags.contains(from), !theirTags.contains(to)
+        else { continue }
+        joined[from] = to
+        found = true
+      }
+    }
+    return joined
+  }
+
   /// Adds what `incoming` has and `current` lacks. Transaction history is joined revision by
   /// revision. For accounts, categories, tags and the other editable records, the open ledger's
   /// version wins and only records it lacks are added. If both ledgers hold a different version
@@ -2169,6 +2229,13 @@ extension LedgerApplication {
     for tag in other.tags where tag.lifecycle == .active && !baseTagIDs.contains(tag.id) {
       sameTag[tag.id] = baseTagsByName[tag.nameKey]
     }
+    // An entry both ledgers hold keeps the tags it was written with. Where only a tag's id
+    // differs, an earlier merge joined the two, and that holds after either is renamed.
+    sameTag.merge(
+      tagsJoinedEarlier(
+        mine: base.revisionTags, theirs: other.revisionTags, myTags: baseTagIDs,
+        theirTags: Set(other.tags.map(\.id)))
+    ) { _, earlier in earlier }
     var revisionTags = base.revisionTags
     for (revisionID, theirs) in other.revisionTags {
       let links = try theirs.renaming(sameTag)

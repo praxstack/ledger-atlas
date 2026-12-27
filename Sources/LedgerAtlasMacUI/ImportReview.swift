@@ -915,7 +915,9 @@ struct ImportReviewSurface: View {
       if update == nil {
         Picker("Backup source time zone", selection: $sourceTimeZoneIdentifier) {
           Text("Choose source time zone…").tag("")
-          ForEach(TimeZone.knownTimeZoneIdentifiers, id: \.self) { identifier in
+          ForEach(
+            TimeZoneChoices.identifiers(including: sourceTimeZoneIdentifier), id: \.self
+          ) { identifier in
             Text(identifier).tag(identifier)
           }
         }

@@ -165,7 +165,7 @@ public struct LedgerPeriodRecap: Equatable, Sendable {
   ) throws {
     let range = try period.statisticsPeriod
     let previous = try period.previous.statisticsPeriod
-    let counted = Set(accounts.filter(\.countsInTotals).map(\.id))
+    let counted = Set(accounts.filter(\.countsInActivity).map(\.id))
 
     // Entries, busiest day and quiet days count every active entry dated in the period.
     var perDay: [SourceLocalDate: Int] = [:]

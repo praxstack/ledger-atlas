@@ -149,6 +149,11 @@ private let testIterations: UInt32 = 1_000
   #expect(lock.lockoutMessage == "Too many attempts. Try again in 40 seconds.")
   uptime = 60
   #expect(lock.lockoutMessage == nil)
+  // The wait is over for good, also once the Mac has run as long as when it began.
+  for later in [4_999.0, 5_000, 5_030] {
+    uptime = later
+    #expect(restart().lockoutMessage == nil)
+  }
   #expect(lock.unlock(with: "correct"))
 }
 

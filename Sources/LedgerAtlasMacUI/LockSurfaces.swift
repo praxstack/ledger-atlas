@@ -253,7 +253,9 @@ struct SettingsSurface: View {
         fieldError(.localeIdentifier)
         Picker("Time zone", selection: $draft.timeZoneIdentifier) {
           Text("Follow macOS (\(TimeZone.current.identifier))").tag(String?.none)
-          ForEach(TimeZone.knownTimeZoneIdentifiers.sorted(), id: \.self) { Text($0).tag(String?.some($0)) }
+          ForEach(TimeZoneChoices.identifiers(including: draft.timeZoneIdentifier), id: \.self) {
+            Text($0).tag(String?.some($0))
+          }
         }
         .focused($focusedField, equals: .timeZoneIdentifier)
         fieldError(.timeZoneIdentifier)

@@ -46,7 +46,7 @@ private func answers(_ url: URL) async -> Bool {
   let controller = LedgerPortalController(portal: LedgerWebPortal(idleTimeout: 60))
   defer { controller.stop() }
   let start = Task { try await controller.start(scope: .thisMac, ledger: ledger("a"), pages: pages) }
-  await Task.yield()  // the start runs up to its wait for the listener
+  while !controller.isStarting { await Task.yield() }
   controller.lockDidChange(isLocked: true)
   await #expect(throws: LedgerPortalController.Error.locked) { _ = try await start.value }
   #expect(!controller.isRunning)
