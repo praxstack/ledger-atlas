@@ -382,7 +382,7 @@ public struct SQLiteCanonicalCommitter: Sendable {
         proofs: proofs)
     } catch {
       // A full or failing disk is something the person can act on (#190). SQLite's last code
-      // tells it apart from a refused import, before the ROLLBACK above replaces that code.
+      // tells it apart from a refused import; the ROLLBACK that replaces that code runs after this.
       if let failure = LedgerStore.storageFailure(sqlite3_extended_errcode(database)) {
         throw failure
       }

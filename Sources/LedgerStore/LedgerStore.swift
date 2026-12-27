@@ -2235,27 +2235,6 @@ public final class LedgerStore {
       throw Error.incompatibleCanonicalStore
     }
     try validateBoundPath()
-    try Self.execute("BEGIN", on: database)
-    var byteCount: sqlite3_int64 = 0
-    let serialized: UnsafeMutablePointer<UInt8>
-    let expectedChecksum: String
-    do {
-      expectedChecksum = try Self.canonicalChecksum(database)
-      guard let bytes = sqlite3_serialize(database, "main", &byteCount, 0), byteCount > 0,
-        byteCount <= sqlite3_int64(Int.max)
-      else { throw Error.incompatibleCanonicalStore }
-      serialized = bytes
-      try Self.execute("COMMIT", on: database)
-    } catch {
-      let failure = Self.reported(error, on: database)
-      _ = try? Self.execute("ROLLBACK", on: database)
-      throw failure
-    }
-    defer { sqlite3_free(serialized) }
-    let digest = SHA256.hash(
-      data: UnsafeRawBufferPointer(start: serialized, count: Int(byteCount))
-    ).map { String(format: "%02x", $0) }.joined()
-
     let parentURL = destination.deletingLastPathComponent()
     let leaf = destination.lastPathComponent
     let parentDescriptor = Darwin.open(
@@ -2285,13 +2264,15 @@ public final class LedgerStore {
       throw Error.incompatibleCanonicalStore
     }
     var published = false
+    // What this backup has written to the temporary file so far. Anything else found there is
+    // someone else's and is never deleted.
+    var copied = BackupContent()
     defer {
       if !published,
         Self.backupTemporaryIsBound(
           descriptor, createdIdentity: createdIdentity, parentDescriptor: stagingDescriptor,
           temporaryLeaf: temporaryLeaf),
-        Self.matchesSerializedPrefix(
-          descriptor, serialized: serialized, serializedCount: Int(byteCount)),
+        Self.matches(descriptor, copied),
         Self.backupTemporaryIsBound(
           descriptor, createdIdentity: createdIdentity, parentDescriptor: stagingDescriptor,
           temporaryLeaf: temporaryLeaf)
@@ -2318,16 +2299,21 @@ public final class LedgerStore {
       Self.isSafeCanonicalFile(retainedEmptyIdentity)
     else { throw Error.incompatibleCanonicalStore }
 
-    var offset = 0
-    let count = Int(byteCount)
-    while offset < count {
-      let written = Darwin.write(descriptor, serialized.advanced(by: offset), count - offset)
-      guard written > 0 else { throw Self.fileFailure(errno) }
-      offset += written
+    // One read transaction covers the checksum and the copy, so both see the same ledger.
+    let expectedChecksum: String
+    try Self.execute("BEGIN", on: database)
+    do {
+      expectedChecksum = try Self.canonicalChecksum(database)
+      try Self.copyDatabase(database, to: descriptor, copied: &copied)
+      try Self.execute("COMMIT", on: database)
+    } catch {
+      let failure = Self.reported(error, on: database)
+      _ = try? Self.execute("ROLLBACK", on: database)
+      throw failure
     }
     guard fsync(descriptor) == 0 else { throw Self.fileFailure(errno) }
     guard fstat(descriptor, &createdIdentity) == 0,
-      createdIdentity.st_size == byteCount, Self.isSafeCanonicalFile(createdIdentity)
+      createdIdentity.st_size == copied.byteCount, Self.isSafeCanonicalFile(createdIdentity)
     else {
       throw Error.incompatibleCanonicalStore
     }
@@ -2353,17 +2339,16 @@ public final class LedgerStore {
     var validatedAtPath = stat()
     guard fstat(descriptor, &retainedValidatedIdentity) == 0,
       Self.sameFile(createdIdentity, retainedValidatedIdentity),
-      retainedValidatedIdentity.st_size == byteCount,
+      retainedValidatedIdentity.st_size == copied.byteCount,
       fstatat(stagingDescriptor, temporaryLeaf, &validatedAtPath, AT_SYMLINK_NOFOLLOW) == 0,
       Self.sameFile(retainedValidatedIdentity, validatedAtPath),
-      Self.matchesSerializedPrefix(
-        descriptor, serialized: serialized, serializedCount: Int(byteCount))
+      Self.matches(descriptor, copied)
     else { throw Error.incompatibleCanonicalStore }
     try backupTestHook?(.beforeDestinationPublication)
     let publishedIdentity = try Self.publishBackupCopy(
       descriptor, createdIdentity: createdIdentity, stagingDescriptor: stagingDescriptor,
       parentDescriptor: parentDescriptor, temporaryLeaf: temporaryLeaf, destinationLeaf: leaf,
-      serialized: serialized, serializedCount: Int(byteCount), testing: backupTestHook)
+      content: copied, testing: backupTestHook)
     guard
       Self.backupTemporaryIsBound(
         descriptor, createdIdentity: createdIdentity, parentDescriptor: stagingDescriptor,
@@ -2385,7 +2370,72 @@ public final class LedgerStore {
     } catch {
       throw Error.backupPublicationCompleted
     }
-    return digest
+    return copied.digest
+  }
+
+  /// The bytes a backup has written: how many, and their SHA-256.
+  private struct BackupContent {
+    private(set) var byteCount: Int64 = 0
+    private var hasher = SHA256()
+
+    var digest: String {
+      hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    mutating func append(_ bytes: UnsafeRawBufferPointer) {
+      hasher.update(bufferPointer: bytes)
+      byteCount += Int64(bytes.count)
+    }
+  }
+
+  /// Copies the open database to `descriptor` a megabyte at a time, so backing up a ledger of
+  /// a gigabyte doesn't need a gigabyte of memory (#189). It reads through SQLite's own open
+  /// file: opening the ledger a second time, and closing it, would drop SQLite's locks on it.
+  /// The caller holds a read transaction, under which the file is exactly the committed ledger.
+  private static func copyDatabase(
+    _ database: OpaquePointer, to descriptor: Int32, copied: inout BackupContent
+  ) throws {
+    func write(_ bytes: UnsafeRawBufferPointer) throws {
+      var offset = 0
+      while offset < bytes.count {
+        let written = Darwin.write(
+          descriptor, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
+        guard written > 0 else { throw fileFailure(errno) }
+        copied.append(UnsafeRawBufferPointer(rebasing: bytes[offset..<(offset + written)]))
+        offset += written
+      }
+    }
+    var file: UnsafeMutablePointer<sqlite3_file>?
+    guard
+      sqlite3_file_control(database, "main", SQLITE_FCNTL_FILE_POINTER, &file) == SQLITE_OK,
+      let file, let methods = file.pointee.pMethods, let read = methods.pointee.xRead,
+      let fileSize = methods.pointee.xFileSize
+    else {
+      // A ledger in memory has no file; tests use one.
+      var count: sqlite3_int64 = 0
+      guard let bytes = sqlite3_serialize(database, "main", &count, 0), count > 0 else {
+        throw Error.incompatibleCanonicalStore
+      }
+      defer { sqlite3_free(bytes) }
+      return try write(UnsafeRawBufferPointer(start: bytes, count: Int(count)))
+    }
+    var size: sqlite3_int64 = 0
+    guard fileSize(file, &size) == SQLITE_OK, size > 0 else {
+      throw Error.incompatibleCanonicalStore
+    }
+    let chunk = 1 << 20
+    let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: chunk, alignment: 16)
+    defer { buffer.deallocate() }
+    var offset: sqlite3_int64 = 0
+    while offset < size {
+      let amount = Int(min(sqlite3_int64(chunk), size - offset))
+      let status = read(file, buffer.baseAddress, Int32(amount), offset)
+      guard status == SQLITE_OK else {
+        throw storageFailure(status) ?? .incompatibleCanonicalStore
+      }
+      try write(UnsafeRawBufferPointer(rebasing: buffer[..<amount]))
+      offset += sqlite3_int64(amount)
+    }
   }
 
   private static func backupTemporaryIsBound(
@@ -2413,8 +2463,8 @@ public final class LedgerStore {
   /// destination never consumes a replacement that appeared at the temporary pathname.
   private static func publishBackupCopy(
     _ source: Int32, createdIdentity: stat, stagingDescriptor: Int32, parentDescriptor: Int32,
-    temporaryLeaf: String, destinationLeaf: String, serialized: UnsafePointer<UInt8>,
-    serializedCount: Int, testing backupTestHook: BackupTestHook?
+    temporaryLeaf: String, destinationLeaf: String, content: BackupContent,
+    testing backupTestHook: BackupTestHook?
   ) throws -> stat {
     guard
       backupTemporaryIsBound(
@@ -2438,7 +2488,7 @@ public final class LedgerStore {
     do {
       var sourceIdentity = stat()
       guard fstat(source, &sourceIdentity) == 0, isSafeCanonicalFile(sourceIdentity),
-        sourceIdentity.st_size == off_t(serializedCount)
+        sourceIdentity.st_size == off_t(content.byteCount)
       else { throw Error.incompatibleCanonicalStore }
       var offset: off_t = 0
       var buffer = [UInt8](repeating: 0, count: 64 * 1_024)
@@ -2463,10 +2513,7 @@ public final class LedgerStore {
           temporaryLeaf: temporaryLeaf)
       else { throw Error.incompatibleCanonicalStore }
       try backupTestHook?(.afterDestinationCopyBeforeValidation)
-      guard
-        matchesSerializedPrefix(
-          destination, serialized: serialized, serializedCount: serializedCount)
-      else { throw Error.incompatibleCanonicalStore }
+      guard matches(destination, content) else { throw Error.incompatibleCanonicalStore }
       destinationIdentity = try destinationIdentityOf(destination)
       guard isSafeCanonicalFile(destinationIdentity),
         backupDestinationIsBound(
@@ -2494,29 +2541,25 @@ public final class LedgerStore {
     return value
   }
 
-  private static func matchesSerializedPrefix(
-    _ descriptor: Int32, serialized: UnsafePointer<UInt8>, serializedCount: Int
-  ) -> Bool {
+  /// Whether the file holds exactly `content`, and did not change while it was read.
+  private static func matches(_ descriptor: Int32, _ content: BackupContent) -> Bool {
     var before = stat()
-    guard fstat(descriptor, &before) == 0, isSafeCanonicalFile(before), before.st_size >= 0,
-      before.st_size == off_t(serializedCount)
+    guard fstat(descriptor, &before) == 0, isSafeCanonicalFile(before),
+      before.st_size == off_t(content.byteCount)
     else { return false }
-    var offset = 0
-    var buffer = [UInt8](repeating: 0, count: 64 * 1_024)
-    while offset < Int(before.st_size) {
-      let amount = min(buffer.count, Int(before.st_size) - offset)
-      let readCount = buffer.withUnsafeMutableBytes {
-        pread(descriptor, $0.baseAddress, amount, off_t(offset))
+    var found = BackupContent()
+    let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: 1 << 20, alignment: 16)
+    defer { buffer.deallocate() }
+    while found.byteCount < content.byteCount {
+      let amount = min(buffer.count, Int(content.byteCount - found.byteCount))
+      guard pread(descriptor, buffer.baseAddress, amount, off_t(found.byteCount)) == amount else {
+        return false
       }
-      guard readCount == amount,
-        buffer.withUnsafeBytes({
-          memcmp($0.baseAddress, serialized.advanced(by: offset), amount) == 0
-        })
-      else { return false }
-      offset += amount
+      found.append(UnsafeRawBufferPointer(rebasing: buffer[..<amount]))
     }
     var after = stat()
-    return fstat(descriptor, &after) == 0 && sameFile(before, after)
+    return found.digest == content.digest && fstat(descriptor, &after) == 0
+      && sameFile(before, after)
   }
 
   private func validateBoundPath() throws {
