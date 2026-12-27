@@ -219,6 +219,25 @@ struct LedgerUpdateTests {
     #expect(LedgerUpdateWording.mayMissEntries(3).contains("the update removes them"))
   }
 
+  /// An entry the phone still has isn't called deleted there, and one left out for its amount is
+  /// named before the update is approved (#302).
+  @Test func theReviewNamesEntriesLeftOutForTheirAmount() async throws {
+    let home = try await Home()
+    defer { home.remove() }
+    await home.importBackup(changes: Self.newerBackup)
+    #expect(await home.journey.approveInBackground(into: LedgerSession()))
+    await home.importBackup(
+      changes: Self.newerBackup
+        + "UPDATE INOUTCOME SET ZMONEY='-12.30' WHERE uid='transaction';")
+    #expect(home.journey.lastFailure == nil)
+    let update = try #require(home.journey.pendingUpdate)
+    let rows = LedgerUpdateWording.rows(update.summary, receipt: update.receipt)
+    let labels = rows.map(\.label)
+    #expect(labels == ["Can't be imported any more", "Left out of asset"])
+    #expect(rows.last?.detail?.contains("“synthetic” on 3 Feb 2025") == true)
+    #expect(!LedgerUpdateWording.bringsNothing(update.summary))
+  }
+
   /// A ledger called Home, imported from the first synthetic backup and open in a journey.
   @MainActor
   private struct Home {

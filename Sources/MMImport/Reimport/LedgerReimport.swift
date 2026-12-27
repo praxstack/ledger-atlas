@@ -31,6 +31,9 @@ public enum LedgerReimport {
     public internal(set) var changedOnPhone = 0
     /// Entries deleted on the phone that nobody touched on the Mac, so they go here too.
     public internal(set) var removedOnPhone = 0
+    /// Entries nobody touched on the Mac that the phone still has, in a state the import leaves
+    /// out, such as an amount of 0. They go here too.
+    public internal(set) var leftOutNow = 0
     /// Phone entries whose edits, deletions or tags from the Mac are kept.
     public internal(set) var editsKept = 0
     /// Entries that were added on the Mac.
@@ -574,6 +577,7 @@ extension LedgerReimport {
       plan.summary.repeatsJoined = joined.count
       // First decide where every entry goes, so links and split purchases can follow.
       var kept: [(entry: Entry, phone: Entry?)] = []
+      let leftOutKeys = LedgerReimport.leftOutKeys(new.source)
       for entry in oldEntries {
         if let phone = pairs.phoneEntry[entry.id] {
           plan.transactionIDs[entry.id] = phone.id
@@ -585,7 +589,11 @@ extension LedgerReimport {
         } else {
           let active = entry.current.lifecycle == .active
           guard (entry.history.count > 1 && active) || isLinked(entry) else {
-            if active { plan.summary.removedOnPhone += 1 }
+            if active, entry.key.map(leftOutKeys.contains) ?? false {
+              plan.summary.leftOutNow += 1
+            } else if active {
+              plan.summary.removedOnPhone += 1
+            }
             continue
           }
           plan.transactionIDs[entry.id] = entry.id

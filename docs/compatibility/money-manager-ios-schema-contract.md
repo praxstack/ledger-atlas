@@ -85,6 +85,7 @@ A backup without one of these columns is refused before anything is read from it
 ## What the person is told
 
 Nothing is left out in silence. The balance review, before and after approval, says for each account
-which entries the import kept only as source: a transfer from an account to itself, or an entry it can't
-read. It says why an account has no figure to compare, such as a debit card, for which Money Manager
-keeps no balance. It names every live repeat whose schedule Ledger Atlas can't express exactly.
+which entries the import kept only as source: a transfer from an account to itself, an entry with an
+amount of 0 or below (by title and day), or an entry it can't read. It says why an account has no
+figure to compare, such as a debit card, for which Money Manager keeps no balance. It names every
+live repeat whose schedule Ledger Atlas can't express exactly.

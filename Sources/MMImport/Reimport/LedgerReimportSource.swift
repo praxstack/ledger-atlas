@@ -43,6 +43,16 @@ extension LedgerReimport {
     }
   }
 
+  /// The phone's entries the import kept only as source records, by `Entry.key`. One the phone
+  /// itself calls deleted is not among them.
+  static func leftOutKeys(_ source: LedgerImportedSource) -> Set<String> {
+    Set(
+      source.records(in: Vocabulary.transactionTables).compactMap { record in
+        guard (record.text(Vocabulary.deletedAliases) ?? "0") == "0" else { return nil }
+        return record.text(Vocabulary.uidAliases).map { "uid\u{0}" + $0 }
+      })
+  }
+
   /// Whether two backups say the same about an entry's money and day.
   static func sameContent(_ old: Entry, _ new: Entry, ids: IDMap) -> Bool {
     let before = old.first.draft
