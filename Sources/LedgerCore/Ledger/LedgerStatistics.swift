@@ -50,8 +50,8 @@ public struct LedgerTrendPoint: Equatable, Sendable, Identifiable {
 /// snapshot, so every figure on the screen and in the PDF reconciles to the same data.
 ///
 /// The rules:
-/// - Only active transactions on accounts that aren't hidden or left out of totals, in this
-///   currency. A closed account's entries still count (#267).
+/// - Only active transactions, in this currency, on every account: hidden, left out of totals
+///   or closed ones too (#267). Money spent there was still spent, and the phone counts it.
 /// - Income and expense come from income and expense transactions only. Transfers move money
 ///   between accounts and adjustments correct balances; both are counted but never added in.
 /// - Each transaction counts once, in the category it names. A split purchase is stored as one
@@ -97,7 +97,7 @@ public struct LedgerPeriodStatistics: Equatable, Sendable {
     // Every account whose activity counts; an effect counts when it is in this currency, the
     // same rule as the currency list, so a currency in the picker never shows empty figures.
     let counted = Dictionary(
-      accounts.filter(\.countsInActivity).map { ($0.id, $0) },
+      accounts.map { ($0.id, $0) },
       uniquingKeysWith: { first, _ in first })
     let categoriesByID = Dictionary(
       categories.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -234,7 +234,7 @@ public struct LedgerPeriodStatistics: Equatable, Sendable {
     periods: [LedgerStatisticsPeriod]
   ) throws -> [LedgerTrendPoint] {
     let zero = try ExactDecimal("0")
-    let counted = Set(accounts.filter(\.countsInActivity).map(\.id))
+    let counted = Set(accounts.map(\.id))
     var income = Array(repeating: zero, count: periods.count)
     var expense = Array(repeating: zero, count: periods.count)
     for transaction in transactions where transaction.currentRevision.lifecycle == .active {

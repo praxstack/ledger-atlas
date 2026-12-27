@@ -101,6 +101,47 @@ private struct Fixture {
   #expect(html.contains("Chai &amp; samosa"))
 }
 
+/// Money Manager's marks: a deleted, a hidden and a left-out account add nothing to net worth on
+/// the Mac or the phone view, while what was spent on them still counts as spending.
+@Test func uncountedAccountsStayOutOfNetWorthButNotOutOfSpending() throws {
+  let fixture = try Fixture()
+  let deleted = try LedgerAccount(
+    id: StableLedgerID.account(origin: origin, localKey: key("1d")), name: "Closed card",
+    currencyUnit: "INR", origin: origin, lifecycle: .tombstoned)
+  let leftOut = try LedgerAccount(
+    id: StableLedgerID.account(origin: origin, localKey: key("1e")), name: "Family fund",
+    currencyUnit: "INR", origin: origin, includeInTotals: false)
+  let transactions = try fixture.snapshot.transactions + [
+    entry("5", deleted, .increase, "4000", kind: .income, month: 11, day: 3),
+    entry("6", leftOut, .increase, "2000", kind: .income, month: 11, day: 3),
+    entry("7", fixture.hidden, .increase, "1000", kind: .income, month: 11, day: 3),
+  ]
+  let snapshot = LedgerStore.LedgerReadSnapshot(
+    accounts: fixture.snapshot.accounts + [deleted, leftOut], transactions: transactions,
+    revisionHistory: transactions.map(\.currentRevision), undisplayedImportedEventCount: 0,
+    categories: fixture.snapshot.categories)
+  let today = try SourceLocalDate(year: 2026, month: 11, day: 20)
+  let model = try OverviewModel(snapshot: snapshot, today: today, rule: LedgerPeriodRule())
+  let expected = try ExactDecimal("169750")
+  #expect(model.netWorth.amount == expected)
+  let charted = try LedgerNetWorthHistory.closing(
+    accounts: snapshot.accounts, transactions: transactions, unitCode: "INR",
+    before: [SourceLocalDate(year: 2026, month: 12, day: 1)])
+  #expect(charted == [expected])
+
+  let shared = fixture.input()
+  let input = LedgerWebPages.Input(
+    snapshot: snapshot, ledgerName: shared.ledgerName, settings: shared.settings, now: shared.now)
+  guard case let .overview(page) = LedgerWebPages.page(for: .overview, input: input) else {
+    Issue.record("not an overview")
+    return
+  }
+  #expect(page.netWorth.text.contains("1,69,750"))
+  #expect(page.month.income.text.contains("1,07,000"))
+  #expect(page.groups.flatMap(\.accounts).map(\.name).contains("Family fund"))
+  #expect(!page.groups.flatMap(\.accounts).map(\.name).contains("Closed card"))
+}
+
 @Test func hideAmountsOnTheMacMasksThePhone() throws {
   let fixture = try Fixture()
   guard case let .overview(page) = LedgerWebPages.page(for: .overview, input: fixture.input(hidesAmounts: true))

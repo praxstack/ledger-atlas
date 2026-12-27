@@ -103,3 +103,27 @@ import Testing
   #expect(LedgerCategorySymbol.name(for: "Credit Card Bill", kind: .expense) == "creditcard.fill")
   #expect(LedgerCategorySymbol.name(for: "Electricity Bill", kind: .expense) == "bolt.fill")
 }
+
+@Test func binaryNoiseFromAPhoneIsNeverShown() throws {
+  let formatter = LedgerDisplayFormatter(locale: Locale(identifier: "en_IN"))
+  func rupees(_ value: String) throws -> CurrencyAmount {
+    try CurrencyAmount(unitCode: "INR", amount: ExactDecimal(value))
+  }
+  // Tails like these come from adding amounts in binary fractions; the figures are made up.
+  let cases = [
+    ("12345.75000000000582", "₹12,345.75"),
+    ("-135790.99999999999418", "\u{2212}₹1,35,791.00"),
+    ("1234.0200000000000000", "₹1,234.02"),
+    ("0.00000000000582", "₹0.00"),
+    ("-0.00000000000582", "₹0.00"),
+  ]
+  for (stored, shown) in cases {
+    let amount = try rupees(stored)
+    #expect(formatter.parts(amount).text == shown, "\(stored)")
+    #expect(!formatter.amount(amount).contains("000000"), "\(stored)")
+  }
+  #expect(formatter.parts(try rupees("0.00000000000582"), sign: .always).text == "₹0.00")
+  #expect(formatter.plain(try ExactDecimal("12345.75000000000582"), unitCode: "INR") == "12345.75 INR")
+  // A price typed with 8 decimals is a real amount and stays whole.
+  #expect(formatter.parts(try rupees("0.12345678")).text == "₹0.12345678")
+}

@@ -255,6 +255,112 @@ struct LedgerReimportTests {
     }
   }
 
+  /// Four more accounts with 100, 200, 400 and 800 on them, marked every way the phone can.
+  private static let markedAccounts =
+    [("counted", "0", "0", "100"), ("left-out", "0", "1", "200"), ("deleted", "1", "0", "400"),
+      ("hidden", "3", "0", "800")].map { name, state, leftOut, amount in
+        """
+        INSERT INTO ASSETS (uid, NIC_NAME, ZDATA, ZDATA2, groupUid, currencyUid, ORDERSEQ)
+          VALUES ('\(name)', '\(name)', '\(state)', '\(leftOut)', '1', 'cur-main', 9);
+        INSERT INTO INOUTCOME (uid, assetUid, ctgUid, DO_TYPE, ZMONEY, IN_ZMONEY, AMOUNT_ACCOUNT,
+            ZDATE, WDATE, ZCONTENT, ZDATA, IS_DEL, currencyUid, UTIME)
+          VALUES ('tx-\(name)', '\(name)', 'cat-salary', '0', '\(amount).00', '\(amount).00',
+            \(amount), '1738547395000', '2025-02-03', '', '', '0', 'cur-main', 1738547395000);
+        """
+      }.joined()
+
+  private func worth(_ snapshot: LedgerStore.LedgerReadSnapshot) throws -> ExactDecimal {
+    let sheet = try LedgerAccountBalanceSheet(
+      accounts: snapshot.accounts, transactions: snapshot.transactions)
+    return try #require(sheet.summaries.first).net
+  }
+
+  @Test("net worth leaves out what the phone leaves out, and income counts every account")
+  func phoneMarksAccounts() throws {
+    try withPhone { phone in
+      let plain = try phone.importBackup("plain").readSnapshot()
+      let store = try phone.importBackup("marked", changes: Self.markedAccounts)
+      let marked = try store.readSnapshot()
+      func account(_ name: String) throws -> LedgerAccount {
+        try #require(marked.accounts.first { $0.name == name })
+      }
+      #expect(try account("counted").countsInTotals)
+      #expect(try !account("left-out").includeInTotals)
+      #expect(try account("left-out").lifecycle == .active && !account("left-out").hidden)
+      #expect(try account("deleted").lifecycle == .tombstoned)
+      #expect(try account("hidden").hidden && account("hidden").lifecycle == .active)
+      #expect(try worth(marked) == worth(plain).adding(ExactDecimal("100")))
+      let end = try SourceLocalDate(year: 2025, month: 3, day: 1)
+      #expect(
+        try LedgerNetWorthHistory.closing(
+          accounts: marked.accounts, transactions: marked.transactions, unitCode: "USD",
+          before: [end]) == [worth(marked)])
+      func income(_ snapshot: LedgerStore.LedgerReadSnapshot) throws -> ExactDecimal {
+        try LedgerPeriodStatistics(
+          accounts: snapshot.accounts, categories: snapshot.categories,
+          transactions: snapshot.transactions, unitCode: "USD",
+          period: .init(start: SourceLocalDate(year: 2025, month: 2, day: 1), end: end)
+        ).income
+      }
+      #expect(try income(marked) == income(plain).adding(ExactDecimal("1500")))
+      _ = try LedgerStore.openForMutation(at: phone.url("marked"))
+    }
+  }
+
+  @Test("the same backup again gives a v1.1.0 ledger the phone's marks and keeps the Mac's work")
+  func marksAnOlderImportDropped() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old", changes: Self.markedAccounts)
+      let app = LedgerApplication(store: old)
+      let right = try worth(old.readSnapshot())
+      // What v1.1.0 wrote: every account open, shown and counted.
+      for account in try old.readSnapshot().accounts where !account.countsInTotals {
+        try app.updateAccount(LedgerReimport.marking(account, with: .none))
+      }
+      #expect(try worth(old.readSnapshot()) == right.adding(ExactDecimal("1400")))
+      // Since then the person hid one by hand, edited an entry on a deleted account and added one.
+      let wallet = try #require(try old.readSnapshot().accounts.first { $0.name == "Wallet" })
+      try app.updateAccount(LedgerReimport.account(wallet, named: "Wallet", hidden: true))
+      try phone.edit(old, "tx-deleted") { try $0.changing(note: .some("mine")) }
+      let deleted = try #require(try old.readSnapshot().accounts.first { $0.name == "deleted" })
+      try phone.addExpense(
+        to: old, amount: "7.25", day: 6, note: "typed", key: "a", account: deleted.id)
+
+      let new = try phone.importBackup("new", changes: Self.markedAccounts)
+      let outcome = try LedgerReimport.carryForward(from: old, to: new)
+      let result = try LedgerStore.openForMutation(at: phone.url("new")).readSnapshot()
+      #expect(outcome.summary.accountMarksChanged == 3)
+      #expect(outcome.summary.newEntries == 0 && outcome.summary.conflicts == 0)
+      #expect(outcome.summary.editsKept == 1 && outcome.summary.macEntriesKept == 1)
+      func account(_ name: String) throws -> LedgerAccount {
+        try #require(result.accounts.first { $0.name == name })
+      }
+      #expect(try !account("left-out").includeInTotals && account("hidden").hidden)
+      #expect(try account("deleted").lifecycle == .tombstoned)
+      #expect(try account("Wallet").hidden)
+      #expect(try phone.entry("tx-deleted", in: result).draft.note == "mine")
+      #expect(result.transactions.count == (try old.readSnapshot().transactions.count))
+    }
+  }
+
+  @Test("an account counted again on the Mac stays counted")
+  func marksChangedOnTheMac() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old", changes: Self.markedAccounts)
+      let account = try #require(try old.readSnapshot().accounts.first { $0.name == "left-out" })
+      try LedgerApplication(store: old).updateAccount(
+        LedgerReimport.marking(account, with: .none))
+      let new = try phone.importBackup(
+        "new", changes: Self.markedAccounts + "UPDATE ASSETS SET ZDATA='0' WHERE uid='hidden';")
+      let outcome = try LedgerReimport.carryForward(from: old, to: new)
+      let result = try new.readSnapshot()
+      #expect(result.accounts.first { $0.name == "left-out" }?.includeInTotals == true)
+      #expect(result.accounts.first { $0.name == "hidden" }?.hidden == false)
+      #expect(result.accounts.first { $0.name == "deleted" }?.lifecycle == .tombstoned)
+      #expect(outcome.summary.accountMarksChanged == 1)
+    }
+  }
+
   @Test("accounts, groups and categories keep what the Mac changed and follow the phone elsewhere")
   func accountsAndCategories() throws {
     try withPhone { phone in
@@ -1114,6 +1220,16 @@ extension LedgerTransactionDraft {
 }
 
 extension LedgerReimport {
+  fileprivate static func marking(
+    _ account: LedgerAccount, with marks: LedgerImportedSource.AccountMarks
+  ) throws -> LedgerAccount {
+    try LedgerAccount(
+      id: account.id, name: account.name, currencyUnit: account.currencyUnit,
+      origin: account.origin, lifecycle: marks.lifecycle, groupID: account.groupID,
+      displayOrder: account.displayOrder, hidden: marks.hidden,
+      includeInTotals: marks.includeInTotals, variant: account.variant)
+  }
+
   fileprivate static func account(_ account: LedgerAccount, named name: String, hidden: Bool) throws
     -> LedgerAccount
   {
