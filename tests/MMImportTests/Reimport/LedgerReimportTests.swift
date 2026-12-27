@@ -478,9 +478,25 @@ struct LedgerReimportTests {
         "new", changes: SyntheticV19Backup.expense("tx-new", amount: "3.10"))
       _ = try LedgerReimport.carryForward(from: old, to: new)
       let result = try new.readSnapshot()
-      #expect(result.accountStatements == [statement])
-      #expect(result.goals == [goal])
-      #expect(result.budgets == [budget])
+      // The other kind of phone gives accounts and categories other ids, so the plans follow them.
+      let accountNow = try #require(result.accounts.first { $0.name == account.name })
+      let categoryNow = try #require(
+        result.categories.first { $0.name == category.name && $0.kind == .expense })
+      #expect(
+        try result.accountStatements
+          == [LedgerAccountStatement(accountID: accountNow.id, closingDay: 5, dueDay: 25)])
+      #expect(
+        try result.goals == [
+          LedgerGoal(
+            id: goal.id, origin: goal.origin, name: "Trip", accountID: accountNow.id,
+            amount: amount, target: start)
+        ])
+      #expect(
+        try result.budgets == [
+          LedgerBudget(
+            id: budget.id, origin: budget.origin, name: "Food", categoryID: categoryNow.id,
+            amount: amount, period: .monthly, cycleDays: 7, rollover: false, start: start)
+        ])
     }
   }
 
