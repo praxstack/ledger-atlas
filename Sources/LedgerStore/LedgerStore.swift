@@ -1157,7 +1157,7 @@ public final class LedgerStore {
       let results = try steps.map { step -> MutationResult in
         switch step {
         case .correct(var request):
-          request.draft = try Self.followingMerges(request.draft, in: snapshot)
+          request.draft = try Self.followingMerges(request.draft, onlyToOpen: true, in: snapshot)
           // A refund refiled with its expense goes back with it, on an account closed since too.
           // An entry can go back to a category of its own that was closed since.
           return try applyCorrection(
@@ -1194,10 +1194,12 @@ public final class LedgerStore {
     return results
   }
 
-  private static func followingMerges(
-    _ draft: LedgerTransactionDraft, in snapshot: LedgerReadSnapshot
+  /// The draft, filed where its category was merged into, if it was.
+  static func followingMerges(
+    _ draft: LedgerTransactionDraft, onlyToOpen: Bool = false, in snapshot: LedgerReadSnapshot
   ) throws -> LedgerTransactionDraft {
-    guard let target = draft.reportCategoryID.flatMap(snapshot.categories.mergeDestination(of:))
+    guard let target = draft.reportCategoryID.flatMap(snapshot.categories.mergeDestination(of:)),
+      target.lifecycle == .active || !onlyToOpen
     else { return draft }
     return try LedgerBulkEditPlan.correctedDraft(draft, categoryID: target.id)
   }

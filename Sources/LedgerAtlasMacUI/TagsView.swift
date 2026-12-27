@@ -686,7 +686,8 @@ struct TemplateForm: View {
     let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
     let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedName.isEmpty, let currencyUnit,
-      kind != .transfer || transferUnitsAgree, let value = EntryAmount.value(amount),
+      kind != .transfer || transferUnitsAgree,
+      let value = EntryAmount.value(amount, unlessStill: template?.amount.amount),
       let money = try? CurrencyAmount(unitCode: currencyUnit, amount: value),
       let links = try? LedgerTagLinks(Array(selectedTags))
     else { return nil }

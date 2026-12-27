@@ -317,6 +317,22 @@ public struct LedgerBrowser: Sendable {
       sections: sections, pageIndex: index, pageCount: pageCount, matchCount: matched.count)
   }
 
+  /// How many matching entries are dated after `day`, and how many there are at all. A split
+  /// purchase is one entry.
+  public func count(
+    after day: SourceLocalDate, mode: LedgerBrowseMode, filter: LedgerBrowseFilter
+  ) -> (later: Int, all: Int) {
+    var purchases: Set<String> = []
+    var (later, all) = (0, 0)
+    for position in counted(mode: mode, filter: filter) {
+      let entry = entries[position]
+      if let id = entry.splitPurchaseID, !purchases.insert(id).inserted { continue }
+      all += 1
+      if entry.occurredAt.date > day { later += 1 }
+    }
+    return (later, all)
+  }
+
   /// The split purchases with a line that matches.
   public func splitPurchaseIDs(mode: LedgerBrowseMode, filter: LedgerBrowseFilter) -> Set<String> {
     Set(counted(mode: mode, filter: filter).compactMap { entries[$0].splitPurchaseID })

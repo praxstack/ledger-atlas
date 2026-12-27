@@ -555,11 +555,18 @@ public final class LedgerJourney {
   public func performCorrectAmount(
     transactionID: String, amountLiteral: String, createdAt: UTCInstant
   ) {
+    let entry = snapshot?.transactions.first { $0.id == transactionID }
+    if let entry, LedgerEntryEdit.isSplitLine(entry) {
+      return failClosed(message: Self.editSplitInstead)
+    }
     guard let amountLiteral = AmountInput.literal(amountLiteral) else {
       return failClosed(message: EntryAmount.problem)
     }
     do {
       lastFailure = nil
+      // Saving the amount as it was filled in changes nothing: a phone's binary tail stays.
+      let stored = entry?.currentRevision.draft.movement.first?.amount.amount
+      if let stored, amountLiteral == EntryAmount.text(stored) { return }
       try correctAmount(
         transactionID: transactionID, amountLiteral: amountLiteral, createdAt: createdAt)
     } catch {

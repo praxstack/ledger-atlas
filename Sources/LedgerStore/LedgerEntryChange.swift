@@ -9,6 +9,11 @@ public struct LedgerEntryChange: Equatable, Sendable {
   public struct State: Equatable, Sendable {
     public let draft: LedgerTransactionDraft
     public let tags: LedgerTagLinks
+
+    /// The same, filed where its category was merged into since.
+    func followingMerges(in snapshot: LedgerStore.LedgerReadSnapshot) throws -> State {
+      State(draft: try LedgerStore.followingMerges(draft, in: snapshot), tags: tags)
+    }
   }
 
   public struct Entry: Equatable, Sendable {
@@ -16,6 +21,9 @@ public struct LedgerEntryChange: Equatable, Sendable {
     /// What the entry said, or nil where it was closed or did not exist yet.
     public let before: State?
     public let after: State?
+    /// What the entry was closed with, when that isn't what it said before: a line that made way
+    /// for the first one of its split.
+    var closedAs: LedgerTransactionDraft?
   }
 
   public let entries: [Entry]
@@ -23,7 +31,7 @@ public struct LedgerEntryChange: Equatable, Sendable {
   /// The change that leads back.
   public var reversed: LedgerEntryChange {
     LedgerEntryChange(
-      entries: entries.map { .init(transactionID: $0.transactionID, before: $0.after, after: $0.before) })
+      entries: entries.map { .init(transactionID: $0.transactionID, before: $0.after, after: $0.before, closedAs: $0.closedAs) })
   }
 
   /// What differs between two readings of one ledger. Nil when no entry changed, or when the
@@ -40,7 +48,9 @@ public struct LedgerEntryChange: Equatable, Sendable {
       guard was?.id != now.id else { continue }
       let entry = Entry(
         transactionID: transaction.id, before: try was.flatMap { try state(of: $0, in: old) },
-        after: try state(of: now, in: new))
+        after: try state(of: now, in: new),
+        closedAs: now.lifecycle == .tombstoned && was?.lifecycle == .active
+          && was?.draft.effects != now.draft.effects ? now.draft : nil)
       if entry.before != entry.after { entries.append(entry) }
     }
     guard !entries.isEmpty, old.installmentPlans == new.installmentPlans else { return nil }
@@ -95,17 +105,22 @@ extension LedgerApplication {
     var steps: [LedgerStore.EntryStep] = []
     var moved = 0
     for entry in change.entries {
-      guard let revision = current[entry.transactionID],
-        try LedgerEntryChange.state(of: revision, in: snapshot) == entry.after
-      else {
+      let now = try current[entry.transactionID].flatMap {
+        try LedgerEntryChange.state(of: $0, in: snapshot)
+      }
+      let expected = try [entry.after, entry.after?.followingMerges(in: snapshot)]
+      guard let revision = current[entry.transactionID], expected.contains(now) else {
         moved += 1
         continue
       }
-      let request = LedgerStore.TombstoneTransactionRequest(
-        transactionID: entry.transactionID, expectedCurrentRevisionID: revision.id,
-        createdAt: createdAt)
       guard let before = entry.before else {
-        if entry.after != nil { steps.append(.close(request)) }
+        if entry.after != nil {
+          steps.append(
+            .close(
+              .init(
+                transactionID: entry.transactionID, expectedCurrentRevisionID: revision.id,
+                createdAt: createdAt, draft: entry.closedAs)))
+        }
         continue
       }
       if entry.after == nil {

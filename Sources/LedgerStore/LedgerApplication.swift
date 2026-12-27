@@ -271,12 +271,52 @@ public struct LedgerApplication: LedgerClient {
         throw LedgerEntryChangeRefusal.refundNeedsExpense
       }
     }
+    var linePlaces = Self.linePlaces(in: snapshot)
     return try store.reopenLinkedTransactions(
       ordered.compactMap { transactions[$0]?.currentRevision }.map {
         .init(
-          transactionID: $0.transactionID, expectedCurrentRevisionID: $0.id, createdAt: createdAt)
+          transactionID: $0.transactionID, expectedCurrentRevisionID: $0.id, createdAt: createdAt,
+          draft: try Self.withFreePlace($0.draft, among: &linePlaces))
       }
     ).map(\.revision)
+  }
+
+  /// The places the open lines of each split purchase have in it.
+  private static func linePlaces(in snapshot: LedgerStore.LedgerReadSnapshot) -> [String: Set<Int>] {
+    var places: [String: Set<Int>] = [:]
+    for revision in snapshot.transactions.lazy.map(\.currentRevision)
+    where revision.lifecycle == .active {
+      if let (purchaseID, place) = linePlace(revision.draft) {
+        places[purchaseID, default: []].insert(place)
+      }
+    }
+    return places
+  }
+
+  private static func linePlace(_ draft: LedgerTransactionDraft) -> (purchaseID: String, place: Int)? {
+    guard let purchaseID = draft.splitPurchaseID,
+      let place = draft.sourceLiterals.first(where: { $0.field == "split.lineOrder" })
+        .flatMap({ Int($0.literal) })
+    else { return nil }
+    return (purchaseID, place)
+  }
+
+  /// A line that comes back to its split goes last when its place was given to another line
+  /// meanwhile: two lines in one place can't be read as a purchase.
+  private static func withFreePlace(
+    _ draft: LedgerTransactionDraft, among places: inout [String: Set<Int>]
+  ) throws -> LedgerTransactionDraft {
+    guard let (purchaseID, place) = linePlace(draft) else { return draft }
+    guard !places[purchaseID, default: []].insert(place).inserted else { return draft }
+    let free = (places[purchaseID]?.max() ?? place) + 1
+    places[purchaseID]?.insert(free)
+    return try LedgerTransactionDraft(
+      effects: draft.effects, categoryID: draft.categoryID, kind: draft.kind,
+      occurredAt: draft.occurredAt, note: draft.note, roundingPolicy: draft.roundingPolicy,
+      sourceLiterals: draft.sourceLiterals.map {
+        $0.field == "split.lineOrder"
+          ? try LedgerSourceLiteral(field: $0.field, literal: String(free)) : $0
+      }, origin: draft.origin)
   }
 
   /// Whether two closing revisions can come from one step. Everything a step writes has the step's
@@ -623,13 +663,13 @@ public struct LedgerApplication: LedgerClient {
     let staying = Set(draft.lines.map(\.id))
     if let first = membersByLine.first(where: { $0.value.id == group.parentID }),
       !staying.contains(first.key),
-      let next = draft.lines.first(where: { membersByLine[$0.id] != nil }),
-      let other = membersByLine.removeValue(forKey: next.id)
+      let next = draft.lines.first(where: { membersByLine[$0.id] != nil }) ?? draft.lines.first
     {
+      givenUp = membersByLine.removeValue(forKey: next.id)
       membersByLine[first.key] = nil
       membersByLine[next.id] = first.value
-      givenUp = other
     }
+    let tags = transactions[group.parentID].map { snapshot.tags(forRevision: $0.currentRevision.id) }
     var requests: [LedgerStore.CorrectTransactionRequest] = []
     var additions: [LedgerStore.CreateTransactionRequest] = []
     for line in draft.lines {
@@ -637,7 +677,7 @@ public struct LedgerApplication: LedgerClient {
         additions.append(
           .init(
             idempotencyKey: line.id, draft: try Self.splitLineDraft(line, of: draft),
-            createdAt: createdAt))
+            createdAt: createdAt, tags: tags ?? .empty))
         continue
       }
       let current = member.currentRevision

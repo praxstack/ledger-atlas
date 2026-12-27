@@ -193,8 +193,8 @@ public struct LedgerCategory: Equatable, Sendable {
 }
 
 extension Collection<LedgerCategory> {
-  /// Where a merged category's entries went, through several merges if need be. Nil for a
-  /// category that wasn't merged.
+  /// Where a merged category's entries went, through several merges if need be. It may have been
+  /// closed by hand since. Nil for a category that wasn't merged.
   package func mergeDestination(of id: String) -> LedgerCategory? {
     let byID = Dictionary(map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     var seen: Set<String> = []
@@ -202,8 +202,7 @@ extension Collection<LedgerCategory> {
     while let category = cursor, category.isMergedAway, seen.insert(category.id).inserted {
       cursor = category.parentID.flatMap { byID[$0] }
     }
-    guard !seen.isEmpty, let cursor, cursor.lifecycle == .active else { return nil }
-    return cursor
+    return seen.isEmpty ? nil : cursor
   }
 }
 

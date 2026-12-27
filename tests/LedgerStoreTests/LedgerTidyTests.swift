@@ -276,10 +276,54 @@ struct LedgerSplitEntryTests {
     #expect(gone.currentRevision.draft.effects[0].amount == (try f.inr("50")))
     try f.app.undo(change, createdAt: at(22))
     #expect(try f.app.splitPurchases() == [purchase])
-    _ = try f.app.editSplit(smaller, createdAt: at(23))
+    try f.app.undo(change.reversed, createdAt: at(23))
     try f.app.reopenTransactions([gone.id], createdAt: at(24))
     let back = try #require(try f.app.splitPurchases().first)
     #expect(back.parentAmount == purchase.parentAmount && back.lines == purchase.lines)
+  }
+
+  /// The form numbers the lines that are left from 0 again.
+  @Test("a line that is restored finds a free place when its own was given away")
+  func restoredLineFindsAPlace() throws {
+    let f = try Tidy()
+    defer { f.done() }
+    let paid = try f.spend(20, "100", f.food)
+    let purchase = try f.split(paid, [("50", f.food), ("30", f.home), ("20", f.snacks)])
+    let left = try purchase.lines.dropFirst().enumerated().map { index, line in
+      try LedgerSplitLine(
+        id: line.id, amount: line.amount, categoryID: line.categoryID, displayOrder: index)
+    }
+    _ = try f.app.editSplit(
+      LedgerSplitDraft(
+        id: purchase.id, accountID: purchase.accountID, parentAmount: f.inr("50"), lines: left,
+        occurredAt: purchase.occurredAt, note: purchase.note, origin: purchase.origin),
+      createdAt: at(20))
+    let gone = try #require(
+      try f.app.snapshot().transactions.first { $0.currentRevision.lifecycle == .tombstoned })
+    try f.app.reopenTransactions([gone.id], createdAt: at(21))
+    let listing = LedgerApplication.splitPurchaseListing(from: try f.app.snapshot())
+    #expect(listing.unreadableGroupCount == 0)
+    #expect(listing.purchases.first?.parentAmount == purchase.parentAmount)
+    #expect(listing.purchases.first?.lines.map(\.categoryID) == [f.home.id, f.snacks.id, f.food.id])
+  }
+
+  @Test("replacing every line keeps the entry the phone knows, and new lines get its tags")
+  func everyLineReplaced() throws {
+    let f = try Tidy()
+    defer { f.done() }
+    let paid = try f.spend(20, "100", f.food)
+    let purchase = try f.split(paid, [("60", f.food), ("40", f.home)])
+    let edited = try f.app.editSplit(
+      LedgerSplitDraft(
+        id: purchase.id, accountID: purchase.accountID, parentAmount: purchase.parentAmount,
+        lines: f.lines([("70", f.snacks), ("30", f.home)], seed: 300),
+        occurredAt: purchase.occurredAt, note: purchase.note, origin: purchase.origin),
+      createdAt: at(20))
+    #expect(edited.lines.count == 2 && edited.parentAmount == purchase.parentAmount)
+    let snapshot = try f.app.snapshot()
+    let open = snapshot.transactions.filter { $0.currentRevision.lifecycle == .active }
+    #expect(open.count == 2 && open.contains { $0.id == paid.transactionID })
+    #expect(open.allSatisfy { snapshot.tags(forRevision: $0.currentRevision.id).tagIDs == [f.trip.id] })
   }
 
   @Test("undo makes the entry whole and editable again, and redo splits it again")
@@ -425,6 +469,26 @@ struct LedgerCategoryMergeTests {
     try f.app.mergeCategory(f.food.id, into: f.home.id, createdAt: at(12))
     try f.app.reopenTransactions([paid.transactionID], createdAt: at(13))
     #expect(try f.current(paid.transactionID).currentRevision.draft.categoryID == f.home.id)
+  }
+
+  @Test("a delete can be undone and done again across a merge")
+  func deleteAcrossAMerge() throws {
+    let f = try Tidy()
+    defer { f.done() }
+    let paid = try f.spend(20, "100", f.snacks)
+    let old = try f.app.snapshot()
+    _ = try f.app.tombstoneTransaction(
+      transactionID: paid.transactionID, expectedCurrentRevisionID: paid.id, createdAt: at(10))
+    let change = try #require(try LedgerEntryChange.between(old, f.app.snapshot()))
+    try f.app.mergeCategory(f.snacks.id, into: f.food.id, createdAt: at(11))
+    try f.app.undo(change, createdAt: at(12))
+    #expect(try f.current(paid.transactionID).currentRevision.draft.categoryID == f.food.id)
+    try f.app.undo(change.reversed, createdAt: at(13))
+    #expect(try f.current(paid.transactionID).currentRevision.lifecycle == .tombstoned)
+    // Closed by hand since, it is still where the rest of the merged category is.
+    try f.app.tombstoneCategory(f.food.id)
+    try f.app.reopenTransactions([paid.transactionID], createdAt: at(14))
+    #expect(try f.current(paid.transactionID).currentRevision.draft.categoryID == f.food.id)
   }
 
   @Test("only a merge marks a category as merged, and opening it again takes that away")

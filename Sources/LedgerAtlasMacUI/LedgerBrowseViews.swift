@@ -144,15 +144,33 @@ struct LedgerBrowseList: View {
   }
 
   var body: some View {
-    // Kept apart from the long chain below, which is already near what the type checker can
-    // handle in reasonable time.
-    browseBody
+    // In three parts, because one chain is more than the type checker can handle in reasonable
+    // time.
+    watchedLayout
       .onChange(of: selectedIDs) { _, _ in refreshSelectionTotals() }
       .onChange(of: showsLater) { _, _ in refresh(keepingSelection: true) }
       .onChange(of: today) { _, _ in refresh(keepingSelection: true) }
   }
 
-  private var browseBody: some View {
+  private var watchedLayout: some View {
+    layout
+      .focusedSceneValue(\.ledgerViewCSV, csvExport)
+      .onAppear { rebuild() }
+      .onChange(of: transactions) { _, _ in rebuild() }
+      .onChange(of: hiddenIDs) { _, _ in rebuild() }
+      .onChange(of: splitLineIDs) { _, _ in rebuild() }
+      .onChange(of: splitPurchases) { _, _ in refresh(keepingSelection: true) }
+      .onChange(of: revisionTags) { _, _ in rebuild() }
+      .onChange(of: tags) { _, _ in rebuild() }
+      .onChange(of: mode) { _, _ in
+        if mode != .calendar { filter.day = nil }
+        refresh(keepingSelection: true)
+      }
+      .onChange(of: filter) { _, _ in refresh(keepingSelection: true) }
+      .onChange(of: pageIndex) { _, _ in refreshPage() }
+  }
+
+  private var layout: some View {
     VStack(alignment: .leading, spacing: 0) {
       controls
         .padding(.horizontal, LedgerTheme.Space.l)
@@ -215,24 +233,11 @@ struct LedgerBrowseList: View {
         .keyboardShortcut("i", modifiers: [.command, .option])
       }
     }
-    .focusedSceneValue(\.ledgerViewCSV, csvExport)
-    .onAppear { rebuild() }
-    .onChange(of: transactions) { _, _ in rebuild() }
-    .onChange(of: hiddenIDs) { _, _ in rebuild() }
-    .onChange(of: splitLineIDs) { _, _ in rebuild() }
-    .onChange(of: splitPurchases) { _, _ in refresh(keepingSelection: true) }
-    .onChange(of: revisionTags) { _, _ in rebuild() }
-    .onChange(of: tags) { _, _ in rebuild() }
-    .onChange(of: mode) { _, _ in
-      if mode != .calendar { filter.day = nil }
-      refresh(keepingSelection: true)
-    }
-    .onChange(of: filter) { _, _ in refresh(keepingSelection: true) }
-    .onChange(of: pageIndex) { _, _ in refreshPage() }
   }
 
   /// File > Export > CSV: every row this view matches (all pages), in the order shown (#170), and
-  /// each line of a split purchase. Entries dated after today are in it, shown or not: a file has no line saying some are left out.
+  /// each line of a split purchase. Entries dated after today are in it, shown or not: a file has
+  /// no line saying some are left out.
   private var csvExport: LedgerViewCSV {
     let browser = browser
     let mode = mode
@@ -1100,10 +1105,10 @@ struct LedgerBrowseList: View {
       if let selectedID, let entry = browser.entry(id: selectedID), entry.occurredAt.date > today {
         showsLater = true
       }
-      // Newest first, so the later ones are all at the front.
-      laterCount = matches.prefix { browser.entries[$0].occurredAt.date > today }.count
-      hidesLater = !showsLater && laterCount > 0 && laterCount < matches.count
-      if hidesLater { matches.removeFirst(laterCount) }
+      let count = browser.count(after: today, mode: mode, filter: query)
+      laterCount = count.later
+      hidesLater = !showsLater && count.later > 0 && count.later < count.all
+      if hidesLater { matches.removeAll { browser.entries[$0].occurredAt.date > today } }
     } else {
       laterCount = 0
       hidesLater = false

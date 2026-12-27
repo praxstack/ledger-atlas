@@ -719,12 +719,13 @@ extension LedgerReimport {
     /// Whether the person changed the entry on the Mac. Moving along with a merged category
     /// isn't about the entry itself, so the phone may still delete it.
     private func wasEdited(_ entry: Entry) -> Bool {
-      entry.history.dropFirst().contains { revision in
+      let mergedInto = entry.first.draft.categoryID
+        .flatMap(old.snapshot.categories.mergeDestination(of:))?.id
+      return entry.history.dropFirst().contains { revision in
         let (mine, base) = (revision.draft, entry.first.draft)
         let followedMerge =
           mine.categoryID == base.categoryID
-          || base.categoryID.flatMap(old.snapshot.categories.mergeDestination(of:))?.id
-            == entry.current.draft.categoryID
+          || (mergedInto != nil && mergedInto == entry.current.draft.categoryID)
         return !followedMerge || revision.lifecycle != .active
           || old.snapshot.revisionTags[revision.id] ?? .empty
             != old.snapshot.revisionTags[entry.first.id] ?? .empty
@@ -862,8 +863,11 @@ extension LedgerReimport {
         }
         let draft = try LedgerTransactionDraft(
           effects: movedHere ? effects : theirs.effects,
+          // Each line of a split was filed here, also one that kept the phone's category.
           categoryID: usable(
-            merged(base: baseCategory, mac: category, phone: theirs.categoryID), kind: kind,
+            mine.isSplitLineDraft
+              ? category : merged(base: baseCategory, mac: category, phone: theirs.categoryID),
+            kind: kind,
             // A split of something the phone calls income now is still an expense here.
             otherwise: movedHere ? category : theirs.categoryID),
           kind: kind,
@@ -930,6 +934,13 @@ extension LedgerReimport {
       let phoneMovement = Movement(theirs, effects: theirs.effects)
       let baseCategory = base.categoryID.map(ids.category)
       let category = mine.categoryID.map(ids.category)
+      if mine.isSplitLineDraft, phoneMovement != baseMovement && movement != phoneMovement
+        || (baseCategory != theirs.categoryID && entry.categoryUID != phone.categoryUID)
+      {
+        // The phone knows one payment in one category. When it changes either, only the person
+        // knows what that means for the lines, also when the lines never added up to it.
+        return true
+      }
       if let repeatStart {
         let money = repeatStart.moneyIsMacs
           ? baseMovement != phoneMovement && movement != phoneMovement
@@ -941,21 +952,14 @@ extension LedgerReimport {
             : differ(baseCategory, category, theirs.categoryID))
           || differ(base.note, mine.note, theirs.note)
       }
-      // Lines that don't add up to a changed payment ask, also when they never did.
-      let moneyDiffers =
-        mine.isSplitLineDraft
-        ? phoneMovement != baseMovement && movement != phoneMovement
-        : differ(baseMovement, movement, phoneMovement)
-      return moneyDiffers
+      return differ(baseMovement, movement, phoneMovement)
         || (!LedgerReimport.sameSecond(base.occurredAt, theirs.occurredAt)
           && mine.isSplitLineDraft
           && !LedgerReimport.sameSecond(mine.occurredAt, theirs.occurredAt))
         || (!LedgerReimport.sameSecond(base.occurredAt, theirs.occurredAt)
           && differ(base.occurredAt, mine.occurredAt, theirs.occurredAt))
-        // The phone filed the whole payment elsewhere, and only the person knows which lines go.
         || (entry.categoryUID != phone.categoryUID
-          && (differ(baseCategory, category, theirs.categoryID)
-            || (mine.isSplitLineDraft && baseCategory != theirs.categoryID)))
+          && differ(baseCategory, category, theirs.categoryID))
         || (entry.source?.note != phone.source?.note && mine.note != base.note
           && mine.note != theirs.note)
     }

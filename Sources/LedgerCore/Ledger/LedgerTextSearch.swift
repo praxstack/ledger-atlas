@@ -50,6 +50,8 @@ public struct LedgerTextSearch: Sendable {
       words += word
     }
     add(draft.note)
+    // A line of a split shows its own description, but the purchase's note is about it too.
+    add(draft.sourceLiterals.first { $0.field == "split.note" && $0.literal != draft.note }?.literal)
     for effect in draft.effects {
       add(effect.amount.amount.rawLiteral)
       add(effect.amount.unitCode)

@@ -561,6 +561,45 @@ func anEntryWithABinaryTailIsSplitInTheForm(stored: String) throws {
   }
 }
 
+/// The amount bar is filled in with 420 for a stored 420.00000000000582.
+@MainActor
+@Test func savingAnUnchangedAmountChangesNothing() throws {
+  try withFixture { ledger in
+    let revision = try ledger.journey.createTransaction(
+      idempotencyKey: String(repeating: "a", count: 64),
+      draft: LedgerTransactionDraft(
+        effects: [
+          LedgerTransactionEffect(
+            accountID: ledger.bank.id, direction: .decrease,
+            amount: CurrencyAmount(unitCode: "INR", amount: ExactDecimal("420.00000000000582")))
+        ], categoryID: ledger.food.id, kind: .expense,
+        occurredAt: SourceTemporal(
+          startOf: day(3, 4), in: SourceTimeZone(ianaIdentifier: "Asia/Kolkata")),
+        origin: LedgerOrigin.macNative()), createdAt: now)
+    let id = revision.transactionID
+    ledger.journey.performCorrectAmount(transactionID: id, amountLiteral: "420", createdAt: now)
+    #expect(ledger.journey.lastFailure == nil)
+    #expect(ledger.journey.snapshot?.transactions.first?.currentRevision == revision)
+    ledger.journey.performCorrectAmount(transactionID: id, amountLiteral: "421", createdAt: now)
+    #expect(ledger.journey.snapshot?.transactions.first?.currentRevision.revision == 2)
+
+    // One line of a split has no amount bar of its own: the lines would no longer add up.
+    var fields = SplitFields(accountID: ledger.bank.id, day: day(3, 10))
+    fields[line: 0].amount = "10"
+    fields[line: 0].categoryID = ledger.food.id
+    fields[line: 1].amount = "5"
+    fields[line: 1].categoryID = ledger.home.id
+    let draft = try saved(fields.reading(accounts: ledger.accounts, formatter: plain))
+    #expect(ledger.journey.saveNew(draft, createdAt: now) == nil)
+    let line = try #require(
+      ledger.journey.snapshot?.transactions.first { LedgerEntryEdit.isSplitLine($0) })
+    ledger.journey.performCorrectAmount(
+      transactionID: line.id, amountLiteral: "7", createdAt: now)
+    #expect(ledger.journey.lastFailure != nil)
+    #expect(try ledger.split().parentAmount.amount == (try ExactDecimal("15")))
+  }
+}
+
 /// Lines smaller than any binary tail still add up, show what they are and can be edited.
 @MainActor
 @Test func aSplitWithATinyLineCanBeEdited() throws {

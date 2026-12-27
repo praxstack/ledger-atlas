@@ -75,7 +75,7 @@ struct LedgerReimportTests {
       let before = try old.readSnapshot()
       let after = try again.readSnapshot()
       #expect(after.transactions.count == before.transactions.count)
-      #expect(try phone.shown(after) == phone.shown(before))
+      #expect(phone.shown(after) == phone.shown(before))
       // And once more, from the updated ledger.
       let third = try phone.importBackup("third")
       _ = try LedgerReimport.carryForward(from: again, to: third)
@@ -1217,6 +1217,9 @@ struct LedgerReimportTests {
       let listing = LedgerApplication.splitPurchaseListing(from: result)
       #expect(listing.unreadableGroupCount == 0)
       #expect(listing.purchases.first?.parentAmount == paid)
+      // The lines stay as they were filed here, so marking it reviewed keeps them.
+      let names = Dictionary(uniqueKeysWithValues: result.categories.map { ($0.id, $0.name) })
+      #expect(listing.purchases.first?.lines.map { names[$0.categoryID] } == ["Snacks", "Food"])
       #expect(outcome.summary.conflicts == 1)
       #expect(!outcome.reviewQueue.waitingIDs(in: result.transactions).isEmpty)
     }
@@ -1236,6 +1239,64 @@ struct LedgerReimportTests {
       let outcome = try LedgerReimport.carryForward(from: old, to: new)
       #expect(outcome.summary.conflicts == 0 && outcome.summary.removedOnPhone == 1)
       #expect(try new.readSnapshot().transactions.count == before.transactions.count - 1)
+    }
+  }
+
+  @Test("an entry whose category was cleared on the Mac isn't deleted without asking")
+  func deletedAfterClearingTheCategory() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old")
+      try phone.edit(old, "tx-expense") {
+        try LedgerTransactionDraft(
+          effects: $0.effects, categoryID: nil, kind: $0.kind, occurredAt: $0.occurredAt,
+          note: $0.note, roundingPolicy: $0.roundingPolicy, sourceLiterals: $0.sourceLiterals,
+          origin: $0.origin)
+      }
+      let new = try phone.importBackup(
+        "new", changes: "UPDATE INOUTCOME SET IS_DEL=1 WHERE uid='tx-expense';")
+      let outcome = try LedgerReimport.carryForward(from: old, to: new)
+      #expect(outcome.summary.conflicts == 1 && outcome.summary.removedOnPhone == 0)
+      #expect(
+        try outcome.reviewQueue.waitingIDs(in: new.readSnapshot().transactions).count == 1)
+    }
+  }
+
+  @Test("a split repeat asks when the phone added the same one with another amount")
+  func splitRepeatWithAnotherAmount() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old")
+      let app = LedgerApplication(store: old)
+      let before = try old.readSnapshot()
+      let rule = try #require(before.recurrenceRules.first)
+      let at = UTCInstant(epochMilliseconds: 1_741_100_000_000)
+      let made = try #require(try app.generateOccurrences(rule, through: rule.start, createdAt: at).first)
+      let rest = try rule.amount.amount.subtracting(ExactDecimal("1"))
+      let food = try #require(before.categories.first { $0.name == "Food" }?.id)
+      _ = try app.splitEntry(
+        transactionID: made.transactionID, expectedCurrentRevisionID: made.id,
+        purchaseID: phone.key("purchase"),
+        lines: [
+          LedgerSplitLine(
+            id: phone.key("l1"), amount: CurrencyAmount(unitCode: "USD", amount: rest),
+            categoryID: food, displayOrder: 0),
+          LedgerSplitLine(
+            id: phone.key("l2"), amount: phone.usd("1"), categoryID: food, displayOrder: 1),
+        ], createdAt: at)
+      let day = LedgerUpcoming.literal(for: rule.start)
+      // The phone says exactly what the first line costs.
+      let new = try phone.importBackup(
+        "new",
+        changes: SyntheticV19Backup.expense(
+          "rule-1_\(day)_1", amount: rest.description, category: "cat-food", day: day,
+          at: 1_741_000_000_000)
+          + "UPDATE REPEATTRANSACTION SET NEXT_DATE=1743600000000 WHERE uid='rule-1';")
+      let outcome = try LedgerReimport.carryForward(from: old, to: new)
+      let result = try new.readSnapshot()
+      #expect(outcome.summary.repeatsJoined == 1 && outcome.summary.conflicts == 1)
+      #expect(!outcome.reviewQueue.waitingIDs(in: result.transactions).isEmpty)
+      #expect(
+        LedgerApplication.splitPurchaseListing(from: result).purchases.first?.parentAmount
+          == rule.amount)
     }
   }
 
