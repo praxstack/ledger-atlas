@@ -86,6 +86,7 @@ import Testing
   }
 
   index += try await captureKeyStates(into: output, snapshots: snapshots)
+  try await captureExchangeRates(into: output)
 
   // Sheets: opened in the real app window the way a person opens them, then the sheet
   // window itself is captured. Sheets opened from a menu go last.
@@ -168,6 +169,79 @@ import Testing
   let expectedFiles: Int = 80
   #expect(index.count == expectedFiles)
   print("CAPTURE main run loop restarts so far: \(MountedRoot.runLoopRestarts)")
+}
+
+/// #295: Settings and Overview with exchange rates on. The rates are made up here and nothing is
+/// downloaded. The pictures are for looking at; they are not part of the baseline.
+@MainActor
+private func captureExchangeRates(into output: URL) async throws {
+  captureLog("exchange rates")
+  let file = FileManager.default.temporaryDirectory.appendingPathComponent(
+    "exchange-rates-\(UUID().uuidString).sqlite")
+  defer { try? FileManager.default.removeItem(at: file) }
+  try LedgerDemoTour.makeDemoLedger(at: file, withBalanceReceipt: false)
+  let ledger = try LedgerStore.openReadOnly(at: file).readSnapshot()
+
+  let suite = "LedgerAtlasMacUITests.look.\(UUID().uuidString)"
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let rates = Data(
+    "<Cube time='2026-11-20'><Cube currency='USD' rate='1.25'/><Cube currency='INR' rate='100'/></Cube>"
+      .utf8)
+  let updater = ExchangeRateUpdater(defaults: defaults, download: { rates })
+  updater.use(.daily)
+  await updater.update()
+  #expect(updater.rates != nil)
+
+  var settings = LedgerProductSettings()
+  settings.exchangeRates = .daily
+  settings.localeIdentifier = "en_IN"
+  let lock = LedgerAppLock(reader: { _ in nil }, writer: { _, _ in }, kdfIterations: 1_000)
+  let screens: [(name: String, view: AnyView, size: NSSize, expects: [String])] = [
+    (
+      "exchange-rates-settings",
+      AnyView(
+        SettingsSurface(
+          lock: lock, settings: .constant(settings), lockNow: {}, reducedMotion: true,
+          exportDiagnostics: {}, today: MountedRoot.fixedToday, exchangeRates: updater)),
+      // Tall enough to show the rates' part of the form without scrolling.
+      NSSize(width: 760, height: 1_300), ["Update exchange rates", "Update Now", "Rates of"]
+    ),
+    (
+      "exchange-rates-overview",
+      AnyView(
+        OverviewSurface(
+          snapshot: ledger, generation: 1, settings: settings, today: MountedRoot.fixedToday,
+          rates: updater.rates, show: { _ in })),
+      NSSize(width: 1_100, height: 800), ["with other currencies, at the European Central Bank"]
+    ),
+  ]
+  for screen in screens {
+    let window = FullSizeTestWindow(
+      contentRect: NSRect(origin: .zero, size: screen.size), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentViewController = NSHostingController(
+      rootView: screen.view.environment(
+        \.ledgerFormatter, LedgerDisplayFormatter(settings: settings)))
+    window.setContentSize(screen.size)
+    window.makeKeyAndOrderFront(nil)
+    defer { window.close() }
+    var text: [String] = []
+    for _ in 0..<40 {
+      try await Task.sleep(for: .milliseconds(200))
+      text = inProcessAccessibilityTree(of: window).map { "\($0.spokenName) \($0.value)" }
+      if text.contains(where: { $0.contains(screen.expects[0]) }) { break }
+    }
+    for appearance in CaptureAppearance.allCases {
+      window.appearance = NSAppearance(named: appearance.name)
+      pump(0.6)
+      let capture = try #require(windowPNG(window))
+      expectUsable(capture.png, text: text, expecting: screen.expects, for: screen.name)
+      try capture.png.write(
+        to: output.appendingPathComponent("look-\(screen.name)-\(appearance.rawValue).png"))
+    }
+  }
 }
 
 /// The empty state, the lock screen, a refused passcode, the balance receipt, the entry
