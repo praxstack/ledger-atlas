@@ -14,7 +14,8 @@ turn it on and choose how often.
   and Every month. Turning it off also stops a download under way and forgets the rates.
 - **One source: the European Central Bank's daily file.** It is public, free and needs no account or
   key. The whole list is downloaded every time, so the request doesn't reveal which currencies a
-  ledger holds. No cookies are kept, redirects are refused, and the app doesn't name itself.
+  ledger holds. No cookies are kept, redirects are refused, and the request names
+  neither the app nor the person's language.
 - **Only a whole, plausible file counts.** A file over 64 KB, one that breaks off, or one dated in the
   future or before the rates already here is refused, and the old rates stay.
 - **No scheduled download while the app is locked.** One that fell due starts after unlocking.

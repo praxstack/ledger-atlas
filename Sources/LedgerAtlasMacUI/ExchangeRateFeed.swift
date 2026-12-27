@@ -16,8 +16,10 @@ enum ExchangeRateFeed {
     configuration.urlCache = nil
     configuration.timeoutIntervalForResource = 30
     var request = URLRequest(url: url)
-    // Instead of the app's name and version, which macOS would send by itself.
+    // Instead of the app's name and version, and the person's languages, which macOS would send by
+    // itself.
     request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+    request.setValue("en", forHTTPHeaderField: "Accept-Language")
     let session = URLSession(configuration: configuration)
     // Also breaks off the download when the answer is refused below.
     defer { session.invalidateAndCancel() }

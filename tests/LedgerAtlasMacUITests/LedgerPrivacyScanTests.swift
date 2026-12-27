@@ -171,6 +171,10 @@ func onlyTheAppMayConnectOut(_ file: String) throws {
   // The request carries nothing of the person's: it takes no arguments and has no body.
   #expect(feed.1.contains { $0.contains("static func download() async throws -> Data") })
   #expect(!feed.1.contains { $0.contains("httpBody") || $0.contains("httpMethod") })
+  // macOS fills in these two by itself, with the app's name and the person's languages.
+  for header in ["\"Mozilla/5.0\", forHTTPHeaderField: \"User-Agent\"", "\"en\", forHTTPHeaderField: \"Accept-Language\""] {
+    #expect(feed.1.contains { $0.contains(header) }, "the request no longer fixes \(header)")
+  }
   let calls = try shippedSources().flatMap { file, lines in
     lines.filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.flatMap { line in
       Array(repeating: file, count: line.components(separatedBy: "ExchangeRateFeed.").count - 1)
