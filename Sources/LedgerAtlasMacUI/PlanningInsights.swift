@@ -55,9 +55,10 @@ enum PlanningInsights {
   }
 
   /// The category without a budget that costs the most in an average month, over the three
-  /// calendar months before `today`'s, its subcategories included. It must show up in at least two
-  /// of them, so a one-off purchase is never suggested. Spending that a budget already watches
-  /// has a limit, so it doesn't count towards the choice.
+  /// calendar months before `today`'s, its subcategories included. A younger ledger is averaged
+  /// over the months it has, from the one with its first income or expense. The category must show
+  /// up in at least two of them, so a one-off purchase is never suggested. Spending that a budget
+  /// already watches has a limit, so it doesn't count towards the choice.
   static func budgetSuggestion(
     budgets: [LedgerBudget], accounts: [LedgerAccount], categories: [LedgerCategory],
     transactions: [LedgerTransactionSnapshot], unit: String, today: SourceLocalDate
@@ -69,15 +70,22 @@ enum PlanningInsights {
     let candidates = Dictionary(
       categories.filter { $0.lifecycle == .active && !$0.hidden && !budgeted.contains($0.id) }
         .map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-    guard let zero = try? ExactDecimal("0"), let three = try? ExactDecimal("3") else { return nil }
+    guard let zero = try? ExactDecimal("0") else { return nil }
     let tree = CategoryTree(categories)
     let thisMonth = today.year * 12 + today.month
+    var firstMonth = thisMonth
     // A budget counts its subcategories, so each amount counts for its category and every one
     // above it. `whole` is what a budget there would count, `open` the part with no limit yet.
     var whole: [String: ExactDecimal] = [:]
     var open: [String: ExactDecimal] = [:]
     var months: [String: Set<Int>] = [:]
     for transaction in transactions {
+      let revision = transaction.currentRevision
+      let kind = revision.draft.reportKind
+      if revision.lifecycle == .active, kind == .income || kind == .expense {
+        let day = revision.draft.occurredAt.localDay
+        firstMonth = min(firstMonth, day.year * 12 + day.month)
+      }
       guard let expense = expense(of: transaction, on: counted), let categoryID = expense.categoryID
       else { continue }
       let month = expense.day.year * 12 + expense.day.month
@@ -105,7 +113,8 @@ enum PlanningInsights {
       return lhs.depth != rhs.depth ? lhs.depth < rhs.depth : lhs.id > rhs.id
     }
     guard let top, let name = candidates[top.id], let total = whole[top.id], total > zero,
-      let monthly = try? total.divided(by: three, scale: 0, rounding: .ceiling),
+      let averaged = try? ExactDecimal(String(min(thisMonth - firstMonth, 3))),
+      let monthly = try? total.divided(by: averaged, scale: 0, rounding: .ceiling),
       let amount = try? CurrencyAmount(unitCode: unit, amount: monthly)
     else { return nil }
     return BudgetSuggestion(categoryID: top.id, categoryName: name, monthly: amount)
