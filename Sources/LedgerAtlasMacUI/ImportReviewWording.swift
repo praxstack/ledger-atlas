@@ -6,7 +6,7 @@ package import MMImport
 /// under "Technical details".
 package enum ImportReviewWording {
   package static let blocked =
-    "Ledger Atlas can't import this file. It can't read iPhone backups yet; that comes with the next version. If yours is from Android, it may come from a version this app doesn't know, or it may not be a Money Manager backup. Nothing was changed. To try again, choose More > Backup in Money Manager on the Android phone, send the new file to this Mac and choose it here."
+    "Ledger Atlas can't import this file. It can't read iPhone backups yet. If yours is from Android, it may come from a version this app doesn't know, or it may not be a Money Manager backup. Nothing was changed. To try again, choose More > Backup in Money Manager on the Android phone, send the new file to this Mac and choose it here."
 
   /// Why reading the backup stopped, when it is something the person can act on.
   package static func reason(_ failure: StagingError) -> String? {
