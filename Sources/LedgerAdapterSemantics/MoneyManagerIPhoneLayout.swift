@@ -85,7 +85,8 @@ public enum MoneyManagerIPhoneLayout {
   }
 
   /// The shortest decimal that is this number and no other: what the Android app writes for the
-  /// same amount. Nil for a number no amount can be.
+  /// same amount. Nil for a number that is no usable amount: not
+  /// finite, 10^15 or more, or so small that it needs more than 20 places.
   public static func decimalLiteral(_ value: Double) -> String? {
     guard value.isFinite, abs(value) < 1e15 else { return nil }
     if value == 0 { return "0" }

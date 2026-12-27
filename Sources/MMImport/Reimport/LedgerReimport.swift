@@ -43,6 +43,9 @@ public enum LedgerReimport {
     public internal(set) var possibleDuplicates = 0
     /// The backup holds nothing newer, and the newest entries of this ledger are missing from it.
     public internal(set) var mayBeOlder = false
+    /// The backup is from the other kind of phone and lacks entries of this ledger. They were
+    /// deleted there, or that phone never had them; the backup doesn't say which.
+    public internal(set) var mayMissEntries = false
 
     public init() {}
   }
@@ -133,6 +136,9 @@ extension LedgerReimport {
       try carryEntries(pairs)
       try carryRest()
       try keepReferencedRowsConsistent()
+      plan.summary.mayMissEntries =
+        old.source.profileID != new.source.profileID && plan.summary.removedOnPhone > 0
+        && !plan.summary.mayBeOlder
       queueReviews()
       return plan
     }

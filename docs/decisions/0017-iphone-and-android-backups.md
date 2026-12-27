@@ -24,6 +24,8 @@ all read source fields. A second importer would have meant a second copy of each
   - a lost part of a second is not an edit;
   - an entry saved earlier on the new phone than in the last backup doesn't make the backup an old
     one. If its contents differ, it waits in To Review.
+  - an entry the new phone's backup lacks was deleted there, or that phone never had it. The review
+    says how many there are and asks before the update removes them.
 - **The same entries are never added twice.** Importing a backup straight into a ledger that already
   holds its entries from the other phone is refused.
 

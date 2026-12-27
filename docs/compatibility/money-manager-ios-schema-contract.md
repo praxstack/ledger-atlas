@@ -26,7 +26,7 @@ The translation is `Sources/LedgerAdapterSemantics/MoneyManagerIPhoneLayout.swif
 | iPhone | Android | What differs |
 |---|---|---|
 | `ZINOUTCOME.ZAMOUNT` | `INOUTCOME.ZMONEY` | A binary64 number instead of text. See below |
-| `ZINOUTCOME.ZAMOUNTSUB`, `ZAMOUNTACCOUNT` | `IN_ZMONEY`, `AMOUNT_ACCOUNT` | Equal to `ZAMOUNT`. If one names another amount, the entry blocks the import |
+| `ZINOUTCOME.ZAMOUNTSUB`, `ZAMOUNTACCOUNT` | `IN_ZMONEY`, `AMOUNT_ACCOUNT` | Equal to `ZAMOUNT`. If one names another amount, the entry is left out and the balance review says why |
 | `ZINOUTCOME.ZMONEY` | none | Empty on every row. Kept, never read as an amount |
 | `ZINOUTCOME.ZDATE` | `ZDATE` | Seconds from 2001-01-01 UTC instead of milliseconds from 1970 |
 | `ZINOUTCOME.ZTXDATESTR` | `WDATE` | The same local day, `YYYY-MM-DD` |
@@ -44,13 +44,21 @@ The translation is `Sources/LedgerAdapterSemantics/MoneyManagerIPhoneLayout.swif
 A binary64 number stands for one shortest decimal: the one with the fewest digits that reads back as
 the same number. That is also what the Android app writes as text, so `0.1` is `0.1` on both phones,
 and an amount that carries binary noise keeps the same noise. Nothing is rounded to two places.
-A number that is not finite, or is 10^15 or more, is not an amount and blocks the import.
+A number that is not finite, or is 10^15 or more, is not an amount, and neither is one so
+small that it needs more than 20 decimal places. Such an entry is left out, and the balance review
+says why.
 
 ### Times
 
 A part of a millisecond is dropped, never rounded, so an entry cannot move to the next day. The day
 is still checked against `ZTXDATESTR` in the time zone the person picked. An entry that came from an
 Android phone has lost its milliseconds on the iPhone; an update does not take that for an edit.
+
+### Deleted accounts
+
+`ZZDATA` says whether an account is shown (0), deleted (1) or hidden (3), as `ZDATA` does on Android.
+`ZISDEL` held the same number on every observed account that has a `ZZDATA`, so it is kept and not
+read. An account with an empty `ZZDATA` counts as shown.
 
 ### Deleted entries
 

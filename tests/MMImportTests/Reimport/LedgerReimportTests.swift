@@ -798,6 +798,40 @@ struct LedgerReimportTests {
     }
   }
 
+  @Test("entries only the old phone has are never dropped without a warning")
+  func oldPhoneEntriesMissing() throws {
+    let recent = (1...3).map {
+      SyntheticV19Backup.expense(
+        "tx-recent-\($0)", amount: "2.00", day: "2025-02-07", at: 1_738_900_000_000)
+    }.joined()
+    let edit = "UPDATE INOUTCOME SET UTIME=1738900000000 WHERE uid='tx-expense';"
+    let laterEdit = "UPDATE INOUTCOME SET UTIME=1739000000000 WHERE uid='tx-income';"
+    let laterEntry = SyntheticV19Backup.expense(
+      "tx-later", amount: "3.00", day: "2025-02-08", at: 1_739_000_000_000)
+    try withPhone([Move(from: .android, to: .iPhone)]) { phone in
+      let old = try phone.importBackup("old", changes: recent + edit)
+      let stale = try phone.importBackup("stale")
+      #expect(throws: LedgerReimport.Refusal.olderBackup) {
+        try LedgerReimport.carryForward(from: old, to: stale)
+      }
+      for (name, changes) in [("edit", laterEdit), ("entry", laterEntry)] {
+        let new = try phone.importBackup(name, changes: changes)
+        let summary = try LedgerReimport.carryForward(from: old, to: new).summary
+        #expect(summary.removedOnPhone == 3)
+        #expect(summary.mayMissEntries)
+        #expect(!summary.mayBeOlder)
+      }
+    }
+    // On one phone a missing entry was deleted there.
+    try withPhone([Move(from: .android, to: .android)]) { phone in
+      let old = try phone.importBackup("old", changes: recent)
+      let new = try phone.importBackup("new", changes: laterEntry)
+      let summary = try LedgerReimport.carryForward(from: old, to: new).summary
+      #expect(summary.removedOnPhone == 3)
+      #expect(!summary.mayMissEntries)
+    }
+  }
+
   @Test("a refund made on the Mac follows its expense into the category the phone gave it")
   func refundFollowsThePhone() throws {
     try withPhone { phone in
