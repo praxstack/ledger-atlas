@@ -790,7 +790,11 @@ import Testing
 
       #expect(outcome.kind == .failed)
       #expect(!outcome.recoveryImageExists)
-      #expect(outcome.message == "Ledger could not be opened. Choose Open Ledger to retry.")
+      #expect(outcome.failure == .recoveryImageExists)
+      #expect(
+        outcome.message
+          == "A recovery copy from an earlier upgrade is in the way of this one. Nothing was changed. Choose Open Ledger and pick this ledger to clear the old copy."
+      )
       #expect(bookmarks.reopen(.canonicalLedger) == .resolved(prior))
       #expect(try Data(contentsOf: prior) == priorBytes)
       #expect(try Data(contentsOf: selected) == selectedBytes)

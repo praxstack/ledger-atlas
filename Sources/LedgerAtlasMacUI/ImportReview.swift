@@ -924,7 +924,7 @@ struct ImportReviewSurface: View {
   }
 
   private var metadataCard: some View {
-    DisclosureGroup("Technical details") {
+    LedgerDisclosure("Technical details") {
       VStack(alignment: .leading, spacing: 0) {
         ForEach(Array(summary.rows.enumerated()), id: \.offset) { offset, row in
           LedgerKeyValue(row.label, row.value)
@@ -935,10 +935,7 @@ struct ImportReviewSurface: View {
       }
       .padding(.horizontal, LedgerTheme.Space.m)
       .ledgerGroupBox()
-      .padding(.top, LedgerTheme.Space.s)
     }
-    .font(LedgerTheme.Typeface.bodyEmphasis)
-    .foregroundStyle(LedgerTheme.ink)
     .ledgerCard()
   }
 

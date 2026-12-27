@@ -320,7 +320,7 @@ struct ReceiptSurface: View {
           }
         }
       }
-      DisclosureGroup("Recognized text (\(draft.lines.count) lines)") {
+      LedgerDisclosure("Recognized text (\(draft.lines.count) lines)") {
         ForEach(Array(draft.lines.enumerated()), id: \.offset) { index, line in
           Text("\(index + 1). \(line.text)")
             .accessibilityLabel("Line \(index + 1): \(line.text)")

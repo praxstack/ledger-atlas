@@ -164,8 +164,8 @@ import Testing
   try data.write(to: output.appendingPathComponent("index.json"))
   print("CAPTURES \(index.count) files in \(output.path)")
   try snapshots.verify(writingTo: output)
-  // 25 records and 14 key states, each in light and dark.
-  let expectedFiles: Int = 78
+  // 25 records and 15 key states, each in light and dark.
+  let expectedFiles: Int = 80
   #expect(index.count == expectedFiles)
   print("CAPTURE main run loop restarts so far: \(MountedRoot.runLoopRestarts)")
 }
@@ -226,7 +226,8 @@ private func captureKeyStates(
   // An error: Unlock with no passcode is refused.
   captureLog("clicking Unlock with no passcode")
   #expect(locked.click(named: "Unlock"), "no Unlock button")
-  pump(0.6)
+  // The passcode is checked off the main thread, so its answer needs the test to step aside.
+  try await Task.sleep(for: .milliseconds(600))
   for appearance in CaptureAppearance.allCases {
     locked.window.appearance = NSAppearance(named: appearance.name)
     pump(0.6)
