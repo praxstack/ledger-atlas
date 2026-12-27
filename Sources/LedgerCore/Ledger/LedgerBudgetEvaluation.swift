@@ -26,8 +26,9 @@ public struct LedgerBudgetStatus: Equatable, Sendable {
 
 extension LedgerBudget {
   /// The budget's state on `day`, or nil before the budget starts or once it is closed.
-  /// Periods start on the budget's start date and repeat monthly or yearly from it (a budget
-  /// starting on the 31st runs to the day before the next month's 31st, or its last day).
+  /// Periods start on the budget's start date and repeat monthly, yearly or every `cycleDays`
+  /// days from it (a monthly budget starting on the 31st runs to the day before the next month's
+  /// 31st, or its last day).
   /// With rollover, each period's unused amount carries forward; overspending does not.
   /// Spending counts by the same rules as `LedgerPeriodStatistics`, so a budget agrees with the
   /// category's total in Insights: subcategories are included, and accounts left out of totals
@@ -37,9 +38,11 @@ extension LedgerBudget {
     categories: [LedgerCategory]
   ) throws -> LedgerBudgetStatus? {
     guard lifecycle == .active, day >= start else { return nil }
-    let frequency: LedgerRecurrenceFrequency = period == .monthly ? .monthly : .yearly
+    let frequency: LedgerRecurrenceFrequency =
+      cycleDays != nil ? .daily : period == .monthly ? .monthly : .yearly
     func periodStart(_ index: Int) throws -> SourceLocalDate {
-      try LedgerSchedule.occurrence(index, from: start, frequency: frequency, interval: 1)
+      try LedgerSchedule.occurrence(
+        index, from: start, frequency: frequency, interval: cycleDays ?? 1)
     }
     // Periods from the start through the one containing `day`.
     var starts = [start]

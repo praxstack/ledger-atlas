@@ -323,7 +323,8 @@ package enum CanonicalLedgerHealth {
     return (mark, try readSnapshot(database))
   }
 
-  /// Receipt attachments (schema v13). Absent before v13.
+  /// Receipt attachments (schema v13). Absent before v13. Since v14 a removed one may have no
+  /// bytes.
   private static func validateReceiptAttachments(_ database: OpaquePointer, verifyingImages: Bool)
     throws
   {
@@ -334,7 +335,7 @@ package enum CanonicalLedgerHealth {
         { _ in () })).isEmpty
     else { return }
     let invalidQueries = [
-      "SELECT 1 FROM ledger_receipt_attachment WHERE typeof(bytes)<>'blob' OR byte_count<>length(bytes) OR attachment_id GLOB '*[^0-9a-f]*' OR sha256 GLOB '*[^0-9a-f]*' OR transaction_id GLOB '*[^0-9a-f]*'",
+      "SELECT 1 FROM ledger_receipt_attachment WHERE typeof(bytes)<>'blob' OR (byte_count<>length(bytes) AND NOT (lifecycle='tombstoned' AND length(bytes)=0)) OR attachment_id GLOB '*[^0-9a-f]*' OR sha256 GLOB '*[^0-9a-f]*' OR transaction_id GLOB '*[^0-9a-f]*'",
       // A link may point at a deleted transaction, but never at nothing.
       "SELECT 1 FROM ledger_receipt_attachment r WHERE r.transaction_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ledger_transaction t WHERE t.transaction_id=r.transaction_id) AND NOT EXISTS (SELECT 1 FROM economic_event e WHERE e.event_id=r.transaction_id) AND NOT EXISTS (SELECT 1 FROM economic_event_transfer x WHERE x.transfer_id=r.transaction_id)",
       "SELECT 1 WHERE (SELECT coalesce(sum(length(bytes)),0) FROM ledger_receipt_attachment)>\(LedgerReceiptAttachment.maximumTotalBytes)",
@@ -347,7 +348,7 @@ package enum CanonicalLedgerHealth {
     // next is read, so memory stays at a single receipt. No values are spliced into the SQL.
     let checked = try rows(
       database,
-      "SELECT attachment_id, sha256, media_type, origin_id, bytes FROM ledger_receipt_attachment ORDER BY attachment_id"
+      "SELECT attachment_id, sha256, media_type, origin_id, bytes FROM ledger_receipt_attachment WHERE length(bytes)>0 ORDER BY attachment_id"
     ) { row -> Bool in
       // Check the column types before reading, so this never relies on the queries above.
       guard row.blobColumns([4]), row.textColumns([0, 1, 2, 3]) else { return false }

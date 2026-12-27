@@ -15,6 +15,9 @@ public final class LedgerStore {
     public let categories: [LedgerCategory]
     public let recurrenceRules: [LedgerRecurrenceRule]
     public let budgets: [LedgerBudget]
+    /// Closing and due days of the cards that have them (#174).
+    public let accountStatements: [LedgerAccountStatement]
+    public let goals: [LedgerGoal]
     public let installmentPlans: [LedgerInstallmentPlan]
     public let preservedSource: [LedgerPreservedSourceRecord]
     public let tags: [LedgerTag]
@@ -31,8 +34,11 @@ public final class LedgerStore {
       budgets: [LedgerBudget] = [], installmentPlans: [LedgerInstallmentPlan] = [],
       preservedSource: [LedgerPreservedSourceRecord] = [], tags: [LedgerTag] = [],
       transactionTemplates: [LedgerTransactionTemplate] = [], memos: [LedgerMemo] = [],
-      revisionTags: [String: LedgerTagLinks] = [:]
+      revisionTags: [String: LedgerTagLinks] = [:],
+      accountStatements: [LedgerAccountStatement] = [], goals: [LedgerGoal] = []
     ) {
+      self.accountStatements = accountStatements
+      self.goals = goals
       self.accounts = accounts
       self.accountGroups = accountGroups
       self.transactions = transactions
@@ -65,6 +71,9 @@ public final class LedgerStore {
     package let unmaterializedEventCount: Int
     /// True when the import graph is too large for a package, so it was not read at all.
     package let importGraphTooLarge: Bool
+    /// Read in the same transaction as `ledger`, unless there are too many of them.
+    package let receipts: [LedgerPackagedReceipt]
+    package let receiptsTooLarge: Bool
   }
   public struct SchemaIdentity: Equatable, Sendable {
     public let version: Int
@@ -733,6 +742,15 @@ public final class LedgerStore {
       let importGraph =
         importReceiptCount > 0 && !importGraphTooLarge
         ? try Self.readImportGraph(on: database) : nil
+      // A package holds them as base64, 4 characters for every 3 bytes.
+      let receiptsTooLarge =
+        Self.receiptBytesTotal(on: database) / 3 * 4 > maximumPayloadBytes
+      let receipts =
+        try receiptsTooLarge
+        ? []
+        : Self.loadReceiptAttachments(on: database).map {
+          LedgerPackagedReceipt(attachment: $0, bytes: try storedReceiptBytes($0.id))
+        }
       guard
         let unmaterialized = Self.scalarInt(
           "SELECT count(*) FROM main.economic_event e WHERE NOT EXISTS (SELECT 1 FROM main.ledger_transaction_source_literal l WHERE l.field IN ('import.eventID', 'import.eventID.debit', 'import.eventID.credit') AND l.literal=e.event_id)",
@@ -750,7 +768,8 @@ public final class LedgerStore {
       return .init(
         ledger: snapshot, isRepresentable: representable,
         hasImportHistory: importReceiptCount > 0, importGraph: importGraph,
-        unmaterializedEventCount: unmaterialized, importGraphTooLarge: importGraphTooLarge)
+        unmaterializedEventCount: unmaterialized, importGraphTooLarge: importGraphTooLarge,
+        receipts: receipts, receiptsTooLarge: receiptsTooLarge)
     } catch {
       let failure = Self.reported(error, on: database)
       _ = try? Self.execute("ROLLBACK", on: database)
@@ -794,7 +813,9 @@ public final class LedgerStore {
       tags: try Self.loadTags(on: database),
       transactionTemplates: try Self.loadTransactionTemplates(on: database),
       memos: try Self.loadMemos(on: database),
-      revisionTags: try Self.loadRevisionTags(on: database))
+      revisionTags: try Self.loadRevisionTags(on: database),
+      accountStatements: try Self.loadAccountStatements(on: database),
+      goals: try Self.loadGoals(on: database))
   }
 
   /// Preserved source rows live in import-only tables and `ledger_meta`. They are reloaded when
@@ -1404,6 +1425,33 @@ public final class LedgerStore {
     }
   }
 
+  public func persistAccountStatement(_ statement: LedgerAccountStatement) throws {
+    _ = try mutate { _ in
+      try Self.writeAccountStatement(statement, on: database)
+      return try Self.placeholderResult(
+        origin: LedgerOrigin(id: String(repeating: "1", count: 64), label: "statement"))
+    }
+  }
+
+  public func removeAccountStatement(accountID: String) throws {
+    _ = try mutate { _ in
+      try Self.run(
+        "DELETE FROM main.ledger_account_statement WHERE account_id=?",
+        values: [.text(accountID)], on: database)
+      return try Self.placeholderResult(
+        origin: LedgerOrigin(id: String(repeating: "1", count: 64), label: "statement"))
+    }
+  }
+
+  /// Writes the goals together, so a new order is saved whole.
+  public func persistGoals(_ goals: [LedgerGoal]) throws {
+    guard let first = goals.first else { return }
+    _ = try mutate { _ in
+      for goal in goals { try Self.writeGoal(goal, on: database) }
+      return try Self.placeholderResult(origin: first.origin)
+    }
+  }
+
   public func persistRecurrence(_ rule: LedgerRecurrenceRule) throws {
     _ = try mutate { _ in
       try Self.writeRecurrence(rule, on: database)
@@ -1578,7 +1626,11 @@ public final class LedgerStore {
       ], on: database)
   }
 
-  static func writeBudget(_ budget: LedgerBudget, on database: OpaquePointer) throws {
+  /// - Parameter isNew: the ledger has no budgets yet. An older schema, which a package is rebuilt
+  ///   in before it is upgraded, has nowhere to clear a cycle from.
+  static func writeBudget(
+    _ budget: LedgerBudget, isNew: Bool = false, on database: OpaquePointer
+  ) throws {
     try ensureOrigin(budget.origin, on: database)
     try run(
       """
@@ -1599,6 +1651,57 @@ public final class LedgerStore {
         .text(budget.period.rawValue), .int(budget.rollover ? 1 : 0),
         .int(budget.start.year), .int(budget.start.month), .int(budget.start.day),
         .text(budget.lifecycle.rawValue),
+      ], on: database)
+    if let days = budget.cycleDays {
+      try run(
+        """
+        INSERT INTO main.ledger_budget_cycle(budget_id, day_count) VALUES (?, ?)
+        ON CONFLICT(budget_id) DO UPDATE SET day_count=excluded.day_count
+        """, values: [.text(budget.id), .int(days)], on: database)
+    } else if !isNew {
+      try run(
+        "DELETE FROM main.ledger_budget_cycle WHERE budget_id=?", values: [.text(budget.id)],
+        on: database)
+    }
+  }
+
+  static func writeAccountStatement(
+    _ statement: LedgerAccountStatement, on database: OpaquePointer
+  ) throws {
+    try run(
+      """
+      INSERT INTO main.ledger_account_statement(account_id, closing_day, due_day, payment_account_id)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(account_id) DO UPDATE SET closing_day=excluded.closing_day,
+        due_day=excluded.due_day, payment_account_id=excluded.payment_account_id
+      """,
+      values: [
+        .text(statement.accountID), .int(statement.closingDay), .int(statement.dueDay),
+        .optionalText(statement.paymentAccountID),
+      ], on: database)
+  }
+
+  static func writeGoal(_ goal: LedgerGoal, on database: OpaquePointer) throws {
+    try ensureOrigin(goal.origin, on: database)
+    try run(
+      """
+      INSERT INTO main.ledger_goal(
+        goal_id, name, account_id, amount_literal, currency_unit, target_year, target_month,
+        target_day, display_order, origin_id, lifecycle
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(goal_id) DO UPDATE SET
+        name=excluded.name, account_id=excluded.account_id,
+        amount_literal=excluded.amount_literal, currency_unit=excluded.currency_unit,
+        target_year=excluded.target_year, target_month=excluded.target_month,
+        target_day=excluded.target_day, display_order=excluded.display_order,
+        lifecycle=excluded.lifecycle
+      """,
+      values: [
+        .text(goal.id), .text(goal.name), .text(goal.accountID),
+        .text(goal.amount.amount.rawLiteral), .text(goal.amount.unitCode),
+        .optionalInt(goal.target?.year), .optionalInt(goal.target?.month),
+        .optionalInt(goal.target?.day), .int(goal.displayOrder), .text(goal.origin.id),
+        .text(goal.lifecycle.rawValue),
       ], on: database)
   }
 
@@ -1845,11 +1948,18 @@ public final class LedgerStore {
       }
       try afterCore?()
       for rule in package.recurrenceRules { try Self.writeRecurrence(rule, on: database) }
-      for budget in package.budgets { try Self.writeBudget(budget, on: database) }
+      for budget in package.budgets { try Self.writeBudget(budget, isNew: true, on: database) }
+      for statement in package.accountStatements {
+        try Self.writeAccountStatement(statement, on: database)
+      }
+      for goal in package.goals { try Self.writeGoal(goal, on: database) }
       for plan in package.installmentPlans { try Self.writeInstallment(plan, on: database) }
       try Self.writeImportedAnnotations(
         tags: package.tags, revisionTags: package.revisionTags,
         templates: package.transactionTemplates, memos: package.memos, on: database)
+      for receipt in package.receipts {
+        try Self.insertReceipt(receipt.attachment, bytes: receipt.bytes, on: database)
+      }
   }
 
   public func materializeImportedEvents() throws {
@@ -2029,7 +2139,7 @@ public final class LedgerStore {
   private static func loadBudgets(on database: OpaquePointer) throws -> [LedgerBudget] {
     try load(
       sql:
-        "SELECT b.budget_id, b.origin_id, b.name, b.category_id, b.currency_unit, b.amount_literal, b.period, b.rollover, b.start_year, b.start_month, b.start_day, b.lifecycle, o.label, o.provenance_id FROM main.ledger_budget b JOIN main.ledger_origin o ON o.origin_id=b.origin_id",
+        "SELECT b.budget_id, b.origin_id, b.name, b.category_id, b.currency_unit, b.amount_literal, b.period, b.rollover, b.start_year, b.start_month, b.start_day, b.lifecycle, o.label, o.provenance_id, c.day_count FROM main.ledger_budget b JOIN main.ledger_origin o ON o.origin_id=b.origin_id LEFT JOIN main.ledger_budget_cycle c ON c.budget_id=b.budget_id",
       on: database
     ) { row in
       try LedgerBudget(
@@ -2039,11 +2149,47 @@ public final class LedgerStore {
         name: row[2],
         categoryID: row[3],
         amount: CurrencyAmount(unitCode: row[4], amount: ExactDecimal(row[5])),
-        period: try requireRaw(LedgerBudget.Period.self, row[6]), rollover: row[7] == "1",
+        period: try requireRaw(LedgerBudget.Period.self, row[6]),
+        cycleDays: row[14].isEmpty ? nil : try requireInt(row[14]), rollover: row[7] == "1",
         start: try SourceLocalDate(
           year: try requireInt(row[8]), month: try requireInt(row[9]),
           day: try requireInt(row[10])),
         lifecycle: try requireRaw(LedgerLifecycleState.self, row[11]))
+    }
+  }
+
+  private static func loadAccountStatements(on database: OpaquePointer) throws
+    -> [LedgerAccountStatement]
+  {
+    try load(
+      sql:
+        "SELECT account_id, closing_day, due_day, payment_account_id FROM main.ledger_account_statement ORDER BY account_id",
+      on: database
+    ) { row in
+      try LedgerAccountStatement(
+        accountID: row[0], closingDay: try requireInt(row[1]), dueDay: try requireInt(row[2]),
+        paymentAccountID: row[3].isEmpty ? nil : row[3])
+    }
+  }
+
+  private static func loadGoals(on database: OpaquePointer) throws -> [LedgerGoal] {
+    try load(
+      sql:
+        "SELECT g.goal_id, g.name, g.account_id, g.amount_literal, g.currency_unit, g.target_year, g.target_month, g.target_day, g.display_order, g.origin_id, g.lifecycle, o.label, o.provenance_id FROM main.ledger_goal g JOIN main.ledger_origin o ON o.origin_id=g.origin_id ORDER BY g.display_order, g.goal_id",
+      on: database
+    ) { row in
+      try LedgerGoal(
+        id: row[0],
+        origin: LedgerOrigin(
+          id: row[9], label: row[11], provenanceID: row[12].isEmpty ? nil : row[12]),
+        name: row[1], accountID: row[2],
+        amount: CurrencyAmount(unitCode: row[4], amount: ExactDecimal(row[3])),
+        target: row[5].isEmpty
+          ? nil
+          : SourceLocalDate(
+            year: requireInt(row[5]), month: requireInt(row[6]), day: requireInt(row[7])),
+        displayOrder: try requireInt(row[8]),
+        lifecycle: try requireRaw(LedgerLifecycleState.self, row[10]))
     }
   }
 
@@ -2278,6 +2424,7 @@ public final class LedgerStore {
             AND NOT EXISTS (SELECT 1 FROM main.ledger_transaction_revision r WHERE r.origin_id=o.origin_id)
             AND NOT EXISTS (SELECT 1 FROM main.ledger_recurrence_rule r WHERE r.origin_id=o.origin_id)
             AND NOT EXISTS (SELECT 1 FROM main.ledger_budget b WHERE b.origin_id=o.origin_id)
+            AND NOT EXISTS (SELECT 1 FROM main.ledger_goal g WHERE g.origin_id=o.origin_id)
             AND NOT EXISTS (SELECT 1 FROM main.ledger_installment_plan p WHERE p.origin_id=o.origin_id)
             AND NOT EXISTS (SELECT 1 FROM main.ledger_tag t WHERE t.origin_id=o.origin_id)
             AND NOT EXISTS (SELECT 1 FROM main.ledger_transaction_template t WHERE t.origin_id=o.origin_id)
@@ -2286,13 +2433,7 @@ public final class LedgerStore {
         )
         """, on: database)
     else { throw Error.incompatibleCanonicalStore }
-    // The portable package has no receipts section yet, so a ledger with receipts must use the
-    // exact canonical backup until the package can carry them.
-    guard
-      let receiptCount = scalarInt(
-        "SELECT count(*) FROM main.ledger_receipt_attachment", on: database)
-    else { throw Error.incompatibleCanonicalStore }
-    return standaloneOriginCount != 1 && receiptCount == 0
+    return standaloneOriginCount != 1
   }
 
   package func isEmptyForPortablePackageImport() throws -> Bool {
@@ -4132,12 +4273,12 @@ extension LedgerStore {
   }
 }
 
-// MARK: - Receipt attachments (schema v13, LA-041)
+// MARK: - Receipt attachments (schema v13, LA-041; bytes that can go since v14, #120)
 
 extension LedgerStore {
   /// Stores a receipt in the ledger. The media type comes from the bytes, never the caller.
   /// Adding the same image again from the same origin returns the stored receipt and, when
-  /// `transactionID` is given, links it there.
+  /// `transactionID` is given, links it there. One that was removed comes back.
   @discardableResult
   public func addReceipt(
     _ bytes: Data, origin: LedgerOrigin, linkedTo transactionID: String? = nil,
@@ -4156,7 +4297,11 @@ extension LedgerStore {
       if let existing = try Self.loadReceiptAttachments(on: database).first(where: {
         $0.id == attachment.id
       }) {
-        guard existing.lifecycle == .active else { throw Error.receiptRemoved }
+        guard existing.lifecycle == .active else {
+          stored = try Self.bringBackReceipt(
+            existing, bytes: bytes, linkedTo: transactionID, on: database)
+          return try Self.placeholderResult(origin: origin)
+        }
         stored = existing
         guard let transactionID, existing.transactionID != transactionID else {
           return try Self.placeholderResult(origin: origin, status: .unchanged)
@@ -4165,23 +4310,8 @@ extension LedgerStore {
         return try Self.placeholderResult(origin: origin)
       }
       if let transactionID { try Self.ensureReceiptTarget(transactionID, on: database) }
-      try Self.ensureOrigin(origin, on: database)
-      try Self.run(
-        """
-        INSERT INTO main.ledger_receipt_attachment(
-          attachment_id, transaction_id, sha256, byte_count, media_type, bytes, origin_id,
-          created_at_milliseconds, lifecycle
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        values: [
-          .text(attachment.id), .optionalText(transactionID), .text(sha256),
-          .int(bytes.count), .text(mediaType.rawValue), .blob(bytes), .text(origin.id),
-          .int64(createdAt.epochMilliseconds), .text(LedgerLifecycleState.active.rawValue),
-        ], on: database)
-      // The total budget is checked here, inside the same transaction as the insert, so two
-      // adds cannot race past it.
-      guard Self.receiptBytesTotal(on: database) <= LedgerReceiptAttachment.maximumTotalBytes
-      else { throw Error.unsupportedReceipt }
+      try Self.insertReceipt(attachment, bytes: bytes, on: database)
+      try Self.requireReceiptBudget(on: database)
       return try Self.placeholderResult(origin: origin)
     }
     return stored
@@ -4205,7 +4335,8 @@ extension LedgerStore {
     }
   }
 
-  /// Removes a receipt from view. Its bytes stay so a restore of this ledger is exact.
+  /// Removes a receipt and erases its bytes from the file. What it was (its size, its sha256 and
+  /// the entry it belonged to) stays.
   public func tombstoneReceipt(_ attachmentID: String) throws {
     _ = try mutate { _ in
       guard
@@ -4216,11 +4347,46 @@ extension LedgerStore {
       if existing.lifecycle == .tombstoned {
         return try Self.placeholderResult(origin: existing.origin, status: .unchanged)
       }
+      try Self.overwriteDeletedContent(on: database)
       try Self.run(
-        "UPDATE main.ledger_receipt_attachment SET lifecycle=? WHERE attachment_id=?",
+        "UPDATE main.ledger_receipt_attachment SET lifecycle=?, bytes=x'' WHERE attachment_id=?",
         values: [.text(LedgerLifecycleState.tombstoned.rawValue), .text(attachmentID)],
         on: database)
       return try Self.placeholderResult(origin: existing.origin)
+    }
+  }
+
+  /// Receipts removed by an earlier version, which kept their bytes.
+  public func removedReceiptsStillStored() throws -> (count: Int, byteCount: Int) {
+    guard
+      let count = Self.scalarInt(
+        "SELECT count(*) FROM main.ledger_receipt_attachment WHERE \(Self.removedButStored)",
+        on: database),
+      let bytes = Self.scalarInt(
+        "SELECT coalesce(sum(byte_count), 0) FROM main.ledger_receipt_attachment WHERE \(Self.removedButStored)",
+        on: database)
+    else { throw Error.incompatibleCanonicalStore }
+    return (count, bytes)
+  }
+
+  /// Erases the bytes of every receipt removed by an earlier version.
+  public func eraseRemovedReceipts() throws {
+    guard try removedReceiptsStillStored().count > 0 else { return }
+    _ = try mutate { _ in
+      try Self.overwriteDeletedContent(on: database)
+      try Self.run(
+        "UPDATE main.ledger_receipt_attachment SET bytes=x'' WHERE \(Self.removedButStored)",
+        values: [], on: database)
+      return try Self.placeholderResult(origin: .macNative())
+    }
+  }
+
+  private static let removedButStored = "lifecycle='tombstoned' AND length(bytes)>0"
+
+  /// SQLite leaves deleted content in the free pages of the file unless told to overwrite it.
+  private static func overwriteDeletedContent(on database: OpaquePointer) throws {
+    guard scalarInt("PRAGMA secure_delete=ON", on: database) == 1 else {
+      throw Error.incompatibleCanonicalStore
     }
   }
 
@@ -4229,8 +4395,15 @@ extension LedgerStore {
     try Self.loadReceiptAttachments(on: database)
   }
 
-  /// One receipt's bytes, checked against its stored sha256.
+  /// One receipt's bytes, checked against its stored sha256. Throws `receiptRemoved` once they
+  /// have been erased.
   public func receiptBytes(_ attachmentID: String) throws -> Data {
+    guard let data = try storedReceiptBytes(attachmentID) else { throw Error.receiptRemoved }
+    return data
+  }
+
+  /// One receipt's bytes, or nil once they have been erased.
+  package func storedReceiptBytes(_ attachmentID: String) throws -> Data? {
     var statement: OpaquePointer?
     guard
       sqlite3_prepare_v2(
@@ -4244,7 +4417,8 @@ extension LedgerStore {
       sqlite3_column_type(statement, 0) == SQLITE_BLOB
     else { throw Error.incompatibleCanonicalStore }
     let count = Int(sqlite3_column_bytes(statement, 0))
-    guard count > 0, let pointer = sqlite3_column_blob(statement, 0) else {
+    guard count > 0 else { return nil }
+    guard let pointer = sqlite3_column_blob(statement, 0) else {
       throw Error.incompatibleCanonicalStore
     }
     let data = Data(bytes: pointer, count: count)
@@ -4252,6 +4426,55 @@ extension LedgerStore {
       throw Error.incompatibleCanonicalStore
     }
     return data
+  }
+
+  /// Writes a receipt as it stands, erased ones included, into a ledger that lacks it.
+  static func insertReceipt(
+    _ receipt: LedgerReceiptAttachment, bytes: Data?, on database: OpaquePointer
+  ) throws {
+    guard bytes != nil || receipt.lifecycle == .tombstoned else {
+      throw Error.incompatibleCanonicalStore
+    }
+    try ensureOrigin(receipt.origin, on: database)
+    try run(
+      """
+      INSERT INTO main.ledger_receipt_attachment(
+        attachment_id, transaction_id, sha256, byte_count, media_type, bytes, origin_id,
+        created_at_milliseconds, lifecycle
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      """,
+      values: [
+        .text(receipt.id), .optionalText(receipt.transactionID), .text(receipt.sha256),
+        .int(receipt.byteCount), .text(receipt.mediaType.rawValue), .blob(bytes ?? Data()),
+        .text(receipt.origin.id), .int64(receipt.createdAt.epochMilliseconds),
+        .text(receipt.lifecycle.rawValue),
+      ], on: database)
+  }
+
+  /// The total is checked inside the transaction that adds to it, so two adds can't race past it.
+  private static func requireReceiptBudget(on database: OpaquePointer) throws {
+    guard receiptBytesTotal(on: database) <= LedgerReceiptAttachment.maximumTotalBytes
+    else { throw Error.unsupportedReceipt }
+  }
+
+  /// A removed receipt whose file is added again. It keeps the entry it belonged to unless the
+  /// caller names another.
+  private static func bringBackReceipt(
+    _ removed: LedgerReceiptAttachment, bytes: Data, linkedTo transactionID: String?,
+    on database: OpaquePointer
+  ) throws -> LedgerReceiptAttachment {
+    if let transactionID { try ensureReceiptTarget(transactionID, on: database) }
+    let link = transactionID ?? removed.transactionID
+    try run(
+      "UPDATE main.ledger_receipt_attachment SET lifecycle=?, bytes=?, transaction_id=? WHERE attachment_id=?",
+      values: [
+        .text(LedgerLifecycleState.active.rawValue), .blob(bytes), .optionalText(link),
+        .text(removed.id),
+      ], on: database)
+    try requireReceiptBudget(on: database)
+    return try LedgerReceiptAttachment(
+      id: removed.id, transactionID: link, sha256: removed.sha256, byteCount: removed.byteCount,
+      mediaType: removed.mediaType, origin: removed.origin, createdAt: removed.createdAt)
   }
 
   private static func relinkReceipt(

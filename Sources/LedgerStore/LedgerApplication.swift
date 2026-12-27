@@ -949,6 +949,55 @@ public struct LedgerApplication: LedgerClient {
     try store.persistBudget(budget)
   }
 
+  /// Sets a card's closing and due days, or changes them.
+  public func saveAccountStatement(_ statement: LedgerAccountStatement) throws {
+    let accounts = try snapshot().accounts
+    guard
+      let card = accounts.first(where: { $0.id == statement.accountID }),
+      card.lifecycle == .active
+    else { throw LedgerCommandError.invalidStatement }
+    if let payer = statement.paymentAccountID {
+      guard accounts.contains(where: { $0.id == payer && $0.lifecycle == .active })
+      else { throw LedgerCommandError.invalidStatement }
+    }
+    try store.persistAccountStatement(statement)
+  }
+
+  public func removeAccountStatement(accountID: String) throws {
+    try store.removeAccountStatement(accountID: accountID)
+  }
+
+  public func createGoal(_ goal: LedgerGoal) throws {
+    let snapshot = try snapshot()
+    guard !snapshot.goals.contains(where: { $0.id == goal.id }) else { throw Error.invalidCommand }
+    try Self.requireAccount(of: goal, in: snapshot)
+    try store.persistGoals([goal])
+  }
+
+  public func updateGoal(_ goal: LedgerGoal) throws { try updateGoals([goal]) }
+
+  /// Several goals at once, all of them or none: what a new order changes.
+  public func updateGoals(_ goals: [LedgerGoal]) throws {
+    let snapshot = try snapshot()
+    let known = Set(snapshot.goals.map(\.id))
+    for goal in goals {
+      guard known.contains(goal.id) else { throw Error.invalidCommand }
+      try Self.requireAccount(of: goal, in: snapshot)
+    }
+    try store.persistGoals(goals)
+  }
+
+  /// A goal reads its account's balance, so it is in the account's currency.
+  private static func requireAccount(
+    of goal: LedgerGoal, in snapshot: LedgerStore.LedgerReadSnapshot
+  ) throws {
+    guard
+      let account = snapshot.accounts.first(where: { $0.id == goal.accountID }),
+      account.currencyUnit == goal.amount.unitCode,
+      goal.lifecycle == .tombstoned || account.lifecycle == .active
+    else { throw LedgerCommandError.invalidGoal }
+  }
+
   public func updateInstallmentPlan(_ plan: LedgerInstallmentPlan) throws {
     guard try snapshot().installmentPlans.contains(where: { $0.id == plan.id }) else {
       throw Error.invalidCommand
@@ -1269,7 +1318,9 @@ public struct LedgerApplication: LedgerClient {
       maximumPayloadBytes: maximumPortablePackageBytes)
     let snapshot = export.ledger
     guard export.isRepresentable else { throw Error.invalidCommand }
-    guard !export.importGraphTooLarge else { throw Error.packageTooLarge }
+    guard !export.importGraphTooLarge, !export.receiptsTooLarge else {
+      throw Error.packageTooLarge
+    }
     if export.hasImportHistory {
       // The import graph travels verbatim, preserved source included, so every imported event
       // must already be shown.
@@ -1295,7 +1346,9 @@ public struct LedgerApplication: LedgerClient {
       budgets: snapshot.budgets, installmentPlans: snapshot.installmentPlans,
       tags: snapshot.tags, transactionTemplates: snapshot.transactionTemplates,
       memos: snapshot.memos, revisionTags: snapshot.revisionTags,
-      importGraph: export.hasImportHistory ? export.importGraph : nil)
+      importGraph: export.hasImportHistory ? export.importGraph : nil,
+      accountStatements: snapshot.accountStatements, goals: snapshot.goals,
+      receipts: export.receipts)
     let payload = try encode(package)
     guard payload.count <= maximumPortablePackageBytes else {
       throw export.hasImportHistory ? Error.packageTooLarge : Error.invalidCommand
@@ -1346,11 +1399,14 @@ private func snapshotHasProductRows(_ snapshot: LedgerStore.LedgerReadSnapshot) 
     || !snapshot.recurrenceRules.isEmpty || !snapshot.budgets.isEmpty
     || !snapshot.installmentPlans.isEmpty || !snapshot.tags.isEmpty
     || !snapshot.transactionTemplates.isEmpty || !snapshot.memos.isEmpty
+    || !snapshot.accountStatements.isEmpty || !snapshot.goals.isEmpty
 }
 
 private func supportedPackageManifest(_ manifest: LedgerExportManifest) -> Bool {
   (manifest.formatVersion == LedgerPortablePackageFormat.version
     && manifest.formatFingerprint == LedgerPortablePackageFormat.fingerprint)
+    || (manifest.formatVersion == LedgerPortablePackageFormat.legacyV4Version
+      && manifest.formatFingerprint == LedgerPortablePackageFormat.legacyV4Fingerprint)
     || (manifest.formatVersion == LedgerPortablePackageFormat.legacyV3Version
       && manifest.formatFingerprint == LedgerPortablePackageFormat.legacyV3Fingerprint)
     || (manifest.formatVersion == LedgerPortablePackageFormat.legacyV2Version
@@ -1460,6 +1516,14 @@ public struct IOSFacingLedgerClient: LedgerClient {
   }
   public func createBudget(_ budget: LedgerBudget) throws { try application.createBudget(budget) }
   public func updateBudget(_ budget: LedgerBudget) throws { try application.updateBudget(budget) }
+  public func saveAccountStatement(_ statement: LedgerAccountStatement) throws {
+    try application.saveAccountStatement(statement)
+  }
+  public func removeAccountStatement(accountID: String) throws {
+    try application.removeAccountStatement(accountID: accountID)
+  }
+  public func createGoal(_ goal: LedgerGoal) throws { try application.createGoal(goal) }
+  public func updateGoal(_ goal: LedgerGoal) throws { try application.updateGoal(goal) }
   public func updateInstallmentPlan(_ plan: LedgerInstallmentPlan) throws {
     try application.updateInstallmentPlan(plan)
   }
@@ -1576,10 +1640,40 @@ private func encode(_ package: LedgerCanonicalPackage) throws -> Data {
       [
         "id": $0.id, "originID": $0.origin.id, "originLabel": $0.origin.label, "originProvenanceID": $0.origin.provenanceID as Any, "name": $0.name,
         "categoryID": $0.categoryID, "amount": $0.amount.amount.rawLiteral,
-        "unit": $0.amount.unitCode, "period": $0.period.rawValue, "rollover": $0.rollover,
+        "unit": $0.amount.unitCode, "period": $0.period.rawValue,
+        "cycleDays": $0.cycleDays as Any, "rollover": $0.rollover,
         "startYear": $0.start.year, "startMonth": $0.start.month, "startDay": $0.start.day,
         "lifecycle": $0.lifecycle.rawValue,
-      ]
+      ] as [String: Any]
+    },
+    "accountStatements": package.accountStatements.map {
+      [
+        "accountID": $0.accountID, "closingDay": $0.closingDay, "dueDay": $0.dueDay,
+        "paymentAccountID": $0.paymentAccountID as Any,
+      ] as [String: Any]
+    },
+    "goals": package.goals.map {
+      [
+        "id": $0.id, "originID": $0.origin.id, "originLabel": $0.origin.label,
+        "originProvenanceID": $0.origin.provenanceID as Any, "name": $0.name,
+        "accountID": $0.accountID, "amount": $0.amount.amount.rawLiteral,
+        "unit": $0.amount.unitCode, "targetYear": $0.target?.year as Any,
+        "targetMonth": $0.target?.month as Any, "targetDay": $0.target?.day as Any,
+        "displayOrder": $0.displayOrder, "lifecycle": $0.lifecycle.rawValue,
+      ] as [String: Any]
+    },
+    "receipts": package.receipts.map {
+      [
+        "id": $0.attachment.id, "transactionID": $0.attachment.transactionID as Any,
+        "sha256": $0.attachment.sha256, "byteCount": $0.attachment.byteCount,
+        "mediaType": $0.attachment.mediaType.rawValue, "originID": $0.attachment.origin.id,
+        "originLabel": $0.attachment.origin.label,
+        "originProvenanceID": $0.attachment.origin.provenanceID as Any,
+        "createdAt": $0.attachment.createdAt.epochMilliseconds,
+        "lifecycle": $0.attachment.lifecycle.rawValue,
+        // Null once a removed receipt's bytes are gone.
+        "bytes": $0.bytes?.base64EncodedString() as Any,
+      ] as [String: Any]
     },
     "installmentPlans": package.installmentPlans.map {
       [
@@ -1636,6 +1730,13 @@ private func decodePackage(_ data: Data, manifest: LedgerExportManifest) throws
   {
     return try decodeCurrentPackage(data, manifest: manifest)
   }
+  if manifest.formatVersion == LedgerPortablePackageFormat.legacyV4Version,
+    manifest.formatFingerprint == LedgerPortablePackageFormat.legacyV4Fingerprint
+  {
+    return try decodePackageShape(
+      data, manifest: manifest, versionKey: "formatVersion", fingerprintKey: "formatFingerprint",
+      includeOrganization: true, includeAnnotations: true, includeProvenance: true)
+  }
   if manifest.formatVersion == LedgerPortablePackageFormat.legacyV3Version,
     manifest.formatFingerprint == LedgerPortablePackageFormat.legacyV3Fingerprint
   {
@@ -1668,7 +1769,8 @@ private func decodeCurrentPackage(_ data: Data, manifest: LedgerExportManifest) 
 {
   try decodePackageShape(
     data, manifest: manifest, versionKey: "formatVersion", fingerprintKey: "formatFingerprint",
-    includeOrganization: true, includeAnnotations: true, includeProvenance: true)
+    includeOrganization: true, includeAnnotations: true, includeProvenance: true,
+    includePlans: true)
 }
 
 private func decodeLegacyV1Package(_ data: Data, manifest: LedgerExportManifest) throws
@@ -1689,7 +1791,8 @@ private func decodeLegacyV10Package(_ data: Data, manifest: LedgerExportManifest
 
 private func decodePackageShape(
   _ data: Data, manifest: LedgerExportManifest, versionKey: String, fingerprintKey: String,
-  includeOrganization: Bool, includeAnnotations: Bool = false, includeProvenance: Bool = false
+  includeOrganization: Bool, includeAnnotations: Bool = false, includeProvenance: Bool = false,
+  includePlans: Bool = false
 ) throws -> LedgerCanonicalPackage {
   guard hasOnlyUniqueJSONKeys(data),
     let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -1765,6 +1868,8 @@ private func decodePackageShape(
     topLevelKeys.formUnion(["tags", "transactionTemplates", "memos", "revisionTags"])
   }
   if includeProvenance { topLevelKeys.insert("importGraph") }
+  // v5 adds card statements, goals, budget cycles and receipts.
+  if includePlans { topLevelKeys.formUnion(["accountStatements", "goals", "receipts"]) }
   try exactKeys(object, topLevelKeys)
   guard try jsonInt(object, versionKey) == manifest.formatVersion,
     try string(object, fingerprintKey) == manifest.formatFingerprint
@@ -1950,7 +2055,7 @@ private func decodePackageShape(
       [
         "id", "originID", "originLabel", "name", "categoryID", "amount", "unit", "period",
         "rollover", "startYear", "startMonth", "startDay", "lifecycle",
-      ])
+      ].union(includePlans ? ["cycleDays"] : []))
     return try LedgerBudget(
       id: string(row, "id"),
       origin: origin(row),
@@ -1958,11 +2063,72 @@ private func decodePackageShape(
       amount: CurrencyAmount(
         unitCode: string(row, "unit"), amount: ExactDecimal(string(row, "amount"))),
       period: try requiredEnum(string(row, "period"), as: LedgerBudget.Period.self),
+      cycleDays: includePlans ? try optionalJSONInt(row, "cycleDays") : nil,
       rollover: boolean(row, "rollover"),
       start: SourceLocalDate(
         year: jsonInt(row, "startYear"), month: jsonInt(row, "startMonth"),
         day: jsonInt(row, "startDay")),
       lifecycle: try requiredEnum(string(row, "lifecycle"), as: LedgerLifecycleState.self))
+  }
+  var accountStatements: [LedgerAccountStatement] = []
+  var goals: [LedgerGoal] = []
+  var receipts: [LedgerPackagedReceipt] = []
+  if includePlans {
+    accountStatements = try maps("accountStatements").map { row in
+      try exactKeys(row, ["accountID", "closingDay", "dueDay", "paymentAccountID"])
+      return try LedgerAccountStatement(
+        accountID: string(row, "accountID"), closingDay: jsonInt(row, "closingDay"),
+        dueDay: jsonInt(row, "dueDay"),
+        paymentAccountID: optionalString(row, "paymentAccountID"))
+    }
+    goals = try maps("goals").map { row in
+      try exactKeys(
+        row,
+        [
+          "id", "originID", "originLabel", "name", "accountID", "amount", "unit", "targetYear",
+          "targetMonth", "targetDay", "displayOrder", "lifecycle",
+        ])
+      let target = try [
+        optionalJSONInt(row, "targetYear"), optionalJSONInt(row, "targetMonth"),
+        optionalJSONInt(row, "targetDay"),
+      ].compactMap { $0 }
+      guard target.isEmpty || target.count == 3 else {
+        throw LedgerApplication.Error.invalidCommand
+      }
+      return try LedgerGoal(
+        id: string(row, "id"), origin: origin(row), name: string(row, "name"),
+        accountID: string(row, "accountID"),
+        amount: CurrencyAmount(
+          unitCode: string(row, "unit"), amount: ExactDecimal(string(row, "amount"))),
+        target: target.isEmpty
+          ? nil : SourceLocalDate(year: target[0], month: target[1], day: target[2]),
+        displayOrder: jsonInt(row, "displayOrder"),
+        lifecycle: try requiredEnum(string(row, "lifecycle"), as: LedgerLifecycleState.self))
+    }
+    receipts = try maps("receipts").map { row in
+      try exactKeys(
+        row,
+        [
+          "id", "transactionID", "sha256", "byteCount", "mediaType", "originID", "originLabel",
+          "createdAt", "lifecycle", "bytes",
+        ])
+      let bytes = try optionalString(row, "bytes").map {
+        guard let data = Data(base64Encoded: $0) else {
+          throw LedgerApplication.Error.invalidCommand
+        }
+        return data
+      }
+      return try LedgerPackagedReceipt(
+        attachment: LedgerReceiptAttachment(
+          id: string(row, "id"), transactionID: optionalString(row, "transactionID"),
+          sha256: string(row, "sha256"), byteCount: jsonInt(row, "byteCount"),
+          mediaType: try requiredEnum(
+            string(row, "mediaType"), as: LedgerReceiptAttachment.MediaType.self),
+          origin: origin(row),
+          createdAt: UTCInstant(epochMilliseconds: try jsonInt64(row, "createdAt")),
+          lifecycle: try requiredEnum(string(row, "lifecycle"), as: LedgerLifecycleState.self)),
+        bytes: bytes)
+    }
   }
   let installmentPlans = try maps("installmentPlans").map { row in
     try exactKeys(
@@ -2050,7 +2216,8 @@ private func decodePackageShape(
     recurrenceRules: recurrenceRules, budgets: budgets, installmentPlans: installmentPlans,
     preservedSource: preservedSource, tags: tags, transactionTemplates: transactionTemplates,
     memos: memos, revisionTags: revisionTags,
-    importGraph: includeProvenance ? try decodeImportGraph(value: object["importGraph"]) : nil)
+    importGraph: includeProvenance ? try decodeImportGraph(value: object["importGraph"]) : nil,
+    accountStatements: accountStatements, goals: goals, receipts: receipts)
 }
 
 private func encodeImportGraph(_ graph: LedgerImportGraph) -> [String: Any] {
@@ -2238,7 +2405,7 @@ private func hasUnsupportedPortableProvenance(_ snapshot: LedgerStore.LedgerRead
     + snapshot.revisionHistory.map(\.draft.origin) + snapshot.recurrenceRules.map(\.origin)
     + snapshot.budgets.map(\.origin) + snapshot.installmentPlans.map(\.origin)
     + snapshot.tags.map(\.origin) + snapshot.transactionTemplates.map(\.origin)
-    + snapshot.memos.map(\.origin)
+    + snapshot.memos.map(\.origin) + snapshot.goals.map(\.origin)
   return origins.contains(where: \.carriesImportProvenance)
     || snapshot.revisionHistory.contains { revision in
       revision.draft.sourceLiterals.contains {
@@ -2259,8 +2426,8 @@ private func jsonIntegerLiteral(_ row: [String: Any], _ key: String) throws -> S
 
 /// What a reset keeps. Both scopes build a new ledger; the current one is never changed.
 public enum LedgerResetScope: Equatable, Sendable {
-  /// Keeps accounts, account groups, categories, tags and templates. Drops transactions,
-  /// budgets, recurring rules, installment plans and memos.
+  /// Keeps accounts, account groups, card statement days, categories, tags and templates. Drops
+  /// transactions, budgets, goals, recurring rules, installment plans, memos and receipts.
   case contentsOnly
   /// Keeps nothing.
   case complete
@@ -2313,7 +2480,8 @@ extension LedgerApplication {
         recurrenceRules: [], budgets: [], installmentPlans: [],
         tags: keepsSetup ? try snapshot.tags.map { try $0.reorigined(kept($0.origin)) } : [],
         transactionTemplates: keepsSetup
-          ? try snapshot.transactionTemplates.map { try $0.reorigined(kept($0.origin)) } : []))
+          ? try snapshot.transactionTemplates.map { try $0.reorigined(kept($0.origin)) } : [],
+        accountStatements: keepsSetup ? snapshot.accountStatements : []))
   }
 
   /// Tags of one ledger that stand for another tag in the other, by what shared revisions say.
@@ -2410,6 +2578,9 @@ extension LedgerApplication {
     let rules = adding(base.recurrenceRules, other.recurrenceRules, id: \.id)
     let budgets = adding(base.budgets, other.budgets, id: \.id)
     let plans = adding(base.installmentPlans, other.installmentPlans, id: \.id)
+    let statements = adding(base.accountStatements, other.accountStatements, id: \.id)
+    let goals = adding(base.goals, other.goals, id: \.id)
+    let receipts = adding(base.receipts, other.receipts, id: \.attachment.id)
     let tags = adding(base.tags, other.tags.filter { sameTag[$0.id] == nil }, id: \.id)
     let templates = adding(
       base.transactionTemplates,
@@ -2424,7 +2595,8 @@ extension LedgerApplication {
       addedTransactions: addedTransactions.count,
       addedRevisions: addedRevisions.count,
       addedOther: groups.added + links.added + rules.added + budgets.added + plans.added
-        + tags.added + templates.added + memos.added + preserved.added)
+        + tags.added + templates.added + memos.added + preserved.added + statements.added
+        + goals.added + receipts.added)
     let merged = LedgerCanonicalPackage(
       formatVersion: LedgerPortablePackageFormat.version,
       formatFingerprint: LedgerPortablePackageFormat.fingerprint, accounts: accounts.all,
@@ -2434,7 +2606,8 @@ extension LedgerApplication {
       }, links: links.all,
       recurrenceRules: rules.all, budgets: budgets.all, installmentPlans: plans.all,
       preservedSource: preserved.all, tags: tags.all, transactionTemplates: templates.all,
-      memos: memos.all, revisionTags: revisionTags)
+      memos: memos.all, revisionTags: revisionTags, accountStatements: statements.all,
+      goals: goals.all, receipts: receipts.all)
     let sealed = try sealedPackage(merged)
     return (sealed.manifest, sealed.payload, summary)
   }
