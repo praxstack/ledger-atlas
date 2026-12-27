@@ -87,7 +87,7 @@ struct LedgerWelcomeView: View {
       .accessibilityHint("Opens a file panel. The backup is read, never changed.")
       .help("Import a Money Manager backup (⇧⌘I)")
 
-      Text("A backup from Money Manager on Android, iPhone or Mac, such as a .mmbak file.")
+      Text("A .mmbak backup from Money Manager on Android. iPhone backups can't be read yet.")
         .font(LedgerTheme.Typeface.caption)
         .foregroundStyle(LedgerTheme.inkTertiary)
 

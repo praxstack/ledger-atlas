@@ -1497,16 +1497,17 @@ public final class LedgerStore {
     }
   }
 
-  /// Saves a plan and closes the payments it no longer makes, in one database transaction: the
-  /// plan never reads as cancelled while its payments still count, or the other way round (#266).
+  /// Saves a plan and closes or reopens its payments, in one database transaction: the plan
+  /// never reads as cancelled while its payments still count, or the other way round (#266).
   ///
   /// `payments` is asked under the write lock, so an entry another program moved meanwhile is
-  /// seen where it is now. Answers how many it closed.
+  /// seen where it is now. Answers how many it changed.
   public func persistInstallment(
     _ plan: LedgerInstallmentPlan,
-    closing payments: (LedgerReadSnapshot) -> [LedgerTransactionSnapshot], createdAt: UTCInstant
+    setting lifecycle: LedgerLifecycleState,
+    of payments: (LedgerReadSnapshot) -> [LedgerTransactionSnapshot], createdAt: UTCInstant
   ) throws -> Int {
-    var closed = 0
+    var changed = 0
     _ = try mutate { snapshot in
       let lookup = try revisionLookup(in: snapshot)
       let payments = payments(snapshot)
@@ -1515,18 +1516,18 @@ public final class LedgerStore {
       }
       let results = try payments.map { payment in
         try applyLifecycle(
-          .tombstoned,
+          lifecycle,
           to: .init(
             transactionID: payment.id, expectedCurrentRevisionID: payment.currentRevision.id,
             createdAt: createdAt),
           lookup: lookup)
       }
       try settleRefunds(after: results, in: snapshot)
-      closed = payments.count
+      changed = payments.count
       try Self.writeInstallment(plan, on: database)
       return try Self.placeholderResult(origin: plan.origin)
     }
-    return closed
+    return changed
   }
 
   public func createInstallment(

@@ -961,6 +961,8 @@ public struct LedgerAtlasRootView: View {
         try await Task.sleep(for: .milliseconds(2_500))
         let saved = LedgerDemoTour.capture(to: output.appendingPathComponent(name))
         for line in LedgerDemoTour.layoutReport(destination.title) { log(line) }
+        // CI's screen is 1024 pt wide, so this is the toolbar in a narrow window.
+        if destination == .ledger { log(LedgerDemoTour.toolbarReport()) }
         lines.append("\(name)\t\(destination.title)\t\(saved ? "ok" : "failed")")
         log("\(destination.title): \(saved ? "saved" : "capture failed")")
       }
@@ -2479,9 +2481,14 @@ public struct LedgerAtlasRootView: View {
             plan, firstPayment: occurredAt,
             createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
         },
-        onUpdate: { plan in
-          do { try journey.updateInstallmentPlan(plan) }
-          catch { journey.recordFailure("Installment plan could not be updated.", for: error) }
+        onRestorePlan: { plan in
+          do {
+            try journey.restoreInstallmentPlan(
+              id: plan.id,
+              createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
+          } catch {
+            journey.recordFailure("Installment plan could not be restored. Nothing was changed.", for: error)
+          }
         },
         onCancelPlan: { plan, day in
           do {

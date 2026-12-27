@@ -44,6 +44,8 @@ struct LedgerBrowseList: View {
   @AppStorage(LedgerBrowseList.inspectorDefaultsKey) private var inspectorChoiceRaw = -1
   /// The latest detail width, measured while the inspector is hidden.
   @State private var measuredWidth: CGFloat = 0
+  /// The width under the toolbar, inspector included. 0 until the first layout.
+  @State private var toolbarWidth: CGFloat = 0
   @FocusState private var searchIsFocused: Bool
   @FocusState private var focusedFilter: String?
   @State private var browser = LedgerBrowser(transactions: [])
@@ -75,6 +77,9 @@ struct LedgerBrowseList: View {
   /// The detail width that leaves room for the table beside a 320 pt inspector. Below it the
   /// inspector starts hidden; ⌥⌘I still shows it.
   static let inspectorAutoShowWidth: CGFloat = 780
+  /// Narrower than this, the five views fold into one menu. Side by side they pushed New into
+  /// the toolbar's overflow menu in a window under about 1,100 pt.
+  static let viewTabsMinimumWidth: CGFloat = 840
   static let inspectorDefaultsKey = "transactions.inspector"
   static let showInspectorTitle = "Show Inspector"
   static let hideInspectorTitle = "Hide Inspector"
@@ -164,6 +169,7 @@ struct LedgerBrowseList: View {
         tagNames: tagNames, edit: editEntry)
         .inspectorColumnWidth(min: 260, ideal: LedgerTheme.Metrics.inspectorWidth, max: 400)
     }
+    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { toolbarWidth = $0 }
     .toolbar {
       // The view switcher sits in the toolbar like any Mac app's (Mail, Finder), which keeps
       // the content for the filters, the totals and the table.
@@ -233,13 +239,20 @@ struct LedgerBrowseList: View {
     }
   }
 
-  private var modePicker: some View {
+  @ViewBuilder private var modePicker: some View {
+    if toolbarWidth > 0, toolbarWidth < Self.viewTabsMinimumWidth {
+      modeChoices.pickerStyle(.menu)
+    } else {
+      modeChoices.pickerStyle(.segmented)
+    }
+  }
+
+  private var modeChoices: some View {
     Picker("Ledger view", selection: $mode) {
       ForEach(LedgerBrowseMode.allCases, id: \.self) { mode in
         Text(mode.title).tag(mode)
       }
     }
-    .pickerStyle(.segmented)
     .labelsHidden()
     .fixedSize()
     .accessibilityLabel("Ledger view")

@@ -217,6 +217,49 @@ private func temporaryDirectory() throws -> URL {
   #expect(purchases() == 1)
 }
 
+/// The line that is first in the ledger may be the one taken out of the split earlier.
+@MainActor
+@Test func aSplitThatLostItsFirstLineCanStillBeDeleted() async throws {
+  let directory = try temporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let (journey, food, _) = try bulkLedger(in: directory)
+  let account = try #require(journey.snapshot?.accounts.first)
+  let when = try SourceTemporal(
+    resolving: SourceLocalDateTime(date: SourceLocalDate(year: 2026, month: 10, day: 1)),
+    in: SourceTimeZone(fixedOffsetSeconds: 19_800), precision: .day)
+  func draft(_ marks: [String]) throws -> LedgerSplitDraft {
+    try LedgerSplitDraft(
+      id: String(repeating: "7", count: 64), accountID: account.id,
+      parentAmount: CurrencyAmount(
+        unitCode: "INR", amount: ExactDecimal(String(20 * marks.count))),
+      lines: marks.enumerated().map { index, mark in
+        try LedgerSplitLine(
+          id: String(repeating: mark, count: 64),
+          amount: CurrencyAmount(unitCode: "INR", amount: ExactDecimal("20")), categoryID: food.id,
+          displayOrder: index)
+      }, occurredAt: when, origin: account.origin)
+  }
+  let purchase = try journey.createSplit(
+    draft(["8", "9", "a"]), createdAt: UTCInstant(epochMilliseconds: 20))
+  func lines() -> [LedgerTransactionSnapshot] {
+    (journey.snapshot?.transactions ?? []).filter {
+      $0.currentRevision.draft.sourceLiterals.contains {
+        $0.field == "split.purchaseID" && $0.literal == purchase.id
+      }
+    }
+  }
+  // Take out whichever line the ledger lists first.
+  let first = try #require(
+    lines().first?.currentRevision.draft.sourceLiterals.first { $0.field == "split.lineID" }?
+      .literal.first.map(String.init))
+  _ = try journey.editSplit(
+    draft(["8", "9", "a"].filter { $0 != first }), createdAt: UTCInstant(epochMilliseconds: 21))
+  #expect(lines().first?.currentRevision.lifecycle == .tombstoned)
+  try await journey.deleteSplit(
+    purchaseID: purchase.id, createdAt: UTCInstant(epochMilliseconds: 22))
+  #expect(lines().allSatisfy { $0.currentRevision.lifecycle == .tombstoned })
+}
+
 /// #174: every command says what it did, so Edit › Undo can take it back, whichever it was.
 @MainActor
 @Test func theJourneyNotesWhatEachCommandDidAndTakesItBack() async throws {

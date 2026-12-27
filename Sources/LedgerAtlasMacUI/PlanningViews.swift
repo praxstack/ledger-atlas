@@ -351,19 +351,24 @@ struct InstallmentsView: View {
   let beginEditing: () -> Void
   /// Saves a new plan, or says why it can't be saved.
   let onCreate: (LedgerInstallmentPlan, SourceTemporal) -> String?
-  let onUpdate: (LedgerInstallmentPlan) -> Void
+  /// Makes a cancelled plan active again, with the payments cancelling it closed.
+  let onRestorePlan: (LedgerInstallmentPlan) -> Void
   /// Cancels a plan and closes its payments dated after the day given. A plan cancelled by an
   /// older version, which left its payments counting, is closed the same way.
   let onCancelPlan: (LedgerInstallmentPlan, SourceLocalDate) -> Void
   let open: () -> Void
-  @State private var cancelling: Cancellation?
+  /// Kept while its dialog closes, so the words don't change on the way out.
+  @State private var question: Question?
+  @State private var isAsking = false
 
-  /// What cancelling a plan will do, worked out before asking.
-  private struct Cancellation {
+  /// What stopping or restoring a plan will do, worked out before asking.
+  private struct Question {
+    enum Change { case stop, restore }
+    let change: Change
     let plan: LedgerInstallmentPlan
     let title: String
     let day: SourceLocalDate
-    let payments: Int
+    let message: String
   }
   @State private var showingForm = false
   /// New was pressed while read-only: the form opens once editing has begun.
@@ -429,17 +434,19 @@ struct InstallmentsView: View {
       InstallmentForm(accounts: accounts, categories: categories, onSave: onCreate)
     }
     .confirmationDialog(
-      "Stop this plan's payments?",
-      isPresented: Binding(get: { cancelling != nil }, set: { if !$0 { cancelling = nil } }),
-      presenting: cancelling
+      question?.change == .restore ? "Restore this plan?" : "Stop this plan's payments?",
+      isPresented: $isAsking, presenting: question
     ) { item in
-      Button("Stop \(item.title)", role: .destructive) {
-        onCancelPlan(item.plan, item.day)
-        cancelling = nil
+      switch item.change {
+      case .stop:
+        Button("Stop \(item.title)", role: .destructive) { onCancelPlan(item.plan, item.day) }
+        Button("Keep plan", role: .cancel) {}
+      case .restore:
+        Button("Restore \(item.title)") { onRestorePlan(item.plan) }
+        Button("Leave it cancelled", role: .cancel) {}
       }
-      Button("Keep plan", role: .cancel) { cancelling = nil }
     } message: { item in
-      Text(Self.cancelMessage(payments: item.payments))
+      Text(item.message)
     }
   }
 
@@ -455,13 +462,21 @@ struct InstallmentsView: View {
   static func cancelMessage(payments: Int) -> String {
     switch payments {
     case 0: "No payments are left after today. The ones already made stay in your ledger."
-    case 1: "The 1 payment dated after today is closed and stops counting. Payments already made stay. This can't be undone."
-    default: "The \(payments) payments dated after today are closed and stop counting. Payments already made stay. This can't be undone."
+    case 1: "The 1 payment dated after today is closed and stops counting. Payments already made stay. You can restore the plan later."
+    default: "The \(payments) payments dated after today are closed and stop counting. Payments already made stay. You can restore the plan later."
     }
   }
 
-  /// Restore is offered only while every payment is still in the ledger: cancelling closes the
-  /// ones ahead, and a plan without them would show the wrong amount left.
+  /// `first` is the earliest of their dates, which has passed when the plan was cancelled a
+  /// while ago.
+  static func restoreMessage(payments: Int, from first: String) -> String {
+    payments == 1
+      ? "The payment dated \(first) comes back and counts again."
+      : "\(payments) payments come back and count again on their own dates, the first on \(first)."
+  }
+
+  /// Restore is offered while every payment is in the ledger or can come back with the plan; a
+  /// plan without them would show the wrong amount left.
   @ViewBuilder private func actions(
     for plan: LedgerInstallmentPlan, title: String, progress: PlanningInsights.InstallmentProgress?
   ) -> some View {
@@ -472,27 +487,38 @@ struct InstallmentsView: View {
       .buttonStyle(LedgerSecondaryButtonStyle())
       .accessibilityLabel("Stop the payments of \(title)")
     }
-    if plan.lifecycle == .cancelled, progress?.left != nil {
-      Button("Restore") {
-        guard let revised = try? LedgerInstallmentPlan(
-          id: plan.id, origin: plan.origin, accountID: plan.accountID, categoryID: plan.categoryID,
-          principal: plan.principal, occurrenceCount: plan.occurrenceCount,
-          completedCount: plan.completedCount, lifecycle: .active)
-        else { return }
-        onUpdate(revised)
+    if plan.lifecycle == .cancelled {
+      let days = LedgerApplication.paymentsToReopen(planID: plan.id, in: transactions)
+        .map(\.currentRevision.draft.occurredAt.localDay)
+      if progress?.left != nil || !days.isEmpty {
+        Button("Restore") { askToRestore(plan, title: title, days: days) }
+          .buttonStyle(LedgerSecondaryButtonStyle())
+          .accessibilityLabel("Restore installment plan \(title)")
       }
-      .buttonStyle(LedgerSecondaryButtonStyle())
-      .accessibilityLabel("Restore installment plan \(title)")
     }
   }
 
   private func askToCancel(_ plan: LedgerInstallmentPlan, title: String) {
     let day = today ?? EntryDateField.today()
-    cancelling = Cancellation(
-      plan: plan, title: title, day: day,
-      payments: LedgerApplication.paymentsToClose(
-        planID: plan.id, after: day, in: transactions
-      ).count)
+    let payments = LedgerApplication.paymentsToClose(planID: plan.id, after: day, in: transactions)
+    question = Question(
+      change: .stop, plan: plan, title: title, day: day,
+      message: Self.cancelMessage(payments: payments.count))
+    isAsking = true
+  }
+
+  /// Asks first when payments come back, because they change what was spent.
+  private func askToRestore(
+    _ plan: LedgerInstallmentPlan, title: String, days: [SourceLocalDate]
+  ) {
+    guard let first = days.min() else {
+      onRestorePlan(plan)
+      return
+    }
+    question = Question(
+      change: .restore, plan: plan, title: title, day: first,
+      message: Self.restoreMessage(payments: days.count, from: formatter.date(first)))
+    isAsking = true
   }
 
   private func row(_ plan: LedgerInstallmentPlan, progress: PlanningInsights.InstallmentProgress?)

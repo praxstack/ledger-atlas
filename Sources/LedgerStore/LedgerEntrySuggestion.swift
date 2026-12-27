@@ -67,6 +67,30 @@ public struct LedgerEntrySuggestion: Equatable, Sendable {
       sourceTransactionID: best.id)
   }
 
+  /// The account a new entry starts on: the last one an entry was saved to, or else the one the
+  /// newest income or expense up to `today` used. The first of `choices` only when neither can
+  /// be chosen, so an entry doesn't start on whichever account happens to be listed first.
+  public static func startingAccountID(
+    lastUsed: String?, choices: [LedgerAccount], transactions: [LedgerTransactionSnapshot],
+    today: SourceLocalDate
+  ) -> String? {
+    let ids = Set(choices.map(\.id))
+    if let lastUsed, ids.contains(lastUsed) { return lastUsed }
+    var best: LedgerTransactionSnapshot?
+    for candidate in transactions {
+      let revision = candidate.currentRevision
+      guard revision.lifecycle == .active,
+        revision.draft.kind == .expense || revision.draft.kind == .income,
+        let accountID = revision.draft.effects.first?.accountID, ids.contains(accountID),
+        // Installments are saved ahead, so the newest entry of all can be months away.
+        revision.draft.occurredAt.localDateTime.date <= today
+      else { continue }
+      if let current = best, !isMoreRecent(candidate, than: current) { continue }
+      best = candidate
+    }
+    return best?.currentRevision.draft.effects.first?.accountID ?? choices.first?.id
+  }
+
   private static func isMoreRecent(
     _ candidate: LedgerTransactionSnapshot, than current: LedgerTransactionSnapshot
   ) -> Bool {

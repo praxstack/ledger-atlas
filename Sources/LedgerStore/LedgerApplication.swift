@@ -1036,12 +1036,65 @@ public struct LedgerApplication: LedgerClient {
       plan.lifecycle != .completed
     else { throw Error.invalidCommand }
     return try store.persistInstallment(
-      LedgerInstallmentPlan(
-        id: plan.id, origin: plan.origin, accountID: plan.accountID, categoryID: plan.categoryID,
-        principal: plan.principal, occurrenceCount: plan.occurrenceCount,
-        completedCount: plan.completedCount, lifecycle: .cancelled),
-      closing: { Self.paymentsToClose(planID: id, after: today, in: $0.transactions) },
+      Self.plan(plan, with: .cancelled), setting: .tombstoned,
+      of: { Self.paymentsToClose(planID: id, after: today, in: $0.transactions) },
       createdAt: createdAt)
+  }
+
+  /// The payments restoring a cancelled plan brings back: the group closed together last while
+  /// one of them was still ahead, which is what cancelling does. The ledger doesn't record why an
+  /// entry was closed, so payments ahead that were deleted by hand are taken for that group when
+  /// cancelling closed none, or when they were deleted after it.
+  ///
+  /// The time zone only finds the group. Cancelled in another zone, a payment due that day may not
+  /// look ahead here, yet it comes back with the others.
+  public static func paymentsToReopen(
+    planID: String, in transactions: [LedgerTransactionSnapshot], timeZone: TimeZone = .current
+  ) -> [LedgerTransactionSnapshot] {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = timeZone
+    let closed = transactions.filter { transaction in
+      transaction.currentRevision.lifecycle == .tombstoned
+        && transaction.currentRevision.draft.sourceLiterals.contains {
+          $0.field == "installment.planID" && $0.literal == planID
+        }
+    }
+    let ahead = closed.filter { transaction in
+      let revision = transaction.currentRevision
+      let closing = calendar.dateComponents(
+        [.year, .month, .day],
+        from: Date(timeIntervalSince1970: Double(revision.createdAt.epochMilliseconds) / 1_000))
+      guard let year = closing.year, let month = closing.month, let day = closing.day,
+        let closedOn = try? SourceLocalDate(year: year, month: month, day: day)
+      else { return false }
+      return revision.draft.occurredAt.localDay > closedOn
+    }
+    let last = ahead.map(\.currentRevision.createdAt).max()
+    return closed.filter { $0.currentRevision.createdAt == last }
+  }
+
+  /// Makes a cancelled plan active again and brings back the payments cancelling it closed.
+  /// Returns how many came back.
+  @discardableResult
+  public func restoreInstallmentPlan(
+    id: String, createdAt: UTCInstant, timeZone: TimeZone = .current
+  ) throws -> Int {
+    guard let plan = try snapshot().installmentPlans.first(where: { $0.id == id }),
+      plan.lifecycle == .cancelled
+    else { throw Error.invalidCommand }
+    return try store.persistInstallment(
+      Self.plan(plan, with: .active), setting: .active,
+      of: { Self.paymentsToReopen(planID: id, in: $0.transactions, timeZone: timeZone) },
+      createdAt: createdAt)
+  }
+
+  private static func plan(
+    _ plan: LedgerInstallmentPlan, with lifecycle: LedgerInstallmentPlan.Lifecycle
+  ) throws -> LedgerInstallmentPlan {
+    try LedgerInstallmentPlan(
+      id: plan.id, origin: plan.origin, accountID: plan.accountID, categoryID: plan.categoryID,
+      principal: plan.principal, occurrenceCount: plan.occurrenceCount,
+      completedCount: plan.completedCount, lifecycle: lifecycle)
   }
 
   public func search(_ query: LedgerSearchQuery) throws -> [LedgerTransactionSnapshot] {
