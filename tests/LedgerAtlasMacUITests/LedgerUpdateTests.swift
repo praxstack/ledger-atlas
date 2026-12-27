@@ -57,6 +57,58 @@ struct LedgerUpdateTests {
     #expect(home.journey.snapshot?.transactions.count == 3)
   }
 
+  /// One or two marked accounts are too few to tell from the ledger alone who changed them, so the
+  /// receipt beside it says whether the import wrote the phone's marks.
+  @Test(arguments: [1, 2])
+  func accountMarksAreCorrectedOnceAndAChoiceOnTheMacIsKept(_ marked: Int) async throws {
+    let home = try await Home()
+    defer { home.remove() }
+    let changes =
+      Self.newerBackup
+      + "ALTER TABLE ASSETS ADD COLUMN ZDATA2 TEXT; UPDATE ASSETS SET ZDATA2='1';"
+      + (marked == 1
+        ? ""
+        : """
+        INSERT INTO ASSETS VALUES ('asset2', '1');
+        INSERT INTO INOUTCOME VALUES ('third', 'asset2', 'currency', '1', 'category', '4.00', '2025-02-04', '1738633600000', 'lunch');
+        """)
+    func update() async throws -> LedgerReimport.Summary {
+      await home.importBackup(changes: changes)
+      let summary = try #require(home.journey.pendingUpdate).summary
+      try #require(await home.journey.approveInBackground(into: LedgerSession()))
+      return summary
+    }
+    func leftOut() throws -> Int {
+      try #require(home.journey.snapshot).accounts.count { !$0.includeInTotals }
+    }
+    func countAgain(_ limit: Int) throws {
+      let store = try LedgerStore.openForMutation(at: home.ledger)
+      for account in try store.readSnapshot().accounts.filter({ !$0.includeInTotals }).prefix(limit) {
+        try LedgerApplication(store: store).updateAccount(
+          try #require(account.changing(includeInTotals: true)))
+      }
+    }
+    _ = try await update()
+    #expect(try leftOut() == marked)
+
+    // Counted again by hand: the same backup doesn't undo that, however often it comes.
+    try countAgain(1)
+    for _ in 1...2 {
+      #expect(try await update().accountMarksChanged == 0)
+      #expect(try leftOut() == marked - 1)
+    }
+
+    // What v1.1.0 leaves: every account counted, and a receipt that doesn't mention marks.
+    try countAgain(marked)
+    let url = ImportBalanceReceipt.sidecarURL(forLedgerAt: home.ledger)
+    var receipt = try #require(
+      try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    #expect(receipt.removeValue(forKey: "accountMarksApplied") as? Bool == true)
+    try JSONSerialization.data(withJSONObject: receipt).write(to: url)
+    #expect(try await update().accountMarksChanged == marked)
+    #expect(try leftOut() == marked)
+  }
+
   /// What waits in To Review is only written in the list beside the ledger.
   @Test func anUpdateThatCannotSaveToReviewReplacesNothing() async throws {
     let home = try await Home()
