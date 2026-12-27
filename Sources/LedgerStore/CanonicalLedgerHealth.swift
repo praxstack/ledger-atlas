@@ -939,7 +939,7 @@ package enum CanonicalLedgerHealth {
       if !hasAnchor { continue }
       let missingPreservation = try rows(
         database,
-        "SELECT 1 FROM sidecar_reference s JOIN receipt_event r ON r.event_id=s.event_id LEFT JOIN event_source_binding b ON b.event_id=s.event_id AND b.provenance_id=s.provenance_id LEFT JOIN receipt_preservation_payload p ON p.idempotency_key=r.idempotency_key AND p.source_subject_id=s.provenance_id WHERE r.idempotency_key='\(receipt)' AND s.event_id IN (\(eventIDsBySource[sourceRecordID] ?? "''")) AND b.provenance_id IS NULL AND (p.payload_id IS NULL OR p.format_version<>s.format_version OR p.declared_type IS NOT s.declared_type OR p.storage_class<>s.storage_class OR p.payload<>s.payload) LIMIT 1",
+        "SELECT 1 FROM sidecar_reference s JOIN receipt_event r ON r.event_id=s.event_id LEFT JOIN event_source_binding b ON b.event_id=s.event_id AND b.provenance_id=s.provenance_id LEFT JOIN receipt_preservation_payload p ON p.provenance_id=s.provenance_id AND p.source_subject_id=s.provenance_id AND p.idempotency_key=r.idempotency_key WHERE r.idempotency_key='\(receipt)' AND s.event_id IN (\(eventIDsBySource[sourceRecordID] ?? "''")) AND b.provenance_id IS NULL AND (p.payload_id IS NULL OR p.format_version<>s.format_version OR p.declared_type IS NOT s.declared_type OR p.storage_class<>s.storage_class OR p.payload<>s.payload) LIMIT 1",
         { _ in true })
       // Starts from the record's anchor and looks sidecars up by key (sidecar_id equals
       // provenance_id by table CHECK); otherwise SQLite scans every payload for each record.
