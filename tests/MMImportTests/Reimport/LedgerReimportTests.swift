@@ -1362,6 +1362,54 @@ struct LedgerReimportTests {
     }
   }
 
+  @Test(
+    "an entry kept here and typed again on the phone is pointed out", arguments: [false, true])
+  func keptEntryTypedAgain(split: Bool) throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old")
+      let entry = try phone.entry("tx-expense", in: old.readSnapshot())
+      let amount = try #require(entry.draft.effects.first?.amount)
+      if split {
+        let one = try phone.usd("1")
+        let rest = try CurrencyAmount(
+          unitCode: "USD", amount: amount.amount.subtracting(one.amount))
+        let category = try #require(entry.draft.categoryID)
+        _ = try LedgerApplication(store: old).splitEntry(
+          transactionID: entry.transactionID, expectedCurrentRevisionID: entry.id,
+          purchaseID: phone.key("purchase"),
+          lines: [
+            LedgerSplitLine(
+              id: phone.key("l1"), amount: rest, categoryID: category, displayOrder: 0),
+            LedgerSplitLine(
+              id: phone.key("l2"), amount: one, categoryID: category, displayOrder: 1),
+          ], createdAt: UTCInstant(epochMilliseconds: 1_741_100_000_000))
+      } else {
+        try phone.edit(old, "tx-expense") { try $0.changing(note: "typed here") }
+      }
+      let gone = "UPDATE INOUTCOME SET IS_DEL=1 WHERE uid='tx-expense';"
+      let again =
+        gone + SyntheticV19Backup.expense("tx-again", amount: amount.amount.description)
+        + """
+        UPDATE INOUTCOME SET (ZDATE, WDATE, assetUid) =
+          (SELECT ZDATE, WDATE, assetUid FROM INOUTCOME WHERE uid='tx-expense')
+          WHERE uid='tx-again';
+        """
+      let without = try phone.importBackup("without", changes: gone)
+      #expect(
+        try LedgerReimport.carryForward(from: old, to: without).summary.possibleDuplicates == 0)
+      // In the same update as the deletion, and in a later one.
+      for store in [old, without] {
+        let new = try phone.importBackup(store === old ? "together" : "later", changes: again)
+        let outcome = try LedgerReimport.carryForward(from: store, to: new)
+        let result = try new.readSnapshot()
+        #expect(outcome.summary.possibleDuplicates == 1)
+        #expect(
+          outcome.reviewQueue.waitingIDs(in: result.transactions)
+            .contains(try phone.entry("tx-again", in: result).transactionID))
+      }
+    }
+  }
+
   @Test("a ledger started on the Mac takes in a phone backup and keeps all its own")
   func macLedgerTakesABackup() throws {
     try withPhone { phone in

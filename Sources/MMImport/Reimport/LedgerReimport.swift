@@ -710,7 +710,7 @@ extension LedgerReimport {
       try settleRefunds(kept.map(\.entry))
       if !old.source.events.isEmpty { plan.summary.newEntries = pairs.unclaimed.count }
       else { plan.summary.newEntries = newEntries.count - joined.count }
-      findPossibleDuplicates(among: pairs.unclaimed)
+      try findPossibleDuplicates(pairs)
       for id in waitingForReview {
         if let moved = plan.transactionIDs[id] { plan.reviewTransactionIDs.insert(moved) }
       }
@@ -1026,24 +1026,37 @@ extension LedgerReimport {
     }
 
     /// Someone who logged a purchase on both devices has it twice after the update. The app
-    /// can't know, so it points at both.
-    private mutating func findPossibleDuplicates(among added: [Entry]) {
-      func fingerprint(_ draft: LedgerTransactionDraft, _ account: (String) -> String) -> [String] {
+    /// can't know, so it points at both. The same goes for an entry kept here after the phone
+    /// deleted it, when the phone has a new one just like it.
+    private mutating func findPossibleDuplicates(_ pairs: Pairs) throws {
+      func fingerprint(
+        _ draft: LedgerTransactionDraft, _ effects: [LedgerTransactionEffect],
+        _ account: (String) -> String
+      ) -> [String] {
         [LedgerUpcoming.literal(for: draft.occurredAt.localDay)]
-          + draft.effects.map {
+          + effects.map {
             "\(account($0.accountID)) \($0.direction.rawValue) \($0.amount.amount.hashValue) \($0.amount.unitCode)"
           }.sorted()
       }
-      var typedHere: [[String]: [String]] = [:]
+      var onlyHere: [[String]: [String]] = [:]
+      var purchases: Set<String> = []
       for entry in oldEntries.sorted(by: { $0.id < $1.id })
-      where entry.key == nil && plan.transactionIDs[entry.id] == entry.id
+      where pairs.phoneEntry[entry.id] == nil && plan.transactionIDs[entry.id] != nil
         && entry.current.lifecycle == .active
       {
-        typedHere[fingerprint(entry.current.draft, ids.account), default: []].append(entry.id)
+        let draft = entry.current.draft
+        onlyHere[fingerprint(draft, draft.effects, ids.account), default: []].append(entry.id)
+        // The phone has a split as one payment.
+        if let purchase = draft.splitPurchaseID, purchases.insert(purchase).inserted {
+          onlyHere[fingerprint(draft, try wholePayment(draft), ids.account), default: []]
+            .append(entry.id)
+        }
       }
-      for entry in added {
-        let key = fingerprint(entry.current.draft, { $0 })
-        guard let match = typedHere[key]?.popLast() else { continue }
+      for entry in pairs.unclaimed {
+        let draft = entry.current.draft
+        guard let match = onlyHere[fingerprint(draft, draft.effects, { $0 })]?.popLast() else {
+          continue
+        }
         plan.summary.possibleDuplicates += 1
         plan.reviewTransactionIDs.formUnion([match, entry.id])
       }
