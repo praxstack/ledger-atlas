@@ -756,10 +756,12 @@ public final class LedgerJourney {
   public func deleteSplit(purchaseID: String, createdAt: UTCInstant) async throws {
     guard
       let line = snapshot?.transactions.first(where: { entry in
-        entry.id == purchaseID
-          || entry.currentRevision.draft.sourceLiterals.contains {
-            $0.field == "split.purchaseID" && $0.literal == purchaseID
-          }
+        // A line taken out of the split earlier keeps its mark, but it is no longer the purchase.
+        entry.currentRevision.lifecycle == .active
+          && (entry.id == purchaseID
+            || entry.currentRevision.draft.sourceLiterals.contains {
+              $0.field == "split.purchaseID" && $0.literal == purchaseID
+            })
       })
     else { throw LedgerApplication.Error.invalidCommand }
     try await deleteTransaction(line.id, createdAt: createdAt)
@@ -1059,16 +1061,17 @@ public final class LedgerJourney {
   public func createMacNativeTransaction(
     amountLiteral: String, createdAt: UTCInstant
   ) throws -> LedgerTransactionRevision {
-    // The account the entry form last used, or the first one it would offer: never a closed or
-    // hidden one.
+    // The account the entry form would start on: never a closed or hidden one.
     let last = UserDefaults.standard.string(forKey: NativeTransactionForm.lastAccountKey)
     guard application != nil, let snapshot else { throw LedgerApplication.Error.invalidCommand }
     let open = EntryAccounts.choices(snapshot.accounts)
-    guard let account = open.first(where: { $0.id == last }) ?? open.first else {
-      throw LedgerApplication.Error.invalidCommand
-    }
+    guard
+      let accountID = LedgerEntrySuggestion.startingAccountID(
+        lastUsed: last, choices: open, transactions: snapshot.transactions,
+        today: EntryDateField.today())
+    else { throw LedgerApplication.Error.invalidCommand }
     return try createNativeTransaction(
-      amountLiteral: amountLiteral, kind: .expense, accountID: account.id,
+      amountLiteral: amountLiteral, kind: .expense, accountID: accountID,
       categoryID: nil, note: nil, createdAt: createdAt)
   }
 
@@ -1734,7 +1737,12 @@ public final class LedgerJourney {
   /// Reads the open ledger again, for work that must not start from a stale screen.
   func reloadSnapshot() throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
-    snapshot = try application.snapshot()
+    // Reading is no command, so nothing it finds becomes something to undo.
+    let read = try application.snapshot()
+    let wasUndoing = isUndoing
+    isUndoing = true
+    defer { isUndoing = wasUndoing }
+    snapshot = read
   }
 
   public func createAccount(_ account: LedgerAccount) throws {

@@ -1,13 +1,13 @@
 {
   "01-transactions.daily-dark.populated.root-dark.png" : {
-    "lines" : 498,
-    "looks" : "b088c343c3c3e998",
-    "text" : "90442b7a9b163e2637cf4035b4932caf130e78706b832fb278028a552f0667e8"
+    "lines" : 490,
+    "looks" : "aa8ac343c3c3e998",
+    "text" : "747c0ae5ed8dc955c59a67bc15e5603afc13336f75aefa325b14af36f40dc8fa"
   },
   "01-transactions.daily-dark.populated.root-light.png" : {
-    "lines" : 498,
-    "looks" : "9a11bcb830b01586",
-    "text" : "90442b7a9b163e2637cf4035b4932caf130e78706b832fb278028a552f0667e8"
+    "lines" : 490,
+    "looks" : "9411bcb830b01586",
+    "text" : "747c0ae5ed8dc955c59a67bc15e5603afc13336f75aefa325b14af36f40dc8fa"
   },
   "02-statistics.overview-monthly.expense-dark.png" : {
     "lines" : 324,
@@ -302,12 +302,12 @@
   "key-empty-dark.png" : {
     "lines" : 73,
     "looks" : "8ab4b9399999b998",
-    "text" : "a11edcc36e1c38a9f3e27c170f8488162df30cc596015c2634bdf5e020a0b155"
+    "text" : "8794fdaf6ac9bc38c270d33b626a17c2158ff6109c9a46a4acacc9046d066398"
   },
   "key-empty-light.png" : {
     "lines" : 73,
     "looks" : "924bc6c6c6860686",
-    "text" : "a11edcc36e1c38a9f3e27c170f8488162df30cc596015c2634bdf5e020a0b155"
+    "text" : "8794fdaf6ac9bc38c270d33b626a17c2158ff6109c9a46a4acacc9046d066398"
   },
   "key-entry-suggestion-dark.png" : {
     "lines" : 23,
@@ -382,21 +382,21 @@
   "key-upcoming-empty-dark.png" : {
     "lines" : 26,
     "looks" : "8a88c890320c0182",
-    "text" : "ef4422d86ec61ba203ccd7d52cad473e2e4a3e7c5a3be19aa83f5efee174a0c5"
+    "text" : "6b26eca59843d391a04e7fdd19047e109b05137b1fc4c754b02c523bd55ad991"
   },
   "key-upcoming-empty-light.png" : {
     "lines" : 26,
     "looks" : "c463306c4c000080",
-    "text" : "ef4422d86ec61ba203ccd7d52cad473e2e4a3e7c5a3be19aa83f5efee174a0c5"
+    "text" : "6b26eca59843d391a04e7fdd19047e109b05137b1fc4c754b02c523bd55ad991"
   },
   "key-upcoming-reminder-dark.png" : {
     "lines" : 30,
     "looks" : "8a88c892320c0182",
-    "text" : "65a71d2b6d15a92673248f90cba31b9d63d52ea6d30efc30f23e5cd08b2a0f97"
+    "text" : "98f095938e66ffc0243050f6f9c015d7d24e2cb46774789c75580cfa6a85d247"
   },
   "key-upcoming-reminder-light.png" : {
     "lines" : 30,
     "looks" : "c06737654c000080",
-    "text" : "65a71d2b6d15a92673248f90cba31b9d63d52ea6d30efc30f23e5cd08b2a0f97"
+    "text" : "98f095938e66ffc0243050f6f9c015d7d24e2cb46774789c75580cfa6a85d247"
   }
 }

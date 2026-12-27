@@ -1,6 +1,6 @@
 # Ledger Atlas durable context
 
-Updated: 2026-12-26, for v1.0.2
+Updated: 2026-12-27, for v1.1.0
 Status: the Mac app ships as GitHub releases, signed ad hoc and not notarized. v1.0.0, the first
 full release, came out on 2026-12-25; test builds and candidates are pre-releases.
 
@@ -46,7 +46,8 @@ The app is native Swift 6.2 for macOS 15 or later (ADR 0012).
   tags, templates, memos and paired imported transfers, and v13 receipt images. v10 and later
   ledgers upgrade on disk, with a recovery image. The exception is a v10 ledger with imported
   Money Manager history: it is refused, and the backup must be imported again. Released
-  fingerprints are frozen.
+  fingerprints are frozen. v1.0.2 and earlier refuse a v13 ledger in which a deleted entry was restored
+  (ADR 0015).
 - **Portable packages are format v4** and at most 64 MiB. A large imported ledger does not fit,
   and receipts are not included (#120), so the app offers a 1:1 backup for those. Both kinds of
   backup are plaintext, and the app warns about it.

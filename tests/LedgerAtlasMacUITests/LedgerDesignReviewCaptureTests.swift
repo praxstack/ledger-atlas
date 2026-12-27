@@ -66,7 +66,9 @@ import Testing
     try record(root, name, note: "\(destination.sidebarTitle) with the demo ledger open.")
 
     if destination == .ledger {
-      #expect(root.click(named: "Calendar"), "no Calendar view: \(root.spoken())")
+      // At this width the five views are one menu in the toolbar.
+      #expect(
+        root.chooseMenuItem("Calendar", from: "Ledger view"), "no Calendar view: \(root.spoken())")
       try await root.settle()
       try record(
         root, name + "-calendar", note: "Transactions as a month calendar.")

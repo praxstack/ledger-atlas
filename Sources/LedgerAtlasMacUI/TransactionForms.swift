@@ -122,8 +122,9 @@ struct NativeTransactionForm: View {
     .onAppear {
       if accountID.isEmpty {
         accountID =
-          activeAccounts.first(where: { $0.id == lastAccountID })?.id
-          ?? activeAccounts.first?.id ?? ""
+          LedgerEntrySuggestion.startingAccountID(
+            lastUsed: lastAccountID, choices: activeAccounts, transactions: entries,
+            today: EntryDateField.today()) ?? ""
       }
       defaultAccountID = accountID
       amountFocused = true

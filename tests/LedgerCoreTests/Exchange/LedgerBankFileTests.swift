@@ -256,6 +256,62 @@ private func table(_ text: String, preferring order: File.DateOrder = .dayMonthY
   #expect(statement.rows.first?.note == "Corner shop · Weekly")
 }
 
+/// The total alone would be one expense, and the part moved to Savings would be gone.
+@Test func aQIFEntryDividedOverCategoriesIsLeftOutAndCounted() throws {
+  let qif = """
+    !Type:Bank
+    D14/03/2026
+    T-100.00
+    PShop
+    LFood
+    SFood
+    $-60.00
+    S[Savings]
+    $-40.00
+    ^
+    D15/03/2026
+    T-5.00
+    PCafe
+    LFood
+    ^
+    """
+  guard case .qif(let records) = try File(data: Data(qif.utf8)) else {
+    Issue.record("not read as QIF")
+    return
+  }
+  let statement = File.statement(ofQIF: records, order: .dayMonthYear)
+  #expect(statement.rows.map(\.payee) == ["Cafe"])
+  #expect(statement.splitEntries == 1)
+  #expect(statement.skipped == 0)
+}
+
+@Test func whatDecidesAmountsAndDaysMayComeLateInAFile() throws {
+  var lines = ["Date,Payee,Amount"]
+  lines += (0..<510).map { "0\($0 % 9 + 1)/03/2026,Pay,\($0 + 1).00" }
+  lines += (0..<520).map { "14/03/2026,Rent,-\($0 + 1).00" }
+  let file = try table(lines.joined(separator: "\n"))
+  #expect(!file.suggested.spendingIsPositive)
+  #expect(file.suggested.dateOrder == .dayMonthYear)
+  let statement = file.statement(file.suggested)
+  #expect(statement.rows.count == 1_030)
+  #expect(statement.goesBothWays)
+  #expect(statement.rows.first?.amount.rawLiteral == "1.00")
+  #expect(statement.rows.last?.amount.rawLiteral == "-520.00")
+}
+
+/// A card's file lists purchases plainly and a payment to the card with a minus.
+@Test func aCardFileWithAPaymentKeepsItsPurchasesAsSpending() throws {
+  let card = try table(
+    "Date,Merchant,Amount\n14/03/2026,Cafe,25.00\n15/03/2026,Payment,-500.00\n16/03/2026,Shop,40.00\n")
+  #expect(card.suggested.spendingIsPositive)
+  let statement = card.statement(card.suggested)
+  #expect(statement.rows.map(\.amount.rawLiteral) == ["-25.00", "500.00", "-40.00"])
+  #expect(statement.goesBothWays)
+  // Purchases alone need no second look.
+  let plain = try table("Date,Merchant,Amount\n14/03/2026,Cafe,25.00\n")
+  #expect(!plain.statement(plain.suggested).goesBothWays)
+}
+
 @Test func ofxIsReadAsSGMLAndAsXML() throws {
   let sgml = """
     OFXHEADER:100
