@@ -111,6 +111,7 @@ extension MoneyManagerV19Semantics {
   )? {
     switch code {
     case "1": (.monthly, 1)
+    case "4": (.monthly, 4)
     case "5": (.daily, 1)
     case "7": (.weekly, 2)
     case "17": (.yearly, 1)

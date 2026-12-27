@@ -73,3 +73,10 @@ A backup without one of these columns is refused before anything is read from it
 - Photos: the backup holds their paths, not the pictures.
 - Budgets are kept with their source and make no Ledger Atlas budget, as with Android.
 - No iPhone backup has a certificate (`money-manager-v19-import-certificate.md`).
+
+## What the person is told
+
+Nothing is left out in silence. The balance review, before and after approval, says for each account
+which entries the import kept only as source: a transfer from an account to itself, or an entry it can't
+read. It says why an account has no figure to compare, such as a debit card, for which Money Manager
+keeps no balance. It names every live repeat whose schedule Ledger Atlas can't express exactly.

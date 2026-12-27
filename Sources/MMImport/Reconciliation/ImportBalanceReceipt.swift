@@ -43,6 +43,9 @@ public struct ImportBalanceReceipt: Codable, Equatable, Sendable {
     public let deletedInSource: Bool
     /// Entries Money Manager counts that stayed preserved source instead of being imported.
     public let notImportedEntryCount: Int
+    /// Those of `notImportedEntryCount` that are the two halves of a transfer from this account
+    /// to itself. Nil in a receipt saved before they were told apart.
+    public let selfTransferEntryCount: Int?
     /// Entries made with a linked debit card that Money Manager counts in this account.
     public let debitCardEntryCount: Int
     /// For a debit card: the account its entries count in, by name.
@@ -58,7 +61,8 @@ public struct ImportBalanceReceipt: Codable, Equatable, Sendable {
       sourceBalance: String?, outcome: Outcome, hiddenInSource: Bool = false,
       excludedFromTotalsInSource: Bool = false, deletedInSource: Bool = false,
       notImportedEntryCount: Int = 0, debitCardEntryCount: Int = 0, movesAccountName: String? = nil,
-      sourceUnavailableReason: String? = nil, sourceCurrencyUnit: String? = nil
+      sourceUnavailableReason: String? = nil, sourceCurrencyUnit: String? = nil,
+      selfTransferEntryCount: Int? = nil
     ) {
       self.ledgerAccountID = ledgerAccountID
       self.name = name
@@ -78,6 +82,27 @@ public struct ImportBalanceReceipt: Codable, Equatable, Sendable {
         self.sourceUnavailableReason = sourceUnavailableReason
       }
       self.sourceCurrencyUnit = sourceCurrencyUnit
+      self.selfTransferEntryCount = selfTransferEntryCount
+    }
+
+    /// What the import left out of this account, in sentences. A transfer from an account to
+    /// itself moves no money, so it is told apart from entries that do.
+    public var leftOutNotes: [String] {
+      let halves = min(selfTransferEntryCount ?? 0, notImportedEntryCount)
+      let others = notImportedEntryCount - halves
+      var notes: [String] = []
+      if halves > 0 {
+        let transfers = (halves + 1) / 2
+        notes.append(
+          transfers == 1
+            ? "1 transfer from this account to itself was left out. It moves no money."
+            : "\(transfers) transfers from this account to itself were left out. They move no money.")
+      }
+      if others > 0 {
+        notes.append(
+          "Money Manager also counts \(others == 1 ? "1 entry" : "\(others) entries") that the import kept as preserved source instead of moving money here.")
+      }
+      return notes
     }
 
     public var isEqual: Bool { outcome == .equal }
@@ -112,6 +137,9 @@ public struct ImportBalanceReceipt: Codable, Equatable, Sendable {
   /// sidecar left over from an earlier import never passes for a later one's.
   public let importID: String?
   public let rows: [Row]
+  /// The titles of the phone's repeats that the import could not set up, empty for one without
+  /// a title. Nil in a receipt saved before they were listed.
+  public let leftOutRepeats: [String]?
 
   public static let v19SourceRule =
     "A Money Manager backup stores no balances. Each Money Manager figure is the backup's own entries added up the way the app counts them (income, transfers in and balance increases add; expenses, transfers out and balance decreases subtract), read from the backup, never from this ledger."
@@ -119,7 +147,7 @@ public struct ImportBalanceReceipt: Codable, Equatable, Sendable {
   public init(
     formatVersion: Int = Self.currentFormatVersion, importedAtEpochMilliseconds: Int64,
     throughDay: String?, sourceRule: String = Self.v19SourceRule, importID: String? = nil,
-    rows: [Row]
+    rows: [Row], leftOutRepeats: [String]? = nil
   ) {
     self.formatVersion = formatVersion
     self.importedAtEpochMilliseconds = importedAtEpochMilliseconds
@@ -127,6 +155,17 @@ public struct ImportBalanceReceipt: Codable, Equatable, Sendable {
     self.sourceRule = sourceRule
     self.importID = importID
     self.rows = rows
+    self.leftOutRepeats = leftOutRepeats
+  }
+
+  /// Says which repeats have to be set up by hand. Their entries so far are in the ledger.
+  public var leftOutRepeatsNote: String? {
+    guard let titles = leftOutRepeats, !titles.isEmpty else { return nil }
+    let named = titles.filter { !$0.isEmpty }.map { "“\($0)”" }
+    let which = named.count == titles.count ? ": " + named.joined(separator: ", ") : ""
+    return titles.count == 1
+      ? "1 repeat from Money Manager isn't set up here\(which). Its schedule can't be carried over exactly. The entries it already made are here; add the repeat under Recurring."
+      : "\(titles.count) repeats from Money Manager aren't set up here\(which). Their schedules can't be carried over exactly. The entries they already made are here; add the repeats under Recurring."
   }
 
   public var equalCount: Int { rows.filter(\.isEqual).count }
@@ -143,7 +182,8 @@ public struct ImportBalanceReceipt: Codable, Equatable, Sendable {
   /// uses, so what the receipt says equal is what the Accounts screen shows.
   public static func build(
     source: MoneyManagerV19SourceBalances, accounts: [LedgerAccount],
-    transactions: [LedgerTransactionSnapshot], importedAt: UTCInstant, importID: String? = nil
+    transactions: [LedgerTransactionSnapshot], importedAt: UTCInstant, importID: String? = nil,
+    recurrenceRules: [LedgerRecurrenceRule]? = nil
   ) throws -> ImportBalanceReceipt {
     let sheet = try LedgerAccountBalanceSheet(accounts: accounts, transactions: transactions)
     let accountsByID = Dictionary(accounts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -172,7 +212,8 @@ public struct ImportBalanceReceipt: Codable, Equatable, Sendable {
             deletedInSource: sourceAccount.deletedInSource,
             notImportedEntryCount: sourceAccount.notImportedRowCount,
             debitCardEntryCount: sourceAccount.debitCardRowCount,
-            movesAccountName: sourceAccount.movesAccountName, sourceUnavailableReason: reason))
+            movesAccountName: sourceAccount.movesAccountName, sourceUnavailableReason: reason,
+            selfTransferEntryCount: sourceAccount.selfTransferRowCount))
         continue
       }
       let ledgerLiteral = balance.amount.description
@@ -208,11 +249,16 @@ public struct ImportBalanceReceipt: Codable, Equatable, Sendable {
           notImportedEntryCount: sourceAccount.notImportedRowCount,
           debitCardEntryCount: sourceAccount.debitCardRowCount,
           movesAccountName: sourceAccount.movesAccountName,
-          sourceCurrencyUnit: sourceCurrencyUnit))
+          sourceCurrencyUnit: sourceCurrencyUnit,
+          selfTransferEntryCount: sourceAccount.selfTransferRowCount))
     }
     return ImportBalanceReceipt(
       importedAtEpochMilliseconds: importedAt.epochMilliseconds, throughDay: source.throughDay,
-      importID: importID, rows: rows)
+      importID: importID, rows: rows,
+      leftOutRepeats: recurrenceRules.map { rules in
+        let carried = Set(rules.map(\.id))
+        return source.repeatTitles.filter { !carried.contains($0.key) }.values.sorted()
+      })
   }
 
   // MARK: Saved as PDF
@@ -255,11 +301,9 @@ public struct ImportBalanceReceipt: Codable, Equatable, Sendable {
         lines.append(
           "  Includes \(row.debitCardEntryCount) \(row.debitCardEntryCount == 1 ? "entry" : "entries") made with a linked debit card")
       }
-      if row.notImportedEntryCount > 0 {
-        lines.append(
-          "  Money Manager also counts \(row.notImportedEntryCount) \(row.notImportedEntryCount == 1 ? "entry" : "entries") kept as preserved source, not imported")
-      }
+      lines += row.leftOutNotes.map { "  " + $0 }
     }
+    if let leftOutRepeatsNote { lines += ["", leftOutRepeatsNote] }
     lines += ["", sourceRule]
     return lines
   }

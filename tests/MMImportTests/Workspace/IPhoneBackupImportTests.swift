@@ -312,7 +312,8 @@ struct IPhoneBackupImportTests {
       store: store, review: preparation.review,
       receipt: try ImportBalanceReceipt.build(
         source: workspace.sourceBalances(handle), accounts: snapshot.accounts,
-        transactions: snapshot.transactions, importedAt: UTCInstant(epochMilliseconds: 1)))
+        transactions: snapshot.transactions, importedAt: UTCInstant(epochMilliseconds: 1),
+        recurrenceRules: snapshot.recurrenceRules))
   }
 
   private func commit(_ backup: URL, to ledger: URL, stage: String) throws

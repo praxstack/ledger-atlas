@@ -209,7 +209,8 @@ observed) are display options. Multi-currency backups are **unknown**: no fixtur
 
 The app offers 14 choices: Nothing, Every Day, Weekdays, Weekend, Every Week, Every 2
 weeks, Every 4 weeks, Every Month, The end of the month, Every 2/3/4/6 Month, Annually.
-Observed codes: `1` = Every Month, `5` = Every Day, `7` = Every 2 weeks, `10` = Weekend,
+Observed codes: `1` = Every Month, `4` = Every 4 Month (seen on an iPhone: `NEXT_DATE` four months
+after the generated row, on the same day of the month), `5` = Every Day, `7` = Every 2 weeks, `10` = Weekend,
 `17` = Annually (`NEXT_DATE` exactly one year after the generated row). The other codes are
 **unknown**: an unknown code must block that rule, never guess a period. Generated rows
 get `ZDATE` = local midnight of the due day. `NEXT_DATE` is epoch ms; `END_DATE = 0` means no end (observed in every row).
@@ -218,7 +219,7 @@ generated rows point at rules that no longer exist: keep them as plain transacti
 
 Import mapping: a live or deleted rule becomes a Ledger Atlas recurring rule only when it can
 be expressed exactly, meaning all of the following hold:
-- the code is 1, 5, 7 or 17
+- the code is 1, 4, 5, 7 or 17
 - `DO_TYPE` is 0 or 1
 - there is no `toAssetUid`
 - `END_DATE = 0`
@@ -228,7 +229,7 @@ be expressed exactly, meaning all of the following hold:
 
 The rule starts on the local day of `NEXT_DATE`, so rows Money Manager already generated
 are not generated again. Any other rule, including Weekend (10), stays byte-preserved and
-never blocks the import. Observed real backup: 10 rules (8 monthly, 2 annual, all expense,
+never blocks the import. The balance review names each live one, so the person can set it up by hand. Observed real backup: 10 rules (8 monthly, 2 annual, all expense,
 clean two-decimal amounts), so all 10 map.
 
 ### PHOTO: receipt attachments
@@ -301,7 +302,7 @@ reported, never dropped.
 
 ## Open questions (need the Money Manager app as an oracle)
 
-- Codes for the 9 repeat schedules not yet seen (one test rule each settles them).
+- Codes for the 8 repeat schedules not yet seen (one test rule each settles them).
 - `PERIOD_TYPE` values other than 6 (the budget period picker was not captured).
 - `ASSETS.ZDATA = 3`.
 - A transfer with a fee (no transfer was made in the test session).

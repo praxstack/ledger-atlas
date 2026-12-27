@@ -39,6 +39,9 @@ public struct MoneyManagerV19SourceBalances: Codable, Equatable, Sendable {
     /// Rows Money Manager counts that the import keeps as preserved source instead of mapping
     /// (an orphan transfer leg, an unknown type). They explain a difference.
     public let notImportedRowCount: Int
+    /// Those of `notImportedRowCount` that are legs of a transfer from this account to itself.
+    /// They move no money.
+    public let selfTransferRowCount: Int
     /// Rows of linked debit cards that Money Manager counts in this account.
     public let debitCardRowCount: Int
     /// For a debit card: the name of the account its rows move.
@@ -50,7 +53,8 @@ public struct MoneyManagerV19SourceBalances: Codable, Equatable, Sendable {
       sourceAccountUID: String, ledgerAccountID: String, name: String, currencyUnit: String?,
       figure: Figure, deletedInSource: Bool, hiddenInSource: Bool,
       excludedFromTotalsInSource: Bool, countedRowCount: Int, notImportedRowCount: Int,
-      displayOrder: Int, debitCardRowCount: Int = 0, movesAccountName: String? = nil
+      displayOrder: Int, debitCardRowCount: Int = 0, movesAccountName: String? = nil,
+      selfTransferRowCount: Int = 0
     ) {
       self.sourceAccountUID = sourceAccountUID
       self.ledgerAccountID = ledgerAccountID
@@ -65,6 +69,7 @@ public struct MoneyManagerV19SourceBalances: Codable, Equatable, Sendable {
       self.displayOrder = displayOrder
       self.debitCardRowCount = debitCardRowCount
       self.movesAccountName = movesAccountName
+      self.selfTransferRowCount = selfTransferRowCount
     }
   }
 
@@ -72,8 +77,14 @@ public struct MoneyManagerV19SourceBalances: Codable, Equatable, Sendable {
   /// The newest civil day (`WDATE`) among the rows that count, as `YYYY-MM-DD`.
   public let throughDay: String?
   public let countedRowCount: Int
+  /// The titles of the backup's live repeats, by the ID each has once it is set up in a ledger.
+  public let repeatTitles: [String: String]
 
-  public init(accounts: [Account], throughDay: String?, countedRowCount: Int) {
+  public init(
+    accounts: [Account], throughDay: String?, countedRowCount: Int,
+    repeatTitles: [String: String] = [:]
+  ) {
+    self.repeatTitles = repeatTitles
     self.accounts = accounts
     self.throughDay = throughDay
     self.countedRowCount = countedRowCount
@@ -130,6 +141,7 @@ enum MoneyManagerV19BalanceOracle {
       var unavailable: String?
       var counted = 0
       var notImported = 0
+      var selfTransfers = 0
       var fromDebitCards = 0
       var rowCurrencies: Set<String> = []
     }
@@ -153,7 +165,17 @@ enum MoneyManagerV19BalanceOracle {
       if accountUID != rowAccountUID { state.fromDebitCards += 1 }
       state.counted += 1
       countedRows += 1
-      if !mappedRecordIDs.contains(row.sourceRecordID) { state.notImported += 1 }
+      if !mappedRecordIDs.contains(row.sourceRecordID) {
+        state.notImported += 1
+        let type = literal(row, MoneyManagerV19Vocabulary.doTypeAliases)
+        if type == MoneyManagerV19Vocabulary.transferDebitType
+          || type == MoneyManagerV19Vocabulary.transferCreditType,
+          let other = literal(row, MoneyManagerV19Vocabulary.toAssetAliases),
+          payingAccountByCard[other] ?? other == accountUID
+        {
+          state.selfTransfers += 1
+        }
+      }
       // Compared as a padded YYYY-MM-DD, so "2025-2-03" cannot sort after "2025-11-01".
       if let literal = literal(row, MoneyManagerV19Vocabulary.wdateAliases),
         let day = civilDay(literal), throughDay.map({ day > $0 }) ?? true
@@ -250,12 +272,24 @@ enum MoneyManagerV19BalanceOracle {
             == excludedFromTotalsFlag,
           countedRowCount: state.counted, notImportedRowCount: state.notImported,
           displayOrder: order, debitCardRowCount: state.fromDebitCards,
-          movesAccountName: payingName))
+          movesAccountName: payingName, selfTransferRowCount: state.selfTransfers))
     }
     accounts.sort {
       ($0.displayOrder, $0.name, $0.sourceAccountUID) < ($1.displayOrder, $1.name, $1.sourceAccountUID)
     }
-    return .init(accounts: accounts, throughDay: throughDay, countedRowCount: countedRows)
+    var repeatTitles: [String: String] = [:]
+    for rule in input.allRecords
+    where MoneyManagerV19Vocabulary.recurrenceTables.contains(rule.tableName) {
+      guard let uid = literal(rule, MoneyManagerV19Vocabulary.uidAliases),
+        ["", "0"].contains(literal(rule, MoneyManagerV19Vocabulary.deletedAliases) ?? "")
+      else { continue }
+      let id = MoneyManagerV19Vocabulary.recurrenceRuleID(
+        profileID: input.manifest.profileID, sourceRuleUID: uid)
+      repeatTitles[id] = literal(rule, ["PAYEE"]) ?? ""
+    }
+    return .init(
+      accounts: accounts, throughDay: throughDay, countedRowCount: countedRows,
+      repeatTitles: repeatTitles)
   }
 
   private static func literal(_ record: MoneyManagerV19SourceRecord, _ aliases: [String]) -> String? {

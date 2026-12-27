@@ -47,7 +47,7 @@ public enum MoneyManagerIPhoneLayout {
       "ZUID": "uid", "ZDOTYPE": "DO_TYPE", "ZREPEATTYPE": "REPEAT_TYPE",
       "ZNEXTDATE": "NEXT_DATE", "ZENDDATE": "END_DATE", "ZAMOUNTSUB": "AMOUNT_SUB",
       "ZASSETUID": "assetUid", "ZTOASSETUID": "toAssetUid", "ZCATEGORYUID": "ctgUid",
-      "ZCURRENCYUID": "currencyUid", "ZISDEL": "IS_DEL",
+      "ZCURRENCYUID": "currencyUid", "ZISDEL": "IS_DEL", "ZPAYEE": "PAYEE",
     ],
   ]
 

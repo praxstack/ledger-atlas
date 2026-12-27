@@ -52,7 +52,7 @@ package struct LedgerUpdate: Sendable {
         source: workspace.sourceBalances(prepared), accounts: imported.accounts,
         transactions: imported.transactions,
         importedAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()),
-        importID: new.latestImportID())
+        importID: new.latestImportID(), recurrenceRules: imported.recurrenceRules)
       let old = try LedgerStore.openReadOnly(at: ledger)
       let outcome = try LedgerReimport.carryForward(
         from: old, to: new, waitingForReview: waitingForReview)
