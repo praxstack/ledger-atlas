@@ -187,6 +187,16 @@ public struct ExactDecimal: Sendable, CustomStringConvertible, Codable, Hashable
     try adding(other.negated())
   }
 
+  /// The value a person means, for showing: a phone that adds money in binary fractions writes
+  /// 12,345.75 as 12345.75000000000582. Nobody types more than 8 decimals, so such a value is
+  /// rounded to 6. Every other value is returned as it is. Never store the result.
+  public var withoutBinaryNoise: ExactDecimal {
+    guard scale > 8,
+      let whole = try? divided(by: ExactDecimal("1"), scale: 6, rounding: .halfEven)
+    else { return self }
+    return whole
+  }
+
   /// True for values greater than zero.
   public var isPositive: Bool { sign > 0 }
 

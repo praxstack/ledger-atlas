@@ -30,6 +30,13 @@ mix two records and break the proof.
   and listed under Backup, where it can be opened or moved to the Trash.
 - **A first import works the same way.** What the review shows is the finished ledger, not a forecast.
 
+- **An account is deleted, hidden or left out of totals here because it is on the phone** (added for
+  v1.1.1). A choice made on the Mac since the last backup wins, as for every field. Version 1.1.0 and
+  earlier never wrote the phone's marks, so a ledger where at most half of the marked accounts carry
+  theirs is taken as one of those, and the update sets them. The same backup again is enough.
+- **Income, spending and budgets count every account,** as Money Manager does. Only balances and net
+  worth leave out the accounts above.
+
 ## Consequences
 
 - An update takes as long as an import, about two minutes for a full-size backup, plus the comparison.

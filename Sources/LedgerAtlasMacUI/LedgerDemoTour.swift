@@ -246,8 +246,12 @@ package enum LedgerDemoTour {
   /// The three months end with the one holding `today`, and nothing is dated after it, so
   /// the sample a person opens is up to date. Without `today` the months are August to October
   /// 2026, which the tests' fixed pictures and figures rely on.
+  ///
+  /// `withBinaryNoise` stores entries as an iPhone backup does, 420.00 as 420.00000000000582.
+  /// The tour uses it, so its photographs show that no total carries the extra digits.
   package static func makeDemoLedger(
-    at url: URL, withBalanceReceipt: Bool = true, today: SourceLocalDate? = nil
+    at url: URL, withBalanceReceipt: Bool = true, today: SourceLocalDate? = nil,
+    withBinaryNoise: Bool = false
   ) throws {
     let lastDay = try today ?? SourceLocalDate(year: 2026, month: 10, day: 31)
     /// A day of the made-up months, where 10 is the month of `lastDay`.
@@ -326,7 +330,7 @@ package enum LedgerDemoTour {
         effects: [
           try LedgerTransactionEffect(
             accountID: account.id, direction: kind == .income ? .increase : .decrease,
-            amount: try inr(amount))
+            amount: try inr(withBinaryNoise ? amount + "000000000582" : amount))
         ], categoryID: category?.id, kind: kind, occurredAt: try when(month, day),
         note: note, origin: origin)
       _ = try app.createTransaction(

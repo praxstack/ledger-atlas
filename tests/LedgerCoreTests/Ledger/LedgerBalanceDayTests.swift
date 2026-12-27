@@ -197,13 +197,13 @@ struct LedgerBalanceDayTests {
     #expect(found.headline == (try decimal("10")))
   }
 
-  @Test("hiding an account still takes its entries out of reports")
-  func hiddenAccountsStayOut() throws {
+  @Test("spending on a hidden account stays in reports, as it does on the phone")
+  func hiddenAccountsStayIn() throws {
     let hidden = try account("a", hidden: true)
     let transactions = [try entry("1", hidden, "120", on: date(2, 5))]
     let statistics = try LedgerPeriodStatistics(
       accounts: [hidden], categories: [], transactions: transactions, unitCode: "INR",
       period: LedgerStatisticsPeriod(start: date(2, 1), end: date(3, 1)))
-    #expect(statistics.expense == (try decimal("0")))
+    #expect(statistics.expense == (try decimal("120")))
   }
 }

@@ -319,7 +319,7 @@ public enum MoneyManagerV19Adapter {
     let opaqueTableNames = input.allTableNames.filter { !recognizedTables.contains($0) }
     let opaqueRecords = input.allRecords.filter { opaqueTableNames.contains($0.tableName) }
     let sourceBalances = try MoneyManagerV19BalanceOracle.balances(
-      input, mappedRecordIDs: Set(events.map(\.sourceRecordID)))
+      input, mappedRecordIDs: Set(events.map(\.sourceRecordID)), preservedReasons: preservedReasons)
     return MoneyManagerV19Plan(
       manifest: input.manifest, stagingDigest: input.stagingDigest,
       accounts: try input.assets.map { try entity(.account, $0) },
@@ -710,6 +710,10 @@ public enum MoneyManagerV19Adapter {
     if MoneyManagerV19Vocabulary.namesSeveralAmounts(record) {
       return preserve(.severalAmounts)
     }
+    // A ledger entry's amount is above zero and its kind says which way the money went. Turning
+    // another amount into one would be a guess, and writing it as it is stops the whole import.
+    if decimal.isNegative { return preserve(.negativeAmount) }
+    guard decimal.isPositive else { return preserve(.zeroAmount) }
     if let categoryLiteral, !isTransfer {
       guard MoneyManagerV19Vocabulary.categoryResolves(categoryLiteral, known: categoryUIDs) else {
         return preserve(.unresolvedCategory)
@@ -922,7 +926,12 @@ public enum MoneyManagerV19BlockReason: String, Equatable, Sendable {
     deletedOnPhone,
     /// The row names different amounts, and no backup has shown yet which one moves the
     /// account. Seen only as a possibility of the iPhone layout, for entries in another currency.
-    severalAmounts
+    severalAmounts,
+    /// The amount is 0. The row moves no money, so keeping it as a source record loses none.
+    zeroAmount,
+    /// The amount is below zero. It moves money in Money Manager, and what the person meant by it
+    /// is unknown.
+    negativeAmount
 }
 
 /// The two source records of one transfer, matched on their shared group id.

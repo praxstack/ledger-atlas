@@ -18,7 +18,7 @@ public enum LedgerNetWorthHistory {
     through day: SourceLocalDate? = nil
   ) throws -> Set<String> {
     let counted = Set(accounts.filter(\.countsInTotals).map(\.id))
-    let closed = accounts.filter { $0.lifecycle != .active && $0.countsInActivity }
+    let closed = accounts.filter { $0.lifecycle != .active && !$0.hidden && $0.includeInTotals }
     guard !closed.isEmpty else { return counted }
     let sheet = try LedgerAccountBalanceSheet(
       accounts: closed, transactions: transactions, through: day, counting: [])

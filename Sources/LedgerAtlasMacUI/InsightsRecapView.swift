@@ -56,7 +56,6 @@ struct InsightsRecapView: View {
       hasher.combine(account.id)
       hasher.combine(account.currencyUnit)
       hasher.combine(account.countsInTotals)
-      hasher.combine(account.countsInActivity)
     }
     for category in snapshot.categories {
       hasher.combine(category.id)

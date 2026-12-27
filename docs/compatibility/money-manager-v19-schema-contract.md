@@ -149,6 +149,16 @@ cases stay preserved as source records instead:
 - A same-account pair. It moves no money; it is flagged `sameAccountTransfer` and does
   not block certification.
 
+Amounts of 0 or below: no backup seen has one. A ledger entry's amount is above zero and its
+kind says which way the money went, so such a row of any type stays preserved with its exact
+amount and the rest imports. It is never given another amount or direction.
+- 0 is `zeroAmount`. It moves no money and does not block certification.
+- Below zero is `negativeAmount`. Money Manager's figure is taken to count it with its sign,
+  so the account's balance differs, and it blocks certification.
+- If only one half of a transfer has such an amount, the other half has no partner and is
+  flagged `transfer_direction_unproven`.
+- The balance review names each one by title and day.
+
 Time zone (observed): in both snapshots, every `WDATE` equals the local date of `ZDATE`
 at UTC+05:30. The importer must not assume this offset; it should derive and confirm
 the offset per backup (the checker reports every offset consistent with all rows).

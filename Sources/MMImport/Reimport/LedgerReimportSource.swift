@@ -43,6 +43,28 @@ extension LedgerReimport {
     }
   }
 
+  /// The phone's entries the import kept only as source records: `Entry.key` and when the phone
+  /// last saved each. One the phone itself calls deleted is not among them.
+  static func leftOut(_ source: LedgerImportedSource) -> [String: Int64?] {
+    var times: [String: Int64?] = [:]
+    for record in source.records(in: Vocabulary.transactionTables) {
+      guard (record.text(Vocabulary.deletedAliases) ?? "0") == "0",
+        let uid = record.text(Vocabulary.uidAliases)
+      else { continue }
+      times.updateValue(
+        record.text(MoneyManagerV19Semantics.changedAtAliases).flatMap(Int64.init),
+        forKey: "uid\u{0}" + uid)
+    }
+    return times
+  }
+
+  /// When the phone last saved each entry it has, whether or not the import could use it.
+  static func savedTimes(_ source: LedgerImportedSource) -> [String: Int64?] {
+    var times = leftOut(source)
+    for event in source.events.values { times.updateValue(event.changedAt, forKey: event.key) }
+    return times
+  }
+
   /// Whether two backups say the same about an entry's money and day.
   static func sameContent(_ old: Entry, _ new: Entry, ids: IDMap) -> Bool {
     let before = old.first.draft
@@ -213,14 +235,21 @@ extension LedgerReimport {
   struct PhoneAccount {
     let name: String
     let groupID: String?
-    let displayOrder: Int
+    var displayOrder: Int
+    /// What that import made of the phone's marks.
+    var marks: LedgerImportedSource.AccountMarks
   }
 
   /// `groups` are the phone groups that import wrote. Imports before groups came along wrote no
   /// list order either. Money Manager always has groups, so a ledger with none of them is such an
   /// import; for a phone without any, `orders`, what the ledger has now, tells the two apart.
+  ///
+  /// Imports up to v1.1.0 dropped the phone's marks. `marks`, what the ledger has now, tells: if
+  /// most accounts the phone marked don't have their mark, that import never wrote them, and the
+  /// person has at most set some by hand since.
   static func phoneAccounts(
-    _ source: LedgerImportedSource, groups: [String: LedgerAccountGroup], orders: [String: Int]
+    _ source: LedgerImportedSource, groups: [String: LedgerAccountGroup], orders: [String: Int],
+    marks: [String: LedgerImportedSource.AccountMarks]
   ) throws -> [String: PhoneAccount] {
     guard let profileID = source.profileID else { return [:] }
     var accounts: [String: PhoneAccount] = [:]
@@ -232,13 +261,17 @@ extension LedgerReimport {
       accounts[try StableCanonicalID.account(profileID: profileID, sourceAccountID: uid)] =
         PhoneAccount(
           name: record.text(Vocabulary.nameAliases) ?? uid, groupID: groupID,
-          displayOrder: LedgerImportedSource.displayOrder(record))
+          displayOrder: LedgerImportedSource.displayOrder(record), marks: .init(record))
     }
     let ordered = accounts.filter { $0.value.displayOrder != 0 && orders[$0.key] != nil }
     let followed = ordered.filter { orders[$0.key] == $0.value.displayOrder }.count
     let wroteNoOrder = phoneGroups(source).isEmpty ? followed == 0 : groups.isEmpty
     if wroteNoOrder {
-      accounts = accounts.mapValues { .init(name: $0.name, groupID: $0.groupID, displayOrder: 0) }
+      for id in accounts.keys { accounts[id]?.displayOrder = 0 }
+    }
+    let marked = accounts.filter { $0.value.marks != .none && marks[$0.key] != nil }
+    if marked.count(where: { marks[$0.key] == $0.value.marks }) * 2 <= marked.count {
+      for id in accounts.keys { accounts[id]?.marks = .none }
     }
     return accounts
   }

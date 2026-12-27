@@ -1557,6 +1557,64 @@ private func nativeJourney(in directory: URL) throws
   #expect(journey.lastFailure == "Import could not be approved.")
 }
 
+/// v1.1.0 said "This file can't be imported" of every backup while it was reading it, because an
+/// import starts from an empty review and an empty review counts as blocked.
+@MainActor
+@Test func aRunningImportIsNeverShownAsRefused() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let good = directory.appendingPathComponent("synthetic.sqlite")
+  try writeSyntheticV19(to: good)
+  let bad = directory.appendingPathComponent("notes.txt")
+  try Data("not a backup".utf8).write(to: bad)
+  let journey = LedgerJourney()
+  func status() -> ImportReviewWording.Status {
+    ImportReviewWording.status(
+      of: journey.summary, imported: journey.balanceReceipt != nil, work: journey.backgroundWork)
+  }
+  func read(_ source: URL, _ zone: SourceTimeZone) async {
+    await journey.selectSourceInBackground(
+      source, stagingDatabaseURL: directory.appendingPathComponent("\(UUID().uuidString).sqlite"),
+      canonicalDatabaseURL: directory.appendingPathComponent("canonical.sqlite"),
+      sourceTimeZone: zone)
+  }
+  let utc = try SourceTimeZone(fixedOffsetSeconds: 0)
+  #expect(status() == .nothing)
+
+  await read(bad, utc)
+  #expect(status() == .verdict(.blocked))
+  await read(good, try SourceTimeZone(ianaIdentifier: "Pacific/Honolulu"))
+  #expect(journey.lastFailure != nil)
+  #expect(status() == .nothing)
+  await read(bad, utc)
+
+  var steps: [LedgerJourney.ImportStep] = []
+  var finished = false
+  let running = Task {
+    await read(good, utc)
+    finished = true
+  }
+  while !finished {
+    if let work = journey.backgroundWork {
+      #expect(status() == .working(work) || journey.phase == .reviewing)
+      #expect(journey.lastFailure == nil)
+      if let step = journey.importStep, steps.last != step { steps.append(step) }
+    }
+    await Task.yield()
+  }
+  await running.value
+  #expect(steps.first == .reading)
+  #expect(steps.map(\.rawValue) == steps.map(\.rawValue).sorted())
+  #expect(journey.importStep == nil)
+  #expect(status() == .verdict(.reviewable))
+}
+
+@Test func importProgressNamesItsStep() {
+  #expect(ImportReviewWording.title(.reading) == "Step 1 of 3: Reading the backup…")
+  #expect(ImportReviewWording.title(.checking) == "Step 3 of 3: Checking the new ledger…")
+}
+
 /// Leaving the review writes nothing: the hidden ledger goes too.
 @MainActor
 @Test func leavingTheImportReviewRemovesTheUnapprovedLedger() async throws {

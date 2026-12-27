@@ -209,6 +209,11 @@ struct LedgerUpdateTests {
     #expect(LedgerUpdate.keptName("Home", on: day) == "Home before 26 Dec 2026")
     #expect(LedgerUpdateWording.rows(.init()).isEmpty)
     #expect(LedgerUpdateWording.bringsNothing(.init()))
+    // The same backup again can correct accounts an older import counted (v1.1.0 and before).
+    var marks = LedgerReimport.Summary()
+    marks.accountMarksChanged = 2
+    #expect(!LedgerUpdateWording.bringsNothing(marks))
+    #expect(LedgerUpdateWording.rows(marks).map(\.label) == ["Accounts set as on the phone"])
     #expect(
       LedgerUpdateWording.failure(LedgerStore.Error.storageFull, ledger: "Home")
         .contains("The disk is full"))
@@ -217,6 +222,25 @@ struct LedgerUpdateTests {
     #expect(
       LedgerUpdateWording.mayMissEntries(1).hasPrefix("1 entry of this ledger isn't in this backup"))
     #expect(LedgerUpdateWording.mayMissEntries(3).contains("the update removes them"))
+  }
+
+  /// An entry the phone still has isn't called deleted there, and one left out for its amount is
+  /// named before the update is approved (#302).
+  @Test func theReviewNamesEntriesLeftOutForTheirAmount() async throws {
+    let home = try await Home()
+    defer { home.remove() }
+    await home.importBackup(changes: Self.newerBackup)
+    #expect(await home.journey.approveInBackground(into: LedgerSession()))
+    await home.importBackup(
+      changes: Self.newerBackup
+        + "UPDATE INOUTCOME SET ZMONEY='-12.30' WHERE uid='transaction';")
+    #expect(home.journey.lastFailure == nil)
+    let update = try #require(home.journey.pendingUpdate)
+    let rows = LedgerUpdateWording.rows(update.summary, receipt: update.receipt)
+    let labels = rows.map(\.label)
+    #expect(labels == ["Can't be imported any more", "Left out of asset"])
+    #expect(rows.last?.detail?.contains("“synthetic” on 3 Feb 2025") == true)
+    #expect(!LedgerUpdateWording.bringsNothing(update.summary))
   }
 
   /// A ledger called Home, imported from the first synthetic backup and open in a journey.

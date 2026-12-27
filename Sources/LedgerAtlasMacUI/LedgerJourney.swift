@@ -48,8 +48,19 @@ public final class LedgerJourney {
     }
   }
 
+  /// The three parts of building a new ledger. On a real backup each takes half a minute or more.
+  package enum ImportStep: Int, CaseIterable, Sendable {
+    case reading = 1
+    case writing
+    case checking
+  }
+
   public private(set) var phase: Phase = .idle
-  public private(set) var backgroundWork: BackgroundWork?
+  public private(set) var backgroundWork: BackgroundWork? {
+    didSet { if backgroundWork == nil { importStep = nil } }
+  }
+  /// How far the running import is. Nil for every other work.
+  package private(set) var importStep: ImportStep?
   /// Bumped whenever the journey lets go of its ledger or import. Background work started under
   /// an older value finished for a journey that has moved on, so its result is dropped.
   private var generation = 0
@@ -180,6 +191,7 @@ public final class LedgerJourney {
     disconnectLedger()
     lastFailure = nil
     backgroundWork = updating ? .preparingUpdate : .preparingImport
+    importStep = updating ? nil : .reading
     defer { backgroundWork = nil }
     let started = generation
     let work = LedgerQuitGuard.shared.begin("Reading a Money Manager backup")
@@ -202,9 +214,17 @@ public final class LedgerJourney {
           preparation, canonicalDatabaseURL: inProgressURL, sourceTimeZone: sourceTimeZone)
       }
       guard updating else {
+        importStep = .writing
+        let written: @Sendable () -> Void = { [weak self] in
+          Task { @MainActor in
+            guard let self, self.generation == started, self.importStep == .writing else { return }
+            self.importStep = .checking
+          }
+        }
         let new = try await Task.detached(priority: .userInitiated) {
           try LedgerNewImport.prepare(
-            prepared, workspace: workspace, at: inProgressURL, for: canonicalDatabaseURL)
+            prepared, workspace: workspace, at: inProgressURL, for: canonicalDatabaseURL,
+            written: written)
         }.value
         guard generation == started else { return new.discard() }
         try adopt(preparation, canonicalDatabaseURL: inProgressURL, sourceTimeZone: sourceTimeZone)
