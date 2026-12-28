@@ -1,8 +1,8 @@
 import LedgerCore
 import SwiftUI
 
-/// Search, one Filter menu, and a token for each filter that is on. Nothing else shows until it
-/// narrows the list, so a list with no filters has no row of "All …" menus above it.
+/// Search, one Filter menu, and a token for each filter that is on. Beside the menu are only the two
+/// filters used most, what waits for a look and Splits, and only when the ledger has any, so a list with no filters has no row of "All …" menus above it.
 struct TransactionFilterBar: View {
   @Binding var filter: LedgerBrowseFilter
   let accounts: [LedgerAccount]
@@ -25,6 +25,12 @@ struct TransactionFilterBar: View {
             Button(LedgerReviewMode.waitingText(waitingIDs.count)) { filter.onlyIDs = waitingIDs }
               .buttonStyle(LedgerSecondaryButtonStyle())
               .help("Show what was added for you and not reviewed yet")
+          }
+          if hasSplits, !filter.splitsOnly {
+            Button("Splits") { filter.splitsOnly = true }
+              .buttonStyle(LedgerSecondaryButtonStyle())
+              .help("Show only payments split over several categories")
+              .accessibilityLabel("Show split purchases only")
           }
           ForEach(tokens) { token in
             Button {
@@ -198,7 +204,7 @@ struct TransactionFilterBar: View {
     }
     if filter.withNote { result.append(Token(id: "note", title: "With a note") { $0.withNote = false }) }
     if filter.splitsOnly {
-      result.append(Token(id: "splits", title: "Split purchases") { $0.splitsOnly = false })
+      result.append(Token(id: "splits", title: "Splits") { $0.splitsOnly = false })
     }
     if filter.onlyIDs != nil {
       result.append(Token(id: "review", title: "To review") { $0.onlyIDs = nil })

@@ -82,6 +82,8 @@ struct SplitPurchaseRow: View {
 struct SplitLineRow: View {
   let line: LedgerSplitLine
   let categoryNames: [String: String]
+  /// The category goes under the description, as in the narrow inspector, not beside it.
+  var isStacked = false
   @Environment(\.ledgerFormatter) private var formatter
 
   var body: some View {
@@ -90,9 +92,15 @@ struct SplitLineRow: View {
     let detail = line.description == nil ? nil : category
     HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.s) {
       LedgerColorKey(LedgerTheme.paletteColor(for: category))
-      Text(title).font(LedgerTheme.Typeface.body).ledgerRowInk(LedgerTheme.ink)
-      if let detail {
-        Text(detail).font(LedgerTheme.Typeface.caption).ledgerRowInk(LedgerTheme.inkSecondary)
+      let words =
+        isStacked
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: LedgerTheme.Space.xxs))
+        : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.s))
+      words {
+        Text(title).font(LedgerTheme.Typeface.body).ledgerRowInk(LedgerTheme.ink)
+        if let detail {
+          Text(detail).font(LedgerTheme.Typeface.caption).ledgerRowInk(LedgerTheme.inkSecondary)
+        }
       }
       Spacer(minLength: LedgerTheme.Space.s)
       MoneyText(line.amount, size: .row).fixedSize()

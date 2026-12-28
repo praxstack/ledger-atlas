@@ -473,6 +473,11 @@ private func captureKeyStates(
       NSSize(width: 1240, height: 600), ["Weekly market", "Split purchase, 2 parts", "Split: "]
     ),
     (
+      "splits-of-5-3-2",
+      AnyView(try demoSplitsOfManySizes(in: ledger).frame(width: 1240, height: 820)),
+      NSSize(width: 1240, height: 820), ["HyperMart", "Split purchase, 5 parts", "FreshCart"]
+    ),
+    (
       "merge-category",
       AnyView(CategoryMergeForm(category: toMerge, snapshot: ledger, onMerge: { _ in })),
       NSSize(width: 460, height: 260), ["Merge “Entertainment”", "Merge category"]
@@ -502,12 +507,12 @@ private func captureKeyStates(
       try capture.png.write(
         to: output.appendingPathComponent("look-\(form.name)-\(appearance.rawValue).png"))
     }
-    if form.name == "split-purchase" {
-      // The same purchase open and selected: only its own row should be highlighted.
-      try openAndSelectFirstGroup(in: sheet)
+    if form.name.hasPrefix("split-purchase") || form.name.hasPrefix("splits-") {
+      // The same list with its purchases open and one selected: only its row should be highlighted.
+      try openGroupsAndSelectTheLargest(in: sheet)
       pump(0.6)
       try #require(windowPNG(sheet)).png.write(
-        to: output.appendingPathComponent("look-split-purchase-open.png"))
+        to: output.appendingPathComponent("look-\(form.name)-open.png"))
     }
   }
 

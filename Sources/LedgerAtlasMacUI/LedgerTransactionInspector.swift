@@ -238,7 +238,7 @@ struct LedgerTransactionInspector: View {
       VStack(spacing: 0) {
         ForEach(purchase.lines, id: \.id) { line in
           if line.id != purchase.lines.first?.id { Divider().overlay(LedgerTheme.hairlineSoft) }
-          SplitLineRow(line: line, categoryNames: categoryNames)
+          SplitLineRow(line: line, categoryNames: categoryNames, isStacked: true)
             .padding(.horizontal, LedgerTheme.Space.m)
             .padding(.vertical, LedgerTheme.Space.s)
         }

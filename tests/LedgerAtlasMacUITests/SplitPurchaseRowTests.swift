@@ -8,29 +8,56 @@ import Testing
 
 /// `entry` split in two with the name "Weekly market", as Transactions lists it. Nothing is written.
 struct DemoSplit {
+  /// One part of a made-up split: what it was, its category in the demo ledger and its amount.
+  typealias Part = (what: String, category: String, amount: String)
+
   let purchase: LedgerSplitPurchase
   let lines: [LedgerTransactionSnapshot]
 
   init(_ entry: LedgerTransactionSnapshot, in ledger: LedgerStore.LedgerReadSnapshot) throws {
+    let paid = entry.currentRevision.draft.effects[0].amount
+    let first = try CurrencyAmount(unitCode: paid.unitCode, amount: ExactDecimal("1.00"))
+    let rest = try CurrencyAmount(
+      unitCode: paid.unitCode, amount: paid.amount.subtracting(first.amount))
+    let categories = ledger.categories.filter { $0.kind == .expense && $0.lifecycle == .active }
+    try self.init(
+      entry, note: "Weekly market\nReceipt in the kitchen drawer", purchaseKey: "a",
+      lineKeys: ["1", "2"],
+      parts: [(nil, categories[0].id, rest), (nil, categories[1].id, first)])
+  }
+
+  /// `entry` split over `parts`, which have to add up to what was paid.
+  init(
+    _ entry: LedgerTransactionSnapshot, in ledger: LedgerStore.LedgerReadSnapshot, note: String,
+    purchaseKey: String, lineKeys: [String], parts: [Part]
+  ) throws {
+    let unit = entry.currentRevision.draft.effects[0].amount.unitCode
+    try self.init(
+      entry, note: note, purchaseKey: purchaseKey, lineKeys: lineKeys,
+      parts: parts.map { part in
+        let category = try #require(ledger.categories.first { $0.name == part.category })
+        let amount = try CurrencyAmount(unitCode: unit, amount: ExactDecimal(part.amount))
+        return (part.what, category.id, amount)
+      })
+  }
+
+  private init(
+    _ entry: LedgerTransactionSnapshot, note: String, purchaseKey: String, lineKeys: [String],
+    parts: [(what: String?, categoryID: String, amount: CurrencyAmount)]
+  ) throws {
     let draft = entry.currentRevision.draft
     let paid = draft.effects[0]
-    let first = try CurrencyAmount(unitCode: paid.amount.unitCode, amount: ExactDecimal("1.00"))
-    let rest = try CurrencyAmount(
-      unitCode: paid.amount.unitCode, amount: paid.amount.amount.subtracting(first.amount))
-    let categories = ledger.categories.filter { $0.kind == .expense && $0.lifecycle == .active }
-    let parts = [(rest, categories[0].id), (first, categories[1].id)]
-    let purchaseID = String(repeating: "a", count: 64)
-    let note = "Weekly market\nReceipt in the kitchen drawer"
+    let purchaseID = String(repeating: purchaseKey, count: 64)
     purchase = try LedgerSplitPurchase(
       id: purchaseID, accountID: paid.accountID, parentAmount: paid.amount,
       lines: parts.enumerated().map { index, part in
         try LedgerSplitLine(
-          id: String(repeating: String(index + 1), count: 64), amount: part.0, categoryID: part.1,
-          displayOrder: index)
+          id: String(repeating: lineKeys[index], count: 64), amount: part.amount,
+          categoryID: part.categoryID, description: part.what, displayOrder: index)
       }, occurredAt: draft.occurredAt, note: note, origin: draft.origin)
     lines = try parts.enumerated().map { index, part in
       let id = try StableLedgerID.transaction(
-        origin: draft.origin, localKey: String(repeating: String(index + 1), count: 64))
+        origin: draft.origin, localKey: String(repeating: lineKeys[index], count: 64))
       return try LedgerTransactionSnapshot(
         id: id,
         currentRevision: LedgerTransactionRevision(
@@ -39,8 +66,8 @@ struct DemoSplit {
           draft: LedgerTransactionDraft(
             effects: [
               LedgerTransactionEffect(
-                accountID: paid.accountID, direction: .decrease, amount: part.0)
-            ], categoryID: part.1, kind: .expense, occurredAt: draft.occurredAt, note: note,
+                accountID: paid.accountID, direction: .decrease, amount: part.amount)
+            ], categoryID: part.categoryID, kind: .expense, occurredAt: draft.occurredAt, note: note,
             sourceLiterals: [
               LedgerSourceLiteral(field: "split.purchaseID", literal: purchaseID),
               LedgerSourceLiteral(field: "split.note", literal: note),
@@ -61,11 +88,55 @@ func demoSplitList(
   let day = entry.currentRevision.draft.occurredAt.localDay
   let others = ledger.transactions.filter { $0.currentRevision.draft.occurredAt.localDay < day }
     .prefix(5)
+  return splitList([split], and: Array(others), in: ledger, selected: selected)
+}
+
+/// The demo ledger's October payments of 899, 450 and 260 split over 5, 3 and 2 categories, for a
+/// photograph.
+@MainActor
+func demoSplitsOfManySizes(in ledger: LedgerStore.LedgerReadSnapshot) throws -> some View {
+  func paid(_ amount: String) throws -> LedgerTransactionSnapshot {
+    let value = try ExactDecimal(amount)
+    let entries = ledger.transactions.filter {
+      let draft = $0.currentRevision.draft
+      return draft.kind == .expense && draft.effects.first?.amount.amount == value
+        && draft.occurredAt.localDay.month == 10
+    }
+    return try #require(entries.first, "the demo ledger has no October payment of \(amount)")
+  }
+  let splits = [
+    try DemoSplit(
+      paid("899.00"), in: ledger, note: "HyperMart", purchaseKey: "a",
+      lineKeys: ["1", "2", "3", "4", "5"],
+      parts: [
+        ("Vegetables and milk", "Groceries", "380.00"), ("Lunch at the counter", "Food", "210.00"),
+        ("Puzzle", "Entertainment", "159.00"), ("Parking", "Transport", "100.00"),
+        ("Card fee", "Bank charges", "50.00"),
+      ]),
+    try DemoSplit(
+      paid("450.00"), in: ledger, note: "FreshCart", purchaseKey: "b", lineKeys: ["6", "7", "8"],
+      parts: [
+        ("Fruit", "Groceries", "230.00"), ("Sandwiches", "Food", "140.00"),
+        ("Delivery", "Transport", "80.00"),
+      ]),
+    try DemoSplit(
+      paid("260.00"), in: ledger, note: "Airport", purchaseKey: "c", lineKeys: ["9", "d"],
+      parts: [("Bus", "Transport", "200.00"), ("Tea", "Food", "60.00")]),
+  ]
+  return splitList(splits, and: [], in: ledger, selected: [])
+}
+
+@MainActor
+private func splitList(
+  _ splits: [DemoSplit], and others: [LedgerTransactionSnapshot],
+  in ledger: LedgerStore.LedgerReadSnapshot, selected: Set<String>
+) -> some View {
+  let lines = splits.flatMap(\.lines)
   return NavigationStack {
     LedgerBrowseList(
-      transactions: split.lines + others, hiddenIDs: [], splitLineIDs: Set(split.lines.map(\.id)),
+      transactions: lines + others, hiddenIDs: [], splitLineIDs: Set(lines.map(\.id)),
       accounts: ledger.accounts, categories: ledger.categories,
-      splitPurchases: [split.purchase], selectedIDs: .constant(selected), copy: { _ in })
+      splitPurchases: splits.map(\.purchase), selectedIDs: .constant(selected), copy: { _ in })
   }
 }
 
@@ -378,22 +449,28 @@ private func expense(
       createdAt: UTCInstant(epochMilliseconds: 0)))
 }
 
-/// Opens the first row of a list that has lines and selects it, for a photograph.
+/// Opens every row of a list that has lines and selects the one with the most, for a photograph.
 @MainActor
-func openAndSelectFirstGroup(in window: NSWindow) throws {
+func openGroupsAndSelectTheLargest(in window: NSWindow) throws {
   let list = try #require(
     ledgerTable(in: window.contentView) as? NSOutlineView, "the list can't open its rows")
-  for row in 0..<list.numberOfRows {
+  var largest = (row: 0, lines: 0)
+  // From the last row up, so that opening one doesn't move the rows still to come.
+  for row in (0..<list.numberOfRows).reversed() {
     let rows = list.numberOfRows
     list.expandItem(list.item(atRow: row))
     // SwiftUI adds the lines on its next turn.
     pump(0.2)
-    guard list.numberOfRows > rows else { continue }
-    list.selectRowIndexes([row], byExtendingSelection: false)
-    #expect(window.makeFirstResponder(list) && list.selectedRow == row)
+    let added = list.numberOfRows - rows
+    largest.row += added
+    if added > largest.lines { largest = (row, added) }
+  }
+  guard largest.lines > 0 else {
+    Issue.record("none of \(list.numberOfRows) rows opened")
     return
   }
-  Issue.record("none of \(list.numberOfRows) rows opened")
+  list.selectRowIndexes([largest.row], byExtendingSelection: false)
+  #expect(window.makeFirstResponder(list) && list.selectedRow == largest.row)
 }
 
 private func purchase(
