@@ -25,6 +25,7 @@ public struct LedgerAtlasRootView: View {
   @State private var columnVisibility: NavigationSplitViewVisibility
   @State private var session: LedgerSession
   @State private var appLock: LedgerAppLock
+  @State private var exchangeRates = ExchangeRateUpdater { try await ExchangeRateFeed.download() }
   @State private var journey = LedgerJourney()
   @State private var portal = LedgerPortalController()
   @State private var productSettings: LedgerProductSettings
@@ -354,6 +355,11 @@ public struct LedgerAtlasRootView: View {
     .focusedSceneValue(\.ledgerHidesAmounts, $productSettings.hidesAmounts)
     .onChange(of: productSettings.hidesAmounts) { productSettings.save() }
     .onChange(of: productSettings, initial: true) { _, settings in portal.pageSettings = settings }
+    // Off, the default: this returns at once and the app connects to nothing (#295).
+    .task(id: ExchangeRateSchedule(frequency: productSettings.exchangeRates, isLocked: appLock.isLocked)) {
+      await exchangeRates.follow(
+        productSettings.exchangeRates, paused: appLock.isLocked || LedgerDemoTour.isRequested)
+    }
     .tint(LedgerTheme.accent)
   }
 
@@ -2104,7 +2110,8 @@ public struct LedgerAtlasRootView: View {
     } else if selection == .overview {
       OverviewSurface(
         snapshot: journey.snapshot, generation: journey.snapshotGeneration,
-        settings: productSettings, today: balanceDay, show: { selection = $0 },
+        settings: productSettings, today: balanceDay, rates: exchangeRates.rates,
+        show: { selection = $0 },
         backupDue: backupDue, backupLater: { noteBackup { $0.later($1, on: balanceDay) } })
     } else if selection == .ledger || selection == .toReview {
       let listing = splitListing
@@ -2475,7 +2482,7 @@ public struct LedgerAtlasRootView: View {
         lockNow: lockApp,
         reducedMotion: reduceMotion,
         exportDiagnostics: exportDiagnostics,
-        today: todayOverride?())
+        today: todayOverride?(), exchangeRates: exchangeRates)
       .id(selection)
     } else if selection == .search {
       SearchSurface(

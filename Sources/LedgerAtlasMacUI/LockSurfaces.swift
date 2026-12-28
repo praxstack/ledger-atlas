@@ -98,6 +98,7 @@ struct SettingsSurface: View {
   /// A fixed "today" for the example and the current-month line, so screen captures in tests
   /// don't change with the calendar. Nil in the app: today in the chosen time zone.
   var today: SourceLocalDate? = nil
+  var exchangeRates: ExchangeRateUpdater? = nil
   @AppStorage(LedgerQuickEntry.shownKey) private var showsQuickEntry = false
   @State private var passcodeForm: PasscodeForm.Mode?
   @State private var message: String?
@@ -280,6 +281,26 @@ struct SettingsSurface: View {
         fieldError(.timeZoneIdentifier)
         Text("These change how amounts and dates look. What is stored never changes.")
           .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
+        Picker("Update exchange rates", selection: $draft.exchangeRates) {
+          ForEach(LedgerProductSettings.ExchangeRates.allCases, id: \.self) {
+            Text(ExchangeRateWording.title($0)).tag($0)
+          }
+        }
+        .accessibilityIdentifier("settings.exchangeRates")
+        Text(ExchangeRateWording.promise)
+          .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
+        Text(ExchangeRateWording.use)
+          .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
+        if settings.exchangeRates != .off, let exchangeRates {
+          LabeledContent(
+            "Exchange rates",
+            value: ExchangeRateWording.status(
+              day: exchangeRates.rates.map {
+                LedgerDisplayFormatter(settings: draft).date($0.day)
+              }, isUpdating: exchangeRates.isUpdating, failed: exchangeRates.failed))
+          Button("Update Now") { Task { await exchangeRates.update() } }
+            .disabled(exchangeRates.isUpdating)
+        }
       }
       Section("Weeks and months") {
         Picker("Week starts on", selection: $draft.firstWeekday) {

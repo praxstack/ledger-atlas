@@ -679,7 +679,7 @@ struct LedgerBrowseList: View {
     Button(action: action) {
       Image(systemName: symbol)
         .font(LedgerTheme.Typeface.caption)
-        .foregroundStyle(LedgerTheme.inkSecondary)
+        .ledgerRowInk(LedgerTheme.inkSecondary)
         .frame(width: 28, height: 28)
         .background(LedgerTheme.fieldFill, in: .rect(cornerRadius: LedgerTheme.Radius.control))
     }
@@ -743,13 +743,13 @@ struct LedgerBrowseList: View {
       VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
         Text(title)
           .font(LedgerTheme.Typeface.body)
-          .foregroundStyle(LedgerTheme.ink)
+          .ledgerRowInk(LedgerTheme.ink)
           .strikethrough(entry.lifecycle == .tombstoned)
           .lineLimit(1)
         if !shownDetail.isEmpty {
           Text(shownDetail)
             .font(LedgerTheme.Typeface.caption)
-            .foregroundStyle(LedgerTheme.inkSecondary)
+            .ledgerRowInk(LedgerTheme.inkSecondary)
             .lineLimit(1)
             .truncationMode(.tail)
         }
@@ -760,7 +760,7 @@ struct LedgerBrowseList: View {
         ForEach(entry.indicators, id: \.self) { indicator in
           Image(systemName: Self.indicatorSymbol(indicator))
             .font(LedgerTheme.Typeface.caption)
-            .foregroundStyle(LedgerTheme.inkTertiary)
+            .ledgerRowInk(LedgerTheme.inkTertiary)
             .help(Self.indicatorLabel(indicator))
         }
       }
@@ -782,7 +782,7 @@ struct LedgerBrowseList: View {
           Text(conversion)
             .font(LedgerTheme.Typeface.caption)
             .monospacedDigit()
-            .foregroundStyle(LedgerTheme.inkTertiary)
+            .ledgerRowInk(LedgerTheme.inkTertiary)
             .lineLimit(1)
         }
       }
@@ -840,8 +840,8 @@ struct LedgerBrowseList: View {
         let text = "\(line.description ?? "Split line"), \(category), \(amount)"
         HStack {
           Text(line.description ?? "Split line").font(LedgerTheme.Typeface.body)
-            .foregroundStyle(LedgerTheme.ink)
-          Text(category).font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
+            .ledgerRowInk(LedgerTheme.ink)
+          Text(category).font(LedgerTheme.Typeface.caption).ledgerRowInk(LedgerTheme.inkSecondary)
           Spacer(minLength: LedgerTheme.Space.s)
           MoneyText(line.amount, size: .row)
         }
@@ -850,9 +850,9 @@ struct LedgerBrowseList: View {
       }
     } label: {
       HStack {
-        Text("Split purchase").font(LedgerTheme.Typeface.body).foregroundStyle(LedgerTheme.ink)
+        Text("Split purchase").font(LedgerTheme.Typeface.body).ledgerRowInk(LedgerTheme.ink)
         Text(ledgerCount(purchase.lines.count, "part", "parts")).font(LedgerTheme.Typeface.caption)
-          .foregroundStyle(LedgerTheme.inkSecondary)
+          .ledgerRowInk(LedgerTheme.inkSecondary)
         Spacer(minLength: LedgerTheme.Space.s)
         MoneyText(purchase.parentAmount, size: .row)
       }

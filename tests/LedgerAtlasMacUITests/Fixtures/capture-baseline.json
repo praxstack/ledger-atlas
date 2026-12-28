@@ -140,14 +140,14 @@
     "text" : "ef6cbb7006426b6e7df73d283f01865f81745111c5a67f951e56541c0f87396d"
   },
   "15-settings.configuration-index-dark.png" : {
-    "lines" : 290,
+    "lines" : 298,
     "looks" : "88c96445cac6e0a6",
-    "text" : "792814eb6e391d8ef21d75340e27649bf133d2361156d2dcc7676933028f846c"
+    "text" : "e12be8a8dbe620b8c072672915ca7699df66102b5a93602a0c55361a68d1e30d"
   },
   "15-settings.configuration-index-light.png" : {
-    "lines" : 290,
+    "lines" : 298,
     "looks" : "923499b231b11192",
-    "text" : "792814eb6e391d8ef21d75340e27649bf133d2361156d2dcc7676933028f846c"
+    "text" : "e12be8a8dbe620b8c072672915ca7699df66102b5a93602a0c55361a68d1e30d"
   },
   "16-settings.accounts-index-dark.png" : {
     "lines" : 282,
@@ -220,14 +220,14 @@
     "text" : "a2fd75e9cc6b4c95709d9f43ef2eb174595ba077b237330ed2eeceddb2d24ac0"
   },
   "23-security.set_passcode-first_entry.empty-dark.png" : {
-    "lines" : 165,
+    "lines" : 169,
     "looks" : "82c96561fac2e4a6",
-    "text" : "ef0660b63283ec5ace0a2aa36538cb3db9d9d0a4c015a344046af7c2f315daf7"
+    "text" : "d38b07c91a1e825149752a11c565c90a7a74d53b4fe7aa0758a78adc7e5e6239"
   },
   "23-security.set_passcode-first_entry.empty-light.png" : {
-    "lines" : 165,
+    "lines" : 169,
     "looks" : "823090b831311192",
-    "text" : "ef0660b63283ec5ace0a2aa36538cb3db9d9d0a4c015a344046af7c2f315daf7"
+    "text" : "d38b07c91a1e825149752a11c565c90a7a74d53b4fe7aa0758a78adc7e5e6239"
   },
   "24-local_web_access.idle-passcode_off.service_stopped-dark.png" : {
     "lines" : 192,

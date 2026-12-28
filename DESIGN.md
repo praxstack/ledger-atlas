@@ -11,7 +11,7 @@ Product promises the interface makes visible:
 - Every amount is exact, aligned, and carries its currency.
 - Every import is reviewed before it writes. Imported rows say where they came from.
 - Every destructive or history-changing action states its consequence.
-- Source files stay read-only. Nothing leaves the Mac.
+- Source files stay read-only. Nothing in a ledger goes to the internet. Two things use a network, and both are off until the person turns them on: exchange rates, which download one public list, and the phone and iPad view, which shows figures to devices on the home network.
 
 ## 2. The look in five rules
 
@@ -44,6 +44,7 @@ Source: `LedgerTheme.swift`. Every colour resolves for light, dark, and both Inc
 | `washAccent`, `washPositive`, `washWarm` | `#5FD6DC` 16%, `#7FE3AE` 13%, `#FFC08A` 14.5% | `#1C8FB0` 34%, `#2CAA74` 19%, `#C45A30` 24% | The backdrop's three glows. Nothing under Increase Contrast. Their strength is capped: every text colour still reaches 4.5:1 anywhere on the field (`themeTextColoursStayReadableOverTheBackdrop`) |
 | `accent` | `#09747D` | `#4FC3CE` | Selection, focus, primary action |
 | `accentSoft` | accent 11% | accent 16% | Selected rows, provenance note |
+| `onSelection` | AppKit's selected-row text | same | Everything on a Transactions row the system fills with the person's accent colour (`ledgerRowInk`) |
 | `positive` | `#1B774A` | `#4CC985` | Money in |
 | `negative` | `#BA3E2B` | `#FF7A66` | Over budget, negative balance, errors |
 | `warning` | `#975B00` | `#F0A83C` | Needs review |
@@ -109,7 +110,7 @@ All in `Sources/LedgerAtlasMacUI/Design/`.
 - **Receipts**: the screen takes a dropped photo or PDF, and so does the drop zone in the transaction inspector while editing, which links the file to that entry. Every drop zone is also a button or has one beside it. A chosen receipt shows the photo, or the PDF's first page, and the entry it belongs to; its checksum is not a person's business and stays off the screen. While amounts are hidden, neither the picture nor its text is shown, because nothing can mask the prices in it.
 - **Search**: one field that finds entries or answers a question ("How much did I spend on food last month?"). An answer shows how the question was read, the figure as the screen's hero on the backdrop, how it compares with the period before, then a month chart or the largest categories, then every entry it was added up from. The figure always comes from the ledger, never from a model: when the plain rules can't read a question, Apple's on-device model may reword it, and the screen says so. "Show text matches" goes back to an ordinary search.
 - **Insights**: the period controls and the period's net (hero figure) sit on the backdrop with Money in, Spending and the closing balance beside them; the category, trend and statement cards follow. Moving the pointer over the trend chart shows that period's money in, spending and net. A review with an empty period before it says there is nothing to compare with, instead of a rise from zero.
-- **Settings**: sections in the order people look for them: Privacy, Look, Dates and numbers (with a live example), Weeks and months, Notifications, Support.
+- **Settings**: sections in the order people look for them: Privacy, Look, Dates and numbers (with a live example, and exchange rates, off by default), Weeks and months, Notifications, Support.
 - **About**: the app mark, name, version, one sentence and the maker's credit straight on the backdrop, then two cards of links: Contact (GitHub, X, LinkedIn, website, report a problem; no email address) and This app (licence, source code). Each link row ends in an arrow because it opens the browser. It needs no ledger. The credit's heart is an SF Symbol in the palette's rose, never an emoji, and the credit appears only here and at the foot of the sidebar.
 - **First launch**: one centred column: app mark, "Bring over your Money Manager history", a drop zone with **Choose backup…** (⇧⌘I), the three steps (Choose, Review, Approve), then quiet links (Start an empty ledger, Open a ledger…, Try sample data) and the privacy line.
 

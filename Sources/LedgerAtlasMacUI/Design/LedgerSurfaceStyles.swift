@@ -119,6 +119,22 @@ struct LedgerCardRow: ViewModifier {
   }
 }
 
+/// A colour for text or a symbol in a list row that can be selected. While the row has the
+/// system's strong selection fill (the list has the focus and the window is active) the colour
+/// gives way to the one made for that fill, because the theme's inks can't be read on it.
+struct LedgerRowInk: ViewModifier {
+  let color: Color
+  @Environment(\.backgroundProminence) private var prominence
+
+  func body(content: Content) -> some View {
+    content.foregroundStyle(prominence == .increased ? LedgerTheme.onSelection : color)
+  }
+}
+
+extension View {
+  func ledgerRowInk(_ color: Color) -> some View { modifier(LedgerRowInk(color: color)) }
+}
+
 /// A soft fill under a view while the pointer is over it. The fill appears at once and has no
 /// animation, so it needs no Reduce Motion branch. A disabled control shows none.
 struct LedgerHoverHighlight: ViewModifier {
@@ -403,6 +419,7 @@ public struct LedgerIconTile: View {
   let content: Content
   let swatch: LedgerTheme.Swatch
   let size: CGFloat
+  @Environment(\.backgroundProminence) private var prominence
 
   public init(_ content: Content, swatch: LedgerTheme.Swatch, size: CGFloat = LedgerTheme.Metrics.iconTile) {
     self.content = content
@@ -412,12 +429,13 @@ public struct LedgerIconTile: View {
 
   public var body: some View {
     ZStack {
-      RoundedRectangle(cornerRadius: size * 0.29, style: .continuous).fill(swatch.soft)
+      RoundedRectangle(cornerRadius: size * 0.29, style: .continuous)
+        .fill(prominence == .increased ? LedgerTheme.fieldFill : swatch.soft)
       switch content {
       case .symbol(let name):
-        Image(systemName: name).font(.system(.callout, weight: .semibold)).foregroundStyle(swatch.color)
+        Image(systemName: name).font(.system(.callout, weight: .semibold)).ledgerRowInk(swatch.color)
       case .initials(let text):
-        Text(text).font(.system(.caption, weight: .bold)).foregroundStyle(swatch.color)
+        Text(text).font(.system(.caption, weight: .bold)).ledgerRowInk(swatch.color)
       }
     }
     .frame(width: size, height: size)
