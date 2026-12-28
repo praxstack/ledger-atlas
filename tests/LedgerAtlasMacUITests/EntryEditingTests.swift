@@ -200,6 +200,19 @@ private struct SplittingLedger: View {
   }
 }
 
+/// The amount of each line in the split form, from the top. They are the form's narrow fields: how
+/// a text field passes on its spoken name differs between Macs, so that can't find them.
+@MainActor
+private func amountFields(in form: NSWindow) -> [NSTextField] {
+  func fields(in view: NSView) -> [NSTextField] {
+    ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(fields)
+  }
+  func top(_ view: NSView) -> CGFloat { view.convert(view.bounds, to: nil).maxY }
+  return (form.contentView.map(fields) ?? [])
+    .filter { $0.isEditable && !$0.isHiddenOrHasHiddenAncestor && $0.frame.width < 150 }
+    .sorted { top($0) > top($1) }
+}
+
 /// Click an entry, split it in the form, press Delete: with no click in between, the key reaches
 /// the list again after the form closes, and deletes the whole purchase.
 @MainActor
@@ -222,13 +235,15 @@ private struct SplittingLedger: View {
     try await Task.sleep(for: .milliseconds(100))
   }
   let form = try #require(root.window.attachedSheet, "the form didn't open")
-  pump(0.5)
-  for (line, amount) in [(1, "300"), (2, "200")] {
-    try #require(root.click(named: "Amount of line \(line)", in: form))
-    let editor = try #require(form.firstResponder as? NSTextView, "line \(line) has no field")
+  try await Task.sleep(for: .milliseconds(800))
+  let fields = amountFields(in: form)
+  try #require(fields.count == 2, "\(fields.map(\.frame)) of: \(root.spoken(in: form))")
+  for (field, amount) in zip(fields, ["300", "200"]) {
+    try #require(form.makeFirstResponder(field))
+    let editor = try #require(form.firstResponder as? NSTextView, "\(field) isn't edited")
     editor.selectAll(nil)
     editor.insertText(amount, replacementRange: editor.selectedRange())
-    pump(0.2)
+    try await Task.sleep(for: .milliseconds(200))
   }
   try #require(
     root.chooseMenuItem("Travel", from: "Category of line 2", orRow: 1, in: form),
@@ -239,7 +254,8 @@ private struct SplittingLedger: View {
   }
   try #require(
     root.window.attachedSheet == nil, "the form stayed open: \(root.spoken(in: form))")
-  pump(0.6)
+  // Not `pump`, which holds back what SwiftUI does on the main queue, such as moving the focus.
+  try await Task.sleep(for: .milliseconds(800))
   let saved = try #require(ledger.journey.snapshot)
   let lines = saved.transactions.filter(LedgerEntryEdit.isSplitLine).map(\.id)
   try #require(lines.count == 2)
@@ -247,7 +263,7 @@ private struct SplittingLedger: View {
 
   let focus = root.window.firstResponder.map { "\(type(of: $0))" } ?? "none"
   root.press("\u{7f}", keyCode: 51)
-  pump(0.3)
+  try await Task.sleep(for: .milliseconds(300))
   #expect(state.deletedEntries.isEmpty)
   for other in saved.transactions where !lines.contains(other.id) {
     #expect(try ledger.entry(other.id).currentRevision.lifecycle == .active)

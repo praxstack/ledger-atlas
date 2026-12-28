@@ -474,8 +474,10 @@ private func captureKeyStates(
     ),
     (
       "splits-of-5-3-2",
-      AnyView(try demoSplitsOfManySizes(in: ledger).frame(width: 1240, height: 820)),
-      NSSize(width: 1240, height: 820), ["HyperMart", "Split purchase, 5 parts", "FreshCart"]
+      // No taller: with its toolbar the window has to fit the runner's 768 pt display, or macOS
+      // can't photograph it.
+      AnyView(try demoSplitsOfManySizes(in: ledger).frame(width: 1240, height: 660)),
+      NSSize(width: 1240, height: 660), ["HyperMart", "Split purchase, 5 parts", "FreshCart"]
     ),
     (
       "merge-category",
@@ -484,7 +486,7 @@ private func captureKeyStates(
     ),
   ]
   for form in tidying {
-    // This class, because AppKit shortens a plain window that is taller than the runner's screen.
+    // This class, because AppKit shortens a plain window that doesn't fit the runner's screen.
     let sheet = FullSizeTestWindow(
       contentRect: NSRect(origin: .zero, size: form.size), styleMask: [.titled],
       backing: .buffered, defer: false)
@@ -498,6 +500,9 @@ private func captureKeyStates(
       text = inProcessAccessibilityTree(of: sheet).map { "\($0.spokenName) \($0.value)" }
       if text.contains(where: { $0.contains(form.expects[0]) }) { break }
     }
+    // The list opens its inspector a moment after it measures its width.
+    try await Task.sleep(for: .milliseconds(1_000))
+    text = inProcessAccessibilityTree(of: sheet).map { "\($0.spokenName) \($0.value)" }
     for appearance in CaptureAppearance.allCases {
       sheet.appearance = NSAppearance(named: appearance.name)
       pump(0.6)
@@ -510,10 +515,14 @@ private func captureKeyStates(
     }
     if form.name.hasPrefix("split-purchase") || form.name.hasPrefix("splits-") {
       // The same list with its purchases open and one selected: only its row should be highlighted.
-      try openGroupsAndSelectTheLargest(in: sheet)
-      pump(0.6)
+      try await openGroupsAndSelectTheLargest(in: sheet)
       try #require(windowPNG(sheet)).png.write(
         to: output.appendingPathComponent("look-\(form.name)-open.png"))
+      // The rest of it, where it is longer than the window.
+      scroll(sheet, to: .bottom)
+      try await Task.sleep(for: .milliseconds(600))
+      try #require(windowPNG(sheet)).png.write(
+        to: output.appendingPathComponent("look-\(form.name)-open-end.png"))
     }
   }
 

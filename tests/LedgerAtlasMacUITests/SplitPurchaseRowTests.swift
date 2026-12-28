@@ -449,18 +449,25 @@ private func expense(
       createdAt: UTCInstant(epochMilliseconds: 0)))
 }
 
-/// Opens every row of a list that has lines and selects the one with the most, for a photograph.
+/// Opens every row of a list that has lines, one right after the other, selects the one with the
+/// most, and waits until each row is in its place.
+///
+/// It waits with `Task.sleep`, not `pump`: called from a test, `pump` turns the run loop but holds
+/// back the main queue, and SwiftUI and AppKit finish a list's changes there.
 @MainActor
-func openGroupsAndSelectTheLargest(in window: NSWindow) throws {
+func openGroupsAndSelectTheLargest(in window: NSWindow) async throws {
   let list = try #require(
     ledgerTable(in: window.contentView) as? NSOutlineView, "the list can't open its rows")
   var largest = (row: 0, lines: 0)
   // From the last row up, so that opening one doesn't move the rows still to come.
   for row in (0..<list.numberOfRows).reversed() {
+    let item = list.item(atRow: row)
+    guard list.isExpandable(item), !list.isItemExpanded(item) else { continue }
     let rows = list.numberOfRows
-    list.expandItem(list.item(atRow: row))
-    // SwiftUI adds the lines on its next turn.
-    pump(0.2)
+    list.expandItem(item)
+    for _ in 0..<40 where list.numberOfRows == rows {
+      try await Task.sleep(for: .milliseconds(50))
+    }
     let added = list.numberOfRows - rows
     largest.row += added
     if added > largest.lines { largest = (row, added) }
@@ -471,6 +478,63 @@ func openGroupsAndSelectTheLargest(in window: NSWindow) throws {
   }
   list.selectRowIndexes([largest.row], byExtendingSelection: false)
   #expect(window.makeFirstResponder(list) && list.selectedRow == largest.row)
+
+  try await Task.sleep(for: .milliseconds(600))
+  for _ in 0..<30 where !misplacedRows(in: list).isEmpty {
+    try await Task.sleep(for: .milliseconds(100))
+  }
+  let misplaced = misplacedRows(in: list)
+  #expect(misplaced.isEmpty, "rows drawn in the wrong place: \(misplaced)")
+}
+
+/// The rows on screen whose view isn't where the list has the row.
+@MainActor
+private func misplacedRows(in list: NSTableView) -> [String] {
+  let visible = list.rows(in: list.visibleRect)
+  return (visible.location..<(visible.location + visible.length)).compactMap { row in
+    // A pinned day header leaves its place while its day scrolls.
+    guard let view = list.rowView(atRow: row, makeIfNecessary: false), !view.isFloating else {
+      return nil
+    }
+    let place = list.rect(ofRow: row)
+    return abs(view.frame.minY - place.minY) <= 2
+      ? nil : "row \(row) at \(view.frame), not \(place)"
+  }
+}
+
+/// Every purchase opened one right after the other, as a quick hand does it: the lines stay apart.
+/// Its picture goes to the test artifacts.
+@MainActor
+@Test func splitsOpenedQuicklyKeepTheirLinesApart() async throws {
+  let mounted = try await MountedRoot(showing: .ledger, readsInProcess: true)
+  defer { mounted.close() }
+  let ledger = try LedgerStore.openReadOnly(
+    at: mounted.directory.appendingPathComponent("Demo Household.sqlite")
+  ).readSnapshot()
+  let window = FullSizeTestWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640), styleMask: [.titled],
+    backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
+  window.contentViewController = NSHostingController(
+    rootView: try demoSplitsOfManySizes(in: ledger).frame(width: 1000, height: 640))
+  window.makeKeyAndOrderFront(nil)
+  defer { window.close() }
+  for _ in 0..<40 where (ledgerTable(in: window.contentView)?.numberOfRows ?? 0) == 0 {
+    try await Task.sleep(for: .milliseconds(100))
+  }
+  try await Task.sleep(for: .milliseconds(800))
+
+  try await openGroupsAndSelectTheLargest(in: window)
+  let spoken = inProcessAccessibilityTree(of: window).map { "\($0.spokenName) \($0.value)" }
+  for line in ["Vegetables and milk", "Lunch at the counter", "Puzzle", "Parking", "Card fee"] {
+    #expect(spoken.contains { $0.contains(line) }, "\(line) is missing from: \(spoken)")
+  }
+  if let folder = ProcessInfo.processInfo.environment["LEDGER_ATLAS_TEST_ARTIFACTS"] {
+    let url = URL(fileURLWithPath: folder).appendingPathComponent("splits-opened-quickly.png")
+    try FileManager.default.createDirectory(
+      at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try #require(windowPNG(window)).png.write(to: url)
+  }
 }
 
 private func purchase(
