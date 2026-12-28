@@ -30,7 +30,6 @@ struct TransactionFilterBar: View {
             Button("Splits") { filter.splitsOnly = true }
               .buttonStyle(LedgerSecondaryButtonStyle())
               .help("Show only payments split over several categories")
-              .accessibilityLabel("Show split purchases only")
           }
           ForEach(tokens) { token in
             Button {
