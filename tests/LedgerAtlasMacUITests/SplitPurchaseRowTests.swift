@@ -385,6 +385,8 @@ func openAndSelectFirstGroup(in window: NSWindow) throws {
   for row in 0..<list.numberOfRows {
     let rows = list.numberOfRows
     list.expandItem(list.item(atRow: row))
+    // SwiftUI adds the lines on its next turn.
+    pump(0.2)
     guard list.numberOfRows > rows else { continue }
     list.selectRowIndexes([row], byExtendingSelection: false)
     #expect(window.makeFirstResponder(list) && list.selectedRow == row)
