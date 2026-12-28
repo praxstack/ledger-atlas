@@ -1066,11 +1066,13 @@ struct LedgerReimportTests {
     }
   }
 
-  @Test("a category merged on the Mac stays merged when the phone goes on using it")
-  func mergedCategory() throws {
+  @Test("a category merged on the Mac stays merged when the phone goes on using it", arguments: [
+    "same format", "upgraded in between",
+  ])
+  func mergedCategory(ledger: String) throws {
     try withPhone { phone in
-      let old = try phone.importBackup("old")
-      let app = LedgerApplication(store: old)
+      var old = try phone.importBackup("old")
+      var app = LedgerApplication(store: old)
       let before = try old.readSnapshot()
       let bought = try phone.entry("tx-expense", in: before)
       let snacks = try #require(bought.draft.categoryID)
@@ -1084,6 +1086,11 @@ struct LedgerReimportTests {
       // Snacks goes into its own parent, and that one into a category made here.
       try app.mergeCategory(snacks, into: food.id, createdAt: at)
       try app.mergeCategory(food.id, into: treats.id, createdAt: at)
+      if ledger == "upgraded in between" {
+        old = try LedgerV13.upgradedAgain(phone.url("old"))
+        app = LedgerApplication(store: old)
+        #expect(try app.snapshot().categories.filter(\.isMergedAway).count == 2)
+      }
 
       let useAgain = """
         UPDATE INOUTCOME SET ctgUid=(SELECT ctgUid FROM INOUTCOME WHERE uid='tx-expense')

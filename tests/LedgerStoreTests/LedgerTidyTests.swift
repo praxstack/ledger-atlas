@@ -639,6 +639,21 @@ struct TidiedLedgerUpgradeTests {
     #expect(purchases.count == 2)
     #expect(try app.report(unitCode: "INR").rows.first { $0.id == "expense" }?.amountLiteral == spent)
 
+    // A package of it brings the same ledger back, and its merged category stays merged.
+    let package = try app.exportPackage()
+    let copy = LedgerApplication(
+      store: try LedgerStoreLifecycle.create(
+        at: f.directory.appendingPathComponent("copy.sqlite")
+      ).store)
+    try copy.importPackage(manifest: package.manifest, payload: package.payload)
+    #expect(try copy.checksum() == app.checksum())
+    #expect(try copy.snapshot().transactions == after.transactions)
+    #expect(try copy.snapshot().categories.filter(\.isMergedAway).map(\.id) == [f.snacks.id])
+    try copy.reopenTransactions([deleted.transactionID], createdAt: at(31))
+    #expect(
+      try copy.snapshot().transactions.first { $0.id == deleted.transactionID }?.currentRevision
+        .draft.categoryID == f.food.id)
+
     // A split made before the upgrade can be undone after it.
     try app.undo(change, createdAt: at(30))
     #expect(try app.splitPurchases().count == 1)
