@@ -249,6 +249,9 @@ private struct SplittingLedger: View {
   root.press("\u{7f}", keyCode: 51)
   pump(0.3)
   #expect(state.deletedEntries.isEmpty)
+  for other in saved.transactions where !lines.contains(other.id) {
+    #expect(try ledger.entry(other.id).currentRevision.lifecycle == .active)
+  }
   for line in lines {
     #expect(
       try ledger.entry(line).currentRevision.lifecycle == .tombstoned,
