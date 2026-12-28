@@ -193,13 +193,13 @@ struct LedgerTransactionInspector: View {
   /// parts under it say the same in words and figures.
   private func splitBar(_ purchase: LedgerSplitPurchase) -> some View {
     let shares = purchase.lines.map { max(0, OverviewModel.double($0.amount.amount)) }
-    let total = max(shares.reduce(0, +), 0.01)
     return GeometryReader { proxy in
+      let widths = TransactionPresentation.barWidths(
+        shares, in: proxy.size.width, gap: LedgerTheme.Space.xxs)
       HStack(spacing: LedgerTheme.Space.xxs) {
         ForEach(Array(purchase.lines.enumerated()), id: \.element.id) { index, line in
-          let gaps = CGFloat(purchase.lines.count - 1) * LedgerTheme.Space.xxs
           LedgerTheme.paletteColor(for: categoryNames[line.categoryID] ?? "Category")
-            .frame(width: max(2, (proxy.size.width - gaps) * shares[index] / total))
+            .frame(width: CGFloat(widths[index]))
         }
       }
       .clipShape(.capsule)

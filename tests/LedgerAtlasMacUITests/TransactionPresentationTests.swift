@@ -148,3 +148,14 @@ private func expense(note: String?, category: String? = food) throws -> LedgerTr
   #expect(older.contains("3") && older.contains("February") && !older.contains("2026"))
   #expect(try title(2025, 12, 31).contains("2025"))
 }
+
+@Test func aSplitBarStaysInsideItsWidth() {
+  let uneven = [1_000.0] + Array(repeating: 0.01, count: 63)
+  let widths = TransactionPresentation.barWidths(uneven, in: 280, gap: 2)
+  #expect(widths.count == 64 && widths.allSatisfy { $0 >= 2 } && widths[0] > widths[1])
+  #expect(abs(widths.reduce(0, +) + 63 * 2 - 280) < 0.001)
+  #expect(TransactionPresentation.barWidths([3, 1], in: 106, gap: 2) == [77, 27])
+  // Before the first layout there is no room at all, and a payment can be for nothing.
+  #expect(TransactionPresentation.barWidths(uneven, in: 0, gap: 2).allSatisfy { $0 == 0 })
+  #expect(TransactionPresentation.barWidths([0, 0], in: 102, gap: 2) == [50, 50])
+}

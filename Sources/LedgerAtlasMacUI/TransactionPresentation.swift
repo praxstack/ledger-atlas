@@ -126,4 +126,16 @@ struct TransactionPresentation: Equatable, Sendable {
     let largest = spent.max() ?? 0
     return largest > 0 ? spent.map { $0 / largest } : spent
   }
+
+  /// How wide each part of a split payment's bar is. Every part gets a sliver first, so the smallest
+  /// shows too, and the rest is divided by share: parts and gaps together never pass `width`.
+  static func barWidths(_ shares: [Double], in width: Double, gap: Double) -> [Double] {
+    guard !shares.isEmpty else { return [] }
+    let count = Double(shares.count)
+    let room = max(0, width - gap * (count - 1))
+    let sliver = min(2, room / count)
+    let total = shares.reduce(0, +)
+    guard total > 0 else { return shares.map { _ in room / count } }
+    return shares.map { sliver + (room - sliver * count) * $0 / total }
+  }
 }

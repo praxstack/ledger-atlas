@@ -369,10 +369,13 @@ struct LedgerBrowseList: View {
     }
   }
 
-  /// File > Export > CSV: every row this view matches, in the order shown (#170), and each line of a split purchase. Entries dated after today are in it, shown or not: a file has
+  /// File > Export > CSV: every row this view matches, in the order shown (#170), and each line of a
+  /// split purchase. Entries dated after today are in it, shown or not: a file has
   /// no line saying some are left out.
   private var csvExport: LedgerViewCSV {
-    let browser = browser
+    // Not the index on screen: after an edit in a large ledger that one is behind for a moment, and
+    // would pick the entries by their old dates.
+    let build = browserBuild
     let filter = query
     let transactions = transactions
     let revisionTags = revisionTags
@@ -385,6 +388,7 @@ struct LedgerBrowseList: View {
         // With one day picked the file holds that day alone.
         hidesLater: hidesLater && filter.day == nil)
     ) {
+      let browser = build()
       let byID = Dictionary(
         transactions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
       let shown = browser.counted(mode: .daily, filter: filter).compactMap {
@@ -1092,19 +1096,7 @@ struct LedgerBrowseList: View {
   /// Small ledgers index at once. Large ones index off the main thread, so the window stays
   /// responsive; the previous index stays on screen (or "Loading ledger…" the first time).
   private func rebuild() {
-    let transactions = transactions
-    let hiddenIDs = hiddenIDs
-    let splitLineIDs = splitLineIDs
-    let accountNames = accountNames
-    let categoryNames = categoryNames
-    let revisionTags = revisionTags
-    let tagNames = tagNames
-    let build: @Sendable () -> LedgerBrowser = {
-      LedgerBrowser(
-        transactions: transactions, hiding: hiddenIDs, countingWithoutRows: splitLineIDs,
-        accountNames: accountNames, categoryNames: categoryNames, revisionTags: revisionTags,
-        tagNames: tagNames)
-    }
+    let build = browserBuild
     buildGeneration += 1
     guard transactions.count > Self.backgroundIndexThreshold else {
       apply(build())
@@ -1115,6 +1107,23 @@ struct LedgerBrowseList: View {
       let built = await Task.detached(priority: .userInitiated) { build() }.value
       guard generation == buildGeneration else { return }
       apply(built)
+    }
+  }
+
+  /// Indexes the entries as they are now.
+  private var browserBuild: @Sendable () -> LedgerBrowser {
+    let transactions = transactions
+    let hiddenIDs = hiddenIDs
+    let splitLineIDs = splitLineIDs
+    let accountNames = accountNames
+    let categoryNames = categoryNames
+    let revisionTags = revisionTags
+    let tagNames = tagNames
+    return {
+      LedgerBrowser(
+        transactions: transactions, hiding: hiddenIDs, countingWithoutRows: splitLineIDs,
+        accountNames: accountNames, categoryNames: categoryNames, revisionTags: revisionTags,
+        tagNames: tagNames)
     }
   }
 
