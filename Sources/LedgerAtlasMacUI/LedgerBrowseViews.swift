@@ -267,8 +267,9 @@ struct LedgerBrowseList: View {
     }
   }
 
-  /// The menu is a `Menu` with its own words, not a pop-up picker: on macOS 27 a picker in the
-  /// toolbar whose label is hidden doesn't draw its current choice either.
+  /// A narrow window folds the views into one menu named after the current view. macOS 27 leaves the
+  /// words out of a toolbar menu or pop-up picker in an app built with the macOS 26 SDK, so the
+  /// label style has to ask for them, although this label has no icon.
   @ViewBuilder private var modePicker: some View {
     if windowWidth > 0, windowWidth < Self.viewTabsMinimumWindowWidth {
       Menu {
@@ -276,6 +277,7 @@ struct LedgerBrowseList: View {
       } label: {
         Text(mode.title)
       }
+      .labelStyle(.titleAndIcon)
       .fixedSize()
       .accessibilityLabel("Ledger view")
       .accessibilityValue(mode.title)
