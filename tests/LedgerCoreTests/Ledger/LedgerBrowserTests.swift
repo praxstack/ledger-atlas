@@ -326,8 +326,8 @@ struct LedgerBrowserTests {
     #expect(totals < .seconds(2), "totals took \(totals)")
   }
 
-  @Test("lines of a split count in every total but aren't rows")
-  func splitLinesCountWithoutRows() throws {
+  @Test("a split purchase is one row on its day, and every line counts in the totals")
+  func splitPurchaseIsOneRowOnItsDay() throws {
     let split = [
       try LedgerSourceLiteral(field: "split.purchaseID", literal: Self.bank),
       try LedgerSourceLiteral(field: "split.note", literal: "Weekly market"),
@@ -346,13 +346,25 @@ struct LedgerBrowserTests {
     #expect(browser.rowCount == 2)
     #expect(spent(browser.totals(mode: .daily)) == "130")
     let page = browser.page(mode: .daily, pageIndex: 0)
-    #expect(page.matchCount == 2)
-    #expect(page.entries.map(\.id) == [later.id, paid.id])
+    #expect(page.matchCount == 3)
+    #expect(page.entries.map(\.id) == [later.id, lines[0].id, paid.id])
+    #expect(page.entries.map(\.splitPurchaseID) == [nil, Self.bank, nil])
     #expect(page.sections.map { spent($0.totals) } == ["3", "127"])
     #expect(
       browser.page(mode: .monthly, pageIndex: 1, pageSize: 1).sections.map { spent($0.totals) }
         == ["130"])
-    #expect(browser.pageIndex(of: paid.id, mode: .daily, pageSize: 1) == 1)
+    // Every page's day total is the whole day's, whichever of its rows the page holds.
+    for index in 1...2 {
+      let one = browser.page(mode: .daily, pageIndex: index, pageSize: 1)
+      #expect(one.pageCount == 3 && one.sections.map { spent($0.totals) } == ["127"])
+    }
+    #expect(browser.pageIndex(of: paid.id, mode: .daily, pageSize: 1) == 2)
+    #expect(browser.pageIndex(ofSplitPurchase: Self.bank, mode: .daily, pageSize: 1) == 1)
+    // Its lines can't be selected one by one.
+    #expect(browser.pageIndex(of: lines[0].id, mode: .daily) == nil)
+    #expect(
+      browser.matches(mode: .daily, filter: .init()).map { browser.entries[$0].id }
+        == [later.id, paid.id])
     let days = browser.calendar(year: 2026, month: 1)
     #expect(days.map { spent($0.totals) } == ["127", "3"])
     // What a CSV file lists.
@@ -373,8 +385,16 @@ struct LedgerBrowserTests {
     // A filter counts only the line that matches, and says which purchase it is part of.
     let filter = LedgerBrowseFilter(categoryID: Self.salary)
     #expect(spent(browser.totals(mode: .daily, filter: filter)) == "20")
-    #expect(browser.page(mode: .daily, filter: filter, pageIndex: 0).matchCount == 0)
-    #expect(browser.splitPurchaseIDs(mode: .daily, filter: filter) == [Self.bank])
+    let filtered = browser.page(mode: .daily, filter: filter, pageIndex: 0)
+    #expect(filtered.entries.map(\.splitPurchaseID) == [Self.bank])
+    #expect(filtered.entries.map(\.id) == [lines[1].id])
+    #expect(
+      browser.pageIndex(ofSplitPurchase: Self.bank, mode: .daily, filter: .init(kinds: [.income]))
+        == nil)
+
+    // What was paid in all finds it, although no line has that amount.
+    let byAmount = browser.page(mode: .daily, filter: .init(text: "120.00"), pageIndex: 0)
+    #expect(byAmount.entries.map(\.splitPurchaseID) == [Self.bank])
   }
 
   @Test func tagFilterAndSearchUseTheCurrentRevisionsTags() throws {

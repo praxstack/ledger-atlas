@@ -462,6 +462,16 @@ private func captureKeyStates(
           splitting: toSplit.currentRevision, onSave: { _ in nil })),
       NSSize(width: 560, height: 480), ["Split this entry", "Paid"]
     ),
+    // A split purchase on its day in Transactions, with its name, categories and total.
+    (
+      "split-purchase",
+      // At its full size: the window shrinks to fit, and a narrow list would hide the inspector
+      // for every capture after it.
+      AnyView(
+        try demoSplitList(splitting: toSplit, in: ledger, selected: [])
+          .frame(width: 1240, height: 600)),
+      NSSize(width: 1240, height: 600), ["Weekly market", "Split purchase, 2 parts", "Split: "]
+    ),
     (
       "merge-category",
       AnyView(CategoryMergeForm(category: toMerge, snapshot: ledger, onMerge: { _ in })),
@@ -491,6 +501,13 @@ private func captureKeyStates(
         capture.png, text: text, expecting: form.expects, for: form.name, minimumBytes: 10_000)
       try capture.png.write(
         to: output.appendingPathComponent("look-\(form.name)-\(appearance.rawValue).png"))
+    }
+    if form.name == "split-purchase" {
+      // The same purchase open and selected: only its own row should be highlighted.
+      captureLog("split purchase: \(openAndSelectFirstGroup(in: sheet))")
+      pump(0.6)
+      try #require(windowPNG(sheet)).png.write(
+        to: output.appendingPathComponent("look-split-purchase-open.png"))
     }
   }
 

@@ -64,9 +64,7 @@ LAST=
 ASKED=
 # An ordinary folder, outside the app's own container: the app may write there only through the
 # save window.
-SAVE_FOLDER="$HOME/ledger-backup-check"
-rm -rf "$SAVE_FOLDER"
-mkdir "$SAVE_FOLDER"
+SAVE_FOLDER=$(mktemp -d "$HOME/ledger-backup-check.XXXXXX")
 press() {
   osascript -e 'tell application "System Events"' \
     -e 'set frontmost of (first process whose name is "LedgerAtlas") to true' \

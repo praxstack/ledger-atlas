@@ -1147,6 +1147,18 @@ public struct LedgerApplication: LedgerClient {
       snapshot.categories.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
     let tagNames = Dictionary(
       snapshot.tags.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+    // A line of a split is found by what the whole purchase cost, too.
+    let splitTotals =
+      words.isEmpty
+      ? [:]
+      : LedgerTextSearch.splitTotals(
+        of: snapshot.transactions.lazy.compactMap { transaction in
+          let revision = transaction.currentRevision
+          guard revision.lifecycle == .active, let id = revision.draft.splitPurchaseID,
+            let paid = revision.draft.effects.first?.amount.amount
+          else { return nil }
+          return (purchaseID: id, amount: paid)
+        })
     return snapshot.transactions.filter { transaction in
       let revision = transaction.currentRevision
       // Tags are records linked to the revision; ledgers from before v12 kept them as literals.
@@ -1162,7 +1174,9 @@ public struct LedgerApplication: LedgerClient {
           LedgerTextSearch.text(
             of: revision.draft, lifecycle: revision.lifecycle, accountNames: accountNames,
             categoryNames: categoryNames, tagNames: tags),
-          amounts: revision.draft.effects.map(\.amount.amount))
+          amounts: revision.draft.effects.map(\.amount.amount)
+            + (revision.lifecycle == .active
+              ? [revision.draft.splitPurchaseID.flatMap { splitTotals[$0] }].compactMap { $0 } : []))
     }
   }
 
