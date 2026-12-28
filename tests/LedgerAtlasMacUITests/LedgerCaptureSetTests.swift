@@ -1164,8 +1164,12 @@ extension MountedRoot {
     captureLog("pop-ups: \(described)")
     let unnamed = ordered.filter { ($0.accessibilityLabel() ?? "").isEmpty }
     // The toolbar's menus sit beside the content, under the window's own frame view.
-    // A picker's title and its accessibility label are both read, which doubles the name.
-    let names = [label, "\(label), \(label)"]
+    // A picker's title is read before its accessibility label, as "Category, Category of line 2".
+    // macOS adds the names a moment after the window opens, so they can also still be missing.
+    func isNamed(_ name: String?) -> Bool {
+      guard let name else { return false }
+      return name == label || name.hasSuffix(", \(label)")
+    }
     let frameView = content.superview ?? content
     func centre(of popUp: NSPopUpButton) -> NSPoint {
       popUp.convert(NSPoint(x: popUp.bounds.midX, y: popUp.bounds.midY), to: nil)
@@ -1180,7 +1184,7 @@ extension MountedRoot {
     // that one lands on nothing, so the copies a mouse can reach come first.
     func candidates() -> [NSPopUpButton] {
       let named = popUps(in: frameView).filter {
-        names.contains($0.accessibilityLabel() ?? "") || names.contains($0.accessibilityTitle() ?? "")
+        isNamed($0.accessibilityLabel()) || isNamed($0.accessibilityTitle())
       }
       if named.isEmpty { return unnamed.indices.contains(row) ? [unnamed[row]] : [] }
       return named.filter(isUnderThePointer) + named.filter { !isUnderThePointer($0) }
