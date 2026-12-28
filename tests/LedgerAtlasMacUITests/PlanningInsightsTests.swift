@@ -292,6 +292,7 @@ struct PlanningInsightsTests {
     #expect(summary.categoryIDs == [Self.food, snacks, Self.rent])
   }
 
+  @MainActor
   @Test("a weekly and a monthly budget on one category count its spending once")
   func summaryCountsSpendingOnce() throws {
     let today = try Self.date(2026, 10, 10)
@@ -316,6 +317,7 @@ struct PlanningInsightsTests {
     #expect(summary.overLimitLine == nil)
   }
 
+  @MainActor
   @Test("the headline says when a budget it leaves out is over its limit")
   func summaryNamesOverspentBudgets() throws {
     let today = try Self.date(2026, 10, 10)
@@ -362,6 +364,7 @@ struct PlanningInsightsTests {
     #expect(FormText.nextOrder([Int.max, 2]) == Int.max)
   }
 
+  @MainActor
   @Test("a budget with a tiny limit shows a share instead of stopping the app")
   func tinyLimit() throws {
     let budget = try LedgerBudget(
