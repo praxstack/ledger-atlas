@@ -362,7 +362,7 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) asy
 @MainActor
 @Test(arguments: [AppDestination.onboarding, .about])
 func aLedgerThatDidNotOpenIsExplainedHereToo(destination: AppDestination) async throws {
-  func explained(_ root: MountedRoot) -> Bool {
+  @MainActor func explained(_ root: MountedRoot) -> Bool {
     root.accessibilityElements().contains {
       "\($0.spokenName) \($0.value)".contains("This file is not a Ledger Atlas ledger")
     }
