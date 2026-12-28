@@ -88,6 +88,32 @@ import Testing
   #expect(left == [])
 }
 
+/// A ledger copied without the journal of a half-made save would open with that save half there
+/// (#311). An empty journal is what a finished save leaves, so it doesn't stop anything.
+@Test func aLedgerWithAnUnfinishedSaveIsNotCopied() throws {
+  let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: base) }
+  let directory = try LedgerLocations.ledgersDirectory(base: base)
+  let source = base.appendingPathComponent("Shared.sqlite")
+  let journal = URL(fileURLWithPath: source.path + "-journal")
+  let half = Data("half a save".utf8)
+  let undo = Data(repeating: 7, count: 512)
+  try half.write(to: source)
+  try undo.write(to: journal)
+
+  #expect(throws: LedgerLocations.UnfinishedSave.self) {
+    try LedgerLocations.importCopy(of: source, into: directory)
+  }
+  #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == [])
+  #expect(try Data(contentsOf: source) == half)
+  #expect(try Data(contentsOf: journal) == undo)
+  #expect(LedgerUpgradeWording.unfinishedSave(source).contains("“Shared.sqlite” was not opened"))
+
+  try Data().write(to: journal)
+  let copy = try LedgerLocations.importCopy(of: source, into: directory)
+  #expect(copy.lastPathComponent == "Shared.sqlite")
+}
+
 /// A ledger must not inherit the recovery copy or journal of one that is gone (#196).
 @Test func aNameWithLeftoverCompanionsIsNotFree() throws {
   let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -629,7 +629,7 @@ public struct LedgerAtlasRootView: View {
           "Checking the file…", { LedgerJourney.isMoneyManagerBackup(picked) })
       else {
         // Something else finished or was still running, such as a ledger that opened.
-        if !appLock.isLocked { journey.recordFailure(LedgerUpgradeWording.pickAgain(picked)) }
+        reportNotOpened(LedgerUpgradeWording.pickAgain(picked))
         return
       }
       if isBackup {
@@ -647,11 +647,28 @@ public struct LedgerAtlasRootView: View {
         guard let copy else { return }
         // A copy that turns out not to be a ledger is removed again.
         performLedgerSelection(.open, url: copy, removingCopyIfRefused: true)
+      } catch is LedgerLocations.UnfinishedSave {
+        reportNotOpened(LedgerUpgradeWording.unfinishedSave(picked))
       } catch {
-        journey.recordFailure(
+        reportNotOpened(
           "The ledger could not be copied into Ledger Atlas. The original is unchanged.")
       }
     }
+  }
+
+  /// Says why a picked file was not opened. With a ledger open, the screen shown may have no place
+  /// for it (Overview has none), so an alert says it (#312). Nothing is said on the lock screen.
+  private func reportNotOpened(_ message: String) {
+    guard !appLock.isLocked else { return }
+    guard session.screen == .loaded else {
+      journey.recordFailure(message)
+      return
+    }
+    let alert = NSAlert()
+    alert.messageText = "The file was not opened"
+    alert.informativeText = message
+    alert.addButton(withTitle: "OK")
+    alert.runModal()
   }
 
   private static func confirmImportInsteadOfOpen(_ url: URL) -> Bool {
@@ -2122,11 +2139,17 @@ public struct LedgerAtlasRootView: View {
     }
   }
 
+  /// Why no ledger is open, for the screens that show themselves whatever the ledger's state is.
+  private var ledgerFailure: String? {
+    guard session.screen == .noLedger || session.screen == .unavailable else { return nil }
+    return lifecycleMessage ?? journey.lastFailure
+  }
+
   @ViewBuilder
   private var destinationPreview: some View {
     // About is the app's own page: it shows whatever state the ledger is in.
     if selection == .about {
-      AboutSurface()
+      AboutSurface(ledgerFailure: ledgerFailure)
     } else if selection != .importReview, selection != .onboarding, session.screen == .loading {
       OpeningLedgerView(upgrading: session.isUpgrading)
     } else if selection != .importReview, selection != .onboarding,
@@ -2164,6 +2187,7 @@ public struct LedgerAtlasRootView: View {
           hasEntries: journey.snapshot?.transactions.isEmpty == false,
           hasBudget: journey.snapshot?.budgets.isEmpty == false,
           hasPasscode: appLock.hasPasscode),
+        ledgerFailure: ledgerFailure,
         importDisabled: journey.backgroundWork != nil,
         importBackup: chooseImportSource,
         show: { selection = $0 })

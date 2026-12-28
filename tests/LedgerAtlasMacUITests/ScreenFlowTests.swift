@@ -357,6 +357,35 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) asy
   #expect(intro(false, false).hasPrefix("Start by bringing over"))
 }
 
+/// Get Started and About show themselves whatever the ledger's state is, so they have to say why
+/// it didn't open (#312). With a ledger open they say nothing.
+@MainActor
+@Test(arguments: [AppDestination.onboarding, .about])
+func aLedgerThatDidNotOpenIsExplainedHereToo(destination: AppDestination) async throws {
+  func explained(_ root: MountedRoot) -> Bool {
+    root.accessibilityElements().contains {
+      "\($0.spokenName) \($0.value)".contains("This file is not a Ledger Atlas ledger")
+    }
+  }
+  let damaged = try await MountedRoot(
+    showing: destination, readsInProcess: true,
+    prepareLedger: { ledger in
+      let folder = ledger.deletingLastPathComponent()
+      for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) {
+        try FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+      }
+      try Data("not a ledger".utf8).write(to: ledger)
+      try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: ledger.path)
+    })
+  defer { damaged.close() }
+  for _ in 0..<20 where !explained(damaged) { try await damaged.settle() }
+  #expect(explained(damaged))
+
+  let opened = try await MountedRoot(showing: destination, readsInProcess: true)
+  defer { opened.close() }
+  #expect(!explained(opened))
+}
+
 // MARK: - Receipts
 
 /// A receipt's total and prices are in the picture, where nothing can mask them, so with amounts
