@@ -536,6 +536,29 @@ import Testing
   #expect(session.screen == .noLedger)
 }
 
+/// The second opening was replaced before it waited for the first, or the lock stopped it. The third
+/// must wait for the first all the same (#318).
+@MainActor
+@Test func anOpeningWaitsForEveryOpeningBeforeIt() async {
+  let openings = LedgerOpenings()
+  let gate = LifecycleGate()
+  let first = openings.start { _ in await gate.block() }
+  await gate.waitUntilStarted()
+  await openings.start { _ in }.value
+
+  let ended = IntBox(0)
+  let third = openings.start { earlier in
+    await earlier?.value
+    ended.value = 1
+  }
+  for _ in 0..<20 { await Task.yield() }
+  #expect(ended.value == 0)
+  await gate.release()
+  await third.value
+  #expect(ended.value == 1)
+  await first.value
+}
+
 @MainActor
 @Test func staleAutomaticReopenSuccessCannotOverwriteANewerSelection() async throws {
   try await withFlowDirectory { directory in

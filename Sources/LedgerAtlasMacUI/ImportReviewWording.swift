@@ -66,23 +66,28 @@ package enum ImportReviewWording {
   package static let timeZoneHelp =
     "The time zone your phone was in when you used Money Manager. It decides which day and time each entry falls on, and can't be changed after the import."
 
-  package static func timeZoneMismatch(days moved: Int, of entries: Int, fitting: [String])
-    -> String
-  {
-    guard !fitting.isEmpty else {
-      return
-        "\(moved.formatted()) of \(entries.formatted()) entries have a date on the phone that doesn't belong to their time in any time zone, so nothing was imported. In Money Manager, set the date of those entries again, then make a new backup."
-    }
-    let start =
-      "In this time zone \(moved.formatted()) of \(entries.formatted()) entries would move to another day, so nothing was imported."
-    return start + " This backup fits \(fitting.formatted(.list(type: .or))). Choose it, then choose the backup again."
+  package static func daysInNoTimeZone(_ impossible: Int, of entries: Int) -> String {
+    "\(impossible.formatted()) of \(entries.formatted()) entries have a date on the phone that doesn't belong to their time in any time zone, so nothing was imported. In Money Manager, set the date of those entries again, then make a new backup."
   }
 
-  /// The phone was used in several time zones and the chosen one isn't the one it was mostly in.
-  package static func timeZoneFitsFew(days moved: Int, of entries: Int, fittingMost: [String])
-    -> String
-  {
-    "This phone was used in more than one time zone, and in this one \(moved.formatted()) of \(entries.formatted()) entries would move to another day, so nothing was imported. Most entries fit \(fittingMost.formatted(.list(type: .or))). Choose it, then choose the backup again. The other entries keep their day too."
+  /// Another time zone fits more entries than the chosen one. After a trip that can happen with the
+  /// right zone too, so it is a question.
+  package static func keepTimeZoneQuestion(
+    _ zone: String, better: MoneyManagerV19AdapterError.BetterTimeZones
+  ) -> String {
+    "\(fit(better, in: zone)) Choose the one the phone was in most of the time. Entries made elsewhere keep the day the phone shows. This can't be changed after the import."
+  }
+
+  package static func otherTimeZonesFitMore(
+    _ better: MoneyManagerV19AdapterError.BetterTimeZones
+  ) -> String {
+    "Nothing was imported. \(fit(better, in: "the chosen time zone")) Choose the time zone the phone was in most of the time, then choose the backup again."
+  }
+
+  private static func fit(
+    _ better: MoneyManagerV19AdapterError.BetterTimeZones, in zone: String
+  ) -> String {
+    "\(better.fitting.formatted()) of \(better.entries.formatted()) entries have the phone's day in \(zone), and \(better.fittingThose.formatted()) in \(better.zones.formatted(.list(type: .or)))."
   }
 
   /// Asked before an import that needs more memory than this Mac can well spare.

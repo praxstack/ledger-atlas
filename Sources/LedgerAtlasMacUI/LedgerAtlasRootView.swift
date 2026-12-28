@@ -63,6 +63,7 @@ public struct LedgerAtlasRootView: View {
   @State private var ledgerAwaitingKey: URL?
   @State private var lifecycleGeneration = 0
   @State private var lifecycleTask: Task<Void, Never>?
+  @State private var openings = LedgerOpenings()
   /// An upgrade that was running when the app was locked. It goes on, and the next opening waits
   /// for it: stopping it would throw minutes of work away.
   @State private var upgradeWhileLocked: Task<Void, Never>?
@@ -501,13 +502,25 @@ public struct LedgerAtlasRootView: View {
       if let bytes = ImportMemory.bytesNeeded(entries: entries),
         !Self.confirmLargeImport(entries: entries, bytes: bytes)
       {
+        try? FileManager.default.removeItem(at: directory)
         return
       }
       // The app may have been locked, or an import started, while the question was open.
-      guard !appLock.isLocked else { return }
+      guard !appLock.isLocked else {
+        try? FileManager.default.removeItem(at: directory)
+        return
+      }
       await journey.selectSourceInBackground(
         url, stagingDatabaseURL: directory.appendingPathComponent("stage.sqlite"),
         canonicalDatabaseURL: canonical, sourceTimeZone: sourceTimeZone, updating: updating)
+      if let better = journey.betterTimeZones, let zone = sourceTimeZone.ianaIdentifier,
+        !appLock.isLocked, Self.confirmKeepingTimeZone(zone, better: better),
+        !appLock.isLocked
+      {
+        await journey.selectSourceInBackground(
+          url, stagingDatabaseURL: directory.appendingPathComponent("stage-kept-zone.sqlite"),
+          canonicalDatabaseURL: canonical, sourceTimeZone: sourceTimeZone, keepingTimeZone: true)
+      }
       explainStoppedUpdate(backup: url)
     }
   }
@@ -520,6 +533,19 @@ public struct LedgerAtlasRootView: View {
     alert.addButton(withTitle: "Import Anyway")
     alert.addButton(withTitle: "Cancel")
     return alert.runModal() == .alertFirstButtonReturn
+  }
+
+  /// True to import with `zone` anyway. Otherwise the message on the import screen says which time
+  /// zones fit more, next to where one is chosen.
+  private static func confirmKeepingTimeZone(
+    _ zone: String, better: MoneyManagerV19AdapterError.BetterTimeZones
+  ) -> Bool {
+    let alert = NSAlert()
+    alert.messageText = "Was the phone mostly in \(zone)?"
+    alert.informativeText = ImportReviewWording.keepTimeZoneQuestion(zone, better: better)
+    alert.addButton(withTitle: "Choose Another Time Zone")
+    alert.addButton(withTitle: "Keep \(zone)")
+    return alert.runModal() == .alertSecondButtonReturn
   }
 
   private enum ImportTarget { case update, newLedger, cancel }
@@ -702,9 +728,9 @@ public struct LedgerAtlasRootView: View {
     "“\(name)” is a Money Manager backup, not a Ledger Atlas ledger. Import it to make a new ledger from it. You review everything before it is saved, and the backup itself is never changed."
   }
 
-  /// Runs `open`. When the ledger is still held by `earlier`, an opening this one replaced, it
-  /// waits for that to let go and opens once more, instead of calling the ledger unavailable
-  /// (#318). However it ends, the window doesn't stay on "Opening ledger…".
+  /// Runs `open`. When the ledger is still held by an opening from before this one (`earlier` ends
+  /// when all of those have), it waits for that to let go and opens once more, instead of calling
+  /// the ledger unavailable (#318). However it ends, the window doesn't stay on "Opening ledger…".
   package static func openWaiting(
     for earlier: Task<Void, Never>?, session: LedgerSession,
     isCurrent: @MainActor () -> Bool, _ open: @MainActor () async -> LedgerLifecycleOutcome
@@ -736,11 +762,10 @@ public struct LedgerAtlasRootView: View {
     _ operation: LedgerLifecycleOperation, url: URL?, removingCopyIfRefused: Bool = false
   ) {
     guard !appLock.isLocked, url != nil else { return }
-    let earlier = lifecycleTask
-    earlier?.cancel()
+    lifecycleTask?.cancel()
     lifecycleGeneration &+= 1
     let generation = lifecycleGeneration
-    lifecycleTask = Task {
+    lifecycleTask = openings.start { earlier in
       await finishUpgradeWhileLocked(generation: generation)
       let isCurrent: @MainActor () -> Bool = {
         !appLock.isLocked && lifecycleGeneration == generation
@@ -938,11 +963,10 @@ public struct LedgerAtlasRootView: View {
 
   private func startSavedLedgerReopen() {
     guard !appLock.isLocked else { return }
-    let earlier = lifecycleTask
-    earlier?.cancel()
+    lifecycleTask?.cancel()
     lifecycleGeneration &+= 1
     let generation = lifecycleGeneration
-    lifecycleTask = Task {
+    lifecycleTask = openings.start { earlier in
       await finishUpgradeWhileLocked(generation: generation)
       let isCurrent: @MainActor () -> Bool = {
         !appLock.isLocked && lifecycleGeneration == generation

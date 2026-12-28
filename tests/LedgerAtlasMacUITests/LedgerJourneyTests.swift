@@ -1573,20 +1573,27 @@ private func nativeJourney(in directory: URL) throws
     ImportReviewWording.status(
       of: journey.summary, imported: journey.balanceReceipt != nil, work: journey.backgroundWork)
   }
-  func read(_ source: URL, _ zone: SourceTimeZone) async {
+  func read(_ source: URL, _ zone: SourceTimeZone, keeping: Bool = false) async {
     await journey.selectSourceInBackground(
       source, stagingDatabaseURL: directory.appendingPathComponent("\(UUID().uuidString).sqlite"),
       canonicalDatabaseURL: directory.appendingPathComponent("canonical.sqlite"),
-      sourceTimeZone: zone)
+      sourceTimeZone: zone, keepingTimeZone: keeping)
   }
   let utc = try SourceTimeZone(fixedOffsetSeconds: 0)
   #expect(status() == .nothing)
 
   await read(bad, utc)
   #expect(status() == .verdict(.blocked))
-  await read(good, try SourceTimeZone(ianaIdentifier: "Pacific/Honolulu"))
+  let honolulu = try SourceTimeZone(ianaIdentifier: "Pacific/Honolulu")
+  await read(good, honolulu)
   #expect(journey.lastFailure != nil)
+  #expect(journey.betterTimeZones != nil)
   #expect(status() == .nothing)
+  // Kept by the person, the same zone is taken, and the question is gone.
+  await read(good, honolulu, keeping: true)
+  #expect(journey.betterTimeZones == nil)
+  #expect(journey.lastFailure == nil)
+  #expect(status() == .verdict(.reviewable))
   await read(bad, utc)
 
   var steps: [LedgerJourney.ImportStep] = []
@@ -1654,8 +1661,8 @@ private func nativeJourney(in directory: URL) throws
   #expect(journey.phase == .failed)
   #expect(!journey.isSourceTimeZoneSelectionLocked)
   let failure = try #require(journey.lastFailure)
-  #expect(failure.hasPrefix("In this time zone 1 of 1 entries would move to another day"))
-  #expect(failure.contains("This backup fits "))
+  #expect(failure.hasPrefix("Nothing was imported. 0 of 1 entries have the phone's day in the"))
+  #expect(failure.contains(", and 1 in "))
   #expect(!failure.contains("Honolulu"))
 }
 
@@ -1677,11 +1684,17 @@ private func nativeJourney(in directory: URL) throws
   let leftOut = try #require(rows(left: 1).first { $0.label == "Repeating entries" }?.detail)
   #expect(leftOut.hasPrefix("1 more repeats in a way Ledger Atlas can't."))
   #expect(
-    ImportReviewWording.timeZoneMismatch(days: 5, of: 9, fitting: []).contains(
+    ImportReviewWording.daysInNoTimeZone(5, of: 9).contains(
       "5 of 9 entries have a date on the phone that doesn't belong to their time"))
+  let better = MoneyManagerV19AdapterError.BetterTimeZones(
+    entries: 9, fitting: 4, zones: ["Asia/Kolkata"], fittingThose: 8)
   #expect(
-    ImportReviewWording.timeZoneFitsFew(days: 5, of: 9, fittingMost: ["Asia/Kolkata"]).contains(
-      "Most entries fit Asia/Kolkata."))
+    ImportReviewWording.keepTimeZoneQuestion("Asia/Tokyo", better: better).hasPrefix(
+      "4 of 9 entries have the phone's day in Asia/Tokyo, and 8 in Asia/Kolkata."))
+  #expect(
+    LedgerJourney.failureMessage(
+      for: MoneyManagerV19AdapterError.otherTimeZonesFitMore(better), otherwise: ""
+    ).contains("and 8 in Asia/Kolkata."))
   let large = ImportReviewWording.largeImport(
     entries: 50_000, bytes: 9 << 30, physicalMemory: 8 << 30)
   #expect(large.contains("about 9 GB of memory, and this Mac has 8 GB"))

@@ -116,6 +116,8 @@ public final class LedgerJourney {
   package private(set) var pendingUpdate: LedgerUpdate?
   /// Why the last update stopped, for the window to explain. The ledger itself is unchanged.
   package private(set) var updateFailure: (any Error)?
+  /// Set when a new import stopped because other time zones fit more entries than the chosen one.
+  package private(set) var betterTimeZones: MoneyManagerV19AdapterError.BetterTimeZones?
 
   private var prepared: ImportWorkspace.PreparedHandle?
   private let workspace = ImportWorkspace()
@@ -181,10 +183,11 @@ public final class LedgerJourney {
   /// main thread, so the window stays responsive and can show progress.
   ///
   /// With `updating`, `canonicalDatabaseURL` is a ledger already in use, and the review is about
-  /// bringing the backup's changes into it.
+  /// bringing the backup's changes into it. `keepingTimeZone` is the person's answer when another
+  /// time zone fits more entries (`betterTimeZones`).
   public func selectSourceInBackground(
     _ sourceURL: URL, stagingDatabaseURL: URL, canonicalDatabaseURL: URL,
-    sourceTimeZone: SourceTimeZone, updating: Bool = false
+    sourceTimeZone: SourceTimeZone, updating: Bool = false, keepingTimeZone: Bool = false
   ) async {
     guard backgroundWork == nil else { return }
     // The list on screen, not the one saved beside the ledger: a save of it may have failed.
@@ -206,7 +209,8 @@ public final class LedgerJourney {
     let inProgressURL = LedgerLocations.importInProgressURL(in: directory)
     let request = ImportWorkspace.Request(
       sourceURL: sourceURL, stagingDatabaseURL: stagingDatabaseURL,
-      canonicalDatabaseURL: inProgressURL, sourceTimeZone: sourceTimeZone)
+      canonicalDatabaseURL: inProgressURL, sourceTimeZone: sourceTimeZone,
+      zoneIsSettled: updating || keepingTimeZone)
     do {
       let preparation = try await Task.detached(priority: .userInitiated) {
         try workspace.prepare(request)
@@ -249,8 +253,12 @@ public final class LedgerJourney {
     } catch {
       guard generation == started else { return }
       guard updating else {
-        return failClosed(
+        failClosed(
           message: Self.failureMessage(for: error, otherwise: "The backup could not be read, so nothing was imported."))
+        if case MoneyManagerV19AdapterError.otherTimeZonesFitMore(let better) = error {
+          betterTimeZones = better
+        }
+        return
       }
       stopUpdate(of: canonicalDatabaseURL, for: error)
     }
@@ -603,13 +611,11 @@ public final class LedgerJourney {
     if error is SavedButNotShown {
       return "Your change was saved, but the ledger could not be read again, so this screen is behind. Open the ledger again to see it."
     }
-    if case MoneyManagerV19AdapterError.timeZoneMismatch(let days, let entries, let fitting) = error {
-      return ImportReviewWording.timeZoneMismatch(days: days, of: entries, fitting: fitting)
+    if case MoneyManagerV19AdapterError.daysInNoTimeZone(let impossible, let entries) = error {
+      return ImportReviewWording.daysInNoTimeZone(impossible, of: entries)
     }
-    if case MoneyManagerV19AdapterError.timeZoneFitsFewEntries(let days, let entries, let most) =
-      error
-    {
-      return ImportReviewWording.timeZoneFitsFew(days: days, of: entries, fittingMost: most)
+    if case MoneyManagerV19AdapterError.otherTimeZonesFitMore(let better) = error {
+      return ImportReviewWording.otherTimeZonesFitMore(better)
     }
     if let failure = error as? StagingError, let reason = ImportReviewWording.reason(failure) {
       return "\(message) \(reason)"
@@ -678,6 +684,7 @@ public final class LedgerJourney {
     pendingUpdate?.discard()
     pendingUpdate = nil
     updateFailure = nil
+    betterTimeZones = nil
   }
 
   // MARK: To Review (#238)

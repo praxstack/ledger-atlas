@@ -77,12 +77,12 @@ public enum MoneyManagerV19Adapter {
     stagingDatabaseURL: URL,
     expectedManifest: StagingManifest,
     expectedContentDigest: String,
-    sourceTimeZone: SourceTimeZone
+    sourceTimeZone: SourceTimeZone, zoneIsSettled: Bool = false
   ) throws -> CanonicalCommitRequest {
     try canonicalCommitRequest(
       canonicalDatabaseURL: canonicalDatabaseURL, stagingDatabaseURL: stagingDatabaseURL,
       expectedManifest: expectedManifest, expectedContentDigest: expectedContentDigest,
-      sourceTimeZone: sourceTimeZone, testingMutation: nil)
+      sourceTimeZone: sourceTimeZone, zoneIsSettled: zoneIsSettled, testingMutation: nil)
   }
 
   static func canonicalCommitRequest(
@@ -94,13 +94,14 @@ public enum MoneyManagerV19Adapter {
     try canonicalCommitRequest(
       canonicalDatabaseURL: canonicalDatabaseURL, stagingDatabaseURL: stagingDatabaseURL,
       expectedManifest: expectedManifest, expectedContentDigest: expectedContentDigest,
-      sourceTimeZone: sourceTimeZone, testingMutation: Optional(testingMutation))
+      sourceTimeZone: sourceTimeZone, zoneIsSettled: false,
+      testingMutation: Optional(testingMutation))
   }
 
   private static func canonicalCommitRequest(
     canonicalDatabaseURL: URL, stagingDatabaseURL: URL,
     expectedManifest: StagingManifest, expectedContentDigest: String,
-    sourceTimeZone: SourceTimeZone,
+    sourceTimeZone: SourceTimeZone, zoneIsSettled: Bool,
     testingMutation: ((MoneyManagerV19AdapterReadPoint) throws -> Void)?
   ) throws -> CanonicalCommitRequest {
     let input = try authenticatedInput(
@@ -109,7 +110,9 @@ public enum MoneyManagerV19Adapter {
     let plan = try project(input)
     guard !plan.isBlocked else { throw MoneyManagerV19AdapterError.semanticBindingRequired }
 
-    try requireMatchingDays(plan.mappedEvents.map(\.timestamp), sourceTimeZone: sourceTimeZone)
+    try requireMatchingDays(
+      plan.mappedEvents.map(\.timestamp), sourceTimeZone: sourceTimeZone,
+      zoneIsSettled: zoneIsSettled)
 
     let recordsByID = Dictionary(
       uniqueKeysWithValues: input.allRecords.map {
@@ -191,60 +194,57 @@ public enum MoneyManagerV19Adapter {
       declaredType: field.declaredType, storageClass: field.storageClass)
   }
 
-  /// Money Manager stores each entry's instant and the calendar day the phone showed. In the
-  /// zone the phone was in, the two agree for every entry. In another one the ledger would move
-  /// entries to other days, so the import stops and says which zones fit.
+  /// Money Manager stores each entry's instant and the calendar day the phone showed. In the zone
+  /// the phone was in, the two agree. When the chosen zone moves entries to another day and some
+  /// other zone moves fewer, the import stops and names it: the choice may be wrong.
   ///
-  /// A phone used in several zones has no zone that fits every entry (#296). Then the zone it was
-  /// mostly in is right, and the few other entries keep the phone's day (`canonicalTemporal`).
-  /// A zone that fits less than half of them, while another fits more, is still a wrong choice.
+  /// A phone used in several zones (#296) can stop it too, also when the choice is right, because a
+  /// neighbour of home may happen to fit a trip. So with `zoneIsSettled`, after the person kept
+  /// their choice or for a ledger that already has one, no other zone is looked for. Entries from
+  /// elsewhere keep the phone's day (`canonicalTemporal`). A day that no zone has always stops it.
   private static func requireMatchingDays(
-    _ timestamps: [MoneyManagerV19ObservedTimestamp], sourceTimeZone: SourceTimeZone
+    _ timestamps: [MoneyManagerV19ObservedTimestamp], sourceTimeZone: SourceTimeZone,
+    zoneIsSettled: Bool
   ) throws {
-    func fits(_ observed: MoneyManagerV19ObservedTimestamp, _ zone: SourceTimeZone) -> Bool {
+    let moved = timestamps.count {
       MoneyManagerV19Vocabulary.localDate(
-        epochMilliseconds: observed.localEpochMilliseconds, in: zone) == observed.localDay
+        epochMilliseconds: $0.localEpochMilliseconds, in: sourceTimeZone) != $0.localDay
     }
-    let moved = timestamps.count { !fits($0, sourceTimeZone) }
     guard moved > 0 else { return }
-    let current = TimeZone.current.identifier
-    let identifiers = [current] + TimeZone.knownTimeZoneIdentifiers.filter { $0 != current }
-    let fitting = identifiers.lazy
-      .compactMap { try? SourceTimeZone(ianaIdentifier: $0) }
-      .filter { zone in timestamps.allSatisfy { fits($0, zone) } }
-      .compactMap(\.ianaIdentifier)
-      .prefix(3)
-    if fitting.isEmpty {
-      let impossible = timestamps.count {
-        MoneyManagerV19Vocabulary.temporal(
-          zdateEpochMilliseconds: $0.localEpochMilliseconds, on: $0.localDay, in: sourceTimeZone)
-          == nil
-      }
-      guard impossible == 0 else {
-        throw MoneyManagerV19AdapterError.timeZoneMismatch(
-          entriesOnAnotherDay: impossible, entries: timestamps.count, fitting: [])
-      }
-      guard moved * 2 > timestamps.count else { return }
-      // Looking a zone up is slow, so each is looked up once and not for every entry.
-      let zones = identifiers.compactMap { TimeZone(identifier: $0) }
-      let counts = zones.map { zone in
-        timestamps.count { observed in
-          let instant = Date(timeIntervalSince1970: Double(observed.localEpochMilliseconds) / 1_000)
-          let local =
-            observed.localEpochMilliseconds + Int64(zone.secondsFromGMT(for: instant)) * 1_000
-          let civil = GregorianCivil.components(epochMilliseconds: local)
-          return civil.year == observed.localDay.year && civil.month == observed.localDay.month
-            && civil.day == observed.localDay.day
-        }
-      }
-      let most = counts.max() ?? 0
-      guard timestamps.count - moved < most else { return }
-      let best = zip(zones, counts).lazy.filter { $0.1 == most }.map(\.0.identifier)
-      throw MoneyManagerV19AdapterError.timeZoneFitsFewEntries(
-        entriesOnAnotherDay: moved, entries: timestamps.count, fittingMost: Array(best.prefix(3)))
+    let impossible = timestamps.count {
+      MoneyManagerV19Vocabulary.temporal(
+        zdateEpochMilliseconds: $0.localEpochMilliseconds, on: $0.localDay, in: sourceTimeZone)
+        == nil
     }
-    throw MoneyManagerV19AdapterError.timeZoneMismatch(
-      entriesOnAnotherDay: moved, entries: timestamps.count, fitting: Array(fitting))
+    guard impossible == 0 else {
+      throw MoneyManagerV19AdapterError.daysInNoTimeZone(impossible, of: timestamps.count)
+    }
+    guard !zoneIsSettled else { return }
+    let current = TimeZone.current.identifier
+    // Looking a zone up is slow, so each is looked up once and not for every entry.
+    // Antarctica comes first by name, and hardly any phone is from there.
+    let others = TimeZone.knownTimeZoneIdentifiers.filter {
+      $0 != current && !$0.hasPrefix("Antarctica/")
+    }
+    let zones = ([current] + others)
+      .compactMap { TimeZone(identifier: $0) }
+    let counts = zones.map { zone in
+      timestamps.count { observed in
+        let instant = Date(timeIntervalSince1970: Double(observed.localEpochMilliseconds) / 1_000)
+        let local =
+          observed.localEpochMilliseconds + Int64(zone.secondsFromGMT(for: instant)) * 1_000
+        let civil = GregorianCivil.components(epochMilliseconds: local)
+        return civil.year == observed.localDay.year && civil.month == observed.localDay.month
+          && civil.day == observed.localDay.day
+      }
+    }
+    let most = counts.max() ?? 0
+    guard timestamps.count - moved < most else { return }
+    let best = zip(zones, counts).lazy.filter { $0.1 == most }.map(\.0.identifier)
+    throw MoneyManagerV19AdapterError.otherTimeZonesFitMore(
+      .init(
+        entries: timestamps.count, fitting: timestamps.count - moved, zones: Array(best.prefix(3)),
+        fittingThose: most))
   }
 
   /// ZDATE is a true UTC epoch (observed: WDATE equals ZDATE's civil day at the device's
@@ -805,13 +805,25 @@ enum MoneyManagerV19AdapterReadPoint: Equatable, Sendable {
 
 public enum MoneyManagerV19AdapterError: Error, Equatable, Sendable {
   case unsupportedProfile, invalidSourceRecord, invalidStagingInventory, semanticBindingRequired
-  /// The chosen zone puts some entries on another day than the phone did. `fitting` names up to
-  /// three zones that put none on another day, this Mac's own first when it is one of them. It is
-  /// empty when the first number counts entries whose day no zone at all gives their time.
-  case timeZoneMismatch(entriesOnAnotherDay: Int, entries: Int, fitting: [String])
-  /// No zone fits every entry, and the chosen one fits less than half of them. `fittingMost` names
-  /// up to three zones that fit the most.
-  case timeZoneFitsFewEntries(entriesOnAnotherDay: Int, entries: Int, fittingMost: [String])
+  /// The first number counts entries whose day no time zone gives their time.
+  case daysInNoTimeZone(Int, of: Int)
+  case otherTimeZonesFitMore(BetterTimeZones)
+
+  /// The chosen zone gives `fitting` of the entries the phone's day, and each of `zones` gives it to
+  /// `fittingThose`. Up to three are named, this Mac's own first when it is one of them.
+  public struct BetterTimeZones: Equatable, Sendable {
+    public let entries: Int
+    public let fitting: Int
+    public let zones: [String]
+    public let fittingThose: Int
+
+    public init(entries: Int, fitting: Int, zones: [String], fittingThose: Int) {
+      self.entries = entries
+      self.fitting = fitting
+      self.zones = zones
+      self.fittingThose = fittingThose
+    }
+  }
 }
 
 public struct MoneyManagerV19AdapterInput: Sendable {

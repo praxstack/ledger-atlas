@@ -13,6 +13,17 @@ struct LedgerUpdateTests {
   private static let newerBackup =
     "INSERT INTO INOUTCOME VALUES ('second', 'asset', 'currency', '1', 'category', '4.00', '2025-02-04', '1738633600000', 'lunch');"
 
+  /// After a trip another zone may fit every entry. An update still uses the ledger's own (#296).
+  @Test func anUpdateAfterATripIsNotAskedForAnotherTimeZone() async throws {
+    let home = try await Home()
+    defer { home.remove() }
+    await home.importBackup(
+      changes: Self.newerBackup
+        + "UPDATE INOUTCOME SET ZDATE='1738706400000', WDATE='2025-02-05' WHERE uid='second';")
+    #expect(home.journey.lastFailure == nil)
+    #expect(home.journey.pendingUpdate?.summary.newEntries == 1)
+  }
+
   @Test func anUpdateIsReviewedThenReplacesTheLedgerAndKeepsTheOldOne() async throws {
     let home = try await Home()
     defer { home.remove() }

@@ -10,14 +10,15 @@ move an entry to another day. After a trip no single zone fits, so such a backup
 
 ## Decision
 
-- **If some zone fits every entry, nothing changes.** A zone that doesn't fit stops the import, and the
-  message names up to three that do.
-- **If none does, the chosen zone counts as home.** An entry it would move keeps its instant and the
-  phone's day: it is stored with the UTC offset nearest to home's that lands on that day, in quarter
-  hours. No zone is named, because the backup doesn't say which one it was. The import review says how
-  many entries that are.
-- **A clearly wrong home still stops the import**: one that fits less than half of the entries while
-  another zone fits more. The message names the zones that fit the most.
+- **The chosen zone counts as home.** An entry it would move keeps its instant and the phone's day: it
+  is stored with the UTC offset nearest to home's that lands on that day, in quarter hours. No zone is
+  named, because the backup doesn't say which one it was. The import review says how many entries that
+  are.
+- **On a first import, a zone that fits fewer entries than another is asked about.** The app names up to
+  three that fit the most, with both counts, and the person chooses another or keeps theirs. It isn't
+  refused: after a trip, a neighbour of home can fit a few more entries than home does. Nor is it taken
+  silently: a wrong home would stay with every later update.
+- **An update never asks.** It uses the ledger's own zone, whatever else would fit.
 - **A day that no offset from -12 to +14 hours gives stops the import**, as before: that entry's date
   and time contradict each other on the phone.
 - **Repeating entries and later updates use home.** The app offers only named zones, so the named zone
