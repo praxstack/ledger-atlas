@@ -175,15 +175,30 @@ private struct ListWindow {
       contentRect: NSRect(x: 0, y: 0, width: 1000, height: 600), styleMask: [.titled],
       backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
-    window.contentViewController = NSHostingController(rootView: ListedLedgerView(ledger: ledger))
+    // The frame, because the window shrinks to fit what it holds.
+    window.contentViewController = NSHostingController(
+      rootView: ListedLedgerView(ledger: ledger).frame(width: 1000, height: 600))
     window.setContentSize(NSSize(width: 1000, height: 600))
     window.makeKeyAndOrderFront(nil)
+  }
+
+  /// What the list shows and has selected, for a failed check.
+  var state: String {
+    let rows = ledgerTable(in: window.contentView).map {
+      "\($0.numberOfRows) rows, selected \(Array($0.selectedRowIndexes))"
+    }
+    return """
+      \(rows ?? "no list"), entries picked \(ledger.selectedIDs.count), \
+      first responder \(window.firstResponder.map { "\(type(of: $0))" } ?? "none")
+      """
   }
 
   /// Presses ⌫ in the list.
   func pressDelete() throws {
     let list = try #require(ledgerTable(in: window.contentView), "the list isn't there")
     #expect(window.makeFirstResponder(list))
+    // SwiftUI learns of the new focus on the next turn, and a key before that reaches nobody.
+    pump(0.3)
     try press("\u{7f}", keyCode: 51)
   }
 
@@ -231,7 +246,7 @@ private func ledgerTable(in view: NSView?) -> NSTableView? {
 
   try list.pressDelete()
   #expect(list.ledger.deletedEntries.isEmpty)
-  #expect(list.ledger.deletedSplits == [purchaseID])
+  #expect(list.ledger.deletedSplits == [purchaseID], "\(list.state)")
 }
 
 /// In To Review the lines of a split are rows, and deleting one would delete the whole purchase.
@@ -310,7 +325,7 @@ private func ledgerTable(in view: NSView?) -> NSTableView? {
   list.ledger.selectedIDs = [new.id]
   pump(0.6)
   try list.pressDelete()
-  #expect(list.ledger.deletedEntries == [new.id])
+  #expect(list.ledger.deletedEntries == [new.id], "\(list.state)")
 }
 
 @MainActor
@@ -375,7 +390,7 @@ func openAndSelectFirstGroup(in window: NSWindow) throws {
     #expect(window.makeFirstResponder(list) && list.selectedRow == row)
     return
   }
-  Issue.record("no row of the list opened")
+  Issue.record("none of \(list.numberOfRows) rows opened")
 }
 
 private func purchase(
