@@ -16,6 +16,12 @@ where your ledgers live, backups and updates).
 swift run mmctl
 ```
 
+`swift test` uses an in-memory Keychain for receipt keys and the app lock.
+File storage tests use temporary folders. Leave `LEDGER_ATLAS_TEST_KEYCHAIN`
+unset on a personal Mac. Only the two Keychain integration tests and the
+[CI probe](.github/workflows/keychain-probe.yml) need it.
+See the [runbook](docs/orchestration/RUNBOOK.md#verify) for optimized tests.
+
 `mmctl` offers redacted `inspect`, `coverage`, `stage`, `reconcile` and
 `certify` commands. See
 [docs/compatibility/money-manager-v19-import-certificate.md](docs/compatibility/money-manager-v19-import-certificate.md)

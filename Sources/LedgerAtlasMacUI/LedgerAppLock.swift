@@ -55,7 +55,7 @@ public final class LedgerAppLock {
   // The account name predates the salted format; existing Keychain items keep working.
   private static let digestAccount = "passcode-digest"
   private static let stateAccount = "lock-state"
-  private static let service = "com.praxstack.ledgeratlas.app-lock.v1"
+  private static var service: String { LedgerKeychain.lockService }
 
   private let now: @MainActor () -> Date
   private let uptime: @MainActor () -> TimeInterval
@@ -374,7 +374,10 @@ public final class LedgerAppLock {
     var choice: @MainActor () -> LedgerSecretStorage = { LedgerSecretStorage.current }
     var readKeychain: @MainActor (String) throws -> Data? = LedgerAppLock.readKeychain
     var writeKeychain: @MainActor (String, Data?) throws -> Void = LedgerAppLock.writeKeychain
-    var directory: @MainActor () throws -> URL = { try LedgerPrivateFile.directory(named: "AppLock") }
+    var directory: @MainActor () throws -> URL = {
+      if let root = LedgerKeychain.testDirectory { return root.appendingPathComponent("AppLock") }
+      return try LedgerPrivateFile.directory(named: "AppLock")
+    }
 
     func read(_ account: String) throws -> Data? {
       switch choice() {
@@ -450,7 +453,7 @@ public final class LedgerAppLock {
       kSecMatchLimit as String: kSecMatchLimitOne,
     ]
     var item: CFTypeRef?
-    let status = SecItemCopyMatching(query as CFDictionary, &item)
+    let status = LedgerKeychain.copyMatching(query, &item)
     if status == errSecItemNotFound { return nil }
     guard status == errSecSuccess, let data = item as? Data else { throw Error.storageFailure }
     return data
@@ -467,16 +470,16 @@ public final class LedgerAppLock {
         kSecValueData as String: data,
         kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
       ]) { _, new in new }
-      let status = SecItemAdd(attributes as CFDictionary, nil)
+      let status = LedgerKeychain.add(attributes)
       if status == errSecDuplicateItem {
-        guard SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary) == errSecSuccess else {
+        guard LedgerKeychain.update(query, data: data) == errSecSuccess else {
           throw Error.storageFailure
         }
       } else if status != errSecSuccess {
         throw Error.storageFailure
       }
     } else {
-      let status = SecItemDelete(query as CFDictionary)
+      let status = LedgerKeychain.delete(query)
       guard status == errSecSuccess || status == errSecItemNotFound else { throw Error.storageFailure }
     }
   }

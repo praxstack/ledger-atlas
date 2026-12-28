@@ -807,45 +807,48 @@ func currentV11RejectsReplacementSignerKey() throws {
 
 @Test("new receipt trust keys remain readable through a synchronizable Keychain query")
 func synchronizableReceiptTrustKeyRoundTrips() throws {
-  let identity = String(repeating: "a", count: 63) + "b"
+  let identity = CanonicalReceiptDigest.sha256(Data(UUID().uuidString.utf8))
   let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   let account = CanonicalReceiptDigest.sha256(
     Data("ledger-atlas/receipt-key/v3\n\(identity)".utf8))
   let cleanup: [String: Any] = [
     kSecClass as String: kSecClassGenericPassword,
-    kSecAttrService as String: "com.praxstack.ledger-atlas.receipt-integrity.v1",
+    kSecAttrService as String: LedgerReceiptTrust.service,
     kSecAttrAccount as String: account,
     kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
   ]
-  defer { SecItemDelete(cleanup as CFDictionary) }
+  defer { checkKeyRemoval(cleanup) }
   let created = try LedgerReceiptTrust.key(for: url, create: true, stableIdentity: identity)
   let reopened = try LedgerReceiptTrust.key(for: url, create: false, stableIdentity: identity)
+  #expect(created != nil)
   #expect(created == reopened)
   var item: CFTypeRef?
-  let status = SecItemCopyMatching(
+  let status = LedgerKeychain.copyMatching(
     [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: "com.praxstack.ledger-atlas.receipt-integrity.v1",
+      kSecAttrService as String: LedgerReceiptTrust.service,
       kSecAttrAccount as String: account,
       kSecAttrSynchronizable as String: true,
       kSecReturnData as String: true,
-    ] as CFDictionary,
+    ],
     &item)
-  // Unsigned SwiftPM tests cannot request the iCloud Keychain entitlement. The signed app target
-  // exercises this branch; the package fallback still proves that local reopen remains usable.
-  if status == errSecMissingEntitlement || status == errSecItemNotFound { return }
+  // An unsigned test bundle can get a device-only key instead.
+  if status == errSecMissingEntitlement || status == errSecItemNotFound {
+    #expect(try LedgerReceiptTrust.DeviceKeys.live.read(account) == created)
+    return
+  }
   #expect(status == errSecSuccess)
   #expect(item as? Data == created)
 }
 
 @Test("legacy receipt trust keys are copied into the current namespace before use")
 func legacyReceiptTrustKeyMigratesToCurrentNamespace() throws {
-  let identity = String(repeating: "c", count: 63) + "d"
+  let identity = CanonicalReceiptDigest.sha256(Data(UUID().uuidString.utf8))
   let legacyAccount = CanonicalReceiptDigest.sha256(
     Data("ledger-atlas/receipt-key/v2\n\(identity)".utf8))
   let currentAccount = CanonicalReceiptDigest.sha256(
     Data("ledger-atlas/receipt-key/v3\n\(identity)".utf8))
-  let service = "com.praxstack.ledger-atlas.receipt-integrity.v1"
+  let service = LedgerReceiptTrust.service
   let legacyQuery: [String: Any] = [
     kSecClass as String: kSecClassGenericPassword,
     kSecAttrService as String: service,
@@ -859,34 +862,61 @@ func legacyReceiptTrustKeyMigratesToCurrentNamespace() throws {
     kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
   ]
   defer {
-    SecItemDelete(legacyQuery as CFDictionary)
-    SecItemDelete(currentQuery as CFDictionary)
+    checkKeyRemoval(legacyQuery)
+    checkKeyRemoval(currentQuery)
   }
   let legacyValue = Data(repeating: 0x3C, count: 32)
-  let addStatus = SecItemAdd(
+  let addStatus = LedgerKeychain.add(
     [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: service,
       kSecAttrAccount as String: legacyAccount,
       kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
       kSecValueData as String: legacyValue,
-    ] as CFDictionary,
-    nil)
-  #expect(addStatus == errSecSuccess)
+    ])
+  try #require(addStatus == errSecSuccess)
   let recovered = try LedgerReceiptTrust.key(
     for: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
     create: false, stableIdentity: identity)
   #expect(recovered == legacyValue)
   var item: CFTypeRef?
-  let readStatus = SecItemCopyMatching(
+  let readStatus = LedgerKeychain.copyMatching(
     currentQuery.merging([
       kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
       kSecReturnData as String: true,
-    ]) { _, current in current } as CFDictionary,
+    ]) { _, current in current },
     &item)
   #expect(readStatus == errSecSuccess)
   #expect(item as? Data == legacyValue)
 }
+
+private func checkKeyRemoval(_ query: [String: Any]) {
+  #expect(LedgerKeychain.delete(query) == errSecSuccess)
+}
+
+#if DEBUG
+  @Test(
+    "receipt keys round trip in a separate Keychain service",
+    .enabled(if: ProcessInfo.processInfo.environment["LEDGER_ATLAS_TEST_KEYCHAIN"] == "1"))
+  func realKeychainReceiptRoundTrip() throws {
+    try LedgerKeychain.withTestService {
+      try #require(!LedgerKeychain.usesMemory)
+      try #require(LedgerReceiptTrust.service.hasPrefix("com.praxstack.ledger-atlas.tests."))
+      try synchronizableReceiptTrustKeyRoundTrips()
+    }
+  }
+
+  @Test(
+    "legacy keys migrate in a separate Keychain service",
+    .enabled(if: ProcessInfo.processInfo.environment["LEDGER_ATLAS_TEST_KEYCHAIN"] == "1"))
+  func realKeychainReceiptMigration() throws {
+    try LedgerKeychain.withTestService {
+      try #require(!LedgerKeychain.usesMemory)
+      try #require(LedgerReceiptTrust.service.hasPrefix("com.praxstack.ledger-atlas.tests."))
+      try legacyReceiptTrustKeyMigratesToCurrentNamespace()
+    }
+  }
+#endif
 
 @Test("a current-schema ledger cannot be downgraded to the legacy v19 receipt generation")
 func currentV11RejectsLegacyReceiptGenerationDowngrade() throws {

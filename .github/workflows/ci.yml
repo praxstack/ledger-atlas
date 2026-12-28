@@ -94,8 +94,10 @@ jobs:
         env:
           XCODE_VERSION: ${{ vars.XCODE_VERSION }}
       - name: Import tests in a release build
+        env:
+          LEDGER_ATLAS_TEST_NO_ICLOUD: "1"
         run: >-
-          swift test -c release -Xswiftc -enable-testing --no-parallel
+          swift test -c release -Xswiftc -enable-testing -Xswiftc -DLEDGER_KEYCHAIN_TESTS --no-parallel
           --filter 'ObservedV19FullSchemaImportTests|ImportWorkspaceTests'
 
   swift:
@@ -151,6 +153,7 @@ jobs:
           }
         timeout-minutes: 30
         env:
+          LEDGER_ATLAS_TEST_KEYCHAIN: "1"
           LEDGER_ATLAS_TEST_ARTIFACTS: ${{ runner.temp }}/test-artifacts
       # A crashed test process (for example SIGSEGV) prints no test name or stack, so show
       # the newest crash report's faulting thread in the log.

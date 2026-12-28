@@ -1534,6 +1534,38 @@ func receiptKeyGoesToTheDeviceKeychainWhenChosen() throws {
   #expect(try LedgerReceiptKeyFile.read(account: account, in: directory) == nil)
 }
 
+@Test("the default device keys keep one value per account across concurrent opens")
+func defaultDeviceKeysAreInMemory() async throws {
+  try #require(LedgerKeychain.usesMemory)
+  #expect(LedgerReceiptTrust.service == "tests.receipts")
+  let account = CanonicalReceiptDigest.sha256(Data(UUID().uuidString.utf8))
+  let values = try await withThrowingTaskGroup(of: Data.self) { group in
+    for byte in UInt8(1)...8 {
+      group.addTask {
+        try LedgerReceiptTrust.DeviceKeys.live.add(Data(repeating: byte, count: 32), account)
+      }
+    }
+    var results = Set<Data>()
+    for try await value in group { results.insert(value) }
+    return results
+  }
+  #expect(values.count == 1)
+  var keys = LedgerReceiptTrust.DeviceKeys.live
+  #expect(try keys.accounts().contains(account))
+  #expect(try keys.read(account) == values.first)
+
+  // Move only this test's account. Other tests can be using the same store.
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  keys.accounts = { [account] }
+  try LedgerReceiptTrust.moveKeys(to: .appFiles, keychain: keys, directory: directory)
+  #expect(try keys.read(account) == nil)
+  #expect(try LedgerReceiptKeyFile.read(account: account, in: directory) == values.first)
+  try LedgerReceiptTrust.moveKeys(to: .deviceKeychain, keychain: keys, directory: directory)
+  #expect(try keys.read(account) == values.first)
+  try keys.delete(account)
+}
+
 /// An in-memory stand-in for the device-only Keychain.
 private final class FakeDeviceKeys {
   var items: [String: Data] = [:]
@@ -1648,12 +1680,9 @@ func secretStorageChoiceDefaultsToFiles() throws {
   let suite = "secret-storage-\(UUID().uuidString)"
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer { defaults.removePersistentDomain(forName: suite) }
-  let saved = LedgerSecretStorage.defaults
-  LedgerSecretStorage.defaults = defaults
-  defer { LedgerSecretStorage.defaults = saved }
-  #expect(LedgerSecretStorage.current == .appFiles)
-  LedgerSecretStorage.record(.deviceKeychain)
-  #expect(LedgerSecretStorage.current == .deviceKeychain)
+  #expect(LedgerSecretStorage.current(in: defaults) == .appFiles)
+  LedgerSecretStorage.record(.deviceKeychain, in: defaults)
+  #expect(LedgerSecretStorage.current(in: defaults) == .deviceKeychain)
   defaults.set("unknown", forKey: "ledger-atlas.secret-storage.v1")
-  #expect(LedgerSecretStorage.current == .appFiles)
+  #expect(LedgerSecretStorage.current(in: defaults) == .appFiles)
 }

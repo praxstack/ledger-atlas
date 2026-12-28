@@ -53,9 +53,10 @@ package enum LedgerReceiptTrust {
     return try storeNew(value, account: currentAccount)
   }
 
-  /// Where keys go when the Keychain can't hold them. Replaceable for tests only.
-  nonisolated(unsafe) package static var keyDirectory: () throws -> URL =
-    LedgerReceiptKeyFile.defaultDirectory
+  package static func keyDirectory() throws -> URL {
+    if let root = LedgerKeychain.testDirectory { return root.appendingPathComponent("Keys") }
+    return try LedgerReceiptKeyFile.defaultDirectory()
+  }
 
   /// The device-only key for `account`: from the place chosen in Settings first, then the other.
   private static func readLocal(account: String, directory: URL) throws -> Data? {
@@ -250,8 +251,7 @@ package enum LedgerReceiptTrust {
         kSecAttrAccount as String: account,
         kSecAttrSynchronizable as String: synchronizable,
       ]
-      let status = SecItemUpdate(
-        query as CFDictionary, [kSecValueData as String: key] as CFDictionary)
+      let status = LedgerKeychain.update(query, data: key)
       guard status == errSecSuccess else { throw LedgerReceiptTrustError.keychain(status) }
     }
     if try LedgerReceiptKeyFile.read(account: account, in: directory) != nil {
@@ -295,8 +295,10 @@ package enum LedgerReceiptTrust {
     /// Tests only, never in release builds: removes a ledger's key from this Mac, the way a
     /// new Mac or a wiped container has none.
     package static func removeKeyForTesting(account: String) throws {
-      try? LedgerReceiptKeyFile.remove(account: account, in: keyDirectory())
-      try? deleteLocal(account)
+      precondition(LedgerKeychain.usesMemory)
+      try LedgerReceiptKeyFile.remove(account: account, in: keyDirectory())
+      try deleteLocal(account)
+      try deleteKey(account, synchronizable: true)
     }
 
     /// Tests only, never in release builds: stores a known key for a receipt identity, so a
@@ -307,7 +309,8 @@ package enum LedgerReceiptTrust {
     }
 
     package static func installKeyForTesting(_ key: Data, account: String) throws -> Bool {
-      try storeLocal(key, account: account) == key
+      precondition(LedgerKeychain.usesMemory)
+      return try storeLocal(key, account: account) == key
     }
   #endif
 
@@ -326,7 +329,7 @@ package enum LedgerReceiptTrust {
       query[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny
     }
     var item: CFTypeRef?
-    let status = SecItemCopyMatching(query as CFDictionary, &item)
+    let status = LedgerKeychain.copyMatching(query, &item)
     // A build without the Keychain entitlement can hold no item there, so there is none to read.
     if status == errSecItemNotFound || status == errSecMissingEntitlement { return nil }
     guard status == errSecSuccess else { throw LedgerReceiptTrustError.keychain(status) }
@@ -346,14 +349,14 @@ package enum LedgerReceiptTrust {
       kSecAttrSynchronizable as String: true,
       kSecValueData as String: value,
     ]
-    var addStatus = SecItemAdd(attributes as CFDictionary, nil)
+    var addStatus = LedgerKeychain.add(attributes)
     // SwiftPM's unsigned test bundles do not have the iCloud Keychain entitlement. Keep the
     // local path usable only in DEBUG tests; a signed production build fails closed instead of
     // publishing a backup with a non-portable trust root.
     #if DEBUG
       if addStatus == errSecMissingEntitlement {
         attributes.removeValue(forKey: kSecAttrSynchronizable as String)
-        addStatus = SecItemAdd(attributes as CFDictionary, nil)
+        addStatus = LedgerKeychain.add(attributes)
       }
     #endif
     if addStatus == errSecSuccess { return value }
@@ -378,7 +381,7 @@ package enum LedgerReceiptTrust {
       kSecAttrSynchronizable as String: false,
       kSecValueData as String: value,
     ]
-    let status = SecItemAdd(attributes as CFDictionary, nil)
+    let status = LedgerKeychain.add(attributes)
     if status == errSecSuccess { return value }
     guard status == errSecDuplicateItem else { throw LedgerReceiptTrustError.keychain(status) }
     guard let existing = try read(account: account, synchronizable: nil) else {
@@ -397,7 +400,7 @@ package enum LedgerReceiptTrust {
       kSecMatchLimit as String: kSecMatchLimitAll,
     ]
     var items: CFTypeRef?
-    let status = SecItemCopyMatching(query as CFDictionary, &items)
+    let status = LedgerKeychain.copyMatching(query, &items)
     if status == errSecItemNotFound || status == errSecMissingEntitlement { return [] }
     guard status == errSecSuccess else { throw LedgerReceiptTrustError.keychain(status) }
     let rows = items as? [[String: Any]] ?? []
@@ -405,13 +408,17 @@ package enum LedgerReceiptTrust {
   }
 
   private static func deleteLocal(_ account: String) throws {
+    try deleteKey(account, synchronizable: false)
+  }
+
+  private static func deleteKey(_ account: String, synchronizable: Bool) throws {
     let query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: service,
       kSecAttrAccount as String: account,
-      kSecAttrSynchronizable as String: false,
+      kSecAttrSynchronizable as String: synchronizable,
     ]
-    let status = SecItemDelete(query as CFDictionary)
+    let status = LedgerKeychain.delete(query)
     guard status == errSecSuccess || status == errSecItemNotFound else {
       throw LedgerReceiptTrustError.keychain(status)
     }
@@ -483,7 +490,7 @@ package enum LedgerReceiptTrust {
     CanonicalReceiptDigest.hex(bytes)
   }
 
-  private static let service = "com.praxstack.ledger-atlas.receipt-integrity.v1"
+  package static var service: String { LedgerKeychain.receiptService }
   private static let currentNamespace = "v3"
   private static let legacyNamespace = "v2"
 }
