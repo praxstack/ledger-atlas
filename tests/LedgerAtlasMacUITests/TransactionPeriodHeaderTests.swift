@@ -158,6 +158,15 @@ func drawnHeadings(in list: NSTableView) -> [DrawnHeading] {
     }.sorted { $0.top < $1.top }
 }
 
+/// Asks the list's own delegate, so that no row off screen has to be made for the answer.
+@MainActor
+private func isHeading(_ row: Int, in list: NSTableView) -> Bool {
+  if let outline = list as? NSOutlineView, let item = outline.item(atRow: row) {
+    return outline.delegate?.outlineView?(outline, isGroupItem: item) ?? false
+  }
+  return list.delegate?.tableView?(list, isGroupRow: row) ?? false
+}
+
 /// What is wrong with the headings: only the day being read may leave its own place.
 @MainActor
 func misplacedHeadings(in list: NSTableView) -> [String] {
@@ -166,8 +175,7 @@ func misplacedHeadings(in list: NSTableView) -> [String] {
   let visible = scroll.contentView.convert(scroll.contentView.bounds, to: list)
   let top = visible.minY + scroll.contentInsets.top
   let current = (0..<list.numberOfRows).last { row in
-    list.rect(ofRow: row).minY <= top + 1
-      && (list.rowView(atRow: row, makeIfNecessary: true)?.isGroupRowStyle ?? false)
+    list.rect(ofRow: row).minY <= top + 1 && isHeading(row, in: list)
   }
   let wrong = drawn.filter { $0.row != current && ($0.row < 0 || $0.isPinned) }
   return wrong.map { "\($0), while the day being read is row \(current ?? -1), of \(drawn)" }
@@ -210,7 +218,7 @@ func octoberWindow(_ mounted: MountedRoot) async throws -> (window: NSWindow, li
     rootView: NavigationStack {
       LedgerBrowseList(
         transactions: october, hiddenIDs: [], accounts: ledger.accounts,
-        categories: ledger.categories, selectedIDs: .constant([]), copy: { _ in })
+        categories: ledger.categories, splitPurchases: [], selectedIDs: .constant([]), copy: { _ in })
     }.frame(width: 766, height: 600))
   window.makeKeyAndOrderFront(nil)
   func table(in view: NSView?) -> NSTableView? {
@@ -234,6 +242,9 @@ func octoberWindow(_ mounted: MountedRoot) async throws -> (window: NSWindow, li
   defer { window.close() }
   let scroll = try #require(list.enclosingScrollView)
   let clip = scroll.contentView
+
+  #expect((0..<list.numberOfRows).contains { isHeading($0, in: list) }, "the list has no headings")
+  #expect(!drawnHeadings(in: list).isEmpty, "no heading was found on screen")
 
   let start = clip.bounds.minY
   for step in 1...40 {
