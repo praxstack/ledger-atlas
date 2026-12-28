@@ -301,17 +301,17 @@ struct LedgerBrowserTests {
         account: n % 2 == 0 ? Self.cash : Self.bank)
     }
     var browser: LedgerBrowser?
-    let build = Self.workingTime { browser = LedgerBrowser(transactions: transactions) }
+    let build = try Self.workingTime { browser = LedgerBrowser(transactions: transactions) }
     let ledger = try #require(browser)
     var page: LedgerBrowsePage?
-    let firstPage = Self.workingTime { page = ledger.page(mode: .daily, pageIndex: 0) }
-    let filtered = Self.workingTime {
+    let firstPage = try Self.workingTime { page = ledger.page(mode: .daily, pageIndex: 0) }
+    let filtered = try Self.workingTime {
       _ = ledger.page(mode: .monthly, filter: .init(text: "note 7"), pageIndex: 3)
     }
-    let totals = Self.workingTime { _ = ledger.totals(mode: .daily, filter: .init(kinds: [.income])) }
+    let totals = try Self.workingTime { _ = ledger.totals(mode: .daily, filter: .init(kinds: [.income])) }
     let target = ledger.entries[87_654].id
     var position: Int?
-    let locate = Self.workingTime { position = ledger.pageIndex(of: target, mode: .daily) }
+    let locate = try Self.workingTime { position = ledger.pageIndex(of: target, mode: .daily) }
 
     #expect(page?.entries.count == LedgerBrowser.defaultPageSize)
     #expect(page?.pageCount == 1_000)
@@ -327,15 +327,15 @@ struct LedgerBrowserTests {
   }
 
   /// How long this thread worked on `body`, without the time it waited for a processor.
-  private static func workingTime(_ body: () throws -> Void) rethrows -> Duration {
-    func now() -> Duration {
+  private static func workingTime(_ body: () throws -> Void) throws -> Duration {
+    func now() throws -> Duration {
       var time = timespec()
-      clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+      try #require(clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time) == 0, "no processor clock")
       return .seconds(Int64(time.tv_sec)) + .nanoseconds(Int64(time.tv_nsec))
     }
-    let start = now()
+    let start = try now()
     try body()
-    return now() - start
+    return try now() - start
   }
 
   @Test("a split purchase is one row on its day, and every line counts in the totals")

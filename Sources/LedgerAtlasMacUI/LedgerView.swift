@@ -117,7 +117,8 @@ struct LedgerView: View {
           }
           LedgerBrowseList(
             transactions: transactions, hiddenIDs: hiddenIDs,
-            splitLineIDs: review == nil ? splitTransactionIDs : [], accounts: accounts,
+            splitLineIDs: review == nil ? splitTransactionIDs : [],
+            purchaseLineIDs: splitTransactionIDs, accounts: accounts,
             categories: categories, splitPurchases: review == nil ? splitPurchases : [],
             selectedIDs: $selectedIDs,
             copy: copy, tombstone: isEditing ? tombstone : nil,
@@ -543,7 +544,8 @@ struct LedgerView: View {
           guard let selectedID else { return }
           reopen([selectedID])
         }
-      } else {
+      } else if selectedID.map(splitTransactionIDs.contains) != true {
+        // A line of a split goes with its purchase, which is deleted from its own row.
         Button("Delete Transaction", role: .destructive) {
           guard let selectedID else { return }
           tombstone(selectedID)

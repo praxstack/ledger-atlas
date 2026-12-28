@@ -40,7 +40,7 @@ Source: `LedgerTheme.swift`. Every colour resolves for light, dark, and both Inc
 | `hairline` | black 8% | white 9% | Separators (22% / 26% with Increase Contrast) |
 | `inkQuiet`, `positiveQuiet`, `negativeQuiet` | their colour, faded only as far as 4.5:1 allows on the canvas, cards and the backdrop's colour field | same | The currency symbol and paise of a figure |
 | `fieldFill` | black 6% | white 10% | Fields, chips, segmented items |
-| `hoverFill` | black 4.5% | white 7% | Under a button or selectable row while the pointer is over it |
+| `hoverFill` | black 4.5% | white 7% | Under a button or selectable row while the pointer is over it. Not on a selected Transactions row, where both fills together leave text below 4.5:1 |
 | `washAccent`, `washPositive`, `washWarm` | `#5FD6DC` 16%, `#7FE3AE` 13%, `#FFC08A` 14.5% | `#1C8FB0` 34%, `#2CAA74` 19%, `#C45A30` 24% | The backdrop's three glows. Nothing under Increase Contrast. Their strength is capped: every text colour still reaches 4.5:1 anywhere on the field (`themeTextColoursStayReadableOverTheBackdrop`) |
 | `accent` | `#09747D` | `#4FC3CE` | Selection, focus, primary action |
 | `accentSoft` | accent 11% | accent 16% | Selected rows, provenance note |

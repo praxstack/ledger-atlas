@@ -82,7 +82,9 @@ struct LedgerCalendarMonth: View {
         HStack(spacing: LedgerTheme.Space.xs) {
           dayNumber(day.date)
           Spacer(minLength: 0)
-          if let total { figure(total) }
+          if let total, let figure = Self.figure(total, formatter: formatter) {
+            figureText(figure.text, figure.isIncome ? LedgerTheme.positive : LedgerTheme.ink)
+          }
         }
         // How the day's spending compares with the month's costliest day.
         if share > 0 {
@@ -170,14 +172,19 @@ struct LedgerCalendarMonth: View {
 
   /// The day's spending, or its money in when nothing was spent, shortened like a chart axis.
   /// The exact figures are in the day's own list, its tooltip and what VoiceOver says.
-  @ViewBuilder private func figure(_ total: LedgerBrowseTotal) -> some View {
-    if let expense = total.expense, expense.isPositive {
-      figureText(formatter.compactAxis(InsightsSurface.double(expense), unitCode: total.unitCode), LedgerTheme.ink)
-    } else if let income = total.income, income.isPositive {
-      figureText(
-        "+" + formatter.compactAxis(InsightsSurface.double(income), unitCode: total.unitCode),
-        LedgerTheme.positive)
+  /// Spending is negative on a day with more refunded than spent.
+  static func figure(_ total: LedgerBrowseTotal, formatter: LedgerDisplayFormatter)
+    -> (text: String, isIncome: Bool)?
+  {
+    if let expense = total.expense.map(InsightsSurface.double), expense != 0 {
+      return (formatter.compactAxis(expense, unitCode: total.unitCode), false)
     }
+    if let income = total.income, income.isPositive {
+      return (
+        "+" + formatter.compactAxis(InsightsSurface.double(income), unitCode: total.unitCode), true
+      )
+    }
+    return nil
   }
 
   private func figureText(_ text: String, _ color: Color) -> some View {

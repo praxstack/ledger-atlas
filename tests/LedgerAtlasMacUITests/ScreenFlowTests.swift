@@ -338,6 +338,20 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) asy
   #expect(!other.contains("today"))
 }
 
+@MainActor
+@Test func aCalendarDayWithMoreRefundedThanSpentShowsIt() throws {
+  let formatter = LedgerDisplayFormatter(locale: Locale(identifier: "en_IN"))
+  func figure(in income: String, out expense: String) throws -> String? {
+    let total = LedgerBrowseTotal(
+      unitCode: "INR", income: try ExactDecimal(income), expense: try ExactDecimal(expense))
+    return LedgerCalendarMonth.figure(total, formatter: formatter)?.text
+  }
+  #expect(try figure(in: "0", out: "-450") == "\u{2212}₹450")
+  #expect(try figure(in: "90", out: "450") == "₹450")
+  #expect(try figure(in: "90", out: "0") == "+₹90")
+  #expect(try figure(in: "0", out: "0") == nil)
+}
+
 // MARK: - Accounts
 
 @Test func theTotalsLeadWithTheCurrencyMostAccountsUse() throws {

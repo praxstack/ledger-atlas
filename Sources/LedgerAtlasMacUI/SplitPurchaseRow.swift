@@ -86,7 +86,7 @@ struct SplitLineRow: View {
 
   var body: some View {
     let category = categoryNames[line.categoryID] ?? "Category"
-    let title = line.description ?? category
+    let title = line.description.map(formatter.figure) ?? category
     let detail = line.description == nil ? nil : category
     HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.s) {
       LedgerColorKey(LedgerTheme.paletteColor(for: category))

@@ -140,6 +140,7 @@ private final class ListedLedger {
   var transactions: [LedgerTransactionSnapshot]
   var splits: [LedgerSplitPurchase] = []
   var splitLineIDs: Set<String> = []
+  var purchaseLineIDs: Set<String> = []
   var selectedIDs: Set<String> = []
   var deletedEntries: [String] = []
   var deletedSplits: [String] = []
@@ -154,7 +155,7 @@ private struct ListedLedgerView: View {
     NavigationStack {
       LedgerBrowseList(
         transactions: ledger.transactions, hiddenIDs: [], splitLineIDs: ledger.splitLineIDs,
-        accounts: [], categories: [], splitPurchases: ledger.splits,
+        purchaseLineIDs: ledger.purchaseLineIDs, accounts: [], categories: [], splitPurchases: ledger.splits,
         selectedIDs: $ledger.selectedIDs, copy: { _ in },
         tombstone: { ledger.deletedEntries.append($0) },
         closeSplit: { ledger.deletedSplits.append($0.id) })
@@ -231,6 +232,31 @@ private func ledgerTable(in view: NSView?) -> NSTableView? {
   try list.pressDelete()
   #expect(list.ledger.deletedEntries.isEmpty)
   #expect(list.ledger.deletedSplits == [purchaseID])
+}
+
+/// In To Review the lines of a split are rows, and deleting one would delete the whole purchase.
+@MainActor
+@Test func deleteLeavesALineOfASplitInToReviewAlone() throws {
+  let line = try expense("1", day: 2, amount: "60", purchase: purchaseID)
+  let other = try expense("3", day: 1, amount: "5")
+  let list = try ListWindow([line, other])
+  defer { list.window.close() }
+  list.ledger.purchaseLineIDs = [line.id]
+  pump(0.6)
+  list.ledger.selectedIDs = [line.id]
+  pump(0.6)
+  try list.pressDelete()
+  #expect(list.ledger.deletedEntries.isEmpty && list.ledger.deletedSplits.isEmpty)
+  #expect(list.ledger.selectedIDs == [line.id])
+}
+
+@MainActor
+@Test func hidingLaterEntriesDropsAPickedLaterDay() throws {
+  let today = try SourceLocalDate(year: 2026, month: 2, day: 3)
+  let later = try SourceLocalDate(year: 2026, month: 2, day: 4)
+  #expect(LedgerBrowseList.day(later, hidingAfter: today) == nil)
+  #expect(LedgerBrowseList.day(today, hidingAfter: today) == today)
+  #expect(LedgerBrowseList.day(nil, hidingAfter: today) == nil)
 }
 
 /// Going to another month leaves the selection behind: Delete must not remove what isn't shown.

@@ -39,6 +39,9 @@ struct LedgerBrowseList: View {
   let hiddenIDs: Set<String>
   /// Lines of `splitPurchases`: counted in every total, but not rows of their own.
   var splitLineIDs: Set<String> = []
+  /// Lines of any split purchase, also where they are rows of their own, as in To Review. Deleting
+  /// one would delete its purchase.
+  var purchaseLineIDs: Set<String> = []
   let accounts: [LedgerAccount]
   let categories: [LedgerCategory]
   let splitPurchases: [LedgerSplitPurchase]
@@ -379,7 +382,8 @@ struct LedgerBrowseList: View {
       periodName: filter.month.map { String(format: "%04d-%02d", $0.year, $0.month) } ?? "all-time",
       message: LedgerViewCSV.message(
         period: filter.month.map(formatter.monthTitle), isFiltered: filter.isActive,
-        hidesLater: hidesLater)
+        // With one day picked the file holds that day alone.
+        hidesLater: hidesLater && filter.day == nil)
     ) {
       let byID = Dictionary(
         transactions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -658,7 +662,9 @@ struct LedgerBrowseList: View {
   }
 
   private func entryRow(_ entry: LedgerBrowseEntry) -> some View {
-    LedgerHoverReader(outset: LedgerTheme.Space.xs) { hovered in
+    LedgerHoverReader(
+      outset: LedgerTheme.Space.xs, isSelected: selectedIDs.contains(entry.id)
+    ) { hovered in
       row(entry, hovered: hovered)
     }
     .modifier(QuietRowInks(isQuiet: hasQuietSelection))
@@ -697,7 +703,7 @@ struct LedgerBrowseList: View {
   /// Delete, or Restore for a deleted entry. On a row that is part of a larger selection it acts
   /// on the whole selection, as a context menu does everywhere on the Mac; that asks first.
   @ViewBuilder private func deleteOrRestore(_ entry: LedgerBrowseEntry) -> some View {
-    let changeable = changeableIDs
+    let deletable = deletableIDs
     let several = selectedIDs.count > 1 && selectedIDs.contains(entry.id)
     if entry.lifecycle == .tombstoned {
       if let reopen {
@@ -709,11 +715,11 @@ struct LedgerBrowseList: View {
               }.map(\.id) : [entry.id])
         }
       }
-    } else if splitLineIDs.contains(entry.id) {
+    } else if !canDelete(entry.id) {
       EmptyView()
     } else if several, let bulkEdit {
-      Button("Delete \(changeable.count) transactions…", role: .destructive) {
-        bulkEdit(.delete, changeable)
+      Button("Delete \(deletable.count) transactions…", role: .destructive) {
+        bulkEdit(.delete, deletable)
       }
     } else if let tombstone {
       Button("Delete transaction", role: .destructive) { tombstone(entry.id) }
@@ -725,12 +731,19 @@ struct LedgerBrowseList: View {
   /// its split; changing that line would change the split.
   private var changeableIDs: [String] { selectedIDs.filter { !splitLineIDs.contains($0) } }
 
+  private func canDelete(_ id: String) -> Bool {
+    !splitLineIDs.contains(id) && !purchaseLineIDs.contains(id)
+  }
+
+  private var deletableIDs: [String] { selectedIDs.filter(canDelete) }
+
   /// The Delete key: one entry goes at once, with Undo Delete under the list; several ask first.
   private func deleteSelection() {
     if selectedIDs.count > 1 {
-      bulkEdit?(.delete, changeableIDs)
+      let deletable = deletableIDs
+      if !deletable.isEmpty { bulkEdit?(.delete, deletable) }
     } else if let selectedEntry, selectedEntry.lifecycle == .active {
-      guard !splitLineIDs.contains(selectedEntry.id) else { return }
+      guard canDelete(selectedEntry.id) else { return }
       tombstone?(selectedEntry.id)
     } else if let selectedSplit {
       closeSplit?(selectedSplit)
@@ -1006,8 +1019,10 @@ struct LedgerBrowseList: View {
     .disabled(tags.isEmpty)
     .help("Remove a tag from the selected entries")
     .accessibilityLabel("Remove tag")
-    Button("Delete…", role: .destructive) { bulkEdit(.delete, ids) }
+    let deletable = deletableIDs
+    Button("Delete…", role: .destructive) { bulkEdit(.delete, deletable) }
       .fixedSize()
+      .disabled(deletable.isEmpty)
       .help("Delete the selected entries. You can bring them back.")
       .accessibilityLabel("Delete selected entries")
   }
@@ -1049,13 +1064,21 @@ struct LedgerBrowseList: View {
 
   private func toggleLater() {
     // A selected entry is always shown, so hiding the later ones lets go of them first.
-    if showsLater, let today {
+    if !hidesLater, let today {
       selectedIDs = selectedIDs.filter { id in
         browser.entry(id: id).map { $0.occurredAt.date <= today } ?? false
       }
       if selectedIDs.isEmpty, let date = selectedDate, date > today { selectedSplitID = nil }
+      filter.day = Self.day(filter.day, hidingAfter: today)
     }
-    showsLater.toggle()
+    showsLater = hidesLater
+  }
+
+  /// A picked day after today is shown whatever the setting, so hiding the later ones drops it.
+  static func day(_ picked: SourceLocalDate?, hidingAfter today: SourceLocalDate)
+    -> SourceLocalDate?
+  {
+    picked.flatMap { $0 > today ? nil : $0 }
   }
 
   /// Every entry this view matches, also those not listed yet (⌘A selects the rows).
