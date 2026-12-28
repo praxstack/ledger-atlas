@@ -11,7 +11,7 @@ struct TransactionRow<Actions: View>: View {
   let name: String
   /// The category, or what stands in its place.
   var filing: String? = nil
-  /// The colour keys of a split payment's categories.
+  /// The colour keys of a split payment's categories; the first five show.
   var keys: [Color] = []
   var account = ""
   var tags: [String] = []
@@ -103,7 +103,7 @@ struct TransactionRow<Actions: View>: View {
   @ViewBuilder private var colourKeys: some View {
     if !keys.isEmpty {
       HStack(spacing: LedgerTheme.Space.xxs) {
-        ForEach(Array(keys.prefix(4).enumerated()), id: \.offset) { LedgerColorKey($0.element) }
+        ForEach(Array(keys.prefix(5).enumerated()), id: \.offset) { LedgerColorKey($0.element) }
       }
     }
   }
