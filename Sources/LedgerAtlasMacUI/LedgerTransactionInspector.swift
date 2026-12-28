@@ -6,11 +6,14 @@ import UniformTypeIdentifiers
 /// notes and tags, and where the entry came from.
 struct LedgerTransactionInspector: View {
   let entry: LedgerBrowseEntry?
+  /// The selected split purchase, shown whole with its lines when no entry is selected.
+  var purchase: LedgerSplitPurchase? = nil
   let accountNames: [String: String]
   let categoryNames: [String: String]
   let tagNames: [String: String]
   /// Opens the entry's edit form; nil while the ledger is read-only.
   var edit: ((String) -> Void)? = nil
+  var editSplit: ((LedgerSplitPurchase) -> Void)? = nil
   @Environment(\.ledgerFormatter) private var formatter
   @Environment(\.ledgerAttachReceipt) private var attachReceipt
 
@@ -18,6 +21,9 @@ struct LedgerTransactionInspector: View {
     ScrollView {
       if let entry {
         details(entry)
+          .padding(LedgerTheme.Space.xl)
+      } else if let purchase {
+        details(purchase)
           .padding(LedgerTheme.Space.xl)
       } else {
         VStack(spacing: LedgerTheme.Space.s) {
@@ -104,17 +110,7 @@ struct LedgerTransactionInspector: View {
           .accessibilityLabel("Edit this transaction")
       }
 
-      if let note = entry.note, !note.isEmpty {
-        VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
-          Text("Note").font(LedgerTheme.Typeface.captionEmphasis).foregroundStyle(LedgerTheme.inkSecondary)
-          Text(note)
-            .font(LedgerTheme.Typeface.body)
-            .foregroundStyle(LedgerTheme.ink)
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        .accessibilityElement(children: .combine)
-      }
+      if let note = entry.note, !note.isEmpty { noteText(note) }
 
       if let attachReceipt, entry.lifecycle == .active {
         InspectorReceiptDrop { attachReceipt($0, entry.id) }
@@ -129,6 +125,72 @@ struct LedgerTransactionInspector: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(LedgerTheme.accentSoft, in: .rect(cornerRadius: LedgerTheme.Radius.group))
     }
+  }
+
+  private func details(_ purchase: LedgerSplitPurchase) -> some View {
+    let spent = SplitPurchaseRow.spent(purchase)
+    let when = purchase.occurredAt.localDateTime
+    return VStack(alignment: .leading, spacing: LedgerTheme.Space.l) {
+      VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
+        HStack(spacing: LedgerTheme.Space.m) {
+          LedgerIconTile(
+            .symbol("square.split.2x1"), swatch: LedgerTheme.swatch(for: SplitPurchaseRow.kindName),
+            size: 36)
+          VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
+            Text(SplitPurchaseRow.title(purchase))
+              .font(LedgerTheme.Typeface.cardTitle)
+              .foregroundStyle(LedgerTheme.ink)
+              .lineLimit(2)
+            Text("\(SplitPurchaseRow.kindName), \(ledgerCount(purchase.lines.count, "part", "parts"))")
+              .font(LedgerTheme.Typeface.caption)
+              .foregroundStyle(LedgerTheme.inkSecondary)
+          }
+        }
+        ViewThatFits(in: .horizontal) {
+          MoneyText(spent, size: .hero, sign: .always)
+          MoneyText(spent, size: .large, sign: .always)
+        }
+      }
+      .accessibilityElement(children: .combine)
+
+      VStack(spacing: 0) {
+        ForEach(purchase.lines, id: \.id) { line in
+          if line.id != purchase.lines.first?.id { Divider().overlay(LedgerTheme.hairlineSoft) }
+          SplitLineRow(line: line, categoryNames: categoryNames)
+            .padding(.horizontal, LedgerTheme.Space.m)
+            .padding(.vertical, LedgerTheme.Space.s)
+        }
+      }
+      .ledgerGroupBox()
+
+      VStack(spacing: 0) {
+        row("Date", formatter.date(when.date, style: .full))
+        Divider().overlay(LedgerTheme.hairlineSoft)
+        row("Time", String(format: "%02d:%02d", when.hour, when.minute))
+        Divider().overlay(LedgerTheme.hairlineSoft)
+        row("Account", accountNames[purchase.accountID] ?? "")
+      }
+      .ledgerGroupBox()
+
+      if let editSplit {
+        Button("Edit split…") { editSplit(purchase) }
+          .buttonStyle(LedgerSecondaryButtonStyle())
+      }
+
+      if let note = purchase.note, !note.isEmpty { noteText(note) }
+    }
+  }
+
+  private func noteText(_ note: String) -> some View {
+    VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
+      Text("Note").font(LedgerTheme.Typeface.captionEmphasis).foregroundStyle(LedgerTheme.inkSecondary)
+      Text(note)
+        .font(LedgerTheme.Typeface.body)
+        .foregroundStyle(LedgerTheme.ink)
+        .textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    .accessibilityElement(children: .combine)
   }
 
   private func row(_ label: String, _ value: String) -> some View {
