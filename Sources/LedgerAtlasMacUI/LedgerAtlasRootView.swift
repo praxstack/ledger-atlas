@@ -1033,7 +1033,14 @@ public struct LedgerAtlasRootView: View {
       }
     }
     RunLoop.main.add(giveUp, forMode: .common)
-    saveBackup()
+    // From the run loop, as a button press is: called from this task it would hold the main queue
+    // while the save window, another process, needs it.
+    await withCheckedContinuation { done in
+      RunLoop.main.perform {
+        MainActor.assumeIsolated { saveBackup() }
+        done.resume()
+      }
+    }
     giveUp.invalidate()
     for _ in 0..<100 where lifecycleMessage == nil && journey.lastFailure == nil {
       try? await Task.sleep(for: .milliseconds(200))
