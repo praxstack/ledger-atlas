@@ -194,9 +194,14 @@ public struct ExactDecimal: Sendable, CustomStringConvertible, Codable, Hashable
       let whole = try? divided(by: ExactDecimal("1"), scale: 6, rounding: .halfEven)
     else { return self }
     if whole.sign == 0 { return whole }
-    guard let tail = try? subtracting(whole), let limit = try? ExactDecimal("0.00000000001"),
-      tail >= limit.negated(), tail <= limit
-    else { return self }
+    // The error of a binary fraction grows with the amount, so the limit does too.
+    guard let tail = try? subtracting(whole), let least = try? ExactDecimal("0.00000000001") else {
+      return self
+    }
+    let size = whole.isNegative ? whole.negated() : whole
+    let share = (try? size.multiplied(by: ExactDecimal("0.00000000000001"))) ?? least
+    let limit = max(share, least)
+    guard tail >= limit.negated(), tail <= limit else { return self }
     return whole
   }
 
