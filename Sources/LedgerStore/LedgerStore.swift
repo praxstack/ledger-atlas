@@ -77,6 +77,7 @@ public final class LedgerStore {
   }
 
   public enum Error: Swift.Error, Equatable, Sendable {
+    case backupDestinationExists
     case backupPublicationCompleted
     case incompatibleCanonicalStore
     case categoryCycleDetected
@@ -2493,8 +2494,10 @@ public final class LedgerStore {
     try validateBoundPath()
     let parentURL = destination.deletingLastPathComponent()
     let leaf = destination.lastPathComponent
+    // A save panel grants just the file. Search lets us bind the folder for openat,
+    // identity checks, cleanup and fsync without asking to read its contents.
     let parentDescriptor = Darwin.open(
-      parentURL.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+      parentURL.path, O_SEARCH | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
     guard parentDescriptor >= 0, !leaf.isEmpty, leaf != ".", leaf != ".." else {
       if parentDescriptor >= 0 { Darwin.close(parentDescriptor) }
       throw Error.incompatibleCanonicalStore
@@ -2731,7 +2734,10 @@ public final class LedgerStore {
       parentDescriptor, destinationLeaf,
       O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
       mode_t(S_IRUSR | S_IWUSR))
-    guard destination >= 0 else { throw fileFailure(errno) }
+    guard destination >= 0 else {
+      let code = errno
+      throw code == EEXIST ? Error.backupDestinationExists : fileFailure(code)
+    }
     var destinationIdentity = stat()
     guard fstat(destination, &destinationIdentity) == 0,
       isSafeCanonicalFile(destinationIdentity)

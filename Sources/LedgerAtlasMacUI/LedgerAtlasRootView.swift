@@ -830,8 +830,7 @@ public struct LedgerAtlasRootView: View {
       try LedgerPortablePackageFile.publish(file, to: destination)
       lifecycleMessage = Self.recoveryKeySavedMessage
     } catch LedgerPortablePackageFile.Error.destinationExists {
-      journey.recordFailure(
-        "A file with that name is already there, and it wasn't replaced. Choose another name.")
+      journey.recordFailure(Self.destinationExistsMessage)
     } catch {
       journey.recordFailure("The recovery key could not be saved there. Choose another place.")
     }
@@ -1680,7 +1679,11 @@ public struct LedgerAtlasRootView: View {
     }
   }
 
+  private static let destinationExistsMessage =
+    "A file with that name is already there, and it wasn't replaced. Choose another name."
+
   package static func backupFailureMessage(for error: any Swift.Error) -> String {
+    if error as? LedgerStore.Error == .backupDestinationExists { return destinationExistsMessage }
     if error as? LedgerStore.Error == .backupPublicationCompleted {
       return
         "Backup was published, but durability or final validation did not finish. Verify the destination before retrying."
