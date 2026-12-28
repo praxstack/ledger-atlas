@@ -194,7 +194,7 @@ func drawnHeadings(in list: NSTableView) -> [DrawnHeading] {
 
 /// Asks the list's own delegate, so that no row off screen has to be made for the answer.
 @MainActor
-private func isHeading(_ row: Int, in list: NSTableView) -> Bool {
+func isHeading(_ row: Int, in list: NSTableView) -> Bool {
   if let outline = list as? NSOutlineView, let item = outline.item(atRow: row) {
     return outline.delegate?.outlineView?(outline, isGroupItem: item) ?? false
   }
@@ -253,6 +253,14 @@ func mainTable(in window: NSWindow) -> NSTableView? {
   }
   return window.contentView.map(scrollViews)?.filter { $0.documentView is NSTableView }
     .max { $0.frame.width < $1.frame.width }?.documentView as? NSTableView
+}
+
+/// The row at the top edge and how far it is scrolled past it.
+@MainActor
+func placeAtTop(of list: NSTableView) -> (row: Int, offset: CGFloat) {
+  let top = list.enclosingScrollView?.contentView.bounds.minY ?? 0
+  let row = list.row(at: NSPoint(x: list.bounds.midX, y: max(top, 0)))
+  return (row, row >= 0 ? top - list.rect(ofRow: row).minY : top)
 }
 
 /// Scrolling keeps the day being read at the top, and only that one: with the wheel, a page at a
@@ -320,9 +328,13 @@ func mainTable(in window: NSWindow) -> NSTableView? {
       let target = list.rect(ofRow: heading).minY - gap - scroll.contentInsets.top
       clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: target))
       scroll.reflectScrolledClipView(clip)
+      let before = placeAtTop(of: list)
       try await Task.sleep(for: .milliseconds(400))
       check("row \(heading) \(gap) points below the top")
-      #expect(abs(clip.bounds.minY - target) <= 1, "the list went to \(clip.bounds.minY)")
+      let after = placeAtTop(of: list)
+      #expect(
+        before.row == after.row && abs(before.offset - after.offset) <= 1,
+        "the list went from \(before) to \(after)")
     }
   }
 
