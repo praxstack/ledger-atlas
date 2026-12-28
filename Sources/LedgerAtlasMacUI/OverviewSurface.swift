@@ -13,6 +13,8 @@ struct OverviewSurface: View {
   let settings: LedgerProductSettings
   /// The person's calendar day; a new one rebuilds the figures, as entries fall due.
   let today: SourceLocalDate
+  /// Nil while exchange rates are off.
+  var rates: LedgerExchangeRates? = nil
   let show: (AppDestination) -> Void
   /// When the ledger was last backed up, once it is time to again (#289); nil otherwise.
   var backupDue: String? = nil
@@ -61,7 +63,7 @@ struct OverviewSurface: View {
       if let model {
         VStack(spacing: LedgerTheme.Space.xxl) {
           if let backupDue { backupNotice(backupDue) }
-          NetWorthHero(model: model, monthPhrase: phrase(model))
+          NetWorthHero(model: model, rates: rates, monthPhrase: phrase(model))
           // Three columns from about 890 pt of content width, two from about 630, else one.
           ViewThatFits(in: .horizontal) {
             HStack(alignment: .top, spacing: LedgerTheme.Space.l) {
@@ -232,6 +234,7 @@ private enum NetWorthRange: Int, CaseIterable, Identifiable {
 /// no card around it (DESIGN.md, "One hero per screen").
 private struct NetWorthHero: View {
   let model: OverviewModel
+  let rates: LedgerExchangeRates?
   /// "this month", or "in October" when the latest entries are from another month.
   let monthPhrase: String
   @State private var chosenRange: NetWorthRange = .year
@@ -276,6 +279,14 @@ private struct NetWorthHero: View {
             Text(notCounted)
               .font(LedgerTheme.Typeface.caption)
               .foregroundStyle(LedgerTheme.inkTertiary)
+          }
+          if let all = OverviewWording.withOtherCurrencies(
+            model, rates: rates, formatter: formatter)
+          {
+            Text(all)
+              .font(LedgerTheme.Typeface.caption)
+              .foregroundStyle(LedgerTheme.inkSecondary)
+              .fixedSize(horizontal: false, vertical: true)
           }
         }
         Spacer(minLength: LedgerTheme.Space.s)

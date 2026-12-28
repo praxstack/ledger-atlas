@@ -62,6 +62,7 @@ public struct MoneyText: View {
 
   @Environment(\.ledgerFormatter) private var formatter
   @Environment(\.ledgerAmountColors) private var amountColors
+  @Environment(\.backgroundProminence) private var prominence
   /// The hero figure is larger than any macOS text style, so its size scales with Large Title.
   @ScaledMetric(relativeTo: .largeTitle) private var heroPointSize = LedgerTheme.Typeface.heroPointSize
 
@@ -91,6 +92,9 @@ public struct MoneyText: View {
   /// The figure's colour and its quiet partner (symbol, paise). Both are theme tokens, so they
   /// follow Increase Contrast.
   private func palette(for parts: MoneyParts) -> (main: Color, quiet: Color) {
+    // On a selected row's strong fill no other colour can be read; the sign still tells money in
+    // from money out.
+    if prominence == .increased { return (LedgerTheme.onSelection, LedgerTheme.onSelection) }
     let ink = (LedgerTheme.ink, LedgerTheme.inkQuiet)
     switch tone {
     case .neutral: return ink

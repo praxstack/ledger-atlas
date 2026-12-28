@@ -106,6 +106,19 @@ passcode itself) and the keys that let the app check its own import receipts.
 - Either way they stay on this Mac. They are never inside a ledger or a backup file.
 - The app lock hides the open ledger. It does not encrypt ledger files on disk.
 
+## Exchange rates
+
+Ledger Atlas doesn't go online unless you ask it to. If you keep accounts in several currencies,
+**Settings › Dates and numbers › Update exchange rates** can be set to **Only when I ask**, **Every
+day**, **Every week** or **Every month**. It is **Off** to begin with.
+
+- When it is on, the app downloads the European Central Bank's public list of daily rates from
+  `ecb.europa.eu`. Like any website, the bank sees your internet address. Nothing about you or
+  your ledger is sent, and the list is the same for everyone.
+- Overview then also shows about how much everything is worth together, with the day of the rates.
+- It is only an estimate on screen. Entries, balances, reports and exports never change.
+- Turning it off also forgets the downloaded rates.
+
 ## Backups
 
 On the **Backup** screen:

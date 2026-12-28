@@ -101,32 +101,33 @@ import Testing
   #expect(leaks.isEmpty, "ledger data was written outside the ledger's folder: \(leaks)")
 }
 
-/// Leaving the device: the signed app's and widget's sandboxes have no outgoing-network
-/// entitlement, so macOS refuses any connection they try to make. The one incoming one is the
-/// app's Local Web Access server.
+/// Leaving the device: macOS refuses any connection the widget tries to make. The app may connect
+/// out only for exchange rates, which are off until the person turns them on (ADR 0016); the code
+/// checks below hold it to that. The incoming one is the app's Local Web Access server.
 @Test(arguments: ["LedgerAtlas.entitlements", "LedgerAtlasWidget.entitlements"])
-func theAppCannotOpenNetworkConnections(_ file: String) throws {
+func onlyTheAppMayConnectOut(_ file: String) throws {
   let url = repositoryRoot().appendingPathComponent(file)
   let data = try Data(contentsOf: url)
   let entitlements = try #require(
     try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
   #expect(entitlements["com.apple.security.app-sandbox"] as? Bool == true, "\(file): sandbox off")
-  #expect(entitlements["com.apple.security.network.client"] == nil, "\(file): may connect out")
   var allowed: Set<String> = ["com.apple.security.app-sandbox", "com.apple.security.application-groups"]
   if file == "LedgerAtlas.entitlements" {
     allowed.formUnion([
       "com.apple.security.files.user-selected.read-write",
       "com.apple.security.files.bookmarks.app-scope", "com.apple.security.network.server",
+      "com.apple.security.network.client",
     ])
   }
   #expect(Set(entitlements.keys).subtracting(allowed).isEmpty, "\(file): new entitlements, review them")
 }
 
-/// Leaving the device, in the code: only the phone and iPad view's server touches the network
-/// (ADR 0013). It listens on one address, loopback or the Mac's private home-network address,
-/// never on every address, and drops connections from anywhere but this Mac and private
-/// home-network addresses. The address rules themselves are tested in LedgerWebTests.
-@Test func onlyTheWebPortalUsesTheNetwork() throws {
+/// Leaving the device, in the code: only the phone and iPad view's server (ADR 0013) and the
+/// exchange rate download (ADR 0016) touch the network. The server listens on one address,
+/// loopback or the Mac's private home-network address, never on every address, and drops
+/// connections from anywhere but this Mac and private home-network addresses. The address rules
+/// themselves are tested in LedgerWebTests.
+@Test func onlyTheWebPortalAndTheExchangeRatesUseTheNetwork() throws {
   let networkAPIs = [
     "URLSession", "URLRequest", "NWConnection(", "NWListener", "NWBrowser", "CFSocket",
     "CFStream", "socket(", "import Network", "WKWebView", "NSURLConnection",
@@ -137,7 +138,52 @@ func theAppCannotOpenNetworkConnections(_ file: String) throws {
       if !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") { users.insert(file) }
     }
   }
-  #expect(users == ["LedgerWebPortal.swift"], "network code outside the web portal: \(users)")
+  #expect(
+    users == ["LedgerWebPortal.swift", "ExchangeRateFeed.swift"],
+    "network code outside the web portal and the exchange rates: \(users)")
+  // `Data(contentsOf:)` on a web address connects too, and can't be told from reading a file. So
+  // every web address in shipped code is listed here, by file and host, with what it is for.
+  let expectedHosts: Set<String> = [
+    "ExchangeRateFeed.swift www.ecb.europa.eu",
+    // Links that open in the person's browser.
+    "AboutSurface.swift github.com", "AboutSurface.swift x.com",
+    "AboutSurface.swift www.linkedin.com", "AboutSurface.swift prax-portfolio-one.vercel.app",
+    // Names of file formats; nothing is fetched from them.
+    "XLSXWorkbook.swift schemas.openxmlformats.org",
+    // Parsing a request's path, and the Mac's own address for the phone and iPad.
+    "LedgerWebRoute.swift localhost", "LedgerWebGate.swift localhost", "LedgerWebGate.swift ",
+  ]
+  let webAddress = try Regex(#"https?://([^"/\\\s]*)"#, as: (Substring, Substring).self)
+  var hosts: Set<String> = []
+  for (file, lines) in try shippedSources() {
+    for line in lines where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+      for match in line.matches(of: webAddress) { hosts.insert("\(file) \(match.output.1)") }
+    }
+  }
+  #expect(hosts == expectedHosts, "web addresses in shipped code changed, review them: \(hosts)")
+  let feed = try #require(try shippedSources().first { $0.0 == "ExchangeRateFeed.swift" })
+  let addresses = feed.1.joined(separator: "\n").matches(of: try Regex(#"https?://[^"\s]+"#))
+    .map { String($0.0) }
+  // Written out here, so changing the address in the app alone fails.
+  #expect(
+    addresses == ["https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"],
+    "the rates have one address: \(addresses)")
+  // The request carries nothing of the person's: it takes no arguments and has no body.
+  #expect(feed.1.contains { $0.contains("static func download() async throws -> Data") })
+  #expect(!feed.1.contains { $0.contains("httpBody") || $0.contains("httpMethod") })
+  // macOS fills in these two by itself, with the app's name and the person's languages.
+  for header in ["\"Mozilla/5.0\", forHTTPHeaderField: \"User-Agent\"", "\"en\", forHTTPHeaderField: \"Accept-Language\""] {
+    #expect(feed.1.contains { $0.contains(header) }, "the request no longer fixes \(header)")
+  }
+  let calls = try shippedSources().flatMap { file, lines in
+    lines.filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.flatMap { line in
+      Array(repeating: file, count: line.components(separatedBy: "ExchangeRateFeed.").count - 1)
+    }
+  }
+  #expect(calls == ["LedgerAtlasRootView.swift"], "only the updater may start a download: \(calls)")
+  #expect(
+    feed.1.filter { $0.contains("session.") && !$0.contains("invalidateAndCancel") }.count == 1,
+    "the feed makes one request")
   let portal = try #require(try shippedSources().first { $0.0 == "LedgerWebPortal.swift" })
   let source = portal.1.joined(separator: "\n")
   #expect(source.contains("host = .loopback"), "This Mac only no longer binds to loopback")
@@ -355,18 +401,19 @@ private func repositoryRoot() -> URL {
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 }
 
-/// Every Swift file the app ships: the app, its UI, the widget, the core and the store. The
+/// Every source file the app ships, from every module the app and the widget link. The
 /// command-line tools are left out: printing is their job.
 private func shippedSources() throws -> [(String, [String])] {
   let modules = [
     "LedgerAtlasMac", "LedgerAtlasMacUI", "LedgerAtlasWidget", "LedgerCore", "LedgerStore", "LedgerWeb",
+    "MMImport", "LedgerAdapterSemantics", "CSQLite",
   ]
   var result: [(String, [String])] = []
   for module in modules {
     let folder = repositoryRoot().appendingPathComponent("Sources/\(module)")
     let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)
     while let file = files?.nextObject() as? URL {
-      guard file.pathExtension == "swift" else { continue }
+      guard ["swift", "c", "h"].contains(file.pathExtension) else { continue }
       result.append(
         (file.lastPathComponent,
          try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")))

@@ -44,6 +44,9 @@ public enum LedgerTheme {
   /// The single accent: selection, focus and the one primary action per surface.
   public static let accent = dynamic(light: 0x09747D, dark: 0x4FC3CE, highContrastLight: 0x005A62, highContrastDark: 0x7FDDE6)
   public static let onAccent = dynamic(light: 0xFFFFFF, dark: 0x062024)
+  /// Text and symbols on the system's own fill for a selected list row, which is the person's
+  /// accent colour in both looks (see `ledgerRowInk`). AppKit's colour, made for that fill.
+  public static let onSelection = Color(nsColor: .alternateSelectedControlTextColor)
   public static let accentSoft = dynamic(
     light: 0x09747D, dark: 0x4FC3CE, lightAlpha: 0.11, darkAlpha: 0.16,
     highContrastLightAlpha: 0.2, highContrastDarkAlpha: 0.26)
