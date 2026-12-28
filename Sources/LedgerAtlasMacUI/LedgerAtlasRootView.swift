@@ -1018,7 +1018,7 @@ public struct LedgerAtlasRootView: View {
   }
 
   /// Save 1:1 backup through the real save window, which gives the sandboxed app just the file
-  /// named in it (v1.2.0 failed there). scripts/ci/demo-tour.sh presses Continue and Save when it
+  /// named in it (v1.2.0 failed there). scripts/ci/demo-tour.sh presses Continue, picks a folder and presses Save when it
   /// reads "asking", then compares the file with the checksum in the message.
   private func runBackupCheck(_ log: (String) -> Void) async {
     selection = .backupRestore

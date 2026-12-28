@@ -62,10 +62,16 @@ PID=$!
 SHOTS=$(mktemp -d)
 LAST=
 ASKED=
-press_return() {
+# An ordinary folder, outside the app's own container: the app may write there only through the
+# save window.
+SAVE_FOLDER="$HOME/ledger-backup-check"
+rm -rf "$SAVE_FOLDER"
+mkdir "$SAVE_FOLDER"
+press() {
   osascript -e 'tell application "System Events"' \
     -e 'set frontmost of (first process whose name is "LedgerAtlas") to true' \
-    -e 'delay 0.5' -e 'key code 36' -e 'end tell' >>"$OUT/save-window.log" 2>&1 || true
+    -e 'delay 0.5' -e "$1" -e 'end tell' >>"$OUT/save-window.log" 2>&1 || true
+  sleep 2
 }
 for _ in $(seq 1 900); do
   kill -0 "$PID" 2>/dev/null || break
@@ -75,15 +81,19 @@ for _ in $(seq 1 900); do
     sleep 1.2
     screencapture -x "$SHOTS/$NOW" 2>>"$OUT/recording.log" || true
   fi
-  # The backup check needs a person's part: Continue in the warning, then Save in the save window.
+  # The backup check needs a person's part: Continue in the warning, then a folder and Save in the save window.
   if [ -z "$ASKED" ] && grep -q "backup check: asking" "$LOG" 2>/dev/null; then
     ASKED=1
     sleep 2
-    press_return
-    sleep 4
+    press 'key code 36'
+    sleep 2
+    # Go to Folder, the folder, then Return to close it: the save window now shows that folder.
+    press 'keystroke "g" using {command down, shift down}'
+    press "keystroke \"$SAVE_FOLDER\""
+    press 'key code 36'
     screencapture -x "$SHOTS/36-save-window.png" 2>>"$OUT/recording.log" || true
-    press_return
-    sleep 3
+    press 'key code 36'
+    sleep 1
     screencapture -x "$SHOTS/37-backup-saved.png" 2>>"$OUT/recording.log" || true
   fi
   sleep 0.2
@@ -138,15 +148,15 @@ if grep -q "menu bar entry: not open" "$LOG"; then FAULT="the menu bar item did 
 # it saved. Releases before v1.2.1 don't log this check.
 if grep -q "backup check: asking" "$LOG"; then
   SAID=$(sed -n 's/.*backup check: Backup saved. SHA-256: \([0-9a-f]*\).*/\1/p' "$LOG" | tail -1)
-  BACKUP=$(find "$HOME" -maxdepth 2 -name ledger-atlas-backup.sqlite 2>/dev/null | head -1 || true)
-  if [ -z "$SAID" ] || [ -z "$BACKUP" ]; then
+  BACKUP="$SAVE_FOLDER/ledger-atlas-backup.sqlite"
+  if [ -z "$SAID" ] || [ ! -f "$BACKUP" ]; then
     cat "$OUT/save-window.log" 2>/dev/null || true
-    echo "backup check: the save window did not save a backup"; exit 1
+    echo "backup check: the save window did not save a backup in $SAVE_FOLDER"; exit 1
   fi
   [ "$(shasum -a 256 "$BACKUP" | cut -d' ' -f1)" = "$SAID" ] || { echo "backup check: the file is not what the app said it saved"; exit 1; }
   [ "$(sqlite3 "file:$BACKUP?mode=ro&immutable=1" 'pragma integrity_check')" = ok ] || { echo "backup check: the backup is damaged"; exit 1; }
   echo "backup check: saved through the save window, checksum matches"
-  rm -f "$BACKUP"
+  rm -rf "$SAVE_FOLDER"
 fi
 # The import check: a made-up Money Manager backup, imported and reopened by the shipped app.
 grep -q "import check: backup recognised true" "$LOG" || { echo "import check: Open Ledger did not recognise the backup"; exit 1; }
