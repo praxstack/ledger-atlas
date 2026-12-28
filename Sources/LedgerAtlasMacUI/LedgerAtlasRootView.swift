@@ -1018,8 +1018,9 @@ public struct LedgerAtlasRootView: View {
   }
 
   /// Save 1:1 backup through the real save window, which gives the sandboxed app just the file
-  /// named in it (v1.2.0 failed there). scripts/ci/demo-tour.sh presses Continue, picks a folder and presses Save when it
-  /// reads "asking", then compares the file with the checksum in the message.
+  /// named in it (v1.2.0 failed there). scripts/ci/demo-tour.sh presses Continue, picks a folder
+  /// and presses Save when it reads "asking", then compares the file with the checksum in the
+  /// message.
   private func runBackupCheck(_ log: (String) -> Void) async {
     selection = .backupRestore
     lifecycleMessage = nil
@@ -1309,7 +1310,8 @@ public struct LedgerAtlasRootView: View {
   private func saveBackup() {
     guard Self.confirmPlaintextExport() else { return }
     let panel = NSSavePanel()
-    panel.allowedContentTypes = [.database, .data]
+    // The general types alone made the save window add the extension again: "….sqlite.sqlite".
+    panel.allowedContentTypes = [UTType(filenameExtension: "sqlite") ?? .database, .data]
     panel.nameFieldStringValue = "ledger-atlas-backup.sqlite"
     guard panel.runModal() == .OK, let url = panel.url else { return }
     Task {
