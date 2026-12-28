@@ -505,10 +505,20 @@ import Testing
         bookmarkStore: bookmarks, widgetPublisher: nil, journey: journey,
         session: session, scopeStarter: { _ in true }, scopeStopper: { _ in },
         lifecycle: { _, url in
-          // Holds the store's own lease on the file, as the long check does.
-          try LedgerStoreLifecycle.open(at: url) { phase in
-            if phase == .afterLeaseAcquired { gate.block() }
+          // Holds the store's own lease on the file, as the long check does. On a thread of its own,
+          // so waiting here doesn't take one from the tests running beside this one.
+          let opened: OpenedLedger = try await withCheckedThrowingContinuation { done in
+            Thread.detachNewThread {
+              done.resume(
+                with: Result {
+                  OpenedLedger(
+                    result: try LedgerStoreLifecycle.open(at: url) { phase in
+                      if phase == .afterLeaseAcquired { gate.block() }
+                    })
+                })
+            }
           }
+          return opened.result
         }, isCurrent: { current.value == 1 })
     }
     for _ in 0..<5_000 where !gate.hasStarted { try? await Task.sleep(for: .milliseconds(1)) }
@@ -1094,6 +1104,11 @@ private final class BoolBox: @unchecked Sendable {
     get { lock.withLock { storage } }
     set { lock.withLock { storage = newValue } }
   }
+}
+
+/// Hands an opened ledger from the thread that opened it to the test, its only user from then on.
+private struct OpenedLedger: @unchecked Sendable {
+  let result: LedgerStoreLifecycle.Result
 }
 
 private actor LifecycleGate {
