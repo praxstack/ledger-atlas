@@ -75,6 +75,8 @@ struct LedgerBrowseList: View {
   /// Entries the app added that wait for a look (#238).
   var waitingIDs: Set<String> = []
   var markReviewed: (([String]) -> Void)?
+  /// Every revision of the entries, for which of two look-alikes was written first.
+  var revisionHistory: [LedgerTransactionRevision] = []
   /// Pairs of look-alike entries the person said are two payments (`LedgerEntryHints.pairKey`).
   var distinctPairs: Set<String> = []
   /// Files an entry under the category suggested for it. Nil while the ledger is read-only.
@@ -278,6 +280,7 @@ struct LedgerBrowseList: View {
       .onChange(of: splitPurchases) { _, _ in refresh() }
       .onChange(of: revisionTags) { _, _ in rebuild() }
       .onChange(of: tags) { _, _ in rebuild() }
+      .onChange(of: categories) { _, _ in rebuild() }
       .onChange(of: distinctPairs) { _, _ in rebuild() }
       .onChange(of: view) { _, _ in
         if view == .months {
@@ -738,7 +741,7 @@ struct LedgerBrowseList: View {
         Button("File under \(category)") { fileUnder(entry.id, hint.categoryID) }
       }
       if let keepBoth, let other = hints.repeats[entry.id] {
-        Button("Not entered twice") { keepBoth(other, entry.id) }
+        Button("Keep Both") { keepBoth(other, entry.id) }
       }
       if let markReviewed, waitingIDs.contains(entry.id) {
         Button("Mark Reviewed") { markReviewed([entry.id]) }
@@ -1153,13 +1156,15 @@ struct LedgerBrowseList: View {
   private func rebuild() {
     let browserBuild = browserBuild
     let transactions = transactions
+    let revisionHistory = revisionHistory
     let categories = categories
     let distinctPairs = distinctPairs
     let build: @Sendable () -> (LedgerBrowser, LedgerEntryHints) = {
       (
         browserBuild(),
         LedgerEntryHints(
-          transactions: transactions, categories: categories, dismissed: distinctPairs)
+          transactions: transactions, history: revisionHistory, categories: categories,
+          dismissed: distinctPairs)
       )
     }
     buildGeneration += 1

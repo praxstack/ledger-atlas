@@ -30,11 +30,12 @@ public struct LedgerEntryHints: Equatable, Sendable {
   static let closeSeconds: Int64 = 10 * 60
 
   /// - Parameters:
+  ///   - history: Every revision of the entries, for when each was first written.
   ///   - categories: Only categories that can still be chosen are suggested.
   ///   - dismissed: `pairKey`s the person said are two payments.
   public init(
-    transactions: [LedgerTransactionSnapshot], categories: [LedgerCategory],
-    dismissed: Set<String> = []
+    transactions: [LedgerTransactionSnapshot], history: [LedgerTransactionRevision],
+    categories: [LedgerCategory], dismissed: Set<String> = []
   ) {
     let open = transactions.filter { transaction in
       let draft = transaction.currentRevision.draft
@@ -48,7 +49,7 @@ public struct LedgerEntryHints: Equatable, Sendable {
       uniquingKeysWith: { first, _ in first })
     self.init(
       categories: Self.categories(for: open, names: names, among: categories),
-      repeats: Self.repeats(in: open, names: names, dismissed: dismissed))
+      repeats: Self.repeats(in: open, history: history, names: names, dismissed: dismissed))
   }
 
   /// The same for a pair in either order.
@@ -110,7 +111,8 @@ public struct LedgerEntryHints: Equatable, Sendable {
   }
 
   private static func repeats(
-    in open: [LedgerTransactionSnapshot], names: [String: String], dismissed: Set<String>
+    in open: [LedgerTransactionSnapshot], history: [LedgerTransactionRevision],
+    names: [String: String], dismissed: Set<String>
   ) -> [String: String] {
     let groups = Dictionary(grouping: open) { transaction in
       let draft = transaction.currentRevision.draft
@@ -119,18 +121,27 @@ public struct LedgerEntryHints: Equatable, Sendable {
         kind: draft.kind, accountID: effect.accountID, amount: effect.amount.amount,
         unitCode: effect.amount.unitCode, day: draft.occurredAt.localDateTime.date)
     }
+    // Correcting an entry writes a new revision, which must not make it the later of the two.
+    let firstWritten = Dictionary(
+      history.lazy.filter { $0.revision == 1 }.map { ($0.transactionID, $0.createdAt) },
+      uniquingKeysWith: { first, _ in first })
+    func written(_ transaction: LedgerTransactionSnapshot) -> UTCInstant {
+      firstWritten[transaction.id] ?? transaction.currentRevision.createdAt
+    }
     var result: [String: String] = [:]
     for group in groups.values where group.count > 1 {
-      let written = group.sorted {
-        let (one, other) = ($0.currentRevision.createdAt, $1.currentRevision.createdAt)
+      let inOrder = group.sorted {
+        let (one, other) = (written($0), written($1))
         return one != other ? one < other : $0.id < $1.id
       }
-      // An entry stands for one other only, so three alike make two questions, not three.
-      for (index, later) in written.enumerated().dropFirst() {
-        let earlier = written[..<index].last { earlier in
-          isAlike(earlier, later, names) && !dismissed.contains(pairKey(earlier.id, later.id))
-        }
-        if let earlier { result[later.id] = earlier.id }
+      // An entry stands for one other only, and one answer about it is enough: three real
+      // payments make two questions, not three.
+      for (index, later) in inOrder.enumerated().dropFirst() {
+        let earlier = inOrder[..<index].filter { isAlike($0, later, names) }
+        guard let last = earlier.last,
+          !earlier.contains(where: { dismissed.contains(pairKey($0.id, later.id)) })
+        else { continue }
+        result[later.id] = last.id
       }
     }
     return result
@@ -140,7 +151,15 @@ public struct LedgerEntryHints: Equatable, Sendable {
     _ one: LedgerTransactionSnapshot, _ other: LedgerTransactionSnapshot, _ names: [String: String]
   ) -> Bool {
     let (name, otherName) = (names[one.id] ?? "", names[other.id] ?? "")
-    guard name == otherName || name.isEmpty || otherName.isEmpty else { return false }
+    if name.isEmpty || otherName.isEmpty {
+      // Without two names to compare, two categories say what each payment was for.
+      let (category, otherCategory) = (
+        one.currentRevision.draft.reportCategoryID, other.currentRevision.draft.reportCategoryID
+      )
+      if let category, let otherCategory, category != otherCategory { return false }
+    } else if name != otherName {
+      return false
+    }
     let (when, otherWhen) = (
       one.currentRevision.draft.occurredAt, other.currentRevision.draft.occurredAt
     )

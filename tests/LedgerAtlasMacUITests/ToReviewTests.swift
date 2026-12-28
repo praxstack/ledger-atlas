@@ -52,8 +52,8 @@ private func temporaryDirectory() throws -> URL {
   let snapshot = try #require(journey.snapshot)
   func hints() -> LedgerEntryHints {
     LedgerEntryHints(
-      transactions: snapshot.transactions, categories: snapshot.categories,
-      dismissed: journey.distinctEntries.pairs)
+      transactions: snapshot.transactions, history: snapshot.revisionHistory,
+      categories: snapshot.categories, dismissed: journey.distinctEntries.pairs)
   }
   let (later, earlier) = try #require(hints().repeats.first)
   journey.keepBoth(later, earlier)

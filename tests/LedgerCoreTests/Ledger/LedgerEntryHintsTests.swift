@@ -48,11 +48,26 @@ struct LedgerEntryHintsTests {
         lifecycle: lifecycle, createdAt: UTCInstant(epochMilliseconds: Int64(n))))
   }
 
+  /// The entry after a correction, which is a second revision written later.
+  private func corrected(
+    _ entry: LedgerTransactionSnapshot, at time: Int64
+  ) throws -> LedgerTransactionSnapshot {
+    let first = entry.currentRevision
+    return try LedgerTransactionSnapshot(
+      id: entry.id,
+      currentRevision: LedgerTransactionRevision(
+        id: StableLedgerID.revision(transactionID: entry.id, revision: 2), transactionID: entry.id,
+        revision: 2, predecessorID: first.id, draft: first.draft,
+        createdAt: UTCInstant(epochMilliseconds: time)))
+  }
+
   private func hints(
-    _ entries: [LedgerTransactionSnapshot], dismissed: Set<String> = []
+    _ entries: [LedgerTransactionSnapshot], history: [LedgerTransactionRevision]? = nil,
+    dismissed: Set<String> = []
   ) -> LedgerEntryHints {
     LedgerEntryHints(
-      transactions: entries, categories: [food, travel, hidden], dismissed: dismissed)
+      transactions: entries, history: history ?? entries.map(\.currentRevision),
+      categories: [food, travel, hidden], dismissed: dismissed)
   }
 
   @Test("an unfiled entry is offered the category its name is filed under")
@@ -100,6 +115,44 @@ struct LedgerEntryHintsTests {
     // Without a name or a time of day it could still be the same.
     let dayOnly = try entry(3, nil, onlyDay: true)
     #expect(hints([first, dayOnly]).repeats == [dayOnly.id: first.id])
+  }
+
+  @Test("without two names, two categories mean two payments")
+  func categoriesTellUnnamedPaymentsApart() throws {
+    let named = try entry(1, "Chai", in: food, onlyDay: true)
+    let unnamed = try entry(2, nil, in: food, onlyDay: true)
+    let other = try entry(3, nil, in: travel, onlyDay: true)
+    #expect(hints([named, other]).repeats.isEmpty)
+    #expect(hints([unnamed, other]).repeats.isEmpty)
+    #expect(hints([named, unnamed]).repeats == [unnamed.id: named.id])
+    // The same name twice may be one payment, filed wrongly once.
+    let misfiled = try entry(4, "Chai", in: travel, onlyDay: true)
+    #expect(hints([named, misfiled]).repeats == [misfiled.id: named.id])
+  }
+
+  @Test("correcting the first entry doesn't make it the repeat")
+  func theFirstWrittenStaysFirst() throws {
+    let first = try entry(1, "Chai", in: food)
+    let again = try entry(2, "Chai", in: food)
+    let edited = try corrected(first, at: 100)
+    let history = [first.currentRevision, edited.currentRevision, again.currentRevision]
+    #expect(hints([edited, again], history: history).repeats == [again.id: first.id])
+  }
+
+  @Test("each payment is asked about once")
+  func oneAnswerPerPayment() throws {
+    let payments = try (1...6).map { try entry($0, "Metro", onlyDay: true) }
+    var dismissed: Set<String> = []
+    var questions = 0
+    while let (later, earlier) = hints(payments, dismissed: dismissed).repeats.first {
+      dismissed.insert(LedgerEntryHints.pairKey(later, earlier))
+      questions += 1
+      try #require(questions <= payments.count)
+    }
+    #expect(questions == 5)
+    // One more is a new question.
+    let new = try entry(7, "Metro", onlyDay: true)
+    #expect(hints(payments + [new], dismissed: dismissed).repeats.keys.elementsEqual([new.id]))
   }
 
   @Test("payments that only resemble each other are not repeats")

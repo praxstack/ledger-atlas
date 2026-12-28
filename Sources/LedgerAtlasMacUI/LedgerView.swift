@@ -66,6 +66,8 @@ struct LedgerView: View {
   /// Entries the app added that wait for a look, marked in the list, and what takes them off.
   var waitingIDs: Set<String> = []
   var markReviewed: (([String]) -> Void)? = nil
+  /// Every revision of the entries, for which of two look-alikes was written first.
+  var revisionHistory: [LedgerTransactionRevision] = []
   /// Pairs of look-alike entries that are two payments, and what adds one.
   var distinctPairs: Set<String> = []
   var keepBoth: ((String, String) -> Void)? = nil
@@ -147,7 +149,8 @@ struct LedgerView: View {
             addEntry: review == nil ? { (day: SourceLocalDate) in startEntry(on: day) } : nil,
             // Everything waiting for review is listed, whatever its date.
             listsUpToToday: review == nil, showsPeriod: review == nil,
-            waitingIDs: waitingIDs, markReviewed: markReviewed, distinctPairs: distinctPairs,
+            waitingIDs: waitingIDs, markReviewed: markReviewed,
+            revisionHistory: revisionHistory, distinctPairs: distinctPairs,
             fileUnder: isEditing && planBulkEdit != nil
               ? { (id: String, categoryID: String) in file(id, under: categoryID) } : nil,
             keepBoth: keepBoth)

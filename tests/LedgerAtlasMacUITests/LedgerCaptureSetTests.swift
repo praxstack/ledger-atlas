@@ -535,6 +535,7 @@ private func captureKeyStates(
       $0.currentRevision.draft.kind == .expense && LedgerJourney.splitProblem(for: $0) == nil
     })
   let toMerge = try #require(ledger.categories.first { $0.name == "Entertainment" })
+  let hints = try TransactionHintsDemo(in: ledger)
   let tidying: [(name: String, view: AnyView, size: NSSize, expects: [String])] = [
     (
       "split-entry",
@@ -560,6 +561,25 @@ private func captureKeyStates(
       // can't photograph it.
       AnyView(try demoSplitsOfManySizes(in: ledger).frame(width: 1240, height: 660)),
       NSSize(width: 1240, height: 660), ["HyperMart", "Split purchase, 5 parts", "FreshCart"]
+    ),
+    // What the app notices, with columns and in a window too narrow for them.
+    (
+      "suggested-category",
+      AnyView(hints.list(asking: .category).frame(width: 1240, height: 600)),
+      NSSize(width: 1240, height: 600),
+      ["You filed 2 others", "File under Food", "suggested category Food"]
+    ),
+    (
+      "entered-twice",
+      AnyView(hints.list(asking: .twice).frame(width: 1240, height: 600)),
+      NSSize(width: 1240, height: 600),
+      ["Entered twice?", "Keep Both", "Delete This One", "maybe entered twice"]
+    ),
+    (
+      "suggested-category-narrow",
+      AnyView(hints.list(asking: .category).frame(width: 1000, height: 600)),
+      NSSize(width: 1000, height: 600),
+      ["You filed 2 others", "suggested category Food", "maybe entered twice"]
     ),
     (
       "merge-category",
