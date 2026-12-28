@@ -148,6 +148,7 @@ if grep -q "menu bar entry: not open" "$LOG"; then FAULT="the menu bar item did 
 # it saved. Releases before v1.2.1 don't log this check.
 if grep -q "backup check: asking" "$LOG"; then
   SAID=$(sed -n 's/.*backup check: Backup saved. SHA-256: \([0-9a-f]*\).*/\1/p' "$LOG" | tail -1)
+  echo "backup check: the folder holds: $(ls -lA "$SAVE_FOLDER" 2>&1 | tr '\n' ' ')"
   BACKUP="$SAVE_FOLDER/ledger-atlas-backup.sqlite"
   if [ -z "$SAID" ] || [ ! -f "$BACKUP" ]; then
     cat "$OUT/save-window.log" 2>/dev/null || true
