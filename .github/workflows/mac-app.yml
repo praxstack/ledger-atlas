@@ -221,7 +221,7 @@ jobs:
         if: env.RELEASE_TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./scripts/ci/wait-for-green-ci.sh "$GITHUB_SHA" 45
+        run: ./scripts/ci/wait-for-green-ci.sh "$GITHUB_SHA" 60
 
       - name: Publish GitHub Release (releases only)
         if: env.RELEASE_TAG != ''

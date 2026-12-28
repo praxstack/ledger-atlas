@@ -10,8 +10,9 @@ name: macOS 27 check
 # Not covered: Gatekeeper's first-launch approval. A file downloaded with gh has no quarantine flag,
 # so macOS doesn't ask for it here. That still needs a browser download (docs/RELEASING.md, step 4).
 #
-# Start it by hand (Actions > macOS 27 check > Run workflow) with a release tag. It also runs on a
-# pull request that changes this file.
+# Start it by hand (Actions > macOS 27 check > Run workflow) with a release tag. To check a build
+# before it is released, give the id of its Mac app (DMG) run instead; the scripts then come from
+# the branch the check is started on. It also runs on a pull request that changes this file.
 
 on:
   workflow_dispatch:
@@ -20,6 +21,10 @@ on:
         description: "Published release to check"
         required: true
         default: "v1.0.0"
+      dmg_run:
+        description: "Or the id of a Mac app (DMG) run, to check its unreleased DMG instead"
+        required: false
+        default: ""
   pull_request:
     paths:
       - ".github/workflows/macos-27-check.yml"
@@ -30,6 +35,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read   # downloads the DMG of another run
 
 jobs:
   check:
@@ -38,10 +44,11 @@ jobs:
     timeout-minutes: 45
     env:
       TAG: ${{ inputs.tag || 'v1.0.0' }}
+      DMG_RUN: ${{ inputs.dmg_run }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: ${{ env.TAG }}   # the release's own scripts: newer ones look for log lines an older app doesn't print
+          ref: ${{ inputs.dmg_run && github.sha || env.TAG }}   # the release's own scripts: newer ones look for log lines an older app doesn't print
           persist-credentials: false
 
       - name: Check that this is macOS 27
@@ -50,14 +57,20 @@ jobs:
           sw_vers
           [ "$(sw_vers -productVersion | cut -d. -f1)" = 27 ]
 
-      - name: Download the release
+      - name: Download the app
         id: download
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p dist
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist \
-            --pattern '*.dmg' --pattern '*.dmg.sha256'
+          if [ -n "$DMG_RUN" ]; then
+            gh run download "$DMG_RUN" --repo "$GITHUB_REPOSITORY" --dir dist \
+              --pattern 'LedgerAtlas-*'
+            mv dist/LedgerAtlas-*/* dist/
+          else
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist \
+              --pattern '*.dmg' --pattern '*.dmg.sha256'
+          fi
           cd dist && shasum -a 256 -c ./*.dmg.sha256
 
       - name: Launch from the DMG
@@ -81,7 +94,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
-          name: macos-27-check-${{ env.TAG }}
+          name: macos-27-check-${{ env.DMG_RUN || env.TAG }}
           path: dist/demo-tour
           retention-days: 30
           if-no-files-found: ignore

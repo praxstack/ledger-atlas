@@ -11,9 +11,22 @@ import Security
 package enum LedgerReceiptTrust {
   package static let algorithm = "hmac-sha256"
 
+  #if DEBUG
+    /// The sandbox probe uses only native ledgers. Refuse any request for a receipt key.
+    @TaskLocal package static var testingWithoutReceiptKeys = false
+  #endif
+
   package static func key(
     for url: URL, create: Bool, stableIdentity: String? = nil
   ) throws -> Data? {
+    #if DEBUG
+      if testingWithoutReceiptKeys {
+        guard !create, stableIdentity == nil, !hasImportedHistory(at: url) else {
+          throw LedgerReceiptTrustError.invalidKey
+        }
+        return nil
+      }
+    #endif
     let identity = persistedReceiptIdentity(at: url) ?? stableIdentity ?? "empty-ledger"
     let currentAccount = account(for: identity, namespace: currentNamespace)
     // An iCloud Keychain key wins. Only signed builds can make one, and those never write a

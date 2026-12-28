@@ -95,6 +95,41 @@ private func withDirectory(_ body: @MainActor (URL) async throws -> Void) async 
 }
 
 @MainActor
+@Test func savingABackupExplainsWhyReplaceDidNothing() async throws {
+  try await withDirectory { directory in
+    let journey = try openLedger(at: directory.appendingPathComponent("ledger.sqlite"), note: "Tea")
+    let backup = directory.appendingPathComponent("backup.sqlite")
+    let original = Data("keep this file".utf8)
+    try original.write(to: backup)
+
+    do {
+      _ = try await journey.backUpInBackground(to: backup)
+      Issue.record("Expected the backup to refuse an existing file")
+    } catch {
+      #expect(error as? LedgerStore.Error == .backupDestinationExists)
+      #expect(
+        LedgerAtlasRootView.backupFailureMessage(for: error)
+          == "A file with that name is already there, and it wasn't replaced. Choose another name.")
+    }
+    #expect(try Data(contentsOf: backup) == original)
+  }
+}
+
+@MainActor
+@Test func aSavedBackupClearsAnOlderFailure() async throws {
+  try await withDirectory { directory in
+    let journey = try openLedger(at: directory.appendingPathComponent("ledger.sqlite"), note: "Tea")
+    journey.recordFailure("Backup could not be saved.")
+
+    let backup = directory.appendingPathComponent("backup.sqlite")
+    let digest = try await journey.backUpInBackground(to: backup)
+
+    #expect(digest != nil)
+    #expect(journey.lastFailure == nil)
+  }
+}
+
+@MainActor
 @Test func aFileThatIsNoBackupIsRefusedAndNothingIsMade() async throws {
   try await withDirectory { directory in
     let journey = LedgerJourney()
