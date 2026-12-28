@@ -13,12 +13,13 @@ package enum LedgerKeychain {
     #if DEBUG || LEDGER_KEYCHAIN_TESTS
       if CommandLine.arguments.contains("--test-bundle-path")
         || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        || NSClassFromString("XCTestCase") != nil
+        || Bundle.allBundles.contains(where: { $0.bundleURL.pathExtension == "xctest" })
       { return true }
     #endif
+    // A wrong guess would stop the released app, so it checks only these two, which can't be true there.
     return Bundle(for: BundleMarker.self).bundleURL.pathExtension == "xctest"
-      || NSClassFromString("XCTestCase") != nil
       || ProcessInfo.processInfo.processName == "swiftpm-testing-helper"
-      || Bundle.allBundles.contains { $0.bundleURL.pathExtension == "xctest" }
   }()
 
   private static let appReceipts = "com.praxstack.ledger-atlas.receipt-integrity.v1"
