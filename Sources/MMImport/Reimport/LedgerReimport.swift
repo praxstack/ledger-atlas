@@ -503,7 +503,11 @@ extension LedgerReimport {
         // Imports before this one listed categories by record, not in the phone's order.
         let byRecord = imported.sorted { $0.recordID < $1.recordID }.map(\.id)
         let byPhone = imported.sorted { ($0.position, $0.uid) < ($1.position, $1.uid) }.map(\.id)
-        if imported.count == siblings.count, current == byRecord || current == byPhone { continue }
+        // Categories moved into this list on the Mac can be in the phone's order by chance (#323).
+        if imported.count == siblings.count,
+          imported.allSatisfy({ $0.parentID == siblings[0].parentID }),
+          current == byRecord || current == byPhone
+        { continue }
         let mine = current.map(ids.category)
         guard let parent = categories[mine[0]].map(\.parentID) else { continue }
         let others = categories.values.filter {

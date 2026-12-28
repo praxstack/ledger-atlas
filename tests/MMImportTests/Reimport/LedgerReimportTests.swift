@@ -614,6 +614,38 @@ struct LedgerReimportTests {
     }
   }
 
+  @Test("categories moved into a new group on the Mac keep their order there")
+  func movedCategoriesKeepTheirOrder() throws {
+    try withPhone { phone in
+      // First in the file, second on the phone.
+      let two = """
+        INSERT INTO ZCATEGORY (uid, NAME, TYPE, STATUS, pUid, C_IS_DEL, ORDERSEQ)
+          VALUES ('cat-p', 'Plants', 1, 0, '0', 0, 9), ('cat-q', 'Quilts', 1, 0, '0', 0, 8);
+        """
+      let old = try phone.importBackup("old", changes: two)
+      let app = LedgerApplication(store: old)
+      let group = try LedgerCategory(
+        id: StableLedgerID.category(origin: phone.origin, localKey: phone.key("group")),
+        name: "Home", kind: .expense, origin: phone.origin)
+      try app.createCategory(group)
+      let imported = try old.readSnapshot().categories
+      func move(_ name: String, to position: Int) throws {
+        let category = try #require(imported.first { $0.name == name })
+        try app.updateCategory(
+          LedgerCategory(
+            id: category.id, name: name, kind: category.kind, origin: category.origin,
+            parentID: group.id, displayOrder: position))
+      }
+      try move("Plants", to: 0)
+      try move("Quilts", to: 1)
+      let new = try phone.importBackup("new", changes: two)
+      _ = try LedgerReimport.carryForward(from: old, to: new)
+      let moved = try new.readSnapshot().categories.filter { $0.parentID == group.id }
+      #expect(
+        moved.sorted { $0.displayOrder < $1.displayOrder }.map(\.name) == ["Plants", "Quilts"])
+    }
+  }
+
   @Test("an account list without groups follows the phone's new order")
   func accountOrderWithoutGroups() throws {
     try withPhone { phone in
