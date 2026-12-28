@@ -55,8 +55,10 @@ struct Variant: View {
     NSApp.activate()
   }
 }
-let app = NSApplication.shared
-app.setActivationPolicy(.regular)
-let delegate = Delegate()
-app.delegate = delegate
-app.run()
+MainActor.assumeIsolated {
+  let app = NSApplication.shared
+  app.setActivationPolicy(.regular)
+  let delegate = Delegate()
+  app.delegate = delegate
+  app.run()
+}
