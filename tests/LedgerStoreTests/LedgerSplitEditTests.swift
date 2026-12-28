@@ -229,6 +229,12 @@ private struct SplitFixture {
   #expect(both.transactions.isEmpty)
   #expect(LedgerApplication.search(LedgerSearchQuery(kind: .expense), in: snapshot).count == 2)
 
+  // What was paid in all finds it, although no line has that amount.
+  let paid = LedgerApplication.searchGroupingSplitPurchases(
+    LedgerSearchQuery(textContains: "10.00"), in: snapshot)
+  #expect(paid.splitPurchases.map(\.id) == [fixture.purchase.id])
+  #expect(fixture.purchase.lines.allSatisfy { $0.amount != fixture.purchase.parentAmount })
+
   // No match: nothing.
   let none = LedgerApplication.searchGroupingSplitPurchases(
     LedgerSearchQuery(textContains: "Nothing like this"), in: snapshot)

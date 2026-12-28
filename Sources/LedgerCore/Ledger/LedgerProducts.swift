@@ -169,6 +169,12 @@ public struct LedgerSplitPurchase: Equatable, Sendable {
   public var purchaseID: String { id }
   public var total: CurrencyAmount { parentAmount }
 
+  /// What a list calls it: the first line of its note that says something.
+  public var headline: String? {
+    note?.split(whereSeparator: \.isNewline).lazy
+      .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
+  }
+
   public init(
     id: String, accountID: String, parentAmount: CurrencyAmount, lines: [LedgerSplitLine],
     occurredAt: SourceTemporal, note: String? = nil, origin: LedgerOrigin

@@ -24,7 +24,7 @@ struct MeasuresWindowWidth: ViewModifier {
 struct LedgerBrowseList: View {
   let transactions: [LedgerTransactionSnapshot]
   let hiddenIDs: Set<String>
-  /// Lines of the split purchases below: counted in every total, but not rows of their own.
+  /// Lines of `splitPurchases`: counted in every total, but not rows of their own.
   var splitLineIDs: Set<String> = []
   let accounts: [LedgerAccount]
   let categories: [LedgerCategory]
@@ -82,8 +82,9 @@ struct LedgerBrowseList: View {
   @State private var totalsBarHeight: CGFloat = 0
   /// How many entries the view matches across all pages, for "Select all N".
   @State private var matchCount = 0
-  /// The split purchases with a line this view matches.
-  @State private var shownSplits: [LedgerSplitPurchase] = []
+  /// The selected split purchase. It isn't in `selectedIDs`, whose entries bulk actions change: a
+  /// split is edited as a whole.
+  @State private var selectedSplitID: String?
   /// What the selected entries add up to, when more than one is selected (#237).
   @State private var selectionTotals: [LedgerBrowseTotal] = []
   @State private var calendarMonth: LedgerBrowseMonth?
@@ -139,6 +140,41 @@ struct LedgerBrowseList: View {
     return page?.entries.first { $0.id == selectedID }
   }
 
+  private var purchasesByID: [String: LedgerSplitPurchase] {
+    Dictionary(splitPurchases.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+  }
+
+  private var selectedSplit: LedgerSplitPurchase? {
+    guard let selectedSplitID, selectedIDs.isEmpty else { return nil }
+    return splitPurchases.first { $0.id == selectedSplitID }
+  }
+
+  /// What is highlighted in the list: entries by ID, or one split purchase.
+  private var listSelection: Binding<Set<String>> {
+    Binding(
+      get: {
+        selectedIDs.isEmpty ? Set(selectedSplitID.map { [Self.splitTag($0)] } ?? []) : selectedIDs
+      },
+      set: { picked in
+        let choice = Self.selection(picked, splitIDs: splitPurchases.lazy.map(\.id))
+        selectedIDs = choice.entries
+        selectedSplitID = choice.split
+      })
+  }
+
+  /// Apart from every transaction ID, because an older split has its first line's ID.
+  static func splitTag(_ purchaseID: String) -> String { "split purchase \(purchaseID)" }
+
+  /// Splits picked rows into entries and a split purchase. A purchase is only selected on its own,
+  /// so Shift-click and ⌘A leave it out and bulk actions never meet its lines.
+  static func selection(
+    _ picked: Set<String>, splitIDs: some Sequence<String>
+  ) -> (entries: Set<String>, split: String?) {
+    let splits = splitIDs.filter { picked.contains(splitTag($0)) }
+    let entries = picked.subtracting(splits.map(splitTag))
+    return (entries, entries.isEmpty && splits.count == 1 ? splits[0] : nil)
+  }
+
   private var showsInspector: Binding<Bool> {
     Binding(get: { inspectorChoice ?? false }, set: { inspectorChoice = $0 })
   }
@@ -147,7 +183,10 @@ struct LedgerBrowseList: View {
     // In three parts, because one chain is more than the type checker can handle in reasonable
     // time.
     watchedLayout
-      .onChange(of: selectedIDs) { _, _ in refreshSelectionTotals() }
+      .onChange(of: selectedIDs) { _, picked in
+        if !picked.isEmpty { selectedSplitID = nil }
+        refreshSelectionTotals()
+      }
       .onChange(of: showsLater) { _, _ in refresh(keepingSelection: true) }
       .onChange(of: today) { _, _ in refresh(keepingSelection: true) }
   }
@@ -205,8 +244,8 @@ struct LedgerBrowseList: View {
     }
     .inspector(isPresented: showsInspector) {
       LedgerTransactionInspector(
-        entry: selectedEntry, accountNames: accountNames, categoryNames: categoryNames,
-        tagNames: tagNames, edit: editEntry)
+        entry: selectedEntry, purchase: selectedSplit, accountNames: accountNames,
+        categoryNames: categoryNames, tagNames: tagNames, edit: editEntry, editSplit: editSplit)
         .inspectorColumnWidth(min: 260, ideal: LedgerTheme.Metrics.inspectorWidth, max: 400)
     }
     .toolbar {
@@ -219,8 +258,14 @@ struct LedgerBrowseList: View {
         Button {
           showsInspector.wrappedValue.toggle()
           // Opening the inspector on nothing shows an empty panel; show the first entry.
-          if showsInspector.wrappedValue, selectedIDs.isEmpty, let first = page?.entries.first?.id {
-            selectedIDs = [first]
+          if showsInspector.wrappedValue, selectedIDs.isEmpty, selectedSplit == nil,
+            let first = page?.entries.first
+          {
+            if let purchaseID = first.splitPurchaseID {
+              selectedSplitID = purchaseID
+            } else {
+              selectedIDs = [first.id]
+            }
           }
         } label: {
           Label(
@@ -452,7 +497,7 @@ struct LedgerBrowseList: View {
   private var subtitle: String {
     guard let page else { return "" }
     let total = browser.rowCount + splitPurchases.count
-    let shown = page.matchCount + shownSplits.count
+    let shown = page.matchCount
     let noun = shown == 1 ? "transaction" : "transactions"
     return filter.isActive && total != shown
       ? "\(shown) of \(total) \(noun)" : "\(shown) \(noun)"
@@ -530,7 +575,7 @@ struct LedgerBrowseList: View {
   @ViewBuilder private var content: some View {
     let state = LedgerBrowseContent.state(
       isLoading: isLoading, entryCount: browser.rowCount + splitPurchases.count,
-      matchCount: page.map { $0.matchCount + shownSplits.count }, filterActive: filter.isActive,
+      matchCount: page?.matchCount, filterActive: filter.isActive,
       mode: mode)
     switch state {
     case .loading:
@@ -565,61 +610,22 @@ struct LedgerBrowseList: View {
   }
 
   private var entryList: some View {
-    ScrollViewReader { proxy in
-      List(selection: $selectedIDs) {
+    let purchases = purchasesByID
+    return ScrollViewReader { proxy in
+      List(selection: listSelection) {
         ForEach(page?.sections ?? []) { section in
           Section {
             ForEach(section.entries) { entry in
-              LedgerHoverReader(outset: LedgerTheme.Space.xs) { hovered in
-                row(entry, hovered: hovered)
+              if let purchase = entry.splitPurchaseID.flatMap({ purchases[$0] }) {
+                splitRow(purchase, tagIDs: entry.tagIDs)
+                  .tag(Self.splitTag(purchase.id))
+                  .id(Self.splitTag(purchase.id))
+              } else {
+                entryRow(entry)
               }
-                .tag(entry.id)
-                .id(entry.id)
-                .contextMenu {
-                  if let editEntry, entry.lifecycle == .active {
-                    Button("Edit…") { editEntry(entry.id) }
-                  }
-                  if let refund, entry.lifecycle == .active, entry.kind == .expense {
-                    Button("Refund…") { refund(entry.id) }
-                  }
-                  if let splitEntry, entry.lifecycle == .active, entry.kind == .expense {
-                    Button("Split…") { splitEntry(entry.id) }
-                  }
-                  Button("Copy transaction") { copy(entry.id) }
-                  if let changeDate, entry.lifecycle == .active {
-                    Button("Change date…") { changeDate(entry.id) }
-                  }
-                  if let editTags, entry.lifecycle == .active {
-                    Button("Edit tags…") { editTags(entry.id) }
-                  }
-                  if let saveAsTemplate, entry.lifecycle == .active {
-                    Button("Save as template…") { saveAsTemplate(entry.id) }
-                  }
-                  deleteOrRestore(entry)
-                }
             }
           } header: {
-            sectionHeader(section)
-          }
-        }
-        if !shownSplits.isEmpty, page?.pageIndex == 0 {
-          Section {
-            ForEach(shownSplits, id: \.id) { purchase in
-              splitRow(purchase)
-                .contextMenu {
-                  if let editSplit {
-                    Button("Edit split…") { editSplit(purchase) }
-                  }
-                  if let closeSplit {
-                    Button("Delete purchase", role: .destructive) { closeSplit(purchase) }
-                  }
-                }
-            }
-          } header: {
-            Text("Split purchases")
-              .font(LedgerTheme.Typeface.captionEmphasis)
-              .foregroundStyle(LedgerTheme.inkSecondary)
-              .ledgerPinnedHeader()
+            sectionHeader(section, purchases: purchases)
           }
         }
       }
@@ -643,8 +649,42 @@ struct LedgerBrowseList: View {
       .onChange(of: page) { _, _ in
         if let selectedID, page?.entries.contains(where: { $0.id == selectedID }) == true {
           proxy.scrollTo(selectedID)
+        } else if let selectedSplit,
+          page?.entries.contains(where: { $0.splitPurchaseID == selectedSplit.id }) == true
+        {
+          proxy.scrollTo(Self.splitTag(selectedSplit.id))
         }
       }
+    }
+  }
+
+  private func entryRow(_ entry: LedgerBrowseEntry) -> some View {
+    LedgerHoverReader(outset: LedgerTheme.Space.xs) { hovered in
+      row(entry, hovered: hovered)
+    }
+    .tag(entry.id)
+    .id(entry.id)
+    .contextMenu {
+      if let editEntry, entry.lifecycle == .active {
+        Button("Edit…") { editEntry(entry.id) }
+      }
+      if let refund, entry.lifecycle == .active, entry.kind == .expense {
+        Button("Refund…") { refund(entry.id) }
+      }
+      if let splitEntry, entry.lifecycle == .active, entry.kind == .expense {
+        Button("Split…") { splitEntry(entry.id) }
+      }
+      Button("Copy transaction") { copy(entry.id) }
+      if let changeDate, entry.lifecycle == .active {
+        Button("Change date…") { changeDate(entry.id) }
+      }
+      if let editTags, entry.lifecycle == .active {
+        Button("Edit tags…") { editTags(entry.id) }
+      }
+      if let saveAsTemplate, entry.lifecycle == .active {
+        Button("Save as template…") { saveAsTemplate(entry.id) }
+      }
+      deleteOrRestore(entry)
     }
   }
 
@@ -679,6 +719,8 @@ struct LedgerBrowseList: View {
       browser.entries.first(where: { $0.id == selectedID })?.lifecycle == .active
     {
       tombstone?(selectedID)
+    } else if let selectedSplit {
+      closeSplit?(selectedSplit)
     }
   }
 
@@ -697,12 +739,27 @@ struct LedgerBrowseList: View {
     .accessibilityLabel(title)
   }
 
-  private func sectionHeader(_ section: LedgerBrowseSection) -> some View {
+  /// A one-entry day's total repeats the row's amount, so it is left out. Under a filter, a split
+  /// purchase shows what was paid while the total counts only the lines that match.
+  static func totalRepeatsRow(
+    _ section: LedgerBrowseSection, purchases: [String: LedgerSplitPurchase]
+  ) -> Bool {
+    guard section.entries.count == 1 else { return false }
+    guard let purchase = section.entries[0].splitPurchaseID.flatMap({ purchases[$0] }) else {
+      return true
+    }
+    let paid = purchase.parentAmount.amount
+    return section.totals.count == 1
+      && section.totals[0].expense.map { !($0 < paid) && !(paid < $0) } == true
+  }
+
+  private func sectionHeader(
+    _ section: LedgerBrowseSection, purchases: [String: LedgerSplitPurchase]
+  ) -> some View {
     let title = Self.sectionTitle(section.id, formatter: formatter)
-    // A one-entry day's total repeats the row's amount, so it is left out.
     let totals =
-      section.entries.count > 1
-      ? Self.describe(section.totals, formatter: formatter, omittingZero: true) : ""
+      Self.totalRepeatsRow(section, purchases: purchases)
+      ? "" : Self.describe(section.totals, formatter: formatter, omittingZero: true)
     return HStack(alignment: .firstTextBaseline) {
       Text(title)
         .font(LedgerTheme.Typeface.captionEmphasis)
@@ -841,34 +898,27 @@ struct LedgerBrowseList: View {
     return id
   }
 
-  private func splitRow(_ purchase: LedgerSplitPurchase) -> some View {
+  /// A split purchase on its day, like any other entry. It opens to show its lines.
+  private func splitRow(_ purchase: LedgerSplitPurchase, tagIDs: [String]) -> some View {
     DisclosureGroup {
       ForEach(purchase.lines, id: \.id) { line in
-        let category = categoryNames[line.categoryID] ?? "Category"
-        let amount = formatter.parts(line.amount).text
-        let text = "\(line.description ?? "Split line"), \(category), \(amount)"
-        HStack {
-          Text(line.description ?? "Split line").font(LedgerTheme.Typeface.body)
-            .ledgerRowInk(LedgerTheme.ink)
-          Text(category).font(LedgerTheme.Typeface.caption).ledgerRowInk(LedgerTheme.inkSecondary)
-          Spacer(minLength: LedgerTheme.Space.s)
-          MoneyText(line.amount, size: .row)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(text)
+        SplitLineRow(line: line, categoryNames: categoryNames)
+          // A line is changed by editing its purchase.
+          .selectionDisabled()
       }
     } label: {
-      HStack {
-        Text("Split purchase").font(LedgerTheme.Typeface.body).ledgerRowInk(LedgerTheme.ink)
-        Text(ledgerCount(purchase.lines.count, "part", "parts")).font(LedgerTheme.Typeface.caption)
-          .ledgerRowInk(LedgerTheme.inkSecondary)
-        Spacer(minLength: LedgerTheme.Space.s)
-        MoneyText(purchase.parentAmount, size: .row)
+      SplitPurchaseRow(
+        purchase: purchase, accountNames: accountNames, categoryNames: categoryNames,
+        tags: tagIDs.compactMap { tagNames[$0] })
+    }
+    .contextMenu {
+      if let editSplit {
+        Button("Edit split…") { editSplit(purchase) }
+      }
+      if let closeSplit {
+        Button("Delete purchase", role: .destructive) { closeSplit(purchase) }
       }
     }
-    .accessibilityLabel(
-      "Split purchase, \(formatter.parts(purchase.parentAmount).text), \(ledgerCount(purchase.lines.count, "part", "parts"))"
-    )
   }
 
   @ViewBuilder private var pager: some View {
@@ -937,7 +987,7 @@ struct LedgerBrowseList: View {
         Button("Select all \(matchCount)") { selectAllMatching() }
           .buttonStyle(LedgerSecondaryButtonStyle())
           .fixedSize()
-          .help("Select every entry this view shows, on every page")
+          .help("Select every entry this view shows, on every page. Split purchases are edited one by one.")
       }
       Spacer(minLength: LedgerTheme.Space.s)
       if let bulkEdit {
@@ -1131,16 +1181,20 @@ struct LedgerBrowseList: View {
       let shown = Set(matches.map { browser.entries[$0].id })
       selectedIDs.formIntersection(shown)
     }
+    let splitPage = selectedSplitID.flatMap {
+      browser.pageIndex(ofSplitPurchase: $0, mode: mode, filter: shown)
+    }
+    if splitPage == nil { selectedSplitID = nil }
     if keepingSelection, let selectedID,
       let index = browser.pageIndex(of: selectedID, mode: mode, filter: shown)
     {
       pageIndex = index
+    } else if keepingSelection, selectedIDs.isEmpty, let splitPage {
+      pageIndex = splitPage
     } else {
       pageIndex = 0
     }
     totals = browser.totals(mode: mode, filter: shown)
-    let matchingSplits = browser.splitPurchaseIDs(mode: mode, filter: shown)
-    shownSplits = splitPurchases.filter { matchingSplits.contains($0.id) }
     refreshSelectionTotals()
     refreshPage()
     refreshCalendar()

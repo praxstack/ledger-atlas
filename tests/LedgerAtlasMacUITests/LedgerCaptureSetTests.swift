@@ -462,6 +462,12 @@ private func captureKeyStates(
           splitting: toSplit.currentRevision, onSave: { _ in nil })),
       NSSize(width: 560, height: 480), ["Split this entry", "Paid"]
     ),
+    // A split purchase on its day in Transactions, with its name, categories and total.
+    (
+      "split-purchase",
+      AnyView(try demoSplitList(splitting: toSplit, in: ledger, selected: [])),
+      NSSize(width: 1240, height: 600), ["Weekly market", "Split purchase, 2 parts", "Split: "]
+    ),
     (
       "merge-category",
       AnyView(CategoryMergeForm(category: toMerge, snapshot: ledger, onMerge: { _ in })),

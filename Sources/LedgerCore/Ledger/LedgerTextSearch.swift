@@ -37,6 +37,21 @@ public struct LedgerTextSearch: Sendable {
     }
   }
 
+  /// What each split purchase cost in all, from its lines, so the amount paid finds it too. A
+  /// purchase whose sum goes past the exact-decimal limits is left out.
+  public static func splitTotals(
+    of lines: some Sequence<(purchaseID: String, amount: ExactDecimal)>
+  ) -> [String: ExactDecimal] {
+    var totals: [String: ExactDecimal?] = [:]
+    for line in lines {
+      switch totals[line.purchaseID] {
+      case nil: totals[line.purchaseID] = .some(line.amount)
+      case .some(let sum): totals[line.purchaseID] = .some(try? sum?.adding(line.amount))
+      }
+    }
+    return totals.compactMapValues { $0 }
+  }
+
   /// Everything about an entry that words can find: its kind, note, amounts, currencies,
   /// accounts, category and tags, folded.
   public static func text(
