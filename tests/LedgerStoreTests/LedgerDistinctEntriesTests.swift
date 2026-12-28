@@ -18,6 +18,11 @@ import Testing
   try answers.write(besideLedgerAt: ledger)
   #expect(LedgerDistinctEntries.read(besideLedgerAt: ledger) == answers)
 
+  // A phone update can give an entry a new ID, or lose it.
+  answers.add("a", "gone")
+  let moved = answers.moved(to: ["a": "z", "b": "b"])
+  #expect(moved == LedgerDistinctEntries(pairs: ["b z"]))
+
   // A damaged file, or one of a newer app, holds no answers.
   try Data(#"{"formatVersion":2,"pairs":["a b"]}"#.utf8).write(to: sidecar)
   #expect(LedgerDistinctEntries.read(besideLedgerAt: ledger).pairs.isEmpty)

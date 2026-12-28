@@ -18,6 +18,18 @@ public struct LedgerDistinctEntries: Equatable, Sendable {
     pairs.insert(LedgerEntryHints.pairKey(one, other))
   }
 
+  /// The same answers after a phone update, where an entry can have a new ID. An answer about an
+  /// entry that is gone goes with it.
+  public func moved(to newIDs: [String: String]) -> LedgerDistinctEntries {
+    var moved = LedgerDistinctEntries()
+    for pair in pairs {
+      let ids = pair.split(separator: " ").map(String.init)
+      guard ids.count == 2, let one = newIDs[ids[0]], let other = newIDs[ids[1]] else { continue }
+      moved.add(one, other)
+    }
+    return moved
+  }
+
   // MARK: Sidecar file
 
   public static let sidecarSuffix = ".distinct-entries.json"

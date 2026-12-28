@@ -37,6 +37,32 @@ private func temporaryDirectory() throws -> URL {
   return directory
 }
 
+/// Keep Both is remembered beside the ledger, and writes nothing to it.
+@MainActor
+@Test func twoLookAlikesThatAreTwoPaymentsStayAnswered() throws {
+  let directory = try temporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let (journey, url, account, _) = try reviewLedger(in: directory)
+  for time in [1, 2] {
+    _ = journey.saveNativeEntry(
+      amountLiteral: "12", kind: .expense, accountID: account.id, categoryID: nil, note: "Tea",
+      createdAt: UTCInstant(epochMilliseconds: Int64(time)), submissionID: UUID().uuidString,
+      tags: .empty)
+  }
+  let snapshot = try #require(journey.snapshot)
+  func hints() -> LedgerEntryHints {
+    LedgerEntryHints(
+      transactions: snapshot.transactions, categories: snapshot.categories,
+      dismissed: journey.distinctEntries.pairs)
+  }
+  let (later, earlier) = try #require(hints().repeats.first)
+  journey.keepBoth(later, earlier)
+  #expect(hints().repeats.isEmpty)
+  #expect(journey.snapshot?.transactions.map(\.currentRevision.id)
+    == snapshot.transactions.map(\.currentRevision.id))
+  #expect(LedgerDistinctEntries.read(besideLedgerAt: url) == journey.distinctEntries)
+}
+
 @MainActor
 @Test func generatedRecurringDatesWaitInToReviewAndTypedEntriesNever() throws {
   let directory = try temporaryDirectory()

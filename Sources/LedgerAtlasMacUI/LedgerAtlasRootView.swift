@@ -2353,6 +2353,8 @@ public struct LedgerAtlasRootView: View {
         bulkWork: journey.backgroundWork.flatMap(BulkEditWording.working),
         waitingIDs: selection == .ledger ? journey.waitingReviewIDs : [],
         markReviewed: { journey.markReviewed($0) },
+        distinctPairs: journey.distinctEntries.pairs,
+        keepBoth: { journey.keepBoth($0, $1) },
         review: selection == .toReview
           ? LedgerReviewMode(
             waitingIDs: journey.waitingReviewIDs,

@@ -66,6 +66,9 @@ struct LedgerView: View {
   /// Entries the app added that wait for a look, marked in the list, and what takes them off.
   var waitingIDs: Set<String> = []
   var markReviewed: (([String]) -> Void)? = nil
+  /// Pairs of look-alike entries that are two payments, and what adds one.
+  var distinctPairs: Set<String> = []
+  var keepBoth: ((String, String) -> Void)? = nil
   /// To Review (#238): only the waiting entries show, under a bar that marks them reviewed.
   var review: LedgerReviewMode? = nil
 
@@ -144,7 +147,10 @@ struct LedgerView: View {
             addEntry: review == nil ? { (day: SourceLocalDate) in startEntry(on: day) } : nil,
             // Everything waiting for review is listed, whatever its date.
             listsUpToToday: review == nil, showsPeriod: review == nil,
-            waitingIDs: waitingIDs, markReviewed: markReviewed)
+            waitingIDs: waitingIDs, markReviewed: markReviewed, distinctPairs: distinctPairs,
+            fileUnder: isEditing && planBulkEdit != nil
+              ? { (id: String, categoryID: String) in file(id, under: categoryID) } : nil,
+            keepBoth: keepBoth)
         if let lifecycleMessage {
           Text(lifecycleMessage)
             .font(LedgerTheme.Typeface.caption)
@@ -487,6 +493,16 @@ struct LedgerView: View {
       bulkPrompt = .refused(problem)
     } else {
       entrySheet = .split(id)
+    }
+  }
+
+  /// Files one entry under the category suggested for it. Pressing it is the answer, so nothing
+  /// asks again; the notice under the list takes it back.
+  private func file(_ id: String, under categoryID: String) {
+    switch planBulkEdit?(.category(categoryID), [id]) {
+    case .confirm(let plan): applyBulkEdit?(plan)
+    case let refused?: bulkPrompt = refused
+    case nil: break
     }
   }
 

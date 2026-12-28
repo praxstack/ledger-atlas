@@ -83,7 +83,10 @@ public final class LedgerJourney {
   package private(set) var reviewQueue = LedgerReviewQueue()
   /// The entries waiting in To Review now: active and unchanged since they arrived.
   package private(set) var waitingReviewIDs: Set<String> = []
-  /// The ledger `reviewQueue` was read for.
+  /// Entries that look written twice and that the person said are two payments, kept beside the
+  /// ledger like To Review.
+  package private(set) var distinctEntries = LedgerDistinctEntries()
+  /// The ledger `reviewQueue` and `distinctEntries` were read for.
   private var reviewLedgerPath: String?
   /// The balance-match receipt of the import that created the open ledger (#172), read from
   /// its sidecar file. Nil for a ledger that was not imported or whose receipt is missing.
@@ -188,6 +191,9 @@ public final class LedgerJourney {
     let waiting =
       ledgerURL?.path == canonicalDatabaseURL.path
       ? reviewQueue : LedgerReviewQueue.read(besideLedgerAt: canonicalDatabaseURL)
+    let distinct =
+      ledgerURL?.path == canonicalDatabaseURL.path
+      ? distinctEntries : LedgerDistinctEntries.read(besideLedgerAt: canonicalDatabaseURL)
     disconnectLedger()
     lastFailure = nil
     backgroundWork = updating ? .preparingUpdate : .preparingImport
@@ -235,7 +241,7 @@ public final class LedgerJourney {
       let update = try await Task.detached(priority: .userInitiated) {
         try LedgerUpdate.prepare(
           prepared, workspace: workspace, at: inProgressURL, for: canonicalDatabaseURL,
-          waitingForReview: waiting)
+          waitingForReview: waiting, distinctEntries: distinct)
       }.value
       guard generation == started else { return update.discard() }
       try adopt(preparation, canonicalDatabaseURL: inProgressURL, sourceTimeZone: sourceTimeZone)
@@ -678,6 +684,7 @@ public final class LedgerJourney {
     if path != reviewLedgerPath {
       reviewLedgerPath = path
       reviewQueue = ledgerURL.map { LedgerReviewQueue.read(besideLedgerAt: $0) } ?? .init()
+      distinctEntries = ledgerURL.map { LedgerDistinctEntries.read(besideLedgerAt: $0) } ?? .init()
     }
     let waiting = snapshot.map { reviewQueue.waitingIDs(in: $0.transactions) } ?? []
     if waiting != waitingReviewIDs { waitingReviewIDs = waiting }
@@ -730,6 +737,13 @@ public final class LedgerJourney {
   /// Mark All Reviewed. Nothing is written to the ledger.
   package func markAllReviewed() {
     clearReviewQueue()
+  }
+
+  /// Keep Both: two entries that look alike are two payments, and the app doesn't ask again.
+  /// Nothing is written to the ledger. An answer that can't be saved lasts until it closes.
+  package func keepBoth(_ one: String, _ other: String) {
+    distinctEntries.add(one, other)
+    if let ledgerURL { try? distinctEntries.write(besideLedgerAt: ledgerURL) }
   }
 
   // MARK: Bulk edit (#168)

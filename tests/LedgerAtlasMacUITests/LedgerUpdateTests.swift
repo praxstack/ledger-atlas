@@ -209,6 +209,7 @@ struct LedgerUpdateTests {
     let ledger = try write("old", "Home.sqlite")
     _ = try write("receipt", "Home.sqlite" + ImportBalanceReceipt.sidecarSuffix)
     _ = try write("old list", "Home.sqlite" + LedgerReviewQueue.sidecarSuffix)
+    _ = try write("old answers", "Home.sqlite" + LedgerDistinctEntries.sidecarSuffix)
     _ = try write("recovery", "Home.sqlite.v10-recovery")
     // On a Mac every saved ledger keeps an empty journal and the file that binds it.
     for name in ["Home.sqlite", ".importing-1.sqlite"] {
@@ -217,6 +218,7 @@ struct LedgerUpdateTests {
     }
     let hidden = try write("new", ".importing-1.sqlite")
     _ = try write("waiting", ".importing-1.sqlite" + LedgerReviewQueue.sidecarSuffix)
+    _ = try write("answers", ".importing-1.sqlite" + LedgerDistinctEntries.sidecarSuffix)
 
     let kept = try LedgerLocations.publishUpdate(
       hidden, replacing: ledger, keepingItAs: "Home before 26 Dec 2026")
@@ -225,10 +227,12 @@ struct LedgerUpdateTests {
     #expect(try read(kept.lastPathComponent) == "old")
     #expect(try read(kept.lastPathComponent + ImportBalanceReceipt.sidecarSuffix) == "receipt")
     #expect(try read(kept.lastPathComponent + LedgerReviewQueue.sidecarSuffix) == "old list")
+    #expect(try read(kept.lastPathComponent + LedgerDistinctEntries.sidecarSuffix) == "old answers")
+    #expect(try read("Home.sqlite" + LedgerDistinctEntries.sidecarSuffix) == "answers")
     #expect(try read(kept.lastPathComponent + ".v10-recovery") == "recovery")
     #expect(try read("Home.sqlite" + LedgerReviewQueue.sidecarSuffix) == "waiting")
     // Nothing else is left: no journal, no hidden file, and no receipt of the backup before.
-    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 6)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 8)
     // No ledger with a second name opens, so neither file may have one, not even for a moment.
     for url in [ledger, kept] {
       let links = try FileManager.default.attributesOfItem(atPath: url.path)[.referenceCount]

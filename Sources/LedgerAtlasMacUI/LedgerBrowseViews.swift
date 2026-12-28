@@ -75,6 +75,12 @@ struct LedgerBrowseList: View {
   /// Entries the app added that wait for a look (#238).
   var waitingIDs: Set<String> = []
   var markReviewed: (([String]) -> Void)?
+  /// Pairs of look-alike entries the person said are two payments (`LedgerEntryHints.pairKey`).
+  var distinctPairs: Set<String> = []
+  /// Files an entry under the category suggested for it. Nil while the ledger is read-only.
+  var fileUnder: ((String, String) -> Void)?
+  /// Two entries that look alike are two payments.
+  var keepBoth: ((String, String) -> Void)?
 
   @Environment(\.ledgerFormatter) private var formatter
   @Environment(\.ledgerToday) private var today
@@ -86,6 +92,8 @@ struct LedgerBrowseList: View {
   /// The size of the list and what is above it, without the inspector.
   @State private var measuredSize: CGSize = .zero
   @State private var browser = LedgerBrowser(transactions: [])
+  /// What the person's own entries suggest: a category, or that a payment was written twice.
+  @State private var hints = LedgerEntryHints.none
   @State private var view: TransactionsView = .list
   @State private var filter = LedgerBrowseFilter()
   /// The month on show, unless the list covers all time.
@@ -270,6 +278,7 @@ struct LedgerBrowseList: View {
       .onChange(of: splitPurchases) { _, _ in refresh() }
       .onChange(of: revisionTags) { _, _ in rebuild() }
       .onChange(of: tags) { _, _ in rebuild() }
+      .onChange(of: distinctPairs) { _, _ in rebuild() }
       .onChange(of: view) { _, _ in
         if view == .months {
           filter.day = nil
@@ -333,7 +342,7 @@ struct LedgerBrowseList: View {
       LedgerTransactionInspector(
         entry: selectedEntry, purchase: selectedSplit, accountNames: accountNames,
         categoryNames: categoryNames, tagNames: tagNames, edit: editEntry, editSplit: editSplit,
-        related: related, show: reveal)
+        related: related, show: reveal, suggestion: suggestion, twin: twin)
         .inspectorColumnWidth(min: 260, ideal: LedgerTheme.Metrics.inspectorWidth, max: 400)
     }
     .toolbar {
@@ -531,6 +540,31 @@ struct LedgerBrowseList: View {
     refresh()
   }
 
+  /// The category suggested for the selected entry.
+  private var suggestion: LedgerTransactionInspector.Suggestion? {
+    guard let selectedID, let hint = hints.categories[selectedID],
+      let name = categoryNames[hint.categoryID]
+    else { return nil }
+    return .init(
+      category: name, count: hint.count,
+      accept: fileUnder.map { file in { file(selectedID, hint.categoryID) } })
+  }
+
+  /// The entry the selected one looks like. To Review lists only what waits, so there it can be
+  /// shown but not gone to.
+  private var twin: LedgerTransactionInspector.Twin? {
+    guard let selectedID, let id = hints.repeats[selectedID] else { return nil }
+    let listed = browser.entry(id: id)
+    guard
+      let entry = listed
+        ?? LedgerBrowser(transactions: transactions.filter { $0.id == id }).entry(id: id)
+    else { return nil }
+    return .init(
+      entry: entry, isListed: listed != nil,
+      keepBoth: keepBoth.map { keep in { keep(id, selectedID) } },
+      delete: tombstone.map { delete in { delete(selectedID) } })
+  }
+
   /// Goes to an entry, whatever is on show: its month, without filters that leave it out.
   private func reveal(_ id: String) {
     guard browser.entry(id: id) != nil else { return }
@@ -698,6 +732,14 @@ struct LedgerBrowseList: View {
       if let saveAsTemplate, entry.lifecycle == .active {
         Button("Save as template…") { saveAsTemplate(entry.id) }
       }
+      if let fileUnder, let hint = hints.categories[entry.id],
+        let category = categoryNames[hint.categoryID]
+      {
+        Button("File under \(category)") { fileUnder(entry.id, hint.categoryID) }
+      }
+      if let keepBoth, let other = hints.repeats[entry.id] {
+        Button("Not entered twice") { keepBoth(other, entry.id) }
+      }
       if let markReviewed, waitingIDs.contains(entry.id) {
         Button("Mark Reviewed") { markReviewed([entry.id]) }
       }
@@ -817,8 +859,18 @@ struct LedgerBrowseList: View {
     let signed = Self.signedAmount(entry)
     let conversion = formatter.conversion(of: entry)
     let isUnseen = waitingIDs.contains(entry.id)
+    let looksRepeated = hints.repeats[entry.id] != nil
+    let hint = hints.categories[entry.id]
+    let suggested = hint.flatMap { categoryNames[$0.categoryID] }
     return TransactionRow(
-      entry, words, conversion: conversion, isUnseen: isUnseen,
+      entry, words, conversion: conversion, isUnseen: isUnseen, looksRepeated: looksRepeated,
+      suggestion: fileUnder.flatMap { file in
+        hint.flatMap { hint in
+          suggested.map { name in
+            .init(category: name) { file(entry.id, hint.categoryID) }
+          }
+        }
+      },
       isWide: measuredSize.width >= Self.columnsWidth
     ) {
       if hovered, entry.lifecycle == .active {
@@ -841,7 +893,9 @@ struct LedgerBrowseList: View {
           : formatter.parts(signed.amount, sign: signed.sign).text,
         conversion: conversion,
         markers: entry.indicators.map(Self.indicatorLabel)
-          + (isUnseen ? ["not reviewed yet"] : [])))
+          + (isUnseen ? ["not reviewed yet"] : [])
+          + (looksRepeated ? ["maybe entered twice"] : [])
+          + (suggested.map { ["suggested category \($0)"] } ?? [])))
   }
 
   /// Money in shows "+", spending "−"; transfers and adjustments move money without a sign. A
@@ -1097,16 +1151,29 @@ struct LedgerBrowseList: View {
   /// Small ledgers index at once. Large ones index off the main thread, so the window stays
   /// responsive; the previous index stays on screen (or "Loading ledger…" the first time).
   private func rebuild() {
-    let build = browserBuild
+    let browserBuild = browserBuild
+    let transactions = transactions
+    let categories = categories
+    let distinctPairs = distinctPairs
+    let build: @Sendable () -> (LedgerBrowser, LedgerEntryHints) = {
+      (
+        browserBuild(),
+        LedgerEntryHints(
+          transactions: transactions, categories: categories, dismissed: distinctPairs)
+      )
+    }
     buildGeneration += 1
     guard transactions.count > Self.backgroundIndexThreshold else {
-      apply(build())
+      let (built, hints) = build()
+      self.hints = hints
+      apply(built)
       return
     }
     let generation = buildGeneration
     Task {
-      let built = await Task.detached(priority: .userInitiated) { build() }.value
+      let (built, hints) = await Task.detached(priority: .userInitiated) { build() }.value
       guard generation == buildGeneration else { return }
+      self.hints = hints
       apply(built)
     }
   }
