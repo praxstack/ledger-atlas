@@ -2464,6 +2464,8 @@ extension LedgerJourney {
       source.standardizedFileURL != destination.standardizedFileURL
     else { throw LedgerApplication.Error.invalidCommand }
     let open = OpenStore(store: store)
+    // An older failure would hide the message that this backup was saved.
+    lastFailure = nil
     return try await workOnFile("Saving the backup…") {
       try open.store.backupCanonicalDatabase(to: destination)
     }

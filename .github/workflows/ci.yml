@@ -218,8 +218,5 @@ jobs:
           path: ${{ runner.temp }}/performance
           if-no-files-found: ignore
       - run: swift run mmctl
-      # Measures which file operations the App Sandbox allows next to a user-chosen
-      # path (see scripts/ci/sandbox-probe.sh). Prints a table in the job summary.
-      - name: Sandbox file-access probe
+      - name: Check sandboxed backup and restore with a single file grant
         run: ./scripts/ci/sandbox-probe.sh
-        continue-on-error: true
