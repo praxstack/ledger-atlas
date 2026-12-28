@@ -296,6 +296,7 @@ struct LedgerView: View {
     }
     .onChange(of: selectedID) { startAmountEdit() }
     .onChange(of: formatter.hidesAmounts) { startAmountEdit() }
+    .onChange(of: selectedAmount) { startAmountEdit() }
     .onChange(of: isEditing) { _, editing in
       guard editing, opensFormWhenEditing else { return }
       opensFormWhenEditing = false
@@ -450,8 +451,10 @@ struct LedgerView: View {
       .accessibilityLabel("New split purchase")
   }
 
-  /// Puts the selected entry's own amount in the correction field. It always replaces the text:
-  /// an amount left from another entry could be saved onto this one.
+  /// Watch only the amount so a note or date change leaves what the person typed alone.
+  private var selectedAmount: CurrencyAmount? { selectedRevision?.draft.movement.first?.amount }
+
+  /// Always replace the text so Save can't put back an old amount or one from another entry.
   private func startAmountEdit() {
     amountLiteral = Self.amountToCorrect(
       selectedID, in: transactions, hidesAmounts: formatter.hidesAmounts)
@@ -469,7 +472,8 @@ struct LedgerView: View {
 
   private var selectionIsDeleted: Bool { selectedRevision?.lifecycle == .tombstoned }
   private var selectedRevision: LedgerTransactionRevision? {
-    transactions.first { $0.id == selectedID }?.currentRevision
+    guard let selectedID else { return nil }
+    return transactions.first { $0.id == selectedID }?.currentRevision
   }
   /// One line of a split opens the whole split, so its lines still add up.
   private func openSplit(_ id: String) {

@@ -1,6 +1,8 @@
+import AppKit
 import Foundation
 import LedgerCore
 import LedgerStore
+import SwiftUI
 import Testing
 
 @testable import LedgerAtlasMacUI
@@ -97,6 +99,71 @@ private func withFixture(_ body: (Fixture) throws -> Void) throws {
     #expect(saved.revision == 2)
     #expect(LedgerEntryEdit(saved.draft) == edit)
   }
+}
+
+/// Keep the same view and selection as the journey publishes each edit.
+private struct EditableLedger: View {
+  let journey: LedgerJourney
+
+  var body: some View {
+    if let snapshot = journey.snapshot {
+      LedgerView(
+        state: .loaded(LedgerSession.Presentation(snapshot: snapshot)), isEditing: true,
+        accounts: snapshot.accounts, categories: snapshot.categories,
+        transactions: snapshot.transactions, splitPurchases: [], splitTransactionIDs: [],
+        splitNotice: nil, intentRequest: nil, consumeIntent: {}, open: {},
+        lifecycleMessage: nil, lastFailure: nil, beginEditing: {}, saveAmount: { _, _ in },
+        saveDate: { _, _ in }, tombstone: { _ in }, copy: { _ in }, addMacTransaction: { _ in },
+        createTransaction: { _, _, _, _, _, _, _, _ in .saved }, createSplit: { _ in nil })
+    }
+  }
+}
+
+@MainActor
+@Test func theCorrectionFieldTracksTheAmountAndIgnoresNoteEdits() async throws {
+  let root = try await MountedRoot(showing: .overview, appWindow: true, readsInProcess: true)
+  defer { root.close() }
+  let ledger = try Fixture(root.directory.appendingPathComponent("Expense.sqlite"))
+  let id = try ledger.expense("500.00").transactionID
+  root.window.contentViewController = NSHostingController(
+    rootView: NavigationStack { EditableLedger(journey: ledger.journey) })
+  root.window.setContentSize(NSSize(width: 1240, height: 600))
+  try await root.settle()
+
+  let label = "Corrected amount for the selected transaction"
+  func fieldText() -> String? {
+    root.accessibilityElements().first { $0.spokenName == label }?.value
+  }
+  func waitForText(_ text: String) async throws {
+    for _ in 0..<30 where fieldText() != text {
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    try #require(fieldText() == text)
+  }
+
+  try #require(selectFirstEntry(in: root.window))
+  try await waitForText("500.00")
+  try ledger.journey.correctAmount(transactionID: id, amountLiteral: "800.00", createdAt: later)
+  try await waitForText("800.00")
+
+  try #require(root.click(named: label))
+  let editor = try #require(root.window.firstResponder as? NSTextView)
+  editor.selectAll(nil)
+  editor.insertText("925.50")
+  try #require(root.window.makeFirstResponder(nil))
+  try await waitForText("925.50")
+
+  let revision = try ledger.entry(id).currentRevision
+  var edit = LedgerEntryEdit(revision.draft)
+  edit.note = "Dinner"
+  try ledger.journey.editEntry(
+    transactionID: id, expectedRevisionID: revision.id, to: edit, createdAt: later)
+  // Wait for the new note so we don't check the draft against the old snapshot.
+  for _ in 0..<30 where !root.spoken().contains(where: { $0.contains("Dinner") }) {
+    try await Task.sleep(for: .milliseconds(100))
+  }
+  #expect(root.spoken().contains { $0.contains("Dinner") })
+  #expect(fieldText() == "925.50")
 }
 
 /// An edit made on an old version of the entry is refused and changes nothing.
