@@ -68,8 +68,9 @@ Do these in order. Stop at the first one that fails.
 
 - **The release step says CI did not pass:** look at the CI run for that commit, fix on `main`,
   and tag a new commit. Never move a published tag.
-- **CI is still running when the DMG job waits:** it waits up to 45 minutes, then fails. Re-run
+- **CI is still running when the DMG job waits:** it waits up to 60 minutes, then fails. Re-run
   the DMG job once CI has finished.
+- **GitHub had no free Mac for CI:** the DMG job says so and keeps waiting. Re-run CI's failed jobs.
 - **"Tag already exists" on Run workflow:** that version is taken; use the next number
   (`v1.0.0-test.2`).
 - **A bad release went out:** mark it as a pre-release or delete it on the Releases page, then

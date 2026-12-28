@@ -2,12 +2,12 @@
   "01-transactions.daily-dark.populated.root-dark.png" : {
     "lines" : 490,
     "looks" : "aa8ac343c3c3e998",
-    "text" : "747c0ae5ed8dc955c59a67bc15e5603afc13336f75aefa325b14af36f40dc8fa"
+    "text" : "4779679d2c3c49f9804d882634000be55071d95cde6bbc716cd97d179209d578"
   },
   "01-transactions.daily-dark.populated.root-light.png" : {
     "lines" : 490,
     "looks" : "9411bcb830b01586",
-    "text" : "747c0ae5ed8dc955c59a67bc15e5603afc13336f75aefa325b14af36f40dc8fa"
+    "text" : "4779679d2c3c49f9804d882634000be55071d95cde6bbc716cd97d179209d578"
   },
   "02-statistics.overview-monthly.expense-dark.png" : {
     "lines" : 324,
@@ -191,37 +191,37 @@
   },
   "20-accounts.add-group_picker.open-dark.png" : {
     "lines" : 175,
-    "looks" : "82e260f3f1d966e0",
+    "looks" : "82e260f3f1db66e0",
     "text" : "25f9e52a2c8c7e1949efb83fa8540235f98d336e8092be3043f0d08354d32d15"
   },
   "20-accounts.add-group_picker.open-light.png" : {
     "lines" : 175,
-    "looks" : "821cb86868241992",
+    "looks" : "821cb86868201592",
     "text" : "25f9e52a2c8c7e1949efb83fa8540235f98d336e8092be3043f0d08354d32d15"
   },
   "21-accounts.add-name.focused-dark.png" : {
     "lines" : 175,
-    "looks" : "82e260f3f1d966e0",
+    "looks" : "82e260f3f1db66e0",
     "text" : "25f9e52a2c8c7e1949efb83fa8540235f98d336e8092be3043f0d08354d32d15"
   },
   "21-accounts.add-name.focused-light.png" : {
     "lines" : 175,
-    "looks" : "821cb86868241992",
+    "looks" : "821cb86868201592",
     "text" : "25f9e52a2c8c7e1949efb83fa8540235f98d336e8092be3043f0d08354d32d15"
   },
   "22-accounts.account_info-savings.edit-dark.png" : {
     "lines" : 173,
-    "looks" : "82e260f3f1c966e0",
+    "looks" : "82e262f3f1c966e0",
     "text" : "a2fd75e9cc6b4c95709d9f43ef2eb174595ba077b237330ed2eeceddb2d24ac0"
   },
   "22-accounts.account_info-savings.edit-light.png" : {
     "lines" : 173,
-    "looks" : "821cb86868301d92",
+    "looks" : "821cb87868301d92",
     "text" : "a2fd75e9cc6b4c95709d9f43ef2eb174595ba077b237330ed2eeceddb2d24ac0"
   },
   "23-security.set_passcode-first_entry.empty-dark.png" : {
     "lines" : 169,
-    "looks" : "82c96561fac2e4a6",
+    "looks" : "82c96561f2c2e4a6",
     "text" : "d38b07c91a1e825149752a11c565c90a7a74d53b4fe7aa0758a78adc7e5e6239"
   },
   "23-security.set_passcode-first_entry.empty-light.png" : {
@@ -271,22 +271,22 @@
   },
   "key-bulk-delete-confirm-dark.png" : {
     "lines" : 7,
-    "looks" : "80208390889e9e84",
+    "looks" : "80208390889a9a82",
     "text" : "1318463d6e3d810d77ecbd089cbc47ed9fc19e3471a38b146790684c4bbd7c13"
   },
   "key-bulk-delete-confirm-light.png" : {
     "lines" : 7,
-    "looks" : "8080606367618180",
+    "looks" : "8080606363618580",
     "text" : "1318463d6e3d810d77ecbd089cbc47ed9fc19e3471a38b146790684c4bbd7c13"
   },
   "key-bulk-done-dark.png" : {
     "lines" : 178,
-    "looks" : "a6a088a929892082",
+    "looks" : "a6a088a929892182",
     "text" : "7c6187749337d3b1b73523f69af50cf9254141d02779c839e4b9b20b93e984b0"
   },
   "key-bulk-done-light.png" : {
     "lines" : 178,
-    "looks" : "dc594140c0405998",
+    "looks" : "dc594140c040599a",
     "text" : "7c6187749337d3b1b73523f69af50cf9254141d02779c839e4b9b20b93e984b0"
   },
   "key-bulk-selection-dark.png" : {
@@ -311,7 +311,7 @@
   },
   "key-entry-suggestion-dark.png" : {
     "lines" : 23,
-    "looks" : "a281c8e0e0c0ee8e",
+    "looks" : "a281c8e0c0c0ee8e",
     "text" : "5d4fc81f8289d41c4ab9cfead277da9ba8d67a8c5d85894a0aa111be625ec879"
   },
   "key-entry-suggestion-light.png" : {
@@ -381,17 +381,17 @@
   },
   "key-upcoming-empty-dark.png" : {
     "lines" : 26,
-    "looks" : "8a88c890320c0182",
+    "looks" : "8a88c09030080182",
     "text" : "6b26eca59843d391a04e7fdd19047e109b05137b1fc4c754b02c523bd55ad991"
   },
   "key-upcoming-empty-light.png" : {
     "lines" : 26,
-    "looks" : "c463306c4c000080",
+    "looks" : "c46330684c000080",
     "text" : "6b26eca59843d391a04e7fdd19047e109b05137b1fc4c754b02c523bd55ad991"
   },
   "key-upcoming-reminder-dark.png" : {
     "lines" : 30,
-    "looks" : "8a88c892320c0182",
+    "looks" : "8a88c88a30080182",
     "text" : "98f095938e66ffc0243050f6f9c015d7d24e2cb46774789c75580cfa6a85d247"
   },
   "key-upcoming-reminder-light.png" : {
