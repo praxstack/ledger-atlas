@@ -300,30 +300,42 @@ struct LedgerBrowserTests {
         unit: units[n % 3], note: n % 7 == 0 ? "note \(n)" : nil,
         account: n % 2 == 0 ? Self.cash : Self.bank)
     }
-    let clock = ContinuousClock()
     var browser: LedgerBrowser?
-    let build = clock.measure { browser = LedgerBrowser(transactions: transactions) }
+    let build = Self.workingTime { browser = LedgerBrowser(transactions: transactions) }
     let ledger = try #require(browser)
     var page: LedgerBrowsePage?
-    let firstPage = clock.measure { page = ledger.page(mode: .daily, pageIndex: 0) }
-    let filtered = clock.measure {
+    let firstPage = Self.workingTime { page = ledger.page(mode: .daily, pageIndex: 0) }
+    let filtered = Self.workingTime {
       _ = ledger.page(mode: .monthly, filter: .init(text: "note 7"), pageIndex: 3)
     }
-    let totals = clock.measure { _ = ledger.totals(mode: .daily, filter: .init(kinds: [.income])) }
+    let totals = Self.workingTime { _ = ledger.totals(mode: .daily, filter: .init(kinds: [.income])) }
     let target = ledger.entries[87_654].id
     var position: Int?
-    let locate = clock.measure { position = ledger.pageIndex(of: target, mode: .daily) }
+    let locate = Self.workingTime { position = ledger.pageIndex(of: target, mode: .daily) }
 
     #expect(page?.entries.count == LedgerBrowser.defaultPageSize)
     #expect(page?.pageCount == 1_000)
     #expect(position == 876)
     // Generous ceilings for a debug build on a shared CI runner; a regression to quadratic work
-    // would blow far past them.
+    // would blow far past them. Only this test's own work counts, so tests that run beside it on a
+    // busy Mac can't push it over.
     #expect(build < .seconds(5), "build took \(build)")
     #expect(firstPage < .seconds(1), "first page took \(firstPage)")
     #expect(filtered < .seconds(1), "filtered page took \(filtered)")
     #expect(locate < .seconds(1), "locating an entry took \(locate)")
     #expect(totals < .seconds(2), "totals took \(totals)")
+  }
+
+  /// How long this thread worked on `body`, without the time it waited for a processor.
+  private static func workingTime(_ body: () throws -> Void) rethrows -> Duration {
+    func now() -> Duration {
+      var time = timespec()
+      clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+      return .seconds(Int64(time.tv_sec)) + .nanoseconds(Int64(time.tv_nsec))
+    }
+    let start = now()
+    try body()
+    return now() - start
   }
 
   @Test("a split purchase is one row on its day, and every line counts in the totals")
@@ -362,6 +374,8 @@ struct LedgerBrowserTests {
     }
     #expect(browser.pageIndex(of: paid.id, mode: .daily, pageSize: 1) == 2)
     #expect(browser.pageIndex(ofSplitPurchase: Self.bank, mode: .daily, pageSize: 1) == 1)
+    #expect(browser.pageIndex(ofLastOf: [later.id, paid.id], mode: .daily, pageSize: 1) == 2)
+    #expect(browser.pageIndex(ofLastOf: [], mode: .daily) == nil)
     // Its lines can't be selected one by one.
     #expect(browser.pageIndex(of: lines[0].id, mode: .daily) == nil)
     #expect(

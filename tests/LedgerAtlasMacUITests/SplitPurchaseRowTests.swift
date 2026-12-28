@@ -266,6 +266,10 @@ private func ledgerTable(in view: NSView?) -> NSTableView? {
   #expect(
     LedgerBrowseList.dayAdded(to: LedgerBrowser(transactions: [first, new]), since: before)
       == new.currentRevision.draft.occurredAt.localDay)
+  // An entry the app added by itself waits in To Review and moves nothing.
+  #expect(
+    LedgerBrowseList.dayAdded(
+      to: LedgerBrowser(transactions: [first, new]), since: before, exceptFor: [new.id]) == nil)
   // An import adds many days at once and moves nothing.
   #expect(
     LedgerBrowseList.dayAdded(to: LedgerBrowser(transactions: [first, new, other]), since: before)

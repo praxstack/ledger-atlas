@@ -299,7 +299,8 @@ struct SearchResultRow: View {
 
   var body: some View {
     let words = TransactionPresentation(
-      entry, accountNames: accountNames, categoryNames: categoryNames, tagNames: tagNames)
+      entry, accountNames: accountNames, categoryNames: categoryNames, tagNames: tagNames,
+      formatter: formatter)
     let signed = LedgerBrowseList.signedAmount(entry)
     // A cross-currency transfer also shows what arrived and at what rate, like Transactions,
     // unless amounts are hidden.

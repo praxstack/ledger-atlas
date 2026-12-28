@@ -343,8 +343,9 @@ struct LedgerBrowseList: View {
         Button {
           showsInspector.wrappedValue.toggle()
           // Opening the inspector on nothing shows an empty panel; show the first entry.
-          if showsInspector.wrappedValue, selectedIDs.isEmpty, selectedSplit == nil,
-            let first = page?.entries.first
+          // Months lists no entries, so there it stays empty.
+          if showsInspector.wrappedValue, view != .months, selectedIDs.isEmpty,
+            selectedSplit == nil, let first = page?.entries.first
           {
             if let purchaseID = first.splitPurchaseID {
               selectedSplitID = purchaseID
@@ -375,7 +376,10 @@ struct LedgerBrowseList: View {
     let names = LedgerCSVExport.Names(
       accounts: accountNames, categories: categories, tags: tagNames)
     return LedgerViewCSV(
-      periodName: filter.month.map { String(format: "%04d-%02d", $0.year, $0.month) } ?? "all-time"
+      periodName: filter.month.map { String(format: "%04d-%02d", $0.year, $0.month) } ?? "all-time",
+      message: LedgerViewCSV.message(
+        period: filter.month.map(formatter.monthTitle), isFiltered: filter.isActive,
+        hidesLater: hidesLater)
     ) {
       let byID = Dictionary(
         transactions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -693,6 +697,7 @@ struct LedgerBrowseList: View {
   /// Delete, or Restore for a deleted entry. On a row that is part of a larger selection it acts
   /// on the whole selection, as a context menu does everywhere on the Mac; that asks first.
   @ViewBuilder private func deleteOrRestore(_ entry: LedgerBrowseEntry) -> some View {
+    let changeable = changeableIDs
     let several = selectedIDs.count > 1 && selectedIDs.contains(entry.id)
     if entry.lifecycle == .tombstoned {
       if let reopen {
@@ -704,22 +709,27 @@ struct LedgerBrowseList: View {
               }.map(\.id) : [entry.id])
         }
       }
+    } else if splitLineIDs.contains(entry.id) {
+      EmptyView()
     } else if several, let bulkEdit {
-      Button("Delete \(selectedIDs.count) transactions…", role: .destructive) {
-        bulkEdit(.delete, Array(selectedIDs))
+      Button("Delete \(changeable.count) transactions…", role: .destructive) {
+        bulkEdit(.delete, changeable)
       }
     } else if let tombstone {
       Button("Delete transaction", role: .destructive) { tombstone(entry.id) }
     }
   }
 
+  /// The selected entries that can be changed one by one. A large ledger is listed again in the
+  /// background, so for a moment the list still has an entry that is by now only the first line of
+  /// its split; changing that line would change the split.
+  private var changeableIDs: [String] { selectedIDs.filter { !splitLineIDs.contains($0) } }
+
   /// The Delete key: one entry goes at once, with Undo Delete under the list; several ask first.
   private func deleteSelection() {
     if selectedIDs.count > 1 {
-      bulkEdit?(.delete, Array(selectedIDs))
+      bulkEdit?(.delete, changeableIDs)
     } else if let selectedEntry, selectedEntry.lifecycle == .active {
-      // A large ledger is listed again in the background, so for a moment the list still has an
-      // entry that is by now only the first line of its split.
       guard !splitLineIDs.contains(selectedEntry.id) else { return }
       tombstone?(selectedEntry.id)
     } else if let selectedSplit {
@@ -784,7 +794,8 @@ struct LedgerBrowseList: View {
   /// time and markers are spoken, and shown in the inspector, so the row stays one glance tall.
   private func row(_ entry: LedgerBrowseEntry, hovered: Bool = false) -> some View {
     let words = TransactionPresentation(
-      entry, accountNames: accountNames, categoryNames: categoryNames, tagNames: tagNames)
+      entry, accountNames: accountNames, categoryNames: categoryNames, tagNames: tagNames,
+      formatter: formatter)
     let signed = Self.signedAmount(entry)
     let conversion = formatter.conversion(of: entry)
     let isUnseen = waitingIDs.contains(entry.id)
@@ -929,7 +940,7 @@ struct LedgerBrowseList: View {
       }
       Spacer(minLength: LedgerTheme.Space.s)
       if let bulkEdit {
-        let ids = Array(selectedIDs)
+        let ids = changeableIDs
         if compact {
           Menu("Change") { bulkMenus(bulkEdit, ids) }
             .fixedSize()
@@ -1042,6 +1053,7 @@ struct LedgerBrowseList: View {
       selectedIDs = selectedIDs.filter { id in
         browser.entry(id: id).map { $0.occurredAt.date <= today } ?? false
       }
+      if selectedIDs.isEmpty, let date = selectedDate, date > today { selectedSplitID = nil }
     }
     showsLater.toggle()
   }
@@ -1086,7 +1098,7 @@ struct LedgerBrowseList: View {
   static let backgroundIndexThreshold = 5_000
 
   private func apply(_ built: LedgerBrowser) {
-    let added = isLoading ? nil : Self.dayAdded(to: built, since: browser)
+    let added = isLoading ? nil : Self.dayAdded(to: built, since: browser, exceptFor: waitingIDs)
     browser = built
     isLoading = false
     if month == nil {
@@ -1094,7 +1106,7 @@ struct LedgerBrowseList: View {
         newestFirst: browser.entries.lazy.map(\.occurredAt.date),
         today: today ?? EntryDateField.today())
     }
-    // What was just saved shows, also when it is the first entry of its month.
+    // What the person just saved shows, also when it is the first entry of its month.
     if let added, !coversAllTime, month?.contains(added) == false {
       month = LedgerBrowseMonth(containing: added)
       filter.day = nil
@@ -1105,10 +1117,14 @@ struct LedgerBrowseList: View {
   }
 
   /// The day of the entries that are new in `built`. Nil without any, or when they are dated on
-  /// several days, as after an import: then the month on show stays.
-  static func dayAdded(to built: LedgerBrowser, since old: LedgerBrowser) -> SourceLocalDate? {
+  /// several days, as after an import: then the month on show stays. What the app added by itself
+  /// waits in To Review and moves nothing.
+  static func dayAdded(
+    to built: LedgerBrowser, since old: LedgerBrowser, exceptFor waitingIDs: Set<String> = []
+  ) -> SourceLocalDate? {
     var day: SourceLocalDate?
-    for entry in built.entries where old.entry(id: entry.id) == nil {
+    for entry in built.entries
+    where old.entry(id: entry.id) == nil && !waitingIDs.contains(entry.id) {
       if let day, day != entry.occurredAt.date { return nil }
       day = entry.occurredAt.date
     }
@@ -1139,9 +1155,15 @@ struct LedgerBrowseList: View {
     var matches = browser.matches(mode: .daily, filter: query)
     if let today, listsUpToToday, view != .calendar {
       if selectedIDs.count < 2, let date = selectedDate, date > today { showsLater = true }
-      let count = browser.count(after: today, mode: .daily, filter: query)
+      // Counted for the whole month, so its bars stay the same when one of its days is picked. A
+      // picked day after today is itself shown.
+      var wholePeriod = query
+      wholePeriod.day = nil
+      let count = browser.count(after: today, mode: .daily, filter: wholePeriod)
       laterCount = count.later
-      hidesLater = !showsLater && count.later > 0 && count.later < count.all
+      hidesLater =
+        !showsLater && count.later > 0 && count.later < count.all
+        && !(filter.day.map { $0 > today } ?? false)
       if hidesLater { matches.removeAll { browser.entries[$0].occurredAt.date > today } }
     } else {
       laterCount = 0
@@ -1155,14 +1177,14 @@ struct LedgerBrowseList: View {
       let visible = selectedIDs.intersection(matches.map { browser.entries[$0].id })
       if visible != selectedIDs { selectedIDs = visible }
     }
-    // A selected row past the first stretch of a long list is listed too.
+    // Selected rows past the first stretch of a long list are listed too, so nothing out of sight
+    // is deleted or changed with the rest.
     let splitPage = selectedSplitID.flatMap {
       browser.pageIndex(ofSplitPurchase: $0, mode: .daily, filter: shown, pageSize: Self.rowStep)
     }
     if splitPage == nil { selectedSplitID = nil }
-    let entryPage = selectedID.flatMap {
-      browser.pageIndex(of: $0, mode: .daily, filter: shown, pageSize: Self.rowStep)
-    }
+    let entryPage = browser.pageIndex(
+      ofLastOf: selectedIDs, mode: .daily, filter: shown, pageSize: Self.rowStep)
     if let stretch = entryPage ?? splitPage {
       rowLimit = max(rowLimit, (stretch + 1) * Self.rowStep)
     }
@@ -1259,7 +1281,8 @@ struct LedgerBrowseList: View {
         guard let value, let amount = try? CurrencyAmount(unitCode: total.unitCode, amount: value)
         else { return "unavailable" }
         if omittingZero, !value.isPositive, !value.isNegative { return nil }
-        return formatter.parts(amount, sign: .never).text
+        // A day with more refunded than spent is spending below zero, not spending.
+        return formatter.parts(amount, sign: .negativeOnly).text
       }
       let sides = [text(total.income).map { "In \($0)" }, text(total.expense).map { "Out \($0)" }]
         .compactMap { $0 }
@@ -1279,10 +1302,11 @@ struct LedgerBrowseList: View {
       guard let figures = summaryFigures(total) else {
         return "\(total.unitCode) total unavailable"
       }
-      let hasIncome = figures.income.amount.isPositive
-      let hasExpense = figures.expense.amount.isPositive
-      let income = formatter.parts(figures.income, sign: .never).text
-      let expense = formatter.parts(figures.expense, sign: .never).text
+      let hasIncome = figures.income.amount.isPositive || figures.income.amount.isNegative
+      // Refunds can take the spending below zero.
+      let hasExpense = figures.expense.amount.isPositive || figures.expense.amount.isNegative
+      let income = formatter.parts(figures.income, sign: .negativeOnly).text
+      let expense = formatter.parts(figures.expense, sign: .negativeOnly).text
       switch (hasIncome, hasExpense) {
       case (true, true):
         let net = formatter.parts(figures.net, sign: .always).text

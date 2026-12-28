@@ -400,6 +400,16 @@ public struct LedgerBrowser: Sendable {
     return offset / max(1, pageSize)
   }
 
+  /// The page that shows the last of `ids`, or nil when none of them matches.
+  public func pageIndex(
+    ofLastOf ids: Set<String>, mode: LedgerBrowseMode, filter: LedgerBrowseFilter = .init(),
+    pageSize: Int = defaultPageSize
+  ) -> Int? {
+    guard !ids.isEmpty else { return nil }
+    return rows(of: counted(mode: mode, filter: filter))
+      .lastIndex { entries[$0].isRow && ids.contains(entries[$0].id) }.map { $0 / max(1, pageSize) }
+  }
+
   /// The page that shows a split purchase, or nil when no line of it matches.
   public func pageIndex(
     ofSplitPurchase id: String, mode: LedgerBrowseMode, filter: LedgerBrowseFilter = .init(),

@@ -51,7 +51,8 @@ struct LedgerTransactionInspector: View {
   private func details(_ entry: LedgerBrowseEntry) -> some View {
     let signed = LedgerBrowseList.signedAmount(entry)
     let words = TransactionPresentation(
-      entry, accountNames: accountNames, categoryNames: categoryNames, tagNames: tagNames)
+      entry, accountNames: accountNames, categoryNames: categoryNames, tagNames: tagNames,
+      formatter: formatter)
     return VStack(alignment: .leading, spacing: LedgerTheme.Space.l) {
       VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
         // What it was, with the same tile its row has; then the amount, the one figure this
@@ -119,7 +120,7 @@ struct LedgerTransactionInspector: View {
           .accessibilityLabel("Edit this transaction")
       }
 
-      if let note = entry.note, !note.isEmpty { noteText(note) }
+      if let note = entry.note, !note.isEmpty { noteText(formatter.figure(note)) }
 
       if let attachReceipt, entry.lifecycle == .active {
         InspectorReceiptDrop { attachReceipt($0, entry.id) }
@@ -156,7 +157,8 @@ struct LedgerTransactionInspector: View {
   private func relatedRow(_ other: LedgerBrowseEntry) -> some View {
     let signed = LedgerBrowseList.signedAmount(other)
     let name = TransactionPresentation(
-      other, accountNames: accountNames, categoryNames: categoryNames, tagNames: tagNames
+      other, accountNames: accountNames, categoryNames: categoryNames, tagNames: tagNames,
+      formatter: formatter
     ).name
     return Button {
       show?(other.id)
@@ -216,7 +218,7 @@ struct LedgerTransactionInspector: View {
             .symbol(SplitPurchaseRow.symbol), swatch: LedgerTheme.swatch(for: SplitPurchaseRow.kindName),
             size: 36)
           VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
-            Text(SplitPurchaseRow.title(purchase))
+            Text(SplitPurchaseRow.title(purchase, formatter: formatter))
               .font(LedgerTheme.Typeface.cardTitle)
               .foregroundStyle(LedgerTheme.ink)
               .lineLimit(2)
@@ -257,7 +259,7 @@ struct LedgerTransactionInspector: View {
           .buttonStyle(LedgerSecondaryButtonStyle())
       }
 
-      if let note = purchase.note, !note.isEmpty { noteText(note) }
+      if let note = purchase.note, !note.isEmpty { noteText(formatter.figure(note)) }
     }
   }
 

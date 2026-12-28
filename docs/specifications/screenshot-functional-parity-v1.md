@@ -274,7 +274,7 @@ LEDGER_ATLAS_VERIFY_PRIVATE_EVIDENCE=1 .venv/bin/python -m pytest tests/orchestr
 
 ### 8.1 Transactions
 
-> Changed on 2026-12-28: Transactions has three views, List, Calendar and Months, over a chosen month or all time. What the five modes below did stays reachable: Daily is List, Monthly is Months, Total is List with All time chosen in the month's menu, and Note is "With a note" in the Filter menu. See DESIGN.md.
+> Changed on 2026-12-28: Transactions has three views, List, Calendar and Months, over a chosen month or all time. What the five modes below did stays reachable: Daily is List, Monthly is Months, Total is List with All time chosen in the month's menu, and Note is "With a note" in the Filter menu. A month here is a calendar month; Insights and Budgets follow "Month starts on day". See DESIGN.md.
 
 #### 8.1.1 Daily
 

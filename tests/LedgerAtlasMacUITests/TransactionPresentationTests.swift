@@ -14,9 +14,9 @@ private let trip = String(repeating: "e", count: 64)
 private let shown = LedgerDisplayFormatter(locale: Locale(identifier: "en_IN"))
 private let hidden = LedgerDisplayFormatter(locale: Locale(identifier: "en_IN"), hidesAmounts: true)
 
-private func words(_ draft: LedgerTransactionDraft, tags: [String] = []) throws
-  -> TransactionPresentation
-{
+private func words(
+  _ draft: LedgerTransactionDraft, tags: [String] = [], formatter: LedgerDisplayFormatter = shown
+) throws -> TransactionPresentation {
   let id = try StableLedgerID.transaction(origin: origin, localKey: String(repeating: "2", count: 64))
   let revision = try LedgerTransactionRevision(
     id: StableLedgerID.revision(transactionID: id, revision: 1), transactionID: id, revision: 1,
@@ -27,7 +27,7 @@ private func words(_ draft: LedgerTransactionDraft, tags: [String] = []) throws
     revisionTags: [revision.id: try LedgerTagLinks(tags)])
   return TransactionPresentation(
     try #require(browser.entries.first), accountNames: [cash: "Cash", bank: "Bank"],
-    categoryNames: [food: "Food"], tagNames: [trip: "Trip"])
+    categoryNames: [food: "Food"], tagNames: [trip: "Trip"], formatter: formatter)
 }
 
 private func when() throws -> SourceTemporal {
@@ -70,6 +70,16 @@ private func expense(note: String?, category: String? = food) throws -> LedgerTr
   #expect(unfiled.filing == "No category")
   #expect(unfiled.furtherNote == nil)
   #expect(try words(expense(note: nil, category: nil)).name == "Expense")
+}
+
+/// People write amounts in their notes, and the name of a row comes from there.
+@Test func hiddenAmountsAreHiddenInNamesToo() throws {
+  let taxi = try words(expense(note: "Taxi ₹450\nPaid 450 in cash"), formatter: hidden)
+  #expect(taxi.name.hasPrefix("Taxi ₹"))
+  let spoken = taxi.spoken(amount: LedgerDisplayFormatter.hiddenAmountLabel, conversion: nil)
+  #expect(!taxi.name.contains("450") && !spoken.contains("450"), "\(spoken)")
+  #expect(taxi.furtherNote != nil)
+  #expect(try words(expense(note: "Taxi ₹450")).name == "Taxi ₹450")
 }
 
 @Test func aTransferSaysThatNothingWasSpent() throws {

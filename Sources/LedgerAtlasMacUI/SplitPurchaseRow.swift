@@ -24,8 +24,8 @@ struct SplitPurchaseRow: View {
       .compactMap { names[$0] }
   }
 
-  static func title(_ purchase: LedgerSplitPurchase) -> String {
-    LedgerEntryHeadline(note: purchase.note).name ?? kindName
+  static func title(_ purchase: LedgerSplitPurchase, formatter: LedgerDisplayFormatter) -> String {
+    LedgerEntryHeadline(note: purchase.note).name.map(formatter.figure) ?? kindName
   }
 
   static func detail(
@@ -41,7 +41,7 @@ struct SplitPurchaseRow: View {
   }
 
   var body: some View {
-    let title = Self.title(purchase)
+    let title = Self.title(purchase, formatter: formatter)
     let detail = Self.detail(
       purchase, accountNames: accountNames, categoryNames: categoryNames, tags: tags)
     let total = Self.spent(purchase)

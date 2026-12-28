@@ -24,19 +24,20 @@ struct TransactionPresentation: Equatable, Sendable {
 
   init(
     _ entry: LedgerBrowseEntry, accountNames: [String: String], categoryNames: [String: String],
-    tagNames: [String: String]
+    tagNames: [String: String], formatter: LedgerDisplayFormatter
   ) {
     let headline = LedgerEntryHeadline(note: entry.note)
     let category = entry.categoryID.flatMap { categoryNames[$0] }
     let kind = entry.kindName.capitalized
-    name = headline.name ?? category ?? kind
+    // People write amounts in notes ("Taxi ₹450"), so Hide Amounts hides the numbers there too.
+    name = headline.name.map(formatter.figure) ?? category ?? kind
     self.category = category
     self.kind = kind
     account = entry.accountIDs.compactMap { accountNames[$0] }.joined(separator: " → ")
-    labels = headline.labels
+    labels = headline.labels.map(formatter.figure)
     tags = Self.tags(entry.tagIDs, names: tagNames)
     time = String(format: "%02d:%02d", entry.occurredAt.hour, entry.occurredAt.minute)
-    furtherNote = entry.note == name ? nil : entry.note
+    furtherNote = entry.note == headline.name ? nil : entry.note.map(formatter.figure)
     isTransfer = entry.kind == .transfer
     isUnfiled = category == nil && (entry.kind == .expense || entry.kind == .income)
   }
