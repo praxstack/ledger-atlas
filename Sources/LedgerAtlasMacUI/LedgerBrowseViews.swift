@@ -145,8 +145,23 @@ struct LedgerBrowseList: View {
   }
 
   private var selectedSplit: LedgerSplitPurchase? {
-    guard let selectedSplitID, selectedIDs.isEmpty else { return nil }
+    guard let selectedSplitID, selectedIDs.isEmpty,
+      Self.isShown(splitPurchase: selectedSplitID, on: page)
+    else { return nil }
     return splitPurchases.first { $0.id == selectedSplitID }
+  }
+
+  /// Whether the page on screen has the purchase. After turning the page it hasn't, and then the
+  /// inspector and the Delete key leave it alone.
+  static func isShown(splitPurchase id: String, on page: LedgerBrowsePage?) -> Bool {
+    page?.entries.contains { $0.splitPurchaseID == id } == true
+  }
+
+  /// The purchase to select instead of the one selected entry, once that entry was split and is
+  /// only its first line.
+  static func splitReplacing(_ selectedIDs: Set<String>, in browser: LedgerBrowser) -> String? {
+    guard selectedIDs.count == 1, let id = selectedIDs.first else { return nil }
+    return browser.entry(id: id)?.splitPurchaseID
   }
 
   /// What is highlighted in the list: entries by ID, or one split purchase.
@@ -649,9 +664,7 @@ struct LedgerBrowseList: View {
       .onChange(of: page) { _, _ in
         if let selectedID, page?.entries.contains(where: { $0.id == selectedID }) == true {
           proxy.scrollTo(selectedID)
-        } else if let selectedSplit,
-          page?.entries.contains(where: { $0.splitPurchaseID == selectedSplit.id }) == true
-        {
+        } else if let selectedSplit {
           proxy.scrollTo(Self.splitTag(selectedSplit.id))
         }
       }
@@ -1159,6 +1172,10 @@ struct LedgerBrowseList: View {
   }
 
   private func refresh(keepingSelection: Bool) {
+    if let split = Self.splitReplacing(selectedIDs, in: browser) {
+      selectedIDs = []
+      selectedSplitID = split
+    }
     var matches = browser.matches(mode: mode, filter: query)
     if let today, listsUpToToday, mode != .calendar {
       if let selectedID, let entry = browser.entry(id: selectedID), entry.occurredAt.date > today {
