@@ -222,6 +222,22 @@ struct LedgerPressFeedback: ViewModifier {
   }
 }
 
+/// A filled button's colours: its own, or quiet grey while it can't be used, because a custom
+/// style loses the system's disabled look. Theme colours and not a fade, so the label stays
+/// readable and follows Increase Contrast.
+private struct LedgerButtonColours: ViewModifier {
+  let label: Color
+  let fill: Color
+  let radius: CGFloat
+  @Environment(\.isEnabled) private var isEnabled
+
+  func body(content: Content) -> some View {
+    content
+      .foregroundStyle(isEnabled ? label : LedgerTheme.inkTertiary)
+      .background(isEnabled ? fill : LedgerTheme.fieldFill, in: .rect(cornerRadius: radius))
+  }
+}
+
 /// The one primary action on a surface: accent fill, white label.
 public struct LedgerPrimaryButtonStyle: ButtonStyle {
   public var large: Bool
@@ -231,12 +247,13 @@ public struct LedgerPrimaryButtonStyle: ButtonStyle {
   public func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .font(large ? Font.system(.body, weight: .semibold) : Font.system(.callout, weight: .semibold))
-      .foregroundStyle(LedgerTheme.onAccent)
       .padding(.horizontal, large ? 16 : 11)
       .frame(height: large ? 34 : 26)
-      .background(
-        configuration.isPressed ? LedgerTheme.accentPressed : LedgerTheme.accent,
-        in: .rect(cornerRadius: large ? 9 : LedgerTheme.Radius.control)
+      .modifier(
+        LedgerButtonColours(
+          label: LedgerTheme.onAccent,
+          fill: configuration.isPressed ? LedgerTheme.accentPressed : LedgerTheme.accent,
+          radius: large ? 9 : LedgerTheme.Radius.control)
       )
       .contentShape(.rect)
       .modifier(LedgerPressFeedback(isPressed: configuration.isPressed))
@@ -250,13 +267,14 @@ public struct LedgerSecondaryButtonStyle: ButtonStyle {
   public func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .font(.system(.callout, weight: .medium))
-      .foregroundStyle(LedgerTheme.ink)
       .padding(.horizontal, 11)
       .frame(height: 26)
       .ledgerHoverHighlight(radius: LedgerTheme.Radius.control)
-      .background(
-        configuration.isPressed ? LedgerTheme.fieldFillPressed : LedgerTheme.fieldFill,
-        in: .rect(cornerRadius: LedgerTheme.Radius.control)
+      .modifier(
+        LedgerButtonColours(
+          label: LedgerTheme.ink,
+          fill: configuration.isPressed ? LedgerTheme.fieldFillPressed : LedgerTheme.fieldFill,
+          radius: LedgerTheme.Radius.control)
       )
       .modifier(LedgerPressFeedback(isPressed: configuration.isPressed))
       .contentShape(.rect)
@@ -271,13 +289,14 @@ public struct LedgerDestructiveButtonStyle: ButtonStyle {
   public func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .font(.system(.callout, weight: .medium))
-      .foregroundStyle(LedgerTheme.negative)
       .padding(.horizontal, 11)
       .frame(height: 26)
       .ledgerHoverHighlight(radius: LedgerTheme.Radius.control)
-      .background(
-        configuration.isPressed ? LedgerTheme.fieldFillPressed : LedgerTheme.fieldFill,
-        in: .rect(cornerRadius: LedgerTheme.Radius.control)
+      .modifier(
+        LedgerButtonColours(
+          label: LedgerTheme.negative,
+          fill: configuration.isPressed ? LedgerTheme.fieldFillPressed : LedgerTheme.fieldFill,
+          radius: LedgerTheme.Radius.control)
       )
       .modifier(LedgerPressFeedback(isPressed: configuration.isPressed))
       .modifier(LedgerFocusRing(radius: LedgerTheme.Radius.control))

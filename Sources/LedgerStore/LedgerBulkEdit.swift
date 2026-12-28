@@ -101,7 +101,7 @@ public struct LedgerBulkEditPlan: Sendable {
           throw LedgerBulkEditRefusal.transfersHaveNoCategory(count: transfers)
         }
       }
-      let splitLines = entries.filter { entry in entry.links.contains { $0.kind == .split } }.count
+      let splitLines = entries.filter(LedgerEntryEdit.isSplitLine).count
       guard splitLines == 0 else {
         throw LedgerBulkEditRefusal.splitLinesKeepTheirCategories(count: splitLines)
       }
@@ -192,6 +192,20 @@ public struct LedgerBulkEditPlan: Sendable {
       targets: targets)
   }
 
+  /// Whether a link is left from a split that was undone. Links are never removed, so the line it
+  /// goes to names another purchase than the entry it comes from, which names none while it is
+  /// whole and a new one once it is split again.
+  static func isLeftOver(
+    _ link: LedgerTransactionLink, in byID: [String: LedgerTransactionSnapshot]
+  ) -> Bool {
+    func purchaseID(_ id: String) -> String? {
+      byID[id]?.currentRevision.draft.sourceLiterals.first { $0.field == "split.purchaseID" }?
+        .literal
+    }
+    return link.kind == .split
+      && purchaseID(link.fromTransactionID) != purchaseID(link.toTransactionID)
+  }
+
   /// What is deleted and restored with an entry: a split line's other lines, a transfer's fees.
   static func companions(
     of entry: LedgerTransactionSnapshot, in byID: [String: LedgerTransactionSnapshot]
@@ -202,11 +216,14 @@ public struct LedgerBulkEditPlan: Sendable {
           .map(\.toTransactionID))
     }
     // Every line links to the first one, which holds all the links.
-    let parents = entry.links.filter { $0.kind == .split }.compactMap { byID[$0.fromTransactionID] }
+    let parents = entry.links.filter { $0.kind == .split && !isLeftOver($0, in: byID) }
+      .compactMap { byID[$0.fromTransactionID] }
     return Set(
       parents.flatMap { parent in
         [parent.id]
-          + parent.links.filter { $0.kind == .split && $0.fromTransactionID == parent.id }
+          + parent.links.filter {
+            $0.kind == .split && $0.fromTransactionID == parent.id && !isLeftOver($0, in: byID)
+          }
           .map(\.toTransactionID)
       }
     ).subtracting([entry.id])
@@ -225,6 +242,8 @@ public struct LedgerBulkEditPlan: Sendable {
       guard seen.insert(id).inserted, let entry = byID[id] else { continue }
       ordered.append(id)
       for link in entry.links where link.kind != .recurring {
+        // The lines of a split that was undone stay deleted, whatever happens to the entry.
+        if isLeftOver(link, in: byID) { continue }
         let other = link.fromTransactionID == id ? link.toTransactionID : link.fromTransactionID
         if !seen.contains(other) { queue.append(other) }
       }

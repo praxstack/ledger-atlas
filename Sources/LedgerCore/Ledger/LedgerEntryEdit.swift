@@ -85,12 +85,13 @@ public struct LedgerEntryEdit: Equatable, Sendable {
     let type = LedgerEntryType(draft)
     return type != .transfer && type != .adjustment
       && !draft.sourceLiterals.contains { $0.field.hasPrefix("installment.") }
-      && !entry.links.contains { $0.kind != .recurring }
+      && !isSplitLine(entry)
+      && !entry.links.contains { $0.kind != .recurring && $0.kind != .split }
   }
 
   /// A split's lines are corrected together, in the split's own form.
   public static func isSplitLine(_ entry: LedgerTransactionSnapshot) -> Bool {
-    entry.links.contains { $0.kind == .split }
+    entry.links.contains { $0.kind == .split } && !entry.currentRevision.draft.isWholeAgain
   }
 
   /// `current` with this edit made. Everything the edit doesn't name is kept: what ties the entry
@@ -170,5 +171,32 @@ public struct LedgerEntryEdit: Equatable, Sendable {
       effects: effects, categoryID: type == .refund || type == .transfer ? nil : categoryID,
       kind: type.kind, occurredAt: current.occurredAt, note: note, roundingPolicy: rounding,
       sourceLiterals: literals, origin: current.origin)
+  }
+}
+
+extension LedgerTransactionDraft {
+  /// Marks an entry whose split was undone. Its links to the closed lines stay in the ledger, as
+  /// all links do, so the entry itself says that it no longer belongs to a split.
+  package static let wholeAgainField = "split.undone"
+
+  package var isWholeAgain: Bool {
+    sourceLiterals.contains { $0.field == Self.wholeAgainField }
+  }
+
+  package var isSplitLineDraft: Bool { splitPurchaseID != nil }
+
+  /// The split purchase this entry is a line of.
+  package var splitPurchaseID: String? {
+    sourceLiterals.first { $0.field == "split.purchaseID" }?.literal
+  }
+
+  /// The draft with the mark, or without it.
+  package func markedWholeAgain(_ whole: Bool) throws -> LedgerTransactionDraft {
+    guard whole != isWholeAgain else { return self }
+    var literals = sourceLiterals.filter { $0.field != Self.wholeAgainField }
+    if whole { literals.append(try LedgerSourceLiteral(field: Self.wholeAgainField, literal: "1")) }
+    return try LedgerTransactionDraft(
+      effects: effects, categoryID: categoryID, kind: kind, occurredAt: occurredAt, note: note,
+      roundingPolicy: roundingPolicy, sourceLiterals: literals, origin: origin)
   }
 }

@@ -321,6 +321,8 @@ struct SplitPurchaseForm: View {
   let categories: [LedgerCategory]
   /// When set, the form edits this purchase: its lines and the purchase keep their identity.
   let existing: LedgerSplitPurchase?
+  /// When set, the form splits this entry: only the lines are asked for.
+  let splitting: LedgerTransactionRevision?
   /// Nil once saved, or why it wasn't.
   let onSave: (LedgerSplitDraft) -> String?
   @Environment(\.dismiss) private var dismiss
@@ -330,20 +332,23 @@ struct SplitPurchaseForm: View {
 
   init(
     accounts: [LedgerAccount], categories: [LedgerCategory], existing: LedgerSplitPurchase? = nil,
-    hidesAmounts: Bool = false, onSave: @escaping (LedgerSplitDraft) -> String?
+    splitting: LedgerTransactionRevision? = nil, hidesAmounts: Bool = false, onSave: @escaping (LedgerSplitDraft) -> String?
   ) {
     self.accounts = accounts
     self.categories = categories
     self.existing = existing
+    self.splitting = splitting
     self.onSave = onSave
     _fields = State(
       initialValue: existing.map { SplitFields($0, hidesAmounts: hidesAmounts) }
+        ?? splitting.map(SplitFields.init(splitting:))
         ?? SplitFields(
           accountID: EntryAccounts.choices(accounts).first?.id ?? "", day: EntryDateField.today()))
   }
 
   private var availableCategories: [LedgerCategory] {
-    let current = Set(existing?.lines.map(\.categoryID) ?? [])
+    let current = Set(
+      (existing?.lines.map(\.categoryID) ?? []) + [splitting?.draft.categoryID].compactMap { $0 })
     return categories.filter {
       ($0.lifecycle == .active && !$0.hidden && $0.kind == .expense) || current.contains($0.id)
     }
@@ -351,7 +356,7 @@ struct SplitPurchaseForm: View {
   }
 
   private var accountChoices: [LedgerAccount] {
-    EntryAccounts.choices(accounts, keeping: Set([existing?.accountID].compactMap { $0 }))
+    EntryAccounts.choices(accounts, keeping: Set([existing?.accountID, splitting.map { _ in fields.accountID }].compactMap { $0 }))
   }
 
   var body: some View {
@@ -368,16 +373,22 @@ struct SplitPurchaseForm: View {
         .frame(width: 560)
       } else {
         LedgerFormSheet(
-          existing == nil ? "New split purchase" : "Edit split purchase",
-          confirm: existing == nil ? "Save split purchase" : "Save changes", width: 560,
+          splitting != nil
+            ? "Split this entry" : existing == nil ? "New split purchase" : "Edit split purchase",
+          confirm: splitting != nil ? "Split entry" : existing == nil ? "Save split purchase" : "Save changes", width: 560,
           problem: problem, save: save
         ) {
-          LedgerAmountField(
-            title: "Total (optional)", text: $fields.total, keepsWhenEmpty: existing != nil)
-          EntryAccountPicker(
-            title: "Account", accounts: accountChoices, selection: $fields.accountID)
-          EntryDateField(day: $fields.day)
-          TextField("Purchase note (optional)", text: $fields.note)
+          if let splitting, let paid = splitting.draft.effects.first?.amount {
+            LabeledContent("Paid") { MoneyText(paid, size: .row, sign: .never) }
+            LedgerFormNote("The account, date, note and tags stay as they are.")
+          } else {
+            LedgerAmountField(
+              title: "Total (optional)", text: $fields.total, keepsWhenEmpty: existing != nil)
+            EntryAccountPicker(
+              title: "Account", accounts: accountChoices, selection: $fields.accountID)
+            EntryDateField(day: $fields.day)
+            TextField("Purchase note (optional)", text: $fields.note)
+          }
           lines(available)
           if problem == nil, let mismatch { LedgerFormNote(mismatch) }
         }

@@ -66,7 +66,9 @@ import Testing
     try record(root, name, note: "\(destination.sidebarTitle) with the demo ledger open.")
 
     if destination == .ledger {
-      #expect(root.click(named: "Calendar"), "no Calendar view: \(root.spoken())")
+      // At this width the five views are one menu in the toolbar.
+      #expect(
+        root.chooseMenuItem("Calendar", from: "Ledger view"), "no Calendar view: \(root.spoken())")
       try await root.settle()
       try record(
         root, name + "-calendar", note: "Transactions as a month calendar.")
@@ -235,16 +237,7 @@ private func selectFirstEntry(in window: NSWindow) -> Bool {
     guard !rect.isEmpty else { continue }
     table.scrollRowToVisible(row)
     let location = table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
-    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-      guard
-        let event = NSEvent.mouseEvent(
-          with: type, location: location, modifierFlags: [],
-          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-          context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)
-      else { return false }
-      window.sendEvent(event)
-      pump(0.05)
-    }
+    guard sendClick(at: location, in: window) else { return false }
     pump(0.5)
     if table.selectedRow < 0 {
       // The click didn't land (for example the row moved). Select it from the keyboard, which

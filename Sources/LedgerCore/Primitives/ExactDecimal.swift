@@ -189,12 +189,22 @@ public struct ExactDecimal: Sendable, CustomStringConvertible, Codable, Hashable
 
   /// The value a person means, for showing: a phone that adds money in binary fractions writes
   /// 12,345.75 as 12345.75000000000582. Nobody types more than 8 decimals, so such a value is
-  /// rounded to 6. Every other value is returned as it is. Never store the result.
+  /// rounded to 6. A value under a thousandth keeps its digits, down to 0.00000001: a sliver of
+  /// a coin is real, and a tail is smaller. Every other value is returned as it is. Never store
+  /// the result.
   public var withoutBinaryNoise: ExactDecimal {
-    guard scale > 8,
+    guard scale > 8, !isSliver,
       let whole = try? divided(by: ExactDecimal("1"), scale: 6, rounding: .halfEven)
     else { return self }
     return whole
+  }
+
+  /// At least 0.00000001 and under a thousandth, either side of zero.
+  private var isSliver: Bool {
+    guard let size = isNegative ? try? ExactDecimal("0").subtracting(self) : self,
+      let least = try? ExactDecimal("0.00000001"), let most = try? ExactDecimal("0.001")
+    else { return false }
+    return size >= least && size < most
   }
 
   /// True for values greater than zero.

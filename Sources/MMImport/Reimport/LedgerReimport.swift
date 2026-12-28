@@ -96,6 +96,8 @@ extension LedgerReimport {
     var groups: [String: LedgerAccountGroup]
     var categories: [String: LedgerCategory]
     var rules: [String: LedgerRecurrenceRule]
+    /// Categories merged into another on the Mac, and where each one went (ADR 0018).
+    var mergedCategories: [String: String] = [:]
 
     let oldEntries: [Entry]
     let newEntries: [Entry]
@@ -143,6 +145,7 @@ extension LedgerReimport {
       try carryAccountGroups()
       try carryAccounts()
       try carryCategories()
+      findMergedCategories()
       try carryRules(joined: pairs.joinedRepeats)
       try carryEntries(pairs)
       try carryRest()
@@ -429,6 +432,66 @@ extension LedgerReimport {
       }
     }
 
+    /// A merged category stays closed inside the one it went into, wherever the phone has it now.
+    /// One that was only closed opens again when the phone uses it.
+    private mutating func findMergedCategories() {
+      let inUse = Set(
+        old.snapshot.recurrenceRules.filter { $0.lifecycle == .active }.compactMap(\.categoryID)
+          + oldEntries.filter { $0.current.lifecycle == .active }
+          .compactMap(\.current.draft.reportCategoryID))
+      var into: [String: String] = [:]
+      for category in old.snapshot.categories
+      where category.isMergedAway && !inUse.contains(category.id) {
+        guard let parentID = category.parentID else { continue }
+        into[ids.category(category.id)] = ids.category(parentID)
+      }
+      for (id, first) in into where categories[id]?.lifecycle == .tombstoned {
+        var target = first
+        var seen: Set<String> = [id]
+        while let next = into[target], seen.insert(target).inserted { target = next }
+        guard let found = categories[target], found.lifecycle == .active,
+          found.kind == categories[id]?.kind
+        else { continue }
+        mergedCategories[id] = target
+        // The phone may have moved it since; that says nothing about where it went here.
+        categories[id] = try? edited(categories[id]!, parentID: first)
+      }
+    }
+
+    /// Entries and rules the phone filed under a category that was merged on the Mac go where
+    /// everything else in it went. The phone's own version stays as the first one.
+    private mutating func fileUnderMergedCategories() throws {
+      guard !mergedCategories.isEmpty else { return }
+      for (id, rule) in rules {
+        guard let target = rule.categoryID.flatMap({ mergedCategories[$0] }) else { continue }
+        rules[id] = try LedgerRecurrenceRule(
+          id: id, origin: rule.origin, accountID: rule.accountID, categoryID: target,
+          kind: rule.kind, amount: rule.amount, frequency: rule.frequency,
+          interval: rule.interval, dayOfMonth: rule.dayOfMonth, timeZone: rule.timeZone,
+          start: rule.start, until: rule.until, paused: rule.paused,
+          skippedDates: rule.skippedDates, lifecycle: rule.lifecycle)
+      }
+      var current = Dictionary(uniqueKeysWithValues: newEntries.map { ($0.id, $0.current) })
+      for revision in plan.carried.revisions
+      where revision.revision >= current[revision.transactionID]?.revision ?? 0 {
+        current[revision.transactionID] = revision
+      }
+      for (id, revision) in current.sorted(by: { $0.key < $1.key })
+      where revision.lifecycle == .active {
+        let draft = revision.draft
+        guard let target = draft.categoryID.flatMap({ mergedCategories[$0] }) else { continue }
+        try append(
+          transactionID: id, number: revision.revision + 1,
+          draft: LedgerTransactionDraft(
+            effects: draft.effects, categoryID: target, kind: draft.kind,
+            occurredAt: draft.occurredAt, note: draft.note, roundingPolicy: draft.roundingPolicy,
+            sourceLiterals: draft.sourceLiterals.filter { !$0.field.hasPrefix("import.") },
+            origin: draft.origin),
+          lifecycle: .active, createdAt: revision.createdAt,
+          tags: plan.carried.revisionTags[revision.id] ?? new.snapshot.revisionTags[revision.id])
+      }
+    }
+
     /// A list the person reordered on the Mac keeps its order, with new phone categories after
     /// it. A list nobody reordered follows the phone.
     private mutating func carryCategoryOrder(base: [String: PhoneCategory]) throws {
@@ -603,13 +666,13 @@ extension LedgerReimport {
         if let phone = pairs.phoneEntry[entry.id] {
           plan.transactionIDs[entry.id] = phone.id
           kept.append((entry, phone))
-        } else if entry.key == nil {
+        } else if entry.key == nil || entry.isGoneFromPhone {
           plan.transactionIDs[entry.id] = entry.id
           plan.summary.macEntriesKept += 1
           kept.append((entry, nil))
         } else {
           let active = entry.current.lifecycle == .active
-          guard (entry.history.count > 1 && active) || isLinked(entry) else {
+          guard (active && wasEdited(entry)) || isLinked(entry) else {
             if active, let key = entry.key, leftOut.keys.contains(key) {
               plan.summary.leftOutNow += 1
             } else if active {
@@ -648,12 +711,31 @@ extension LedgerReimport {
           try carryWhole(entry, replacements: replacements)
         }
       }
+      try fileUnderMergedCategories()
       try settleRefunds(kept.map(\.entry))
       if !old.source.events.isEmpty { plan.summary.newEntries = pairs.unclaimed.count }
       else { plan.summary.newEntries = newEntries.count - joined.count }
-      findPossibleDuplicates(among: pairs.unclaimed)
+      try findPossibleDuplicates(pairs)
       for id in waitingForReview {
         if let moved = plan.transactionIDs[id] { plan.reviewTransactionIDs.insert(moved) }
+      }
+    }
+
+    /// Whether the person changed the entry on the Mac. Moving along with a merged category
+    /// isn't about the entry itself, so the phone may still delete it.
+    private func wasEdited(_ entry: Entry) -> Bool {
+      let mergedInto = entry.first.draft.categoryID
+        .flatMap(old.snapshot.categories.mergeDestination(of:))?.id
+      return entry.history.dropFirst().contains { revision in
+        let (mine, base) = (revision.draft, entry.first.draft)
+        let followedMerge =
+          mine.categoryID == base.categoryID
+          || (mergedInto != nil && mergedInto == entry.current.draft.categoryID)
+        return !followedMerge || revision.lifecycle != .active
+          || old.snapshot.revisionTags[revision.id] ?? .empty
+            != old.snapshot.revisionTags[entry.first.id] ?? .empty
+          || Movement(mine, effects: mine.effects) != Movement(base, effects: base.effects)
+          || mine.occurredAt != base.occurredAt || mine.note != base.note
       }
     }
 
@@ -709,6 +791,14 @@ extension LedgerReimport {
 
     /// An entry only this ledger has: every version of it, as it was.
     private mutating func carryWhole(_ entry: Entry, replacements: [String: String]) throws {
+      // An entry of the phone keeps the phone's name for it, in case it comes back there.
+      let phoneName = try entry.key.map {
+        [
+          try LedgerSourceLiteral(
+            field: LedgerReimport.keptPhoneKeyField,
+            literal: $0.replacingOccurrences(of: "\u{0}", with: "\u{1F}"))
+        ]
+      } ?? []
       for revision in entry.history {
         let draft = revision.draft
         let kind = draft.kind
@@ -719,7 +809,8 @@ extension LedgerReimport {
               draft.categoryID.map(ids.category), kind: kind, otherwise: nil),
             kind: kind, occurredAt: draft.occurredAt, note: draft.note,
             roundingPolicy: draft.roundingPolicy,
-            sourceLiterals: literals(of: draft, replacements: replacements),
+            sourceLiterals: literals(of: draft, replacements: replacements)
+              + (revision.id == entry.first.id ? phoneName : []),
             origin: draft.origin),
           lifecycle: revision.lifecycle, createdAt: revision.createdAt,
           tags: old.snapshot.revisionTags[revision.id])
@@ -757,7 +848,9 @@ extension LedgerReimport {
       for revision in joined ? entry.history[...] : entry.history.dropFirst() {
         let mine = revision.draft
         let effects = try mine.effects.map(mapped)
-        let movedHere = Movement(mine, effects: effects) != baseMovement
+        // What a split's line costs is the Mac's: the phone knows only the whole payment.
+        let movedHere =
+          mine.isSplitLineDraft || Movement(mine, effects: effects) != baseMovement
         let kind = movedHere ? mine.kind : theirs.kind
         let category = mine.categoryID.map(ids.category)
         let note: String?
@@ -775,12 +868,19 @@ extension LedgerReimport {
         }
         let draft = try LedgerTransactionDraft(
           effects: movedHere ? effects : theirs.effects,
-          categoryID: usable(
-            merged(base: baseCategory, mac: category, phone: theirs.categoryID), kind: kind,
-            otherwise: theirs.categoryID),
+          // Each line of a split was filed here, also one that kept the phone's category. "No
+          // Category" is a choice too.
+          categoryID: baseCategory != nil && category == nil ? nil : usable(
+            mine.isSplitLineDraft
+              ? category : merged(base: baseCategory, mac: category, phone: theirs.categoryID),
+            kind: kind,
+            // A split of something the phone calls income now is still an expense here.
+            otherwise: movedHere ? category : theirs.categoryID),
           kind: kind,
-          occurredAt: merged(
-            base: base.occurredAt, mac: mine.occurredAt, phone: theirs.occurredAt),
+          // A split's lines share one date, and the phone only knows the first of them.
+          occurredAt: mine.isSplitLineDraft
+            ? mine.occurredAt
+            : merged(base: base.occurredAt, mac: mine.occurredAt, phone: theirs.occurredAt),
           note: note, roundingPolicy: movedHere ? mine.roundingPolicy : theirs.roundingPolicy,
           sourceLiterals: literals, origin: theirs.origin)
         let tags = old.snapshot.revisionTags[revision.id] ?? .empty
@@ -836,10 +936,17 @@ extension LedgerReimport {
         return repeatStart == nil && entry.phoneChanged(to: phone, ids: ids)
       }
       let baseMovement = try Movement(base, effects: base.effects.map(mapped))
-      let movement = try Movement(mine, effects: mine.effects.map(mapped))
+      let movement = try Movement(mine, effects: wholePayment(mine).map(mapped))
       let phoneMovement = Movement(theirs, effects: theirs.effects)
       let baseCategory = base.categoryID.map(ids.category)
       let category = mine.categoryID.map(ids.category)
+      if mine.isSplitLineDraft, phoneMovement != baseMovement && movement != phoneMovement
+        || (baseCategory != theirs.categoryID && entry.categoryUID != phone.categoryUID)
+      {
+        // The phone knows one payment in one category. When it changes either, only the person
+        // knows what that means for the lines, also when the lines never added up to it.
+        return true
+      }
       if let repeatStart {
         let money = repeatStart.moneyIsMacs
           ? baseMovement != phoneMovement && movement != phoneMovement
@@ -853,11 +960,32 @@ extension LedgerReimport {
       }
       return differ(baseMovement, movement, phoneMovement)
         || (!LedgerReimport.sameSecond(base.occurredAt, theirs.occurredAt)
+          && mine.isSplitLineDraft
+          && !LedgerReimport.sameSecond(mine.occurredAt, theirs.occurredAt))
+        || (!LedgerReimport.sameSecond(base.occurredAt, theirs.occurredAt)
           && differ(base.occurredAt, mine.occurredAt, theirs.occurredAt))
         || (entry.categoryUID != phone.categoryUID
           && differ(baseCategory, category, theirs.categoryID))
         || (entry.source?.note != phone.source?.note && mine.note != base.note
           && mine.note != theirs.note)
+    }
+
+    /// What the entry moved, or what all lines of its split did together: that is what the phone's
+    /// one entry says.
+    private func wholePayment(_ draft: LedgerTransactionDraft) throws -> [LedgerTransactionEffect] {
+      guard let purchaseID = draft.splitPurchaseID, let own = draft.effects.first else {
+        return draft.effects
+      }
+      var total = try ExactDecimal("0")
+      for entry in oldEntries
+      where entry.current.lifecycle == .active && entry.current.draft.splitPurchaseID == purchaseID {
+        for effect in entry.current.draft.effects { total = try total.adding(effect.amount.amount) }
+      }
+      return [
+        try LedgerTransactionEffect(
+          accountID: own.accountID, direction: own.direction,
+          amount: CurrencyAmount(unitCode: own.amount.unitCode, amount: total))
+      ]
     }
 
     @discardableResult
@@ -894,7 +1022,9 @@ extension LedgerReimport {
     private func literals(
       of draft: LedgerTransactionDraft, replacements: [String: String]
     ) throws -> [LedgerSourceLiteral] {
-      try draft.sourceLiterals.filter { !$0.field.hasPrefix("import.") }.map {
+      try draft.sourceLiterals.filter {
+        !$0.field.hasPrefix("import.") && $0.field != LedgerReimport.keptPhoneKeyField
+      }.map {
         guard let replacement = replacements[$0.literal] else { return $0 }
         return try LedgerSourceLiteral(
           field: $0.field, literal: replacement, provenanceID: $0.provenanceID)
@@ -902,24 +1032,41 @@ extension LedgerReimport {
     }
 
     /// Someone who logged a purchase on both devices has it twice after the update. The app
-    /// can't know, so it points at both.
-    private mutating func findPossibleDuplicates(among added: [Entry]) {
-      func fingerprint(_ draft: LedgerTransactionDraft, _ account: (String) -> String) -> [String] {
+    /// can't know, so it points at both. The same goes for an entry kept here after the phone
+    /// deleted it, when the phone has a new one just like it.
+    private mutating func findPossibleDuplicates(_ pairs: Pairs) throws {
+      func fingerprint(
+        _ draft: LedgerTransactionDraft, _ effects: [LedgerTransactionEffect],
+        _ account: (String) -> String
+      ) -> [String] {
         [LedgerUpcoming.literal(for: draft.occurredAt.localDay)]
-          + draft.effects.map {
+          + effects.map {
             "\(account($0.accountID)) \($0.direction.rawValue) \($0.amount.amount.hashValue) \($0.amount.unitCode)"
           }.sorted()
       }
-      var typedHere: [[String]: [String]] = [:]
+      var onlyHere: [[String]: [String]] = [:]
+      // Purchases already compared as one payment, or that the phone still has as one.
+      var purchases = Set(
+        oldEntries.filter { pairs.phoneEntry[$0.id] != nil }.compactMap {
+          $0.current.draft.splitPurchaseID
+        })
       for entry in oldEntries.sorted(by: { $0.id < $1.id })
-      where entry.key == nil && plan.transactionIDs[entry.id] == entry.id
+      where pairs.phoneEntry[entry.id] == nil && plan.transactionIDs[entry.id] != nil
         && entry.current.lifecycle == .active
       {
-        typedHere[fingerprint(entry.current.draft, ids.account), default: []].append(entry.id)
+        let draft = entry.current.draft
+        onlyHere[fingerprint(draft, draft.effects, ids.account), default: []].append(entry.id)
+        // The phone has a split as one payment.
+        if let purchase = draft.splitPurchaseID, purchases.insert(purchase).inserted {
+          onlyHere[fingerprint(draft, try wholePayment(draft), ids.account), default: []]
+            .append(entry.id)
+        }
       }
-      for entry in added {
-        let key = fingerprint(entry.current.draft, { $0 })
-        guard let match = typedHere[key]?.popLast() else { continue }
+      for entry in pairs.unclaimed {
+        let draft = entry.current.draft
+        guard let match = onlyHere[fingerprint(draft, draft.effects, { $0 })]?.popLast() else {
+          continue
+        }
         plan.summary.possibleDuplicates += 1
         plan.reviewTransactionIDs.formUnion([match, entry.id])
       }
@@ -998,7 +1145,7 @@ extension LedgerReimport {
           }
         }
         if let id = entry.current.draft.categoryID, let category = categories[id],
-          category.lifecycle == .tombstoned
+          category.lifecycle == .tombstoned, mergedCategories[id] == nil
         {
           categories[id] = try edited(category, lifecycle: .active)
         }

@@ -48,6 +48,8 @@ The app is native Swift 6.2 for macOS 15 or later (ADR 0012).
   Money Manager history: it is refused, and the backup must be imported again. Released
   fingerprints are frozen. v1.0.2 and earlier refuse a v13 ledger in which a deleted entry was restored
   (ADR 0015).
+- **A split entry stays as the split's first line, and a merged category stays closed inside the one it
+  went into** (ADR 0018). Updates from the phone rely on both.
 - **Portable packages are format v4** and at most 64 MiB. A large imported ledger does not fit,
   and receipts are not included (#120), so the app offers a 1:1 backup for those. Both kinds of
   backup are plaintext, and the app warns about it.

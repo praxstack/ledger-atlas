@@ -2578,6 +2578,41 @@ func b08RecurrenceGenerationIsBoundedAndAtomic(candidateCount: Int) throws {
   #expect(try ExactDecimal(report.totalLiteral) == ExactDecimal("60"))
 }
 
+/// The all-time figures and their PDF print these literals as they are.
+@Test func activityReportLeavesOutThePhonesRoundingTail() throws {
+  let app = LedgerApplication(store: try makeApplicationStore())
+  let origin = try LedgerOrigin(id: String(repeating: "7", count: 64), label: "local")
+  let account = try LedgerAccount(
+    id: StableLedgerID.account(origin: origin, localKey: String(repeating: "a", count: 64)),
+    name: "One", currencyUnit: "USD", origin: origin)
+  let food = try LedgerCategory(
+    id: StableLedgerID.category(origin: origin, localKey: String(repeating: "b", count: 64)),
+    name: "Food", kind: .expense, origin: origin)
+  try app.createAccount(account)
+  try app.createCategory(food)
+  let stored = try ExactDecimal("420.00000000000582")
+  let entry = try app.createTransaction(
+    idempotencyKey: String(repeating: "c", count: 64),
+    draft: LedgerTransactionDraft(
+      effects: [
+        try LedgerTransactionEffect(
+          accountID: account.id, direction: .decrease,
+          amount: CurrencyAmount(unitCode: "USD", amount: stored))
+      ], categoryID: food.id, kind: .expense,
+      occurredAt: SourceTemporal(
+        resolving: SourceLocalDateTime(date: SourceLocalDate(year: 2026, month: 1, day: 10)),
+        in: SourceTimeZone(fixedOffsetSeconds: 0), precision: .day), origin: origin),
+    createdAt: UTCInstant(epochMilliseconds: 1))
+
+  let report = try app.report(unitCode: "USD")
+  #expect(report.rows.map(\.amountLiteral) == ["420"])
+  #expect(report.categoryRows.map(\.amountLiteral) == ["420"])
+  #expect(report.totalLiteral == "-420")
+  #expect(!report.accessibleTable.contains("0000"))
+  // Only the text is tidied; the entry keeps what the backup said.
+  #expect(entry.draft.effects.map(\.amount.amount) == [stored])
+}
+
 /// #205: search reads the tags people make, and the words Transactions shows.
 @Test func searchFindsTagsAmountsAccountsAndCategories() throws {
   let app = LedgerApplication(store: try makeApplicationStore())

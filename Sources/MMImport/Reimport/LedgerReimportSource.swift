@@ -10,6 +10,8 @@ extension LedgerReimport {
     let id: String
     let history: [LedgerTransactionRevision]
     let source: LedgerImportedSource.Event?
+    /// The phone had it once, an update without it kept it, and the person has been asked.
+    var isGoneFromPhone = false
 
     var first: LedgerTransactionRevision { history[0] }
     var current: LedgerTransactionRevision { history[history.count - 1] }
@@ -24,6 +26,11 @@ extension LedgerReimport {
     }
   }
 
+  /// The phone's name for an entry this ledger kept after the phone no longer had it, so it is the
+  /// same entry when the phone has it again: an amount set to 0 there and back, or an undone
+  /// deletion.
+  static let keptPhoneKeyField = "phone.entryKey"
+
   static func entries(of side: LedgerReimportSide) -> [Entry] {
     let histories = Dictionary(grouping: side.snapshot.revisionHistory, by: \.transactionID)
     return side.snapshot.transactions.sorted { $0.id < $1.id }.compactMap { transaction in
@@ -34,12 +41,18 @@ extension LedgerReimport {
       let event =
         literals.first { $0.field == "import.eventID" }
         ?? literals.first { $0.field == "import.eventID.debit" }
+      let kept = literals.first { $0.field == keptPhoneKeyField }?.literal
       return Entry(
         id: transaction.id, history: history,
         source: event.map {
           side.source.events[$0.literal]
             ?? .init(key: "event\u{0}" + $0.literal, note: nil, categoryUID: nil, changedAt: nil)
-        })
+        }
+          ?? kept.map {
+            .init(
+              key: $0.replacingOccurrences(of: "\u{1F}", with: "\u{0}"), note: first.draft.note,
+              categoryUID: nil, changedAt: nil)
+          }, isGoneFromPhone: event == nil && kept != nil)
     }
   }
 

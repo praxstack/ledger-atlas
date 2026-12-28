@@ -104,9 +104,7 @@ import Testing
     defer {
       // Closing a window with a sheet still attached ended the whole test process.
       // Drop any input still queued (such as a spare Escape) so it can't reach later windows.
-      while NSApplication.shared.nextEvent(
-        matching: .any, until: Date(), inMode: .default, dequeue: true) != nil
-      {}
+      dropWaitingInput(.any)
       // Dismiss the sheet the way a person does, with its Cancel button, so SwiftUI ends it
       // itself. Ending it from outside (or closing the window under it) has ended the whole
       // test process.
@@ -365,10 +363,58 @@ private func captureKeyStates(
     let capture = try #require(windowPNG(bankSheet))
     expectUsable(
       capture.png, text: bankText,
-      expecting: ["Import a bank file", BankImport.checkSigns, "Reliance Fresh", "3 new"],
+      expecting: ["Import a bank file", BankImport.checkSigns, "Reliance Fresh", "\u{2212}₹250.00", "3 new"],
       for: "bank-import")
     try capture.png.write(
       to: output.appendingPathComponent("look-bank-import-\(appearance.rawValue).png"))
+  }
+
+  // #307: the two tidying forms, also only for looking at.
+  captureLog("tidying forms")
+  let toSplit = try #require(
+    ledger.transactions.first {
+      $0.currentRevision.draft.kind == .expense && LedgerJourney.splitProblem(for: $0) == nil
+    })
+  let toMerge = try #require(ledger.categories.first { $0.name == "Entertainment" })
+  let tidying: [(name: String, view: AnyView, size: NSSize, expects: [String])] = [
+    (
+      "split-entry",
+      AnyView(
+        SplitPurchaseForm(
+          accounts: ledger.accounts, categories: ledger.categories,
+          splitting: toSplit.currentRevision, onSave: { _ in nil })),
+      NSSize(width: 560, height: 480), ["Split this entry", "Paid"]
+    ),
+    (
+      "merge-category",
+      AnyView(CategoryMergeForm(category: toMerge, snapshot: ledger, onMerge: { _ in })),
+      NSSize(width: 460, height: 260), ["Merge “Entertainment”", "Merge category"]
+    ),
+  ]
+  for form in tidying {
+    let sheet = NSWindow(
+      contentRect: NSRect(origin: .zero, size: form.size), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    sheet.isReleasedWhenClosed = false
+    sheet.contentViewController = NSHostingController(rootView: form.view)
+    sheet.makeKeyAndOrderFront(nil)
+    defer { sheet.close() }
+    var text: [String] = []
+    for _ in 0..<40 {
+      try await Task.sleep(for: .milliseconds(200))
+      text = inProcessAccessibilityTree(of: sheet).map { "\($0.spokenName) \($0.value)" }
+      if text.contains(where: { $0.contains(form.expects[0]) }) { break }
+    }
+    for appearance in CaptureAppearance.allCases {
+      sheet.appearance = NSAppearance(named: appearance.name)
+      pump(0.6)
+      let capture = try #require(windowPNG(sheet))
+      // The merge form is small and mostly empty: about 19,000 bytes when it is drawn right.
+      expectUsable(
+        capture.png, text: text, expecting: form.expects, for: form.name, minimumBytes: 10_000)
+      try capture.png.write(
+        to: output.appendingPathComponent("look-\(form.name)-\(appearance.rawValue).png"))
+    }
   }
 
   // #168: bulk edit. Three expenses selected show the bulk bar; the confirm sheet says how many
@@ -739,8 +785,10 @@ private func captureDirectory() throws -> URL {
 /// also includes what the screen said before scrolling, so it shows the screen's content, not
 /// that the scrolled part is in view (the scroll itself is checked where it happens). The
 /// home-folder check likewise reads that text, so a path drawn only as pixels would pass.
-private func expectUsable(_ png: Data, text: [String], expecting: [String], for key: String) {
-  #expect(png.count > 20_000, "\(key): capture is only \(png.count) bytes; it looks blank")
+private func expectUsable(
+  _ png: Data, text: [String], expecting: [String], for key: String, minimumBytes: Int = 20_000
+) {
+  #expect(png.count > minimumBytes, "\(key): capture is only \(png.count) bytes; it looks blank")
   if let image = NSBitmapImageRep(data: png) {
     #expect(distinctColours(in: image) > 8, "\(key): capture is almost one colour")
   }
@@ -865,6 +913,41 @@ func pump(_ seconds: TimeInterval) {
   RunLoop.main.run(until: Date().addingTimeInterval(seconds))
 }
 
+/// Takes input that nobody read out of the app's queue. The tests don't run the app's own event
+/// loop, so a spare Escape waits there until the next menu opens, and closes it at once.
+@MainActor
+func dropWaitingInput(_ kinds: NSEvent.EventTypeMask = [.keyDown, .keyUp, .leftMouseUp]) {
+  var dropped = 0
+  while NSApplication.shared.nextEvent(
+    matching: kinds, until: Date(), inMode: .default, dequeue: true) != nil
+  { dropped += 1 }
+  if dropped > 0 { captureLog("dropped \(dropped) waiting events") }
+}
+
+/// A left click at a point in the window. AppKit's own controls (toolbar buttons, segments, table
+/// rows) track the mouse inside the press until the release arrives in the app's queue, so it has
+/// to be waiting there, or the press never returns. A SwiftUI button returns at once and leaves
+/// it, and then it is sent like any other event.
+@MainActor
+func sendClick(at location: NSPoint, in window: NSWindow) -> Bool {
+  func event(_ type: NSEvent.EventType) -> NSEvent? {
+    NSEvent.mouseEvent(
+      with: type, location: location, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)
+  }
+  guard let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return false }
+  NSApplication.shared.postEvent(up, atStart: false)
+  window.sendEvent(down)
+  if let waiting = NSApplication.shared.nextEvent(
+    matching: .leftMouseUp, until: Date(), inMode: .default, dequeue: true)
+  {
+    pump(0.05)
+    window.sendEvent(waiting)
+  }
+  return true
+}
+
 /// The AppKit screen frame (bottom-left origin) of the first element in the window whose
 /// label or title is `name`, read in-process on the main thread. It looks where
 /// `inProcessAccessibilityTree` looks, so whatever that names can be clicked.
@@ -911,7 +994,6 @@ private final class PickBox {
   var ticks = 0
   var chosen = false
   var closeAttempts = 0
-  var titles: [String] = []
   init(menu: NSMenu) { self.menu = menu }
 }
 
@@ -951,24 +1033,7 @@ extension MountedRoot {
     }
     let centre = NSPoint(x: frame.midX, y: frame.midY)
     let location = window.convertPoint(fromScreen: centre)
-    func event(_ type: NSEvent.EventType) -> NSEvent? {
-      NSEvent.mouseEvent(
-        with: type, location: location, modifierFlags: [],
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-        context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)
-    }
-    guard let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return false }
-    // AppKit's own controls (toolbar buttons, segments, table rows) track the mouse inside the
-    // press until the release arrives in the app's queue, so it has to be waiting there. A
-    // SwiftUI button returns at once and leaves it, and then it is sent like any other event.
-    NSApplication.shared.postEvent(up, atStart: false)
-    window.sendEvent(down)
-    if let waiting = NSApplication.shared.nextEvent(
-      matching: .leftMouseUp, until: Date(), inMode: .default, dequeue: true)
-    {
-      pump(0.05)
-      window.sendEvent(waiting)
-    }
+    guard sendClick(at: location, in: window) else { return false }
     pump(0.5)
     return true
   }
@@ -989,15 +1054,60 @@ extension MountedRoot {
     // The toolbar's menus sit beside the content, under the window's own frame view.
     // A picker's title and its accessibility label are both read, which doubles the name.
     let names = [label, "\(label), \(label)"]
-    let popUp =
-      popUps(in: content.superview ?? content).first {
+    let frameView = content.superview ?? content
+    func centre(of popUp: NSPopUpButton) -> NSPoint {
+      popUp.convert(NSPoint(x: popUp.bounds.midX, y: popUp.bounds.midY), to: nil)
+    }
+    func isUnderThePointer(_ popUp: NSPopUpButton) -> Bool {
+      guard !popUp.isHiddenOrHasHiddenAncestor, popUp.window === window,
+        let hit = frameView.hitTest(centre(of: popUp))
+      else { return false }
+      return hit.isDescendant(of: popUp) || popUp.isDescendant(of: hit)
+    }
+    // A toolbar that is laid out again can keep an old copy of its menu for a while. A press on
+    // that one lands on nothing, so the copies a mouse can reach come first.
+    func candidates() -> [NSPopUpButton] {
+      let named = popUps(in: frameView).filter {
         names.contains($0.accessibilityLabel() ?? "") || names.contains($0.accessibilityTitle() ?? "")
       }
-      ?? (unnamed.indices.contains(row) ? unnamed[row] : nil)
-    guard let popUp, let menu = popUp.menu else {
-      captureLog("no pop-up \(label) or \(row); \(ordered.count) pop-ups")
-      return false
+      if named.isEmpty { return unnamed.indices.contains(row) ? [unnamed[row]] : [] }
+      return named.filter(isUnderThePointer) + named.filter { !isUnderThePointer($0) }
     }
+    // A press can also come while the toolbar still moves, and then opens nothing: try again, as
+    // a person would. A menu the mouse can't reach stays shut every time.
+    for attempt in 1...3 {
+      let copies = candidates()
+      guard !copies.isEmpty else {
+        captureLog("no pop-up \(label) or \(row); \(ordered.count) pop-ups")
+        return false
+      }
+      for popUp in copies {
+        switch pick(title, in: popUp, at: centre(of: popUp)) {
+        case .chosen: return true
+        case .missing: return false
+        case .stayedShut:
+          let hit = frameView.hitTest(centre(of: popUp)).map { "\(type(of: $0))" } ?? "nothing"
+          captureLog(
+            "press \(attempt) opened no menu: pop-up at \(popUp.convert(popUp.bounds, to: nil)), "
+              + "hidden \(popUp.isHiddenOrHasHiddenAncestor), same window \(popUp.window === window), "
+              + "enabled \(popUp.isEnabled), under the pointer \(hit), window \(window.frame), "
+              + "key \(window.isKeyWindow), \(copies.count) copies")
+        }
+      }
+      pump(0.7)
+    }
+    if let folder = ProcessInfo.processInfo.environment["LEDGER_ATLAS_TEST_ARTIFACTS"] {
+      try? windowPNG(window)?.png.write(
+        to: URL(fileURLWithPath: folder).appendingPathComponent("menu-stayed-shut.png"))
+    }
+    return false
+  }
+
+  private enum MenuPick { case chosen, missing, stayedShut }
+
+  /// One press on the pop-up, and the item picked while its menu is open.
+  private func pick(_ title: String, in popUp: NSPopUpButton, at location: NSPoint) -> MenuPick {
+    guard let menu = popUp.menu else { return .stayedShut }
     // SwiftUI fills the menu only while it is open, so open it with a mouse press. The
     // press runs the menu's own tracking loop; a timer in that loop picks the item.
     let picked = PickBox(menu: menu)
@@ -1024,7 +1134,6 @@ extension MountedRoot {
           return false
         }
         if let index = menu.items.firstIndex(where: { $0.title == title }) {
-          picked.titles = menu.items.map(\.title)
           // Choose the item while the menu is open, as a click on it does.
           menu.performActionForItem(at: index)
           picked.chosen = true
@@ -1034,7 +1143,7 @@ extension MountedRoot {
       if finished { timer.invalidate() }
     }
     RunLoop.main.add(timer, forMode: .common)
-    let location = popUp.convert(NSPoint(x: popUp.bounds.midX, y: popUp.bounds.midY), to: nil)
+    dropWaitingInput()
     // The press returns once the menu closes.
     if let press = NSEvent.mouseEvent(
       with: .leftMouseDown, location: location, modifierFlags: [],
@@ -1048,11 +1157,13 @@ extension MountedRoot {
       "press returned; chosen \(picked.chosen) after \(picked.ticks) ticks, "
         + "\(picked.closeAttempts) close attempts")
     drainLog("menu closed")
-    guard picked.chosen else {
-      captureLog("pop-up \(row) has \(picked.titles), not \(title)")
-      return false
-    }
-    return true
+    // The Escape that closed the menu, when the menu was already closing without it.
+    dropWaitingInput()
+    if picked.chosen { return .chosen }
+    // The timer only runs while the menu is open.
+    guard picked.ticks > 0 else { return .stayedShut }
+    captureLog("the menu has \(menu.items.map(\.title)), not \(title)")
+    return .missing
   }
 }
 
