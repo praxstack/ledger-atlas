@@ -236,6 +236,7 @@ private func amountFields(in form: NSWindow) -> [NSTextField] {
   }
   let form = try #require(root.window.attachedSheet, "the form didn't open")
   try await Task.sleep(for: .milliseconds(800))
+  captureLog("split form says: \(root.spoken(in: form))")
   let fields = amountFields(in: form)
   try #require(fields.count == 2, "\(fields.map(\.frame)) of: \(root.spoken(in: form))")
   for (field, amount) in zip(fields, ["300", "200"]) {
