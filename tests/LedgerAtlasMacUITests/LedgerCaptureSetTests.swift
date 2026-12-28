@@ -484,7 +484,8 @@ private func captureKeyStates(
     ),
   ]
   for form in tidying {
-    let sheet = NSWindow(
+    // This class, because AppKit shortens a plain window that is taller than the runner's screen.
+    let sheet = FullSizeTestWindow(
       contentRect: NSRect(origin: .zero, size: form.size), styleMask: [.titled],
       backing: .buffered, defer: false)
     sheet.isReleasedWhenClosed = false
