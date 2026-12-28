@@ -244,6 +244,7 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) asy
   UserDefaults.standard.set(1, forKey: LedgerBrowseList.inspectorDefaultsKey)
   try await root.settle()
   #expect(root.shows("Select a transaction to see its details"), "no inspector: \(root.spoken())")
+  #expect(root.shows("Previous month"), "Calendar disappeared when the inspector opened")
   #expect(root.window.frame.width < LedgerBrowseList.viewTabsMinimumWindowWidth)
 }
 

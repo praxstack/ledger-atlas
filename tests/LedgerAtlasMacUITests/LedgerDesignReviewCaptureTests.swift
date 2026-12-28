@@ -200,7 +200,7 @@ private func reviewDirectory() throws -> URL {
 /// The app is activated only when it isn't already: each activation can end the test runner's
 /// run of the main loop (see `MountedRoot.keepTestRunLoopAlive`).
 @MainActor
-private func activate(_ window: NSWindow) {
+func activate(_ window: NSWindow) {
   if !NSApplication.shared.isActive {
     NSRunningApplication.current.activate(options: [.activateIgnoringOtherApps])
     NSApplication.shared.activate(ignoringOtherApps: true)

@@ -1116,8 +1116,38 @@ extension MountedRoot {
   }
 
   /// Picks an item from the pop-up button with this accessibility label (or else the n-th
-  /// pop-up without a label, top to bottom), as choosing it with the mouse would, without opening the menu.
+  /// pop-up without a label, top to bottom) with one mouse press.
   func chooseMenuItem(_ title: String, from label: String, orRow row: Int = -1) -> Bool {
+    // The first press can go to activation. Don't trust the design captures' simulated key window.
+    let app = NSApplication.shared
+    let policy = app.activationPolicy()
+    let drawsAsActive = FullSizeTestWindow.drawsAsActive
+    FullSizeTestWindow.drawsAsActive = false
+    defer {
+      FullSizeTestWindow.drawsAsActive = drawsAsActive
+      if app.activationPolicy() != policy { app.setActivationPolicy(policy) }
+    }
+    func isKey() -> Bool { app.keyWindow === window && window.isKeyWindow }
+    if !isKey() {
+      if !app.isActive { app.setActivationPolicy(.regular) }
+      activate(window)
+      // The test runner has no NSApplication.run() to dispatch activation events.
+      let deadline = Date().addingTimeInterval(2)
+      while !app.isActive, Date() < deadline,
+        let event = app.nextEvent(matching: .appKitDefined, until: deadline, inMode: .default, dequeue: true)
+      {
+        app.sendEvent(event)
+      }
+      window.makeKey()
+    }
+    guard isKey() else {
+      Issue.record("""
+        Could not make window \(window.windowNumber) key before pressing \(label).
+        App active \(app.isActive), key window \(app.keyWindow?.windowNumber ?? -1), isKeyWindow \(window.isKeyWindow).
+        """)
+      return false
+    }
+
     func popUps(in view: NSView) -> [NSPopUpButton] {
       ((view as? NSPopUpButton).map { [$0] } ?? []) + view.subviews.flatMap(popUps)
     }
@@ -1142,36 +1172,25 @@ extension MountedRoot {
       return hit.isDescendant(of: popUp) || popUp.isDescendant(of: hit)
     }
     // A toolbar that is laid out again can keep an old copy of its menu for a while. A press on
-    // that one lands on nothing, so the copies a mouse can reach come first.
-    func candidates() -> [NSPopUpButton] {
-      let named = popUps(in: frameView).filter {
-        names.contains($0.accessibilityLabel() ?? "") || names.contains($0.accessibilityTitle() ?? "")
-      }
-      if named.isEmpty { return unnamed.indices.contains(row) ? [unnamed[row]] : [] }
-      return named.filter(isUnderThePointer) + named.filter { !isUnderThePointer($0) }
+    // that one lands on nothing, so pick the copy a mouse can reach.
+    let named = popUps(in: frameView).filter {
+      names.contains($0.accessibilityLabel() ?? "") || names.contains($0.accessibilityTitle() ?? "")
     }
-    // A press can also come while the toolbar still moves, and then opens nothing: try again, as
-    // a person would. A menu the mouse can't reach stays shut every time.
-    for attempt in 1...3 {
-      let copies = candidates()
-      guard !copies.isEmpty else {
-        captureLog("no pop-up \(label) or \(row); \(ordered.count) pop-ups")
-        return false
-      }
-      for popUp in copies {
-        switch pick(title, in: popUp, at: centre(of: popUp)) {
-        case .chosen: return true
-        case .missing: return false
-        case .stayedShut:
-          let hit = frameView.hitTest(centre(of: popUp)).map { "\(type(of: $0))" } ?? "nothing"
-          captureLog(
-            "press \(attempt) opened no menu: pop-up at \(popUp.convert(popUp.bounds, to: nil)), "
-              + "hidden \(popUp.isHiddenOrHasHiddenAncestor), same window \(popUp.window === window), "
-              + "enabled \(popUp.isEnabled), under the pointer \(hit), window \(window.frame), "
-              + "key \(window.isKeyWindow), \(copies.count) copies")
-        }
-      }
-      pump(0.7)
+    let copies = named.isEmpty && unnamed.indices.contains(row) ? [unnamed[row]] : named
+    guard let popUp = copies.first(where: isUnderThePointer) ?? copies.first else {
+      captureLog("no pop-up \(label) or \(row); \(ordered.count) pop-ups")
+      return false
+    }
+    switch pick(title, in: popUp, at: centre(of: popUp)) {
+    case .chosen: return true
+    case .missing: return false
+    case .stayedShut:
+      let hit = frameView.hitTest(centre(of: popUp)).map { "\(type(of: $0))" } ?? "nothing"
+      captureLog(
+        "press opened no menu: pop-up at \(popUp.convert(popUp.bounds, to: nil)), "
+          + "hidden \(popUp.isHiddenOrHasHiddenAncestor), same window \(popUp.window === window), "
+          + "enabled \(popUp.isEnabled), under the pointer \(hit), window \(window.frame), "
+          + "key \(window.isKeyWindow), \(copies.count) copies")
     }
     if let folder = ProcessInfo.processInfo.environment["LEDGER_ATLAS_TEST_ARTIFACTS"] {
       try? windowPNG(window)?.png.write(
