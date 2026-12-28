@@ -243,7 +243,7 @@ import Testing
     var asked: [UInt64] = []
     let copy = LedgerStoreLifecycle.recoveryImageURL(for: old)
 
-    func open(_ url: URL, answer: Bool) async -> LedgerLifecycleOutcome {
+    @MainActor func open(_ url: URL, answer: Bool) async -> LedgerLifecycleOutcome {
       await LedgerAtlasRootView.performLedgerLifecycle(
         .open, at: url, bookmarkStore: bookmarks, widgetPublisher: .init(write: { _ in }),
         journey: journey, session: session, scopeStarter: { _ in true }, scopeStopper: { _ in },
