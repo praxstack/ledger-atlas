@@ -50,7 +50,7 @@ struct CanonicalPersistenceModelsTests {
     }
   }
 
-  @Test("lifecycle upgrade chain is contiguous, additive, and ends at the current schema")
+  @Test("lifecycle upgrade chain is contiguous, drops nothing, and ends at the current schema")
   func lifecycleUpgradeChain() throws {
     let steps = CanonicalLedgerSchema.lifecycleUpgradeSteps
     #expect(!steps.isEmpty)
@@ -60,9 +60,23 @@ struct CanonicalPersistenceModelsTests {
       #expect(step.to.version > step.from.version)
       #expect(
         CanonicalLedgerSchema.schemaFingerprint(for: step.from.objects) == step.from.fingerprint)
-      // Additive only: every earlier object survives unchanged into the next release.
-      #expect(step.from.objects.allSatisfy { step.to.objects.contains($0) })
-      #expect(step.statements.count == step.to.objects.count - step.from.objects.count)
+      let kept = Dictionary(uniqueKeysWithValues: step.to.objects.map { ($0.name, $0) })
+      let reshaped = step.from.objects.filter { kept[$0.name] != $0 }.map(\.name)
+      if step.to.version < 14 {
+        // Additive only: every earlier object survives unchanged into the next release.
+        #expect(reshaped.isEmpty)
+        #expect(step.statements.count == step.to.objects.count - step.from.objects.count)
+      } else {
+        // v14 stores four evidence tables in a smaller shape and lets a removed receipt's bytes
+        // go. It touches nothing else, and nothing disappears.
+        #expect(
+          reshaped.sorted() == [
+            "ledger_receipt_attachment_content_immutable",
+            "ledger_receipt_attachment_tombstone_terminal", "receipt_preservation_membership",
+            "receipt_preservation_payload", "receipt_sidecar", "sidecar_reference",
+          ])
+        #expect(step.from.objects.allSatisfy { kept[$0.name]?.type == $0.type })
+      }
       let path = try #require(CanonicalLedgerSchema.lifecycleUpgradePath(from: step.from))
       #expect(path.last?.to == CanonicalLedgerSchema.currentRelease)
     }
