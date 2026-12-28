@@ -166,6 +166,96 @@ private struct EditableLedger: View {
   #expect(fieldText() == "925.50")
 }
 
+/// Which form is open, and what Delete was asked for one by one.
+@MainActor @Observable
+private final class SplittingState {
+  var sheet: EntrySheet?
+  var selectedIDs: Set<String> = []
+  var deletedEntries: [String] = []
+}
+
+/// The list and its forms put together as in Transactions, over a ledger that is really written.
+private struct SplittingLedger: View {
+  let journey: LedgerJourney
+  @Bindable var state: SplittingState
+
+  var body: some View {
+    if let snapshot = journey.snapshot {
+      let listing = LedgerApplication.splitPurchaseListing(from: snapshot)
+      let lineIDs = Set(snapshot.transactions.filter(LedgerEntryEdit.isSplitLine).map(\.id))
+        .subtracting(listing.closedTransactionIDs)
+      LedgerBrowseList(
+        transactions: snapshot.transactions, hiddenIDs: [], splitLineIDs: lineIDs,
+        purchaseLineIDs: lineIDs, accounts: snapshot.accounts, categories: snapshot.categories,
+        splitPurchases: listing.purchases, selectedIDs: $state.selectedIDs, copy: { _ in },
+        tombstone: { state.deletedEntries.append($0) },
+        closeSplit: { try? journey.closeSplit(purchaseID: $0.id, createdAt: later) }
+      )
+      .modifier(
+        EntrySheets(
+          sheet: $state.sheet, transactions: snapshot.transactions, accounts: snapshot.accounts,
+          categories: snapshot.categories, saveEdit: { _, _, _ in nil }, saveRefund: { _ in nil },
+          saveSplit: { journey.saveSplit(of: $0, as: $1, createdAt: later) }))
+    }
+  }
+}
+
+/// Click an entry, split it in the form, press Delete: with no click in between, the key reaches
+/// the list again after the form closes, and deletes the whole purchase.
+@MainActor
+@Test func deleteRightAfterSplittingInTheFormDeletesThePurchase() async throws {
+  let root = try await MountedRoot(showing: .overview, appWindow: true, readsInProcess: true)
+  defer { root.close() }
+  let ledger = try Fixture(root.directory.appendingPathComponent("Split.sqlite"))
+  try ledger.expense("500.00", note: "Market")
+  try ledger.expense("500.00", note: "Shop")
+  let state = SplittingState()
+  root.window.contentViewController = NSHostingController(
+    rootView: NavigationStack { SplittingLedger(journey: ledger.journey, state: state) })
+  root.window.setContentSize(NSSize(width: 1240, height: 600))
+  try await root.settle()
+
+  try #require(selectFirstEntry(in: root.window))
+  let id = try #require(state.selectedIDs.first, "the click selected nothing")
+  state.sheet = .split(id)
+  for _ in 0..<30 where root.window.attachedSheet == nil {
+    try await Task.sleep(for: .milliseconds(100))
+  }
+  let form = try #require(root.window.attachedSheet, "the form didn't open")
+  pump(0.5)
+  for (line, amount) in [(1, "300"), (2, "200")] {
+    try #require(root.click(named: "Amount of line \(line)", in: form))
+    let editor = try #require(form.firstResponder as? NSTextView, "line \(line) has no field")
+    editor.selectAll(nil)
+    editor.insertText(amount, replacementRange: editor.selectedRange())
+    pump(0.2)
+  }
+  try #require(
+    root.chooseMenuItem("Travel", from: "Category of line 2", orRow: 1, in: form),
+    "no category for line 2")
+  try #require(root.click(named: "Split entry", in: form))
+  for _ in 0..<30 where root.window.attachedSheet != nil {
+    try await Task.sleep(for: .milliseconds(100))
+  }
+  try #require(
+    root.window.attachedSheet == nil, "the form stayed open: \(root.spoken(in: form))")
+  pump(0.6)
+  let saved = try #require(ledger.journey.snapshot)
+  let lines = saved.transactions.filter(LedgerEntryEdit.isSplitLine).map(\.id)
+  try #require(lines.count == 2)
+  #expect(state.selectedIDs.isEmpty)
+
+  let focus = root.window.firstResponder.map { "\(type(of: $0))" } ?? "none"
+  root.press("\u{7f}", keyCode: 51)
+  pump(0.3)
+  #expect(state.deletedEntries.isEmpty)
+  for line in lines {
+    #expect(
+      try ledger.entry(line).currentRevision.lifecycle == .tombstoned,
+      "Delete did nothing: first responder \(focus), key window \(root.window.isKeyWindow)")
+  }
+}
+
 /// An edit made on an old version of the entry is refused and changes nothing.
 @MainActor
 @Test func anEditOfAnEntryThatChangedSinceIsRefusedInWords() throws {

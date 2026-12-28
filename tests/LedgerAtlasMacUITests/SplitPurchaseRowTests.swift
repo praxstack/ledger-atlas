@@ -189,7 +189,8 @@ private struct ListWindow {
     }
     return """
       \(rows ?? "no list"), entries picked \(ledger.selectedIDs.count), \
-      first responder \(window.firstResponder.map { "\(type(of: $0))" } ?? "none")
+      first responder \(window.firstResponder.map { "\(type(of: $0))" } ?? "none"), \
+      key window \(window.isKeyWindow)
       """
   }
 

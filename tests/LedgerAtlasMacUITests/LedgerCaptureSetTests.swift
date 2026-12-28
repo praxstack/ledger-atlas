@@ -1134,7 +1134,10 @@ extension MountedRoot {
 
   /// Picks an item from the pop-up button with this accessibility label (or else the n-th
   /// pop-up without a label, top to bottom), as choosing it with the mouse would, without opening the menu.
-  func chooseMenuItem(_ title: String, from label: String, orRow row: Int = -1) -> Bool {
+  func chooseMenuItem(
+    _ title: String, from label: String, orRow row: Int = -1, in target: NSWindow? = nil
+  ) -> Bool {
+    let window = target ?? self.window
     func popUps(in view: NSView) -> [NSPopUpButton] {
       ((view as? NSPopUpButton).map { [$0] } ?? []) + view.subviews.flatMap(popUps)
     }
@@ -1176,7 +1179,7 @@ extension MountedRoot {
         return false
       }
       for popUp in copies {
-        switch pick(title, in: popUp, at: centre(of: popUp)) {
+        switch pick(title, in: popUp, at: centre(of: popUp), of: window) {
         case .chosen: return true
         case .missing: return false
         case .stayedShut:
@@ -1200,7 +1203,9 @@ extension MountedRoot {
   private enum MenuPick { case chosen, missing, stayedShut }
 
   /// One press on the pop-up, and the item picked while its menu is open.
-  private func pick(_ title: String, in popUp: NSPopUpButton, at location: NSPoint) -> MenuPick {
+  private func pick(
+    _ title: String, in popUp: NSPopUpButton, at location: NSPoint, of window: NSWindow
+  ) -> MenuPick {
     guard let menu = popUp.menu else { return .stayedShut }
     // SwiftUI fills the menu only while it is open, so open it with a mouse press. The
     // press runs the menu's own tracking loop; a timer in that loop picks the item.
