@@ -107,8 +107,6 @@ struct LedgerBrowseList: View {
   /// The selected split purchase. It isn't in `selectedIDs`, whose entries bulk actions change: a
   /// split is edited as a whole.
   @State private var selectedSplitID: String?
-  /// The split purchases whose parts show under them.
-  @State private var openSplitIDs: Set<String> = []
   /// The refunds of the selected entry, or the purchase it refunds.
   @State private var related: [LedgerBrowseEntry] = []
   /// The system's strong fill for selected rows is off, so the row draws its own.
@@ -197,8 +195,23 @@ struct LedgerBrowseList: View {
   }
 
   private var selectedSplit: LedgerSplitPurchase? {
-    guard let selectedSplitID, selectedIDs.isEmpty else { return nil }
+    guard let selectedSplitID, selectedIDs.isEmpty,
+      Self.isShown(splitPurchase: selectedSplitID, on: page)
+    else { return nil }
     return splitPurchases.first { $0.id == selectedSplitID }
+  }
+
+  /// Whether the list on screen has the purchase. In another month it hasn't, and then the
+  /// inspector and the Delete key leave it alone.
+  static func isShown(splitPurchase id: String, on page: LedgerBrowsePage?) -> Bool {
+    page?.entries.contains { $0.splitPurchaseID == id } == true
+  }
+
+  /// The purchase to select instead of the one selected entry, once that entry was split and is
+  /// only its first line.
+  static func splitReplacing(_ selectedIDs: Set<String>, in browser: LedgerBrowser) -> String? {
+    guard selectedIDs.count == 1, let id = selectedIDs.first else { return nil }
+    return browser.entry(id: id)?.splitPurchaseID
   }
 
   /// What is highlighted in the list: entries by ID, or one split purchase.
@@ -586,15 +599,6 @@ struct LedgerBrowseList: View {
                 splitRow(purchase, entry: entry)
                   .tag(Self.splitTag(purchase.id))
                   .id(Self.splitTag(purchase.id))
-                if openSplitIDs.contains(purchase.id) {
-                  ForEach(purchase.lines, id: \.id) { line in
-                    SplitLineRow(line: line, categoryNames: categoryNames)
-                      .padding(.leading, LedgerTheme.Metrics.iconTile + LedgerTheme.Space.m)
-                      // A line is changed by editing its purchase.
-                      .selectionDisabled()
-                      .listRowBackground(Color.clear)
-                  }
-                }
               } else {
                 entryRow(entry)
               }
@@ -610,9 +614,7 @@ struct LedgerBrowseList: View {
       .onChange(of: refreshes) { _, _ in
         if let selectedID, page?.entries.contains(where: { $0.id == selectedID }) == true {
           proxy.scrollTo(selectedID)
-        } else if let selectedSplit,
-          page?.entries.contains(where: { $0.splitPurchaseID == selectedSplit.id }) == true
-        {
+        } else if let selectedSplit {
           proxy.scrollTo(Self.splitTag(selectedSplit.id))
         }
       }
@@ -819,28 +821,27 @@ struct LedgerBrowseList: View {
     return formatter.dayTitle(date, today: today)
   }
 
-  /// A split purchase on its day, like any other entry. Its parts open under it.
+  /// A split purchase on its day, like any other entry. It opens to show its parts.
   private func splitRow(_ purchase: LedgerSplitPurchase, entry: LedgerBrowseEntry) -> some View {
-    let isOpen = Binding(
-      get: { openSplitIDs.contains(purchase.id) },
-      set: { isOpen in
-        if isOpen { openSplitIDs.insert(purchase.id) } else { openSplitIDs.remove(purchase.id) }
-      })
-    return LedgerHoverReader(outset: LedgerTheme.Space.xs) { _ in
+    DisclosureGroup {
+      ForEach(purchase.lines, id: \.id) { line in
+        SplitLineRow(line: line, categoryNames: categoryNames)
+          // A line is changed by editing its purchase.
+          .selectionDisabled()
+          .listRowBackground(Color.clear)
+      }
+    } label: {
       SplitPurchaseRow(
         purchase: purchase, accountNames: accountNames, categoryNames: categoryNames,
         tags: entry.tagIDs.compactMap { tagNames[$0] }, isUnseen: waitingIDs.contains(entry.id),
-        isWide: measuredSize.width >= Self.columnsWidth, showsLines: isOpen)
+        isWide: measuredSize.width >= Self.columnsWidth)
+        .modifier(QuietRowInks(isQuiet: hasQuietSelection))
+        .background { QuietTableSelection { hasQuietSelection = true } }
     }
-    .modifier(QuietRowInks(isQuiet: hasQuietSelection))
-    .background { QuietTableSelection { hasQuietSelection = true } }
     .listRowBackground(
       TransactionRowBackground(
         isSelected: hasQuietSelection && selectedIDs.isEmpty && selectedSplitID == purchase.id))
     .contextMenu {
-      Button(SplitPurchaseRow.linesTitle(shown: isOpen.wrappedValue)) {
-        isOpen.wrappedValue.toggle()
-      }
       if let editSplit {
         Button("Edit split…") { editSplit(purchase) }
       }
@@ -1064,12 +1065,22 @@ struct LedgerBrowseList: View {
     refresh(following: true)
   }
 
+  /// The day of what is selected, the latest of several.
+  private var selectedDate: SourceLocalDate? {
+    guard selectedIDs.isEmpty else {
+      return selectedIDs.compactMap { browser.entry(id: $0)?.occurredAt.date }.max()
+    }
+    return splitPurchases.first { $0.id == selectedSplitID }?.occurredAt.localDateTime.date
+  }
+
   /// - Parameter following: goes to the month of the selected entry, when a changed ledger or a
   ///   link put it in another one.
   private func refresh(following: Bool = false) {
-    if following, !coversAllTime,
-      let date = selectedIDs.compactMap({ browser.entry(id: $0)?.occurredAt.date }).max(),
-      let month, !month.contains(date) || (filter.day != nil && filter.day != date)
+    if let split = Self.splitReplacing(selectedIDs, in: browser) {
+      selectedIDs = []
+      selectedSplitID = split
+    }
+    if following, !coversAllTime, let date = selectedDate, let month, !month.contains(date) || (filter.day != nil && filter.day != date)
     {
       self.month = LedgerBrowseMonth(containing: date)
       filter.day = nil

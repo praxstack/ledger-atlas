@@ -11,8 +11,6 @@ struct SplitPurchaseRow: View {
   var tags: [String] = []
   var isUnseen = false
   var isWide = false
-  /// Whether its parts show under it. Nil where they can't be shown.
-  var showsLines: Binding<Bool>? = nil
   @Environment(\.ledgerFormatter) private var formatter
 
   static let kindName = "Split purchase"
@@ -62,34 +60,13 @@ struct SplitPurchaseRow: View {
       account: accountNames[purchase.accountID] ?? "", tags: tags.map { "#\($0)" }, isUnseen: isUnseen,
       amount: total, sign: .always, isWide: isWide
     ) {
-      if let showsLines {
-        Button {
-          showsLines.wrappedValue.toggle()
-        } label: {
-          Image(systemName: showsLines.wrappedValue ? "chevron.up" : "chevron.down")
-            .font(LedgerTheme.Typeface.captionEmphasis)
-            .ledgerRowInk(LedgerTheme.inkSecondary)
-            .frame(width: 28, height: 28)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .help(Self.linesTitle(shown: showsLines.wrappedValue))
-      }
+      EmptyView()
     }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(isUnseen ? "\(spoken), not reviewed yet" : spoken)
-    .accessibilityActions {
-      if let showsLines {
-        Button(Self.linesTitle(shown: showsLines.wrappedValue)) {
-          showsLines.wrappedValue.toggle()
-        }
-      }
-    }
   }
 
   static let symbol = "square.split.2x1"
-
-  static func linesTitle(shown: Bool) -> String { shown ? "Hide its parts" : "Show its parts" }
 
   /// A purchase is money out, shown with a minus like any expense.
   static func spent(_ purchase: LedgerSplitPurchase) -> CurrencyAmount {

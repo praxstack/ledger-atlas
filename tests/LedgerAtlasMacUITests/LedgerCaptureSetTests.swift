@@ -498,6 +498,13 @@ private func captureKeyStates(
       try capture.png.write(
         to: output.appendingPathComponent("look-\(form.name)-\(appearance.rawValue).png"))
     }
+    if form.name == "split-purchase" {
+      // The same purchase open and selected: only its own row should be highlighted.
+      openAndSelectFirstGroup(in: sheet)
+      pump(0.6)
+      try #require(windowPNG(sheet)).png.write(
+        to: output.appendingPathComponent("look-split-purchase-open.png"))
+    }
   }
 
   // #168: bulk edit. Three expenses selected show the bulk bar; the confirm sheet says how many
