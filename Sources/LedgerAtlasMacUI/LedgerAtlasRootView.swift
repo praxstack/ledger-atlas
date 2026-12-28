@@ -702,6 +702,26 @@ public struct LedgerAtlasRootView: View {
     "“\(name)” is a Money Manager backup, not a Ledger Atlas ledger. Import it to make a new ledger from it. You review everything before it is saved, and the backup itself is never changed."
   }
 
+  /// Runs `open`. When the ledger is still held by `earlier`, an opening this one replaced, it
+  /// waits for that to let go and opens once more, instead of calling the ledger unavailable
+  /// (#318). However it ends, the window doesn't stay on "Opening ledger…".
+  package static func openWaiting(
+    for earlier: Task<Void, Never>?, session: LedgerSession,
+    isCurrent: @MainActor () -> Bool, _ open: @MainActor () async -> LedgerLifecycleOutcome
+  ) async -> LedgerLifecycleOutcome {
+    var outcome = await open()
+    if outcome.failure == .busy, let earlier, isCurrent() {
+      session.beginOpening(upgrading: false)
+      await earlier.value
+      guard isCurrent() else {
+        return .init(kind: .cancelled, recoveryImageExists: false, message: nil)
+      }
+      outcome = await open()
+    }
+    if isCurrent(), session.screen == .loading { session.close() }
+    return outcome
+  }
+
   /// Waits for the upgrade the lock left running, showing that it still is.
   private func finishUpgradeWhileLocked(generation: Int) async {
     guard let running = upgradeWhileLocked else { return }
@@ -716,17 +736,22 @@ public struct LedgerAtlasRootView: View {
     _ operation: LedgerLifecycleOperation, url: URL?, removingCopyIfRefused: Bool = false
   ) {
     guard !appLock.isLocked, url != nil else { return }
-    lifecycleTask?.cancel()
+    let earlier = lifecycleTask
+    earlier?.cancel()
     lifecycleGeneration &+= 1
     let generation = lifecycleGeneration
     lifecycleTask = Task {
       await finishUpgradeWhileLocked(generation: generation)
-      let outcome = await Self.performLedgerSelection(
-        operation, url: url, bookmarkStore: bookmarkStore,
-        widgetPublisher: widgetProjectionPublisher, journey: journey, session: session,
-        scopeStarter: scopeStarter, scopeStopper: scopeStopper,
-        confirmUpgrade: { Self.confirmUpgrade(of: $0, size: $1) },
-        isCurrent: { !appLock.isLocked && lifecycleGeneration == generation })
+      let isCurrent: @MainActor () -> Bool = {
+        !appLock.isLocked && lifecycleGeneration == generation
+      }
+      let outcome = await Self.openWaiting(for: earlier, session: session, isCurrent: isCurrent) {
+        await Self.performLedgerSelection(
+          operation, url: url, bookmarkStore: bookmarkStore,
+          widgetPublisher: widgetProjectionPublisher, journey: journey, session: session,
+          scopeStarter: scopeStarter, scopeStopper: scopeStopper,
+          confirmUpgrade: { Self.confirmUpgrade(of: $0, size: $1) }, isCurrent: isCurrent)
+      }
       if removingCopyIfRefused, let url, Self.shouldRemoveRefusedCopy(outcome) {
         LedgerLocations.removeLedgerFiles(at: url)
         SavedLedgers.shared.refresh(locked: appLock.isLocked)
@@ -913,17 +938,28 @@ public struct LedgerAtlasRootView: View {
 
   private func startSavedLedgerReopen() {
     guard !appLock.isLocked else { return }
-    lifecycleTask?.cancel()
+    let earlier = lifecycleTask
+    earlier?.cancel()
     lifecycleGeneration &+= 1
     let generation = lifecycleGeneration
     lifecycleTask = Task {
       await finishUpgradeWhileLocked(generation: generation)
-      let outcome = await Self.reopenSavedLedger(
-        bookmarkStore: bookmarkStore, widgetPublisher: widgetProjectionPublisher,
-        journey: journey, session: session,
-        scopeStarter: scopeStarter, scopeStopper: scopeStopper,
-        confirmUpgrade: { Self.confirmUpgrade(of: $0, size: $1) },
-        isCurrent: { !appLock.isLocked && lifecycleGeneration == generation })
+      let isCurrent: @MainActor () -> Bool = {
+        !appLock.isLocked && lifecycleGeneration == generation
+      }
+      // Welcome is for someone with no ledger to reopen (#318).
+      if isCurrent(), session.screen == .noLedger,
+        bookmarkStore.reopen(.canonicalLedger) != .missing
+      {
+        session.beginOpening(upgrading: false)
+      }
+      let outcome = await Self.openWaiting(for: earlier, session: session, isCurrent: isCurrent) {
+        await Self.reopenSavedLedger(
+          bookmarkStore: bookmarkStore, widgetPublisher: widgetProjectionPublisher,
+          journey: journey, session: session,
+          scopeStarter: scopeStarter, scopeStopper: scopeStopper,
+          confirmUpgrade: { Self.confirmUpgrade(of: $0, size: $1) }, isCurrent: isCurrent)
+      }
       guard lifecycleGeneration == generation else {
         recordSupersededPublication(outcome)
         return
@@ -2168,7 +2204,7 @@ public struct LedgerAtlasRootView: View {
     // About is the app's own page: it shows whatever state the ledger is in.
     if selection == .about {
       AboutSurface(ledgerFailure: ledgerFailure)
-    } else if selection != .importReview, selection != .onboarding, session.screen == .loading {
+    } else if selection != .importReview, session.screen == .loading {
       OpeningLedgerView(upgrading: session.isUpgrading)
     } else if selection != .importReview, selection != .onboarding,
       session.screen == .noLedger, lifecycleMessage != nil || journey.lastFailure != nil

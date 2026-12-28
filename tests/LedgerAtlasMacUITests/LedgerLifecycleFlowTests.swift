@@ -500,6 +500,42 @@ import Testing
   }
 }
 
+/// Opening the ledger that is still reopening said it was unavailable, and stayed (#318).
+@MainActor
+@Test func openingALedgerAnEarlierOpeningStillHoldsWaitsForIt() async {
+  let session = LedgerSession(testingScopeStarter: { _ in true })
+  let gate = LifecycleGate()
+  let earlier = Task { @MainActor in await gate.block() }
+  let busy = LedgerLifecycleOutcome(
+    kind: .failed, recoveryImageExists: false, message: "busy", retryOperation: .open,
+    failure: .busy)
+  let opened = LedgerLifecycleOutcome(kind: .opened, recoveryImageExists: false, message: nil)
+  var attempts = 0
+  let opening = Task { @MainActor in
+    await LedgerAtlasRootView.openWaiting(for: earlier, session: session, isCurrent: { true }) {
+      attempts += 1
+      return attempts == 1 ? busy : opened
+    }
+  }
+  await gate.waitUntilStarted()
+  while attempts == 0 { await Task.yield() }
+  await Task.yield()
+  #expect(attempts == 1)
+  #expect(session.screen == .loading)
+  await gate.release()
+  #expect(await opening.value == opened)
+  #expect(attempts == 2)
+
+  // A real refusal is said once, and an opening that ends without a ledger doesn't leave the
+  // window on "Opening ledger…".
+  session.beginOpening(upgrading: false)
+  let refused = await LedgerAtlasRootView.openWaiting(
+    for: nil, session: session, isCurrent: { true }
+  ) { busy }
+  #expect(refused == busy)
+  #expect(session.screen == .noLedger)
+}
+
 @MainActor
 @Test func staleAutomaticReopenSuccessCannotOverwriteANewerSelection() async throws {
   try await withFlowDirectory { directory in

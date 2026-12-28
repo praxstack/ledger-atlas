@@ -14,7 +14,7 @@ package enum ImportReviewWording {
     case imported
     /// A backup was read, and this came of it.
     case verdict(ImportReviewSummary.Decision)
-    /// A backup is being read. There is no verdict until it ends.
+    /// A backup is being read, so there is no verdict yet, or an approved one is being written.
     case working(LedgerJourney.BackgroundWork)
     /// No backup was read yet, or reading it stopped with a reason of its own.
     case nothing
@@ -25,6 +25,9 @@ package enum ImportReviewWording {
   package static func status(
     of summary: ImportReviewSummary, imported: Bool, work: LedgerJourney.BackgroundWork?
   ) -> Status {
+    // Once approved, the backup is no longer waiting: "Ready to import" stayed on screen while the
+    // ledger was being updated (#318).
+    if let work, work.writesApprovedImport { return .working(work) }
     if imported { return .imported }
     if summary != .awaitingSyntheticMetadata { return .verdict(summary.decision) }
     return work.map(Status.working) ?? .nothing

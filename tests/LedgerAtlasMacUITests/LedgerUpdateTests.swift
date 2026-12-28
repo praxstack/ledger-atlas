@@ -32,7 +32,15 @@ struct LedgerUpdateTests {
     #expect(try home.revisions() == before)
 
     let session = LedgerSession()
-    #expect(await home.journey.approveInBackground(into: session))
+    let journey = home.journey
+    let updating = Task { await journey.approveInBackground(into: session) }
+    let deadline = Date().addingTimeInterval(10)
+    while journey.backgroundWork != .updating, Date() < deadline { await Task.yield() }
+    // While it runs, the page is about the update, not about a backup to approve (#318).
+    #expect(
+      ImportReviewWording.status(
+        of: journey.summary, imported: false, work: journey.backgroundWork) == .working(.updating))
+    #expect(await updating.value)
     #expect(home.journey.phase == .imported)
     #expect(home.journey.ledgerURL == home.ledger)
     #expect(home.journey.pendingUpdate == nil)

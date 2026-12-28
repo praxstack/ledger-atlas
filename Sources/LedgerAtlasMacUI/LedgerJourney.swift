@@ -39,6 +39,9 @@ public final class LedgerJourney {
     /// A backup, package or workbook being read or written (#189). The words say which.
     case workingOnFile(String)
 
+    /// The backup was approved and is taking its place as the open ledger.
+    var writesApprovedImport: Bool { self == .importing || self == .updating }
+
     /// The work may be using the open ledger's connection, so nothing else does until it ends.
     var holdsLedger: Bool {
       switch self {

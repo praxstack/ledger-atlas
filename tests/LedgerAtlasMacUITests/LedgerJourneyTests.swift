@@ -1808,6 +1808,10 @@ private func nativeJourney(in directory: URL) throws
   let session = LedgerSession()
   let importing = Task { await journey.approveInBackground(into: session) }
   try await waitForBackgroundWork(.importing, in: journey)
+  // Approved, so it no longer says "Ready to import" and asks for approval (#318).
+  #expect(
+    ImportReviewWording.status(
+      of: journey.summary, imported: false, work: journey.backgroundWork) == .working(.importing))
   journey.closeLedger()
   #expect(await importing.value == false)
   #expect(journey.phase == .idle)
