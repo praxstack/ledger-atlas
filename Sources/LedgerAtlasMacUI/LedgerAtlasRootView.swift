@@ -1008,12 +1008,39 @@ public struct LedgerAtlasRootView: View {
       LedgerMenuBarItem.shared.update()
       try lines.joined(separator: "\n").write(
         to: output.appendingPathComponent("tour.txt"), atomically: true, encoding: .utf8)
+      await runBackupCheck(log)
       await runImportCheck(log)
       log("done")
     } catch {
       log("failed: \(error)")
     }
     NSApplication.shared.terminate(nil)
+  }
+
+  /// Save 1:1 backup through the real save window, which gives the sandboxed app just the file
+  /// named in it (v1.2.0 failed there). scripts/ci/demo-tour.sh presses Continue and Save when it
+  /// reads "asking", then compares the file with the checksum in the message.
+  private func runBackupCheck(_ log: (String) -> Void) async {
+    selection = .backupRestore
+    lifecycleMessage = nil
+    NSApplication.shared.activate()
+    try? await Task.sleep(for: .milliseconds(1_000))
+    log("backup check: asking")
+    // Nobody pressed: close the question and the save window rather than wait for ever.
+    let giveUp = Timer(timeInterval: 45, repeats: true) { _ in
+      MainActor.assumeIsolated {
+        if NSApplication.shared.modalWindow != nil { NSApplication.shared.abortModal() }
+      }
+    }
+    RunLoop.main.add(giveUp, forMode: .common)
+    saveBackup()
+    giveUp.invalidate()
+    for _ in 0..<100 where lifecycleMessage == nil && journey.lastFailure == nil {
+      try? await Task.sleep(for: .milliseconds(200))
+    }
+    log("backup check: \(journey.lastFailure ?? lifecycleMessage ?? "nothing was saved")")
+    // Long enough to photograph what the screen says.
+    try? await Task.sleep(for: .milliseconds(5_000))
   }
 
   /// The shipped app's import path, end to end, on a made-up Money Manager backup: Open Ledger

@@ -45,12 +45,12 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then
   done
 fi
 
-# Record the screen for at most 180 s (the tour takes about 100 s). screencapture -v
+# Record the screen for at most 200 s (the tour takes about 120 s). screencapture -v
 # stops on a key press on stdin, not on SIGINT, so feed it a newline through a FIFO when the
 # tour ends. The video is also trimmed to the tour's length in case that stop is missed.
 KEYS=$(mktemp -d)/keys
 mkfifo "$KEYS"
-screencapture -x -v -V 180 "$RAW" <"$KEYS" >/dev/null 2>"$OUT/recording.log" &
+screencapture -x -v -V 200 "$RAW" <"$KEYS" >/dev/null 2>"$OUT/recording.log" &
 REC=$!
 exec 3>"$KEYS"
 STARTED=$SECONDS
@@ -61,6 +61,12 @@ PID=$!
 # leave out the glass sidebar and anything under a soft scroll edge.
 SHOTS=$(mktemp -d)
 LAST=
+ASKED=
+press_return() {
+  osascript -e 'tell application "System Events"' \
+    -e 'set frontmost of (first process whose name is "LedgerAtlas") to true' \
+    -e 'delay 0.5' -e 'key code 36' -e 'end tell' >>"$OUT/save-window.log" 2>&1 || true
+}
 for _ in $(seq 1 900); do
   kill -0 "$PID" 2>/dev/null || break
   NOW=$(sed -n 's/^\[demo-tour\] showing //p' "$LOG" 2>/dev/null | tail -1)
@@ -68,6 +74,17 @@ for _ in $(seq 1 900); do
     LAST=$NOW
     sleep 1.2
     screencapture -x "$SHOTS/$NOW" 2>>"$OUT/recording.log" || true
+  fi
+  # The backup check needs a person's part: Continue in the warning, then Save in the save window.
+  if [ -z "$ASKED" ] && grep -q "backup check: asking" "$LOG" 2>/dev/null; then
+    ASKED=1
+    sleep 2
+    press_return
+    sleep 4
+    screencapture -x "$SHOTS/36-save-window.png" 2>>"$OUT/recording.log" || true
+    press_return
+    sleep 3
+    screencapture -x "$SHOTS/37-backup-saved.png" 2>>"$OUT/recording.log" || true
   fi
   sleep 0.2
 done
@@ -117,6 +134,20 @@ if grep -q "layout .*overflow" "$LOG"; then FAULT="a screen is taller than its w
 if grep -q "layout .*band" "$LOG"; then FAULT="the title bar's plate hangs over a screen"; fi
 if grep -q "toolbar at .*: hidden" "$LOG"; then FAULT="a toolbar button is in the overflow menu"; fi
 if grep -q "menu bar entry: not open" "$LOG"; then FAULT="the menu bar item did not open its form"; fi
+# The backup check: the file the save window named must be there, whole, and be what the app says
+# it saved. Releases before v1.2.1 don't log this check.
+if grep -q "backup check: asking" "$LOG"; then
+  SAID=$(sed -n 's/.*backup check: Backup saved. SHA-256: \([0-9a-f]*\).*/\1/p' "$LOG" | tail -1)
+  BACKUP=$(find "$HOME" -maxdepth 2 -name ledger-atlas-backup.sqlite 2>/dev/null | head -1 || true)
+  if [ -z "$SAID" ] || [ -z "$BACKUP" ]; then
+    cat "$OUT/save-window.log" 2>/dev/null || true
+    echo "backup check: the save window did not save a backup"; exit 1
+  fi
+  [ "$(shasum -a 256 "$BACKUP" | cut -d' ' -f1)" = "$SAID" ] || { echo "backup check: the file is not what the app said it saved"; exit 1; }
+  [ "$(sqlite3 "file:$BACKUP?mode=ro&immutable=1" 'pragma integrity_check')" = ok ] || { echo "backup check: the backup is damaged"; exit 1; }
+  echo "backup check: saved through the save window, checksum matches"
+  rm -f "$BACKUP"
+fi
 # The import check: a made-up Money Manager backup, imported and reopened by the shipped app.
 grep -q "import check: backup recognised true" "$LOG" || { echo "import check: Open Ledger did not recognise the backup"; exit 1; }
 grep -q "import check: approve imported, 1 transactions" "$LOG" || { echo "import check: the import did not finish"; exit 1; }
