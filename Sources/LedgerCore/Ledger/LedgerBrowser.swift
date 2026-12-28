@@ -192,6 +192,13 @@ public struct LedgerBrowser: Sendable {
       let categoryID = draft.reportCategoryID
       let tagIDs = revisionTags[revision.id]?.tagIDs ?? []
       let conversion = Self.conversionSummary(draft)
+      // Older splits use the entry at the start of the link as the purchase ID.
+      var purchaseID: String?
+      if withoutRowIDs.contains(transaction.id) {
+        purchaseID = draft.splitPurchaseID
+          ?? transaction.links.first(where: { $0.kind == .split })?.fromTransactionID
+          ?? transaction.id
+      }
       built.append(
         LedgerBrowseEntry(
           id: transaction.id, occurredAt: draft.occurredAt.localDateTime, kind: draft.kind,
@@ -201,8 +208,7 @@ public struct LedgerBrowser: Sendable {
           searchText: LedgerTextSearch.text(
             of: draft, lifecycle: revision.lifecycle, accountNames: accountNames,
             categoryNames: categoryNames, tagNames: tagIDs.lazy.compactMap { tagNames[$0] }),
-          splitPurchaseID: withoutRowIDs.contains(transaction.id)
-            ? draft.splitPurchaseID ?? transaction.id : nil))
+          splitPurchaseID: purchaseID))
     }
     built.sort { lhs, rhs in
       lhs.occurredAt != rhs.occurredAt ? lhs.occurredAt > rhs.occurredAt : lhs.id < rhs.id

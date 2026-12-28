@@ -1,6 +1,7 @@
 import Foundation
 import LedgerCore
 import LedgerStore
+import LedgerWeb
 import MMImport
 import Testing
 
@@ -293,6 +294,78 @@ struct LedgerUpdateTests {
     #expect(labels == ["Can't be imported any more", "Left out of asset"])
     #expect(rows.last?.detail?.contains("“synthetic” on 3 Feb 2025") == true)
     #expect(!LedgerUpdateWording.bringsNothing(update.summary))
+  }
+
+  @Test(arguments: ["0", "-12.30"])
+  func reviewKeepsMacEditWhenPhoneAmountIsNotPositive(_ amount: String) async throws {
+    let home = try await Home()
+    defer { home.remove() }
+    await home.importBackup(changes: Self.newerBackup)
+    #expect(await home.journey.approveInBackground(into: LedgerSession()))
+    let store = try LedgerStore.openForMutation(at: home.ledger)
+    let entry = try #require(try store.readSnapshot().transactions.first {
+      $0.currentRevision.draft.note == "synthetic"
+    })
+    var edit = LedgerEntryEdit(entry.currentRevision.draft)
+    edit.note = "kept here"
+    _ = try LedgerApplication(store: store).editEntry(
+      transactionID: entry.id, expectedCurrentRevisionID: entry.currentRevision.id, to: edit,
+      createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
+    for _ in 1...2 {
+      await home.importBackup(
+        changes: Self.newerBackup
+          + "UPDATE INOUTCOME SET ZMONEY='\(amount)' WHERE uid='transaction';")
+      let update = try #require(home.journey.pendingUpdate)
+      let rows = LedgerUpdateWording.rows(update.summary, receipt: update.receipt)
+      let row = try #require(rows.first { $0.detail?.contains("“synthetic” on 3 Feb 2025") == true })
+      #expect(!row.label.contains("Left out"))
+      #expect(row.detail?.contains("kept") == true)
+      #expect(row.detail?.contains("yourself") == false)
+      #expect(await home.journey.approveInBackground(into: LedgerSession()))
+      #expect(home.journey.snapshot?.transactions.contains {
+        $0.currentRevision.draft.note == "kept here"
+      } == true)
+    }
+  }
+
+  @Test func preciseMacAmountAndZeroBalanceSurviveTwoUpdates() async throws {
+    let home = try await Home()
+    defer { home.remove() }
+    let store = try LedgerStore.openForMutation(at: home.ledger)
+    let expense = try #require(try store.readSnapshot().transactions.first?.currentRevision)
+    let app = LedgerApplication(store: store)
+    let at = UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds())
+    var edit = LedgerEntryEdit(expense.draft)
+    edit.amount = try #require(EntryAmount.value("12.123456789"))
+    _ = try app.editEntry(
+      transactionID: expense.transactionID, expectedCurrentRevisionID: expense.id,
+      to: edit, createdAt: at)
+    _ = try app.createTransaction(
+      idempotencyKey: String(repeating: "b", count: 64),
+      draft: LedgerTransactionDraft(
+        effects: [
+          LedgerTransactionEffect(
+            accountID: edit.accountID, direction: .increase,
+            amount: CurrencyAmount(unitCode: "USD", amount: ExactDecimal("12.12345678899418")))
+        ], categoryID: nil, kind: .income, occurredAt: expense.draft.occurredAt,
+        note: "Offset", origin: .macNative()), createdAt: at)
+    for _ in 1...2 {
+      await home.importBackup(changes: "")
+      #expect(await home.journey.approveInBackground(into: LedgerSession()))
+      let snapshot = try #require(home.journey.snapshot)
+      let input = LedgerWebPages.Input(
+        snapshot: snapshot, ledgerName: "Home",
+        settings: LedgerProductSettings(localeIdentifier: "en_US", timeZoneIdentifier: "UTC"),
+        now: Date(timeIntervalSince1970: 1_738_800_000))
+      guard case let .overview(page) = LedgerWebPages.page(for: .overview, input: input) else {
+        Issue.record("Missing overview")
+        return
+      }
+      #expect(page.netWorth.text == "$0.00")
+      #expect(page.netWorth.tone == .plain)
+      #expect(page.groups.first?.accounts.first?.balance.tone == .plain)
+      #expect(page.recent.contains { $0.amount.text.contains("12.123456789") })
+    }
   }
 
   /// A ledger called Home, imported from the first synthetic backup and open in a journey.

@@ -440,11 +440,16 @@ struct CategoryEditForm: View {
           Text(tree.label(for: $0.id) ?? $0.name).tag(Optional($0.id))
         }
       }
+      .disabled(category.isMergedAway)
       if category.lifecycle == .active {
         Toggle("Hide this category", isOn: $hidden).disabled(hideBlocker != nil)
         if let hideBlocker, !hidden { LedgerFormNote(hideBlocker) }
       }
-      LedgerFormNote("Past transactions keep this category when you rename or move it.")
+      if category.isMergedAway {
+        LedgerFormNote("Restore this category before moving it. Restoring ends the merge for future entries.")
+      } else {
+        LedgerFormNote("Past transactions keep this category when you rename or move it.")
+      }
     }
   }
 

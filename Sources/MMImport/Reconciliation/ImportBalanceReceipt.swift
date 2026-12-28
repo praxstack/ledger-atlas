@@ -112,11 +112,18 @@ public struct ImportBalanceReceipt: Codable, Equatable, Sendable {
     }
 
     /// Which entries were left out for their amount, and what that means for the balance.
-    public var oddAmountNotes: [String] {
+    public var oddAmountNotes: [String] { oddAmountNotes(keepingEdits: false) }
+
+    package func oddAmountNotes(keepingEdits: Bool) -> [String] {
       func leftOut(
         _ entries: MoneyManagerV19SourceBalances.OddAmounts.Entries, _ amount: String
       ) -> String {
         let more = entries.count - entries.names.count
+        if keepingEdits {
+          let count = entries.count == 1 ? "1 phone entry" : "\(entries.count) phone entries"
+          return "\(count) with an amount \(amount). " + entries.names.joined(separator: ", ")
+            + (more > 0 ? " and \(more) more." : ".")
+        }
         return (entries.count == 1
           ? "1 entry with an amount \(amount) was left out: "
           : "\(entries.count) entries with an amount \(amount) were left out: ")
@@ -124,6 +131,18 @@ public struct ImportBalanceReceipt: Codable, Equatable, Sendable {
       }
       guard let oddAmounts else { return [] }
       var notes: [String] = []
+      if let transfers = oddAmounts.selfTransfers {
+        let more = transfers.count - transfers.names.count
+        notes.append(
+          "Transfers to the same account with an amount of 0 or less. "
+            + transfers.names.joined(separator: ", ") + (more > 0 ? " and \(more) more." : "."))
+      }
+      if keepingEdits {
+        if oddAmounts.zero.count > 0 { notes.append(leftOut(oddAmounts.zero, "of 0")) }
+        if oddAmounts.belowZero.count > 0 { notes.append(leftOut(oddAmounts.belowZero, "below zero")) }
+        notes.append("Mac edits are kept. Check the ledger before adding an entry.")
+        return notes
+      }
       if oddAmounts.zero.count > 0 {
         notes.append(
           leftOut(oddAmounts.zero, "of 0")

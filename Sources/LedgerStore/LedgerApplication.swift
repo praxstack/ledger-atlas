@@ -210,7 +210,7 @@ public struct LedgerApplication: LedgerClient {
           entry.before.draft, categoryID: entry.before.draft.reportCategoryID),
         createdAt: createdAt, tags: entry.beforeTags)
     }
-    _ = try store.correctLinkedTransactions(requests)
+    try store.changeEntries(requests.map(LedgerStore.EntryStep.correct))
   }
 
   public func tombstoneTransaction(
@@ -607,6 +607,7 @@ public struct LedgerApplication: LedgerClient {
   ) throws -> LedgerTransactionDraft {
     var literals = keeping.filter {
       !$0.field.hasPrefix("split.") && !$0.field.hasPrefix("import.")
+        && ($0.field != LedgerTransactionDraft.mergeDestinationField || $0.literal == line.categoryID)
     }
     literals += [
       try LedgerSourceLiteral(field: "split.purchaseID", literal: draft.id),
@@ -691,24 +692,40 @@ public struct LedgerApplication: LedgerClient {
           transactionID: member.id, expectedCurrentRevisionID: current.id, draft: lineDraft,
           createdAt: max(createdAt, current.createdAt)))
     }
-    // Lines no longer in the purchase. Their history stays, like any closed entry's.
-    var removals = membersByLine.values.map { member in
+    // An edit gives older lines IDs. Give a removed line its original ID and place too,
+    // so it still belongs to this purchase if restored.
+    func removedLine(_ revision: LedgerTransactionRevision) throws -> LedgerTransactionDraft {
+      guard revision.draft.splitPurchaseID == nil,
+        let line = existing.lines.first(where: { $0.id == revision.transactionID })
+      else { return revision.draft }
+      let original = try LedgerSplitDraft(
+        id: existing.id, accountID: existing.accountID, parentAmount: existing.parentAmount,
+        lines: existing.lines, occurredAt: existing.occurredAt, note: existing.note,
+        origin: existing.origin)
+      return try Self.splitLineDraft(line, of: original, keeping: revision.draft.sourceLiterals)
+    }
+    var removals = try membersByLine.values.map { member in
       LedgerStore.TombstoneTransactionRequest(
         transactionID: member.id, expectedCurrentRevisionID: member.currentRevision.id,
-        createdAt: max(createdAt, member.currentRevision.createdAt))
+        createdAt: max(createdAt, member.currentRevision.createdAt),
+        draft: try removedLine(member.currentRevision))
     }
-    if let givenUp, let first = transactions[group.parentID]?.currentRevision {
-      let keeps = Set(["split.purchaseID", "split.lineID", "split.lineOrder", "split.note", "split.description"])
+    if let givenUp, let parent = transactions[group.parentID]?.currentRevision {
+      let first = try removedLine(parent)
+      let keeps: Set<String> = [
+        "split.purchaseID", "split.lineID", "split.lineOrder", "split.note", "split.description",
+        LedgerTransactionDraft.mergeDestinationField,
+      ]
       let own = givenUp.currentRevision
       removals.append(
         .init(
           transactionID: givenUp.id, expectedCurrentRevisionID: own.id,
           createdAt: max(createdAt, own.createdAt),
           draft: try LedgerTransactionDraft(
-            effects: first.draft.effects, categoryID: first.draft.categoryID, kind: first.draft.kind,
-            occurredAt: first.draft.occurredAt, note: first.draft.note,
+            effects: first.effects, categoryID: first.categoryID, kind: first.kind,
+            occurredAt: first.occurredAt, note: first.note,
             sourceLiterals: own.draft.sourceLiterals.filter { !keeps.contains($0.field) }
-              + first.draft.sourceLiterals.filter { keeps.contains($0.field) },
+              + first.sourceLiterals.filter { keeps.contains($0.field) },
             origin: own.draft.origin)))
     }
     removals.sort { $0.transactionID < $1.transactionID }

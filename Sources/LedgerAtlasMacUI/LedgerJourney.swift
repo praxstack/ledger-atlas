@@ -133,6 +133,9 @@ public final class LedgerJourney {
   }
   /// Runs on the background task just before a bulk write. Tests hold the write here.
   package var beforeBackgroundWrite: @Sendable () -> Void = {}
+  /// Runs on the same background task as the write.
+  package var readAfterBackgroundWrite: @Sendable (LedgerApplication) throws
+    -> LedgerStore.LedgerReadSnapshot = { try $0.snapshot() }
   /// Reads the ledger after a command. Tests swap it to make a read fail.
   package var readSnapshot: (LedgerApplication) throws -> LedgerStore.LedgerReadSnapshot = {
     try $0.snapshot()
@@ -828,7 +831,7 @@ public final class LedgerJourney {
     let started = generation
     let token = LedgerQuitGuard.shared.begin(quitReason)
     defer { token.end() }
-    let writer = BackgroundWriter(application: application)
+    let writer = BackgroundWriter(application: application, read: readAfterBackgroundWrite)
     let hold = beforeBackgroundWrite
     let outcome = await Task.detached(priority: .userInitiated) {
       hold()
@@ -837,7 +840,7 @@ public final class LedgerJourney {
     guard generation == started else { return }
     if let read = outcome.snapshot { snapshot = read }
     written(try outcome.value.get())
-    guard outcome.snapshot != nil else { throw LedgerApplication.Error.invalidCommand }
+    guard outcome.snapshot != nil else { throw SavedButNotShown() }
     lastFailure = nil
   }
 
@@ -879,7 +882,9 @@ public final class LedgerJourney {
         ? "Not undone: the entry was changed again since, so nothing was touched."
         : "Not undone: \(count) of the entries were changed again since, so nothing was touched."
     }
-    return "Not undone, and nothing was changed. The account or category it used may be closed now."
+    return failureMessage(
+      for: error,
+      otherwise: "Not undone, and nothing was changed. The account or category it used may be closed now.")
   }
 
   package static func restoreMessage(for error: any Error) -> String {
@@ -2663,6 +2668,7 @@ private struct BuiltLedger: @unchecked Sendable {
 /// the main actor doesn't touch this connection until the detached task has returned.
 private struct BackgroundWriter: @unchecked Sendable {
   let application: LedgerApplication
+  let read: @Sendable (LedgerApplication) throws -> LedgerStore.LedgerReadSnapshot
 
   struct Outcome<Value: Sendable>: Sendable {
     let value: Result<Value, any Error>
@@ -2672,7 +2678,7 @@ private struct BackgroundWriter: @unchecked Sendable {
 
   func run<Value: Sendable>(_ write: (LedgerApplication) throws -> Value) -> Outcome<Value> {
     let value = Result { try write(application) }
-    let snapshot = (try? application.snapshot()) ?? (try? application.snapshot())
+    let snapshot = (try? read(application)) ?? (try? read(application))
     return Outcome(value: value, snapshot: snapshot)
   }
 }

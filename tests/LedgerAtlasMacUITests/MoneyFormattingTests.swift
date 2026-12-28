@@ -104,6 +104,16 @@ import Testing
   #expect(LedgerCategorySymbol.name(for: "Electricity Bill", kind: .expense) == "bolt.fill")
 }
 
+@Test(arguments: ["0.123456789", "1.000000001", "10.123456789123"])
+func typedPrecisionSurvivesDisplayAndEditing(_ literal: String) throws {
+  let formatter = LedgerDisplayFormatter(locale: Locale(identifier: "en_IN"))
+  let typed = try #require(EntryAmount.value(literal))
+  let amount = try CurrencyAmount(unitCode: "INR", amount: typed)
+  #expect(formatter.parts(amount).text == "₹" + literal)
+  #expect(formatter.plain(amount) == literal + " INR")
+  #expect(EntryAmount.text(typed) == literal)
+}
+
 @Test func binaryNoiseFromAPhoneIsNeverShown() throws {
   let formatter = LedgerDisplayFormatter(locale: Locale(identifier: "en_IN"))
   func rupees(_ value: String) throws -> CurrencyAmount {

@@ -299,6 +299,47 @@ private func temporaryDirectory() throws -> URL {
 }
 
 @MainActor
+@Test func undoingADeleteAcrossAMergeKeepsTheEarlierUndo() async throws {
+  let directory = try temporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let (journey, food, ids) = try bulkLedger(in: directory)
+  let home = try LedgerCategory(
+    id: StableLedgerID.category(origin: food.origin, localKey: String(repeating: "6", count: 64)),
+    name: "Home", kind: .expense, origin: food.origin)
+  try journey.createCategory(home)
+  let manager = UndoManager()
+  manager.groupsByEvent = false
+  let undo = LedgerUndo(journey: journey)
+  undo.use(manager)
+  func register() throws {
+    manager.beginUndoGrouping()
+    undo.register(try #require(journey.lastEntryChange).change)
+    manager.endUndoGrouping()
+  }
+  let id = try #require(ids.first)
+  try await journey.applyBulkEdit(
+    journey.planBulkEdit(.category(food.id), transactionIDs: [id]),
+    createdAt: UTCInstant(epochMilliseconds: 10))
+  try register()
+  try await journey.deleteTransaction(id, createdAt: UTCInstant(epochMilliseconds: 11))
+  try register()
+  let plan = try LedgerCategoryMergePlan.make(
+    merging: food.id, into: home.id, in: #require(journey.snapshot))
+  try await journey.mergeCategory(plan, createdAt: UTCInstant(epochMilliseconds: 12))
+  manager.undo()
+  await undo.settle()
+  manager.redo()
+  await undo.settle()
+  manager.undo()
+  await undo.settle()
+  #expect(journey.lastFailure == nil)
+  #expect(manager.canUndo && manager.canRedo)
+  #expect(manager.undoActionName == "Edit Entry")
+  let current = try #require(journey.snapshot?.transactions.first { $0.id == id }?.currentRevision)
+  #expect(current.lifecycle == .active && current.draft.categoryID == home.id)
+}
+
+@MainActor
 @Test func refusedDeletesAndRestoresOfARefundSayWhatToDoFirst() {
   #expect(
     LedgerJourney.bulkEditMessage(for: LedgerBulkEditRefusal.expensesHaveRefunds(count: 1))
