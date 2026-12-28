@@ -525,15 +525,20 @@ private func misplacedRows(in list: NSTableView) -> [String] {
   try await Task.sleep(for: .milliseconds(800))
 
   try await openGroupsAndSelectTheLargest(in: window)
-  let spoken = inProcessAccessibilityTree(of: window).map { "\($0.spokenName) \($0.value)" }
-  for line in ["Vegetables and milk", "Lunch at the counter", "Puzzle", "Parking", "Card fee"] {
-    #expect(spoken.contains { $0.contains(line) }, "\(line) is missing from: \(spoken)")
-  }
   if let folder = ProcessInfo.processInfo.environment["LEDGER_ATLAS_TEST_ARTIFACTS"] {
     let url = URL(fileURLWithPath: folder).appendingPathComponent("splits-opened-quickly.png")
     try FileManager.default.createDirectory(
       at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try #require(windowPNG(window)).png.write(to: url)
+  }
+
+  // With nothing selected the inspector no longer names the parts, so only the list can.
+  let list = try #require(ledgerTable(in: window.contentView))
+  list.deselectAll(nil)
+  try await Task.sleep(for: .milliseconds(500))
+  let spoken = inProcessAccessibilityTree(of: window).map { "\($0.spokenName) \($0.value)" }
+  for line in ["Vegetables and milk", "Lunch at the counter", "Puzzle", "Parking", "Card fee"] {
+    #expect(spoken.contains { $0.contains(line) }, "\(line) is missing from: \(spoken)")
   }
 }
 
