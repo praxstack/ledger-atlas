@@ -154,7 +154,8 @@ struct TransactionPeriodHeader: View {
           LedgerSummaryFigure(
             "Spending",
             MoneyText(
-              figures.expense, size: isCompact || shown != .all ? .large : .hero, sign: .negativeOnly,
+              figures.expense, size: isCompact || shown != .all ? .large : .hero,
+              sign: .negativeOnly,
               tone: .neutral))
           if shown != .spendingOnly {
             LedgerSummaryFigure("Money in", MoneyText(figures.income, size: .row, sign: .always))
@@ -168,8 +169,11 @@ struct TransactionPeriodHeader: View {
         quiet(LedgerBrowseList.describe(totals, formatter: formatter))
       }
       if !others.isEmpty, lead != nil {
-        quiet("Also " + LedgerBrowseList.describe(others, formatter: formatter, omittingZero: true), lines: nil)
-          .modifier(KeepsToGivenWidth())
+        quiet(
+          "Also " + LedgerBrowseList.describe(others, formatter: formatter, omittingZero: true),
+          lines: nil
+        )
+        .modifier(KeepsToGivenWidth())
       }
       if let comparison { quiet(comparison).modifier(KeepsToGivenWidth()) }
     }
@@ -350,8 +354,9 @@ struct TransactionMonthsList: View {
         .frame(minWidth: 40)
       if let figures {
         LedgerSummaryFigure(
-          "Spending", MoneyText(figures.expense, size: .row, sign: .negativeOnly, tone: .neutral))
-          .frame(width: 130, alignment: .leading)
+          "Spending", MoneyText(figures.expense, size: .row, sign: .negativeOnly, tone: .neutral)
+        )
+        .frame(width: 130, alignment: .leading)
         if isWide {
           LedgerSummaryFigure("Money in", MoneyText(figures.income, size: .row, sign: .always))
             .frame(width: 130, alignment: .leading)

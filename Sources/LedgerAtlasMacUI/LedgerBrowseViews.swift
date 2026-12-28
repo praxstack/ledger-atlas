@@ -372,7 +372,8 @@ struct LedgerBrowseList: View {
   /// File > Export > CSV: every row this view matches, in the order shown (#170), and each line of a
   /// split purchase. Entries dated after today are in it, shown or not: a file has
   /// no line saying some are left out.
-  private var csvExport: LedgerViewCSV {
+  private var csvExport: LedgerViewCSV? {
+    guard !isLoading else { return nil }
     // Not the index on screen: after an edit in a large ledger that one is behind for a moment, and
     // would pick the entries by their old dates.
     let build = browserBuild

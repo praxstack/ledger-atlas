@@ -10,10 +10,11 @@ import Testing
 private func periodHeader(
   spent: String, earned: String, others: [LedgerBrowseTotal] = []
 ) throws -> TransactionPeriodHeader {
-  let totals = [
-    LedgerBrowseTotal(
-      unitCode: "INR", income: try ExactDecimal(earned), expense: try ExactDecimal(spent))
-  ] + others
+  let totals =
+    [
+      LedgerBrowseTotal(
+        unitCode: "INR", income: try ExactDecimal(earned), expense: try ExactDecimal(spent))
+    ] + others
   return TransactionPeriodHeader(
     period: .month(LedgerBrowseMonth(year: 2026, month: 12)), totals: totals, days: [],
     comparison: "₹150.00 less than by this day in November", months: [], showsBars: true,
@@ -25,7 +26,8 @@ private func periodHeader(
 private func draw(_ header: TransactionPeriodHeader, width: CGFloat) throws -> NSBitmapImageRep {
   let size = NSSize(width: width, height: 150)
   let view = NSHostingView(
-    rootView: header
+    rootView:
+      header
       .environment(\.ledgerFormatter, LedgerDisplayFormatter(locale: Locale(identifier: "en_IN")))
       .environment(\.colorScheme, .light)
       .frame(width: size.width, height: size.height, alignment: .topLeading)
@@ -87,7 +89,8 @@ func theFiguresOverTransactionsFitTheNarrowestWindow(amount: String) throws {
   for width in [CGFloat(290), 330, 400, 480] {
     // Fixed to the narrow width inside a wider picture, so anything that sticks out is drawn.
     let view = NSHostingView(
-      rootView: header
+      rootView:
+        header
         .environment(\.ledgerFormatter, LedgerDisplayFormatter(locale: Locale(identifier: "en_IN")))
         .environment(\.colorScheme, .light)
         .frame(width: width, height: 150, alignment: .topLeading)
@@ -183,7 +186,8 @@ func drawnHeadings(in list: NSTableView) -> [DrawnHeading] {
       let row = list.row(for: view)
       let own = row >= 0 ? list.rect(ofRow: row).minY : -1
       return DrawnHeading(
-        row: row, text: spokenText(of: view), top: place.minY - top, height: place.height, ownTop: own - top,
+        row: row, text: spokenText(of: view), top: place.minY - top, height: place.height,
+        ownTop: own - top,
         isFloating: view.isFloating)
     }.sorted { $0.top < $1.top }
 }
