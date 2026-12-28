@@ -267,11 +267,20 @@ struct LedgerBrowseList: View {
     }
   }
 
+  /// The menu is a `Menu` with its own words, not a pop-up picker: on macOS 27 a picker in the
+  /// toolbar whose label is hidden doesn't draw its current choice either.
   @ViewBuilder private var modePicker: some View {
     if windowWidth > 0, windowWidth < Self.viewTabsMinimumWindowWidth {
-      modeChoices.pickerStyle(.menu)
+      Menu {
+        modeChoices.pickerStyle(.inline)
+      } label: {
+        Text(mode.title)
+      }
+      .fixedSize()
+      .accessibilityLabel("Ledger view")
+      .accessibilityValue(mode.title)
     } else {
-      modeChoices.pickerStyle(.segmented)
+      modeChoices.pickerStyle(.segmented).fixedSize().accessibilityLabel("Ledger view")
     }
   }
 
@@ -282,8 +291,6 @@ struct LedgerBrowseList: View {
       }
     }
     .labelsHidden()
-    .fixedSize()
-    .accessibilityLabel("Ledger view")
   }
 
   private var searchField: some View {
