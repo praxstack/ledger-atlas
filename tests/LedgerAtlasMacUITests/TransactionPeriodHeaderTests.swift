@@ -8,11 +8,13 @@ import Testing
 
 /// The header over Transactions with one currency's figures and a bar for each day.
 @MainActor
-private func periodHeader(spent: String, earned: String) throws -> TransactionPeriodHeader {
+private func periodHeader(
+  spent: String, earned: String, others: [LedgerBrowseTotal] = []
+) throws -> TransactionPeriodHeader {
   let totals = [
     LedgerBrowseTotal(
       unitCode: "INR", income: try ExactDecimal(earned), expense: try ExactDecimal(spent))
-  ]
+  ] + others
   return TransactionPeriodHeader(
     period: .month(LedgerBrowseMonth(year: 2026, month: 12)), totals: totals, days: [],
     comparison: "₹150.00 less than by this day in November", months: [], showsBars: true,
@@ -108,6 +110,34 @@ func theFiguresOverTransactionsFitTheNarrowestWindow(amount: String) throws {
   }
 }
 
+/// What came in and went out in other currencies wraps under the figures and is never cut, however
+/// narrow the header is.
+@MainActor
+@Test(arguments: [(CGFloat(829), CGFloat(324)), (290, 0)])
+func otherCurrenciesAreNeverCut(width: CGFloat, besideTheBars: CGFloat) throws {
+  let formatter = LedgerDisplayFormatter(locale: Locale(identifier: "en_IN"))
+  let others = try ["USD", "EUR", "GBP"].map {
+    LedgerBrowseTotal(
+      unitCode: $0, income: try ExactDecimal("123456.78"), expense: try ExactDecimal("234567.89"))
+  }
+  func height(_ view: some View, width: CGFloat) -> CGFloat {
+    NSHostingController(rootView: view.environment(\.ledgerFormatter, formatter))
+      .sizeThatFits(in: NSSize(width: width, height: 2_000)).height
+  }
+  let line = "Also " + LedgerBrowseList.describe(others, formatter: formatter, omittingZero: true)
+  let whole = height(
+    Text(line).font(LedgerTheme.Typeface.caption).monospacedDigit(), width: width - besideTheBars)
+  let one = height(
+    Text("Also").font(LedgerTheme.Typeface.caption).monospacedDigit(), width: width)
+  #expect(whole > one * 1.5, "the line fits on one line, so this checks nothing")
+
+  let without = height(try periodHeader(spent: "33182.90", earned: "85000.00"), width: width)
+  let with = height(
+    try periodHeader(spent: "33182.90", earned: "85000.00", others: others), width: width)
+  let added = with - without - LedgerTheme.Space.xs
+  #expect(abs(added - whole) <= 1.5, "\(added) points for a line that needs \(whole)")
+}
+
 // MARK: Day headings
 
 /// A day's heading as it is drawn, with its row and where that row belongs.
@@ -116,6 +146,7 @@ struct DrawnHeading: CustomStringConvertible {
   let text: String
   /// Points below the top of the list's visible part.
   let top: CGFloat
+  let height: CGFloat
   let ownTop: CGFloat
   let isFloating: Bool
 
@@ -153,7 +184,7 @@ func drawnHeadings(in list: NSTableView) -> [DrawnHeading] {
       let row = list.row(for: view)
       let own = row >= 0 ? list.rect(ofRow: row).minY : -1
       return DrawnHeading(
-        row: row, text: spokenText(of: view), top: place.minY - top, ownTop: own - top,
+        row: row, text: spokenText(of: view), top: place.minY - top, height: place.height, ownTop: own - top,
         isFloating: view.isFloating)
     }.sorted { $0.top < $1.top }
 }
@@ -167,7 +198,8 @@ private func isHeading(_ row: Int, in list: NSTableView) -> Bool {
   return list.delegate?.tableView?(list, isGroupRow: row) ?? false
 }
 
-/// What is wrong with the headings: only the day being read may leave its own place.
+/// What is wrong with the headings: the day being read has to be at the top, or be pushed out by
+/// the next one, and no other may leave its own place.
 @MainActor
 func misplacedHeadings(in list: NSTableView) -> [String] {
   let drawn = drawnHeadings(in: list)
@@ -178,7 +210,25 @@ func misplacedHeadings(in list: NSTableView) -> [String] {
     list.rect(ofRow: row).minY <= top + 1 && isHeading(row, in: list)
   }
   let wrong = drawn.filter { $0.row != current && ($0.row < 0 || $0.isPinned) }
-  return wrong.map { "\($0), while the day being read is row \(current ?? -1), of \(drawn)" }
+  var problems = wrong.map {
+    "\($0), while the day being read is row \(current ?? -1), of \(drawn)"
+  }
+  if let current {
+    let next = drawn.first { $0.row > current }
+    let isThere: Bool
+    if let heading = drawn.first(where: { $0.row == current }) {
+      let end = heading.top + heading.height
+      let isPushedOut = heading.top < 0 && next.map { abs($0.top - end) <= 4 } == true
+      isThere = abs(heading.top) <= 4 || isPushedOut
+    } else {
+      // Less than a point of it is left once the next heading has reached the top.
+      isThere = next.map { $0.top <= 4 } == true
+    }
+    if !isThere {
+      problems.append("the day being read, row \(current), isn't at the top: \(drawn)")
+    }
+  }
+  return problems
 }
 
 @MainActor

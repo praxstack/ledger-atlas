@@ -168,23 +168,23 @@ struct TransactionPeriodHeader: View {
         quiet(LedgerBrowseList.describe(totals, formatter: formatter))
       }
       if !others.isEmpty, lead != nil {
-        quiet("Also " + LedgerBrowseList.describe(others, formatter: formatter, omittingZero: true))
+        quiet("Also " + LedgerBrowseList.describe(others, formatter: formatter, omittingZero: true), lines: nil)
           .modifier(KeepsToGivenWidth())
       }
       if let comparison { quiet(comparison).modifier(KeepsToGivenWidth()) }
     }
   }
 
-  private func quiet(_ text: String) -> some View {
+  private func quiet(_ text: String, lines: Int? = 1) -> some View {
     Text(text)
       .font(LedgerTheme.Typeface.caption)
       .monospacedDigit()
       .foregroundStyle(LedgerTheme.inkSecondary)
-      .lineLimit(1)
+      .lineLimit(lines)
   }
 
   /// A line under the figures takes the width there is and doesn't ask for more, so a long one
-  /// never costs the header a figure or the bars.
+  /// never costs the header a figure or the bars. Other currencies wrap instead of being cut.
   private struct KeepsToGivenWidth: ViewModifier {
     func body(content: Content) -> some View {
       content.frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
