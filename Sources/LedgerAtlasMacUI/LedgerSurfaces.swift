@@ -163,7 +163,7 @@ struct SearchSurface: View {
                     entry: entry, accountNames: accountNames, categoryNames: categoryNames,
                     tagNames: tagNames)
                 case .split(let purchase):
-                  SearchSplitResultRow(
+                  SplitPurchaseRow(
                     purchase: purchase, accountNames: accountNames, categoryNames: categoryNames)
                 }
               }
@@ -356,63 +356,6 @@ struct SearchResultRow: View {
     .padding(.vertical, LedgerTheme.Space.xxs)
     .accessibilityElement(children: .combine)
     .accessibilityLabel(spoken)
-  }
-}
-
-/// A split purchase in Search: one row with the purchase total and its categories, so a search
-/// that matches one line doesn't show a partial amount as if it were the whole expense.
-struct SearchSplitResultRow: View {
-  let purchase: LedgerSplitPurchase
-  let accountNames: [String: String]
-  let categoryNames: [String: String]
-  @Environment(\.ledgerFormatter) private var formatter
-
-  var body: some View {
-    var seenCategories = Set<String>()
-    let categoryIDs = purchase.lines.map(\.categoryID).filter { seenCategories.insert($0).inserted }
-    let categories = categoryIDs.compactMap { categoryNames[$0] }
-    let categoryCount = categoryIDs.count == 1 ? "1 category" : "\(categoryIDs.count) categories"
-    let detail = ([accountNames[purchase.accountID], purchase.note] + [categories.joined(separator: ", ")])
-      .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-    let total = Self.negated(purchase.parentAmount)
-    let spoken = [
-      "Split purchase", categoryCount, detail.isEmpty ? nil : detail,
-      formatter.hidesAmounts
-        ? LedgerDisplayFormatter.hiddenAmountLabel : formatter.parts(total, sign: .always).text,
-    ].compactMap { $0 }.joined(separator: ", ")
-
-    HStack(alignment: .center, spacing: LedgerTheme.Space.m) {
-      LedgerIconTile(.symbol("square.split.2x1"), swatch: LedgerTheme.swatch(for: "Split purchase"))
-      VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
-        Text("Split purchase")
-          .font(LedgerTheme.Typeface.body)
-          .foregroundStyle(LedgerTheme.ink)
-          .lineLimit(1)
-        if !detail.isEmpty {
-          Text(detail)
-            .font(LedgerTheme.Typeface.caption)
-            .foregroundStyle(LedgerTheme.inkSecondary)
-            .lineLimit(1)
-            .truncationMode(.tail)
-        }
-      }
-      .layoutPriority(1)
-      Spacer(minLength: LedgerTheme.Space.s)
-      MoneyText(total, size: .row, sign: .always)
-        .fixedSize()
-    }
-    .frame(minHeight: LedgerTheme.Metrics.tableRow - 4)
-    .padding(.vertical, LedgerTheme.Space.xxs)
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel(spoken)
-  }
-
-  /// A purchase is money out, shown with a minus like any expense in Search.
-  private static func negated(_ amount: CurrencyAmount) -> CurrencyAmount {
-    guard let zero = try? ExactDecimal("0"), let negative = try? zero.subtracting(amount.amount),
-      let result = try? CurrencyAmount(unitCode: amount.unitCode, amount: negative)
-    else { return amount }
-    return result
   }
 }
 

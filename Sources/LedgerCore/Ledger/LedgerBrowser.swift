@@ -108,7 +108,8 @@ public struct LedgerBrowseEntry: Identifiable, Equatable, Sendable {
   /// What the search box matches against, from `LedgerTextSearch`.
   let searchText: String
   /// The purchase this is a line of, when the list shows that purchase instead of a row for each
-  /// line. The line's money counts like any other.
+  /// line. The line's money counts like any other. On a page, such an entry stands for the whole
+  /// purchase.
   public let splitPurchaseID: String?
   var isRow: Bool { splitPurchaseID == nil }
 }
@@ -131,6 +132,7 @@ public struct LedgerBrowseTotal: Equatable, Sendable {
 public struct LedgerBrowseSection: Identifiable, Equatable, Sendable {
   /// "2026-11-02" (daily, calendar, note), "2026-11" (monthly) or "total".
   public let id: String
+  /// The rows, in order. A split purchase is one of them, as its first matching line.
   public let entries: [LedgerBrowseEntry]
   /// Totals for every matching entry in this section, including ones on other pages.
   public let totals: [LedgerBrowseTotal]
@@ -161,6 +163,8 @@ public struct LedgerBrowser: Sendable {
   /// How many of them are rows of their own, which the lines of a split purchase aren't.
   public let rowCount: Int
   private let positionByID: [String: Int]
+  /// What each split purchase cost in all, so typing the amount paid finds it.
+  private let splitTotals: [String: ExactDecimal]
 
   /// - Parameters:
   ///   - hiddenIDs: Entries left out of everything, totals too.
@@ -192,6 +196,13 @@ public struct LedgerBrowser: Sendable {
       let categoryID = draft.reportCategoryID
       let tagIDs = revisionTags[revision.id]?.tagIDs ?? []
       let conversion = Self.conversionSummary(draft)
+      // Older splits use the entry at the start of the link as the purchase ID.
+      var purchaseID: String?
+      if withoutRowIDs.contains(transaction.id) {
+        purchaseID = draft.splitPurchaseID
+          ?? transaction.links.first(where: { $0.kind == .split })?.fromTransactionID
+          ?? transaction.id
+      }
       built.append(
         LedgerBrowseEntry(
           id: transaction.id, occurredAt: draft.occurredAt.localDateTime, kind: draft.kind,
@@ -201,8 +212,7 @@ public struct LedgerBrowser: Sendable {
           searchText: LedgerTextSearch.text(
             of: draft, lifecycle: revision.lifecycle, accountNames: accountNames,
             categoryNames: categoryNames, tagNames: tagIDs.lazy.compactMap { tagNames[$0] }),
-          splitPurchaseID: withoutRowIDs.contains(transaction.id)
-            ? draft.splitPurchaseID ?? transaction.id : nil))
+          splitPurchaseID: purchaseID))
     }
     built.sort { lhs, rhs in
       lhs.occurredAt != rhs.occurredAt ? lhs.occurredAt > rhs.occurredAt : lhs.id < rhs.id
@@ -213,6 +223,10 @@ public struct LedgerBrowser: Sendable {
     positions.reserveCapacity(built.count)
     for (index, entry) in built.enumerated() { positions[entry.id] = index }
     positionByID = positions
+    splitTotals = LedgerTextSearch.splitTotals(
+      of: built.lazy.compactMap { entry in
+        entry.splitPurchaseID.map { (purchaseID: $0, amount: entry.amount.amount) }
+      })
   }
 
   static func conversionSummary(_ draft: LedgerTransactionDraft) -> String? {
@@ -231,9 +245,19 @@ public struct LedgerBrowser: Sendable {
     positionByID[id].map { entries[$0] }
   }
 
-  /// Indexes into `entries` of the rows that match, in display order.
+  /// Indexes into `entries` of the entries that match and can be selected, in display order. Split
+  /// purchases aren't among them: their lines are changed together, by editing the split.
   public func matches(mode: LedgerBrowseMode, filter: LedgerBrowseFilter) -> [Int] {
     counted(mode: mode, filter: filter).filter { entries[$0].isRow }
+  }
+
+  /// Indexes into `entries` of one row each for what matches: an entry, or the first matching line
+  /// of a split purchase, which stands for the whole purchase on its day.
+  private func rows(of counted: [Int]) -> [Int] {
+    var purchases: Set<String> = []
+    return counted.filter { index in
+      entries[index].splitPurchaseID.map { purchases.insert($0).inserted } ?? true
+    }
   }
 
   /// Indexes into `entries` of everything that matches, the lines of split purchases too: what
@@ -252,7 +276,12 @@ public struct LedgerBrowser: Sendable {
       if let last = filter.through, entry.occurredAt.date > last { continue }
       if let month = filter.month, !month.contains(entry.occurredAt.date) { continue }
       if let tagID = filter.tagID, !entry.tagIDs.contains(tagID) { continue }
-      if !words.isEmpty, !words.matches(entry.searchText, amounts: [entry.amount.amount]) {
+      if !words.isEmpty,
+        !words.matches(
+          entry.searchText,
+          amounts: [entry.amount.amount, entry.splitPurchaseID.flatMap { splitTotals[$0] }]
+            .compactMap { $0 })
+      {
         continue
       }
       result.append(index)
@@ -266,7 +295,7 @@ public struct LedgerBrowser: Sendable {
   ) -> LedgerBrowsePage {
     let size = max(1, pageSize)
     let counted = counted(mode: mode, filter: filter)
-    let matched = counted.filter { entries[$0].isRow }
+    let matched = rows(of: counted)
     let pageCount = max(1, (matched.count + size - 1) / size)
     let index = min(max(0, pageIndex), pageCount - 1)
     let slice = matched.dropFirst(index * size).prefix(size)
@@ -297,12 +326,9 @@ public struct LedgerBrowser: Sendable {
         groupStart = position + 1
         let visible = group.indices.filter { $0 >= start && $0 <= end }.map { entries[matched[$0]] }
         guard let firstVisible = visible.first else { continue }
-        // The section's split lines count too, and can lie before its first row or after its last.
+        // Every line of the section's split purchases counts too, up to its end.
         var totals = TotalsAccumulator()
         var next = Self.firstOffset(in: counted, atLeast: group[group.startIndex])
-        while next > 0, Self.sameSection(entries[counted[next - 1]], firstVisible, mode) {
-          next -= 1
-        }
         while next < counted.count, Self.sameSection(entries[counted[next]], firstVisible, mode) {
           totals.add(entries[counted[next]])
           next += 1
@@ -331,11 +357,6 @@ public struct LedgerBrowser: Sendable {
       if entry.occurredAt.date > day { later += 1 }
     }
     return (later, all)
-  }
-
-  /// The split purchases with a line that matches.
-  public func splitPurchaseIDs(mode: LedgerBrowseMode, filter: LedgerBrowseFilter) -> Set<String> {
-    Set(counted(mode: mode, filter: filter).compactMap { entries[$0].splitPurchaseID })
   }
 
   /// Income and expense for every matching entry. Separate from `page` so turning a page does
@@ -368,9 +389,20 @@ public struct LedgerBrowser: Sendable {
     pageSize: Int = defaultPageSize
   ) -> Int? {
     guard let position = positionByID[id] else { return nil }
-    let matched = matches(mode: mode, filter: filter)
-    guard let offset = Self.binarySearch(matched, for: position) else { return nil }
+    let listed = rows(of: counted(mode: mode, filter: filter))
+    guard entries[position].isRow, let offset = Self.binarySearch(listed, for: position) else {
+      return nil
+    }
     return offset / max(1, pageSize)
+  }
+
+  /// The page that shows a split purchase, or nil when no line of it matches.
+  public func pageIndex(
+    ofSplitPurchase id: String, mode: LedgerBrowseMode, filter: LedgerBrowseFilter = .init(),
+    pageSize: Int = defaultPageSize
+  ) -> Int? {
+    rows(of: counted(mode: mode, filter: filter))
+      .firstIndex { entries[$0].splitPurchaseID == id }.map { $0 / max(1, pageSize) }
   }
 
   /// One row per day of the month that has matching entries.
