@@ -43,12 +43,13 @@ struct TransactionPeriodHeader: View {
       navigation
       ViewThatFits(in: .horizontal) {
         HStack(alignment: .bottom, spacing: LedgerTheme.Space.xxl) {
-          figures(wide: true)
-          Spacer(minLength: 0)
+          // First pick of the width: a spacer here would be offered half of it.
+          figures(.all).frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
           if let month, showsBars { bars(month).frame(width: 300) }
         }
-        figures(wide: true)
-        figures(wide: false)
+        figures(.all)
+        figures(.withoutNet)
+        figures(.spendingOnly)
       }
     }
   }
@@ -141,7 +142,10 @@ struct TransactionPeriodHeader: View {
 
   // MARK: Figures
 
-  @ViewBuilder private func figures(wide: Bool) -> some View {
+  /// How many figures there is room for.
+  private enum Figures { case all, withoutNet, spendingOnly }
+
+  @ViewBuilder private func figures(_ shown: Figures) -> some View {
     let lead = totals.first { $0.unitCode == unit }
     let others = totals.filter { $0.unitCode != unit }
     VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
@@ -150,10 +154,12 @@ struct TransactionPeriodHeader: View {
           LedgerSummaryFigure(
             "Spending",
             MoneyText(
-              figures.expense, size: isCompact || !wide ? .large : .hero, sign: .negativeOnly,
+              figures.expense, size: isCompact || shown != .all ? .large : .hero, sign: .negativeOnly,
               tone: .neutral))
-          LedgerSummaryFigure("Money in", MoneyText(figures.income, size: .row, sign: .always))
-          if wide {
+          if shown != .spendingOnly {
+            LedgerSummaryFigure("Money in", MoneyText(figures.income, size: .row, sign: .always))
+          }
+          if shown == .all {
             LedgerSummaryFigure("Net", MoneyText(figures.net, size: .row, sign: .always))
           }
         }
@@ -163,8 +169,9 @@ struct TransactionPeriodHeader: View {
       }
       if !others.isEmpty, lead != nil {
         quiet("Also " + LedgerBrowseList.describe(others, formatter: formatter, omittingZero: true))
+          .modifier(KeepsToGivenWidth())
       }
-      if let comparison { quiet(comparison) }
+      if let comparison { quiet(comparison).modifier(KeepsToGivenWidth()) }
     }
   }
 
@@ -174,6 +181,14 @@ struct TransactionPeriodHeader: View {
       .monospacedDigit()
       .foregroundStyle(LedgerTheme.inkSecondary)
       .lineLimit(1)
+  }
+
+  /// A line under the figures takes the width there is and doesn't ask for more, so a long one
+  /// never costs the header a figure or the bars.
+  private struct KeepsToGivenWidth: ViewModifier {
+    func body(content: Content) -> some View {
+      content.frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+    }
   }
 
   // MARK: Bars
