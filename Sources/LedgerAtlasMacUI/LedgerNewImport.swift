@@ -24,6 +24,8 @@ package struct LedgerNewImport: Sendable {
     package let repeatCount: Int
     /// Repeats Ledger Atlas can't express exactly. They stay in the import record only.
     package let leftOutRepeatCount: Int
+    /// Entries the phone made while it was in another time zone than the chosen one (#296).
+    package var awayCount = 0
   }
 
   /// Writes the prepared backup to `hidden`. Leaves nothing there when it fails. Calls `written`
@@ -37,6 +39,7 @@ package struct LedgerNewImport: Sendable {
       written()
       let store = try LedgerStore.openReadOnly(at: hidden)
       let snapshot = try store.readSnapshot()
+      let zone = LedgerReimport.sourceTimeZone(of: snapshot)
       let repeats = snapshot.recurrenceRules.count { $0.lifecycle == .active }
       let days = snapshot.transactions.map(\.currentRevision.draft.occurredAt.localDay)
       return LedgerNewImport(
@@ -48,7 +51,10 @@ package struct LedgerNewImport: Sendable {
           entryCount: snapshot.transactions.count, accountCount: snapshot.accounts.count,
           categoryCount: snapshot.categories.count, firstDay: days.min(), lastDay: days.max(),
           repeatCount: repeats,
-          leftOutRepeatCount: max(0, workspace.sourceRepeatCount(prepared) - repeats)))
+          leftOutRepeatCount: max(0, workspace.sourceRepeatCount(prepared) - repeats),
+          awayCount: snapshot.transactions.count {
+            $0.currentRevision.draft.occurredAt.timeZone != zone
+          }))
     } catch {
       LedgerLocations.removeLedgerFiles(at: hidden)
       throw error

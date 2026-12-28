@@ -31,9 +31,14 @@ extension LedgerReimport {
 extension LedgerReimport {
   /// The time zone the backup behind a ledger was read in. A newer backup must be read in the
   /// same one, or every entry's time would look changed. Nil for a ledger without phone entries.
+  ///
+  /// An entry the phone made in another zone is marked with a fixed offset instead (#296). The
+  /// app only offers named zones, so a named one is the one that was chosen; without any, the most
+  /// common offset is.
   public static func sourceTimeZone(of snapshot: LedgerStore.LedgerReadSnapshot)
     -> SourceTimeZone?
   {
+    var offsets: [Int: Int] = [:]
     for revision in snapshot.revisionHistory {
       guard
         let literal = revision.draft.sourceLiterals.first(where: {
@@ -44,9 +49,10 @@ extension LedgerReimport {
         return try? SourceTimeZone(ianaIdentifier: String(literal.dropFirst("iana:".count)))
       }
       if literal.hasPrefix("fixed:"), let seconds = Int(literal.dropFirst("fixed:".count)) {
-        return try? SourceTimeZone(fixedOffsetSeconds: seconds)
+        offsets[seconds, default: 0] += 1
       }
     }
-    return nil
+    return offsets.max { ($0.value, $1.key) < ($1.value, $0.key) }
+      .flatMap { try? SourceTimeZone(fixedOffsetSeconds: $0.key) }
   }
 }

@@ -1678,7 +1678,10 @@ private func nativeJourney(in directory: URL) throws
   #expect(leftOut.hasPrefix("1 more repeats in a way Ledger Atlas can't."))
   #expect(
     ImportReviewWording.timeZoneMismatch(days: 5, of: 9, fitting: []).contains(
-      "No single time zone fits every entry"))
+      "5 of 9 entries have a date on the phone that doesn't belong to their time"))
+  #expect(
+    ImportReviewWording.timeZoneFitsFew(days: 5, of: 9, fittingMost: ["Asia/Kolkata"]).contains(
+      "Most entries fit Asia/Kolkata."))
   let tooLarge = LedgerJourney.failureMessage(
     for: StagingError.totalLimitExceeded, otherwise: "The backup could not be read.")
   #expect(tooLarge.contains("up to 512 MB of records"))

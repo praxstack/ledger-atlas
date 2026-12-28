@@ -66,13 +66,20 @@ package enum ImportReviewWording {
   package static func timeZoneMismatch(days moved: Int, of entries: Int, fitting: [String])
     -> String
   {
+    guard !fitting.isEmpty else {
+      return
+        "\(moved.formatted()) of \(entries.formatted()) entries have a date on the phone that doesn't belong to their time in any time zone, so nothing was imported. In Money Manager, set the date of those entries again, then make a new backup."
+    }
     let start =
       "In this time zone \(moved.formatted()) of \(entries.formatted()) entries would move to another day, so nothing was imported."
-    guard !fitting.isEmpty else {
-      return start
-        + " No single time zone fits every entry, which happens when the phone was used in more than one. Ledger Atlas can't import such a backup yet."
-    }
     return start + " This backup fits \(fitting.formatted(.list(type: .or))). Choose it, then choose the backup again."
+  }
+
+  /// The phone was used in several time zones and the chosen one isn't the one it was mostly in.
+  package static func timeZoneFitsFew(days moved: Int, of entries: Int, fittingMost: [String])
+    -> String
+  {
+    "This phone was used in more than one time zone, and in this one \(moved.formatted()) of \(entries.formatted()) entries would move to another day, so nothing was imported. Most entries fit \(fittingMost.formatted(.list(type: .or))). Choose it, then choose the backup again. The other entries keep their day too."
   }
 
   package struct Row: Equatable, Sendable {
@@ -107,7 +114,9 @@ package enum ImportReviewWording {
     rows.append(
       Row(
         label: "Time zone", value: timeZone,
-        detail: "Every entry keeps the day it has on the phone."))
+        detail: contents.awayCount == 0
+          ? "Every entry keeps the day it has on the phone."
+          : "Every entry keeps the day it has on the phone. \(contents.awayCount.formatted()) of them \(contents.awayCount == 1 ? "was" : "were") made in another time zone."))
     return rows
   }
 }

@@ -194,6 +194,10 @@ public enum MoneyManagerV19Adapter {
   /// Money Manager stores each entry's instant and the calendar day the phone showed. In the
   /// zone the phone was in, the two agree for every entry. In another one the ledger would move
   /// entries to other days, so the import stops and says which zones fit.
+  ///
+  /// A phone used in several zones has no zone that fits every entry (#296). Then the zone it was
+  /// mostly in is right, and the few other entries keep the phone's day (`canonicalTemporal`).
+  /// A zone that fits less than half of them, while another fits more, is still a wrong choice.
   private static func requireMatchingDays(
     _ timestamps: [MoneyManagerV19ObservedTimestamp], sourceTimeZone: SourceTimeZone
   ) throws {
@@ -210,20 +214,50 @@ public enum MoneyManagerV19Adapter {
       .filter { zone in timestamps.allSatisfy { fits($0, zone) } }
       .compactMap(\.ianaIdentifier)
       .prefix(3)
+    if fitting.isEmpty {
+      let impossible = timestamps.count {
+        MoneyManagerV19Vocabulary.temporal(
+          zdateEpochMilliseconds: $0.localEpochMilliseconds, on: $0.localDay, in: sourceTimeZone)
+          == nil
+      }
+      guard impossible == 0 else {
+        throw MoneyManagerV19AdapterError.timeZoneMismatch(
+          entriesOnAnotherDay: impossible, entries: timestamps.count, fitting: [])
+      }
+      guard moved * 2 > timestamps.count else { return }
+      // Looking a zone up is slow, so each is looked up once and not for every entry.
+      let zones = identifiers.compactMap { TimeZone(identifier: $0) }
+      let counts = zones.map { zone in
+        timestamps.count { observed in
+          let instant = Date(timeIntervalSince1970: Double(observed.localEpochMilliseconds) / 1_000)
+          let local =
+            observed.localEpochMilliseconds + Int64(zone.secondsFromGMT(for: instant)) * 1_000
+          let civil = GregorianCivil.components(epochMilliseconds: local)
+          return civil.year == observed.localDay.year && civil.month == observed.localDay.month
+            && civil.day == observed.localDay.day
+        }
+      }
+      let most = counts.max() ?? 0
+      guard timestamps.count - moved < most else { return }
+      let best = zip(zones, counts).lazy.filter { $0.1 == most }.map(\.0.identifier)
+      throw MoneyManagerV19AdapterError.timeZoneFitsFewEntries(
+        entriesOnAnotherDay: moved, entries: timestamps.count, fittingMost: Array(best.prefix(3)))
+    }
     throw MoneyManagerV19AdapterError.timeZoneMismatch(
       entriesOnAnotherDay: moved, entries: timestamps.count, fitting: Array(fitting))
   }
 
   /// ZDATE is a true UTC epoch (observed: WDATE equals ZDATE's civil day at the device's
   /// offset for every row of the real backup). The local wall time is the instant seen in the
-  /// source time zone, and its day must equal WDATE.
+  /// source time zone, and its day must equal WDATE; see `temporal(zdateEpochMilliseconds:on:in:)`
+  /// for an entry made in another zone.
   private static func canonicalTemporal(
     _ observed: MoneyManagerV19ObservedTimestamp, sourceTimeZone: SourceTimeZone
   ) throws -> SourceTemporal {
     guard
       let temporal = MoneyManagerV19Vocabulary.temporal(
-        zdateEpochMilliseconds: observed.localEpochMilliseconds, in: sourceTimeZone),
-      temporal.localDateTime.date == observed.localDay
+        zdateEpochMilliseconds: observed.localEpochMilliseconds, on: observed.localDay,
+        in: sourceTimeZone)
     else { throw MoneyManagerV19AdapterError.semanticBindingRequired }
     return temporal
   }
@@ -772,8 +806,12 @@ enum MoneyManagerV19AdapterReadPoint: Equatable, Sendable {
 public enum MoneyManagerV19AdapterError: Error, Equatable, Sendable {
   case unsupportedProfile, invalidSourceRecord, invalidStagingInventory, semanticBindingRequired
   /// The chosen zone puts some entries on another day than the phone did. `fitting` names up to
-  /// three zones that put none on another day, this Mac's own first when it is one of them.
+  /// three zones that put none on another day, this Mac's own first when it is one of them. It is
+  /// empty when the first number counts entries whose day no zone at all gives their time.
   case timeZoneMismatch(entriesOnAnotherDay: Int, entries: Int, fitting: [String])
+  /// No zone fits every entry, and the chosen one fits less than half of them. `fittingMost` names
+  /// up to three zones that fit the most.
+  case timeZoneFitsFewEntries(entriesOnAnotherDay: Int, entries: Int, fittingMost: [String])
 }
 
 public struct MoneyManagerV19AdapterInput: Sendable {

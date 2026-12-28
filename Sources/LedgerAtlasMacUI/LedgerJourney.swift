@@ -603,6 +603,11 @@ public final class LedgerJourney {
     if case MoneyManagerV19AdapterError.timeZoneMismatch(let days, let entries, let fitting) = error {
       return ImportReviewWording.timeZoneMismatch(days: days, of: entries, fitting: fitting)
     }
+    if case MoneyManagerV19AdapterError.timeZoneFitsFewEntries(let days, let entries, let most) =
+      error
+    {
+      return ImportReviewWording.timeZoneFitsFew(days: days, of: entries, fittingMost: most)
+    }
     if let failure = error as? StagingError, let reason = ImportReviewWording.reason(failure) {
       return "\(message) \(reason)"
     }

@@ -542,9 +542,10 @@ extension LedgerReimport {
     /// The rules exactly as this side's import wrote them.
     private func phoneRules(_ side: LedgerReimportSide) -> [String: LedgerRecurrenceRule] {
       guard let profileID = side.source.profileID, let origin = try? LedgerOrigin.imported(),
-        let zone = side.snapshot.revisionHistory.first(where: {
-          $0.revision == 1 && $0.draft.sourceLiterals.contains { $0.field.hasPrefix("import.") }
-        })?.draft.occurredAt.timeZone
+        let zone = LedgerReimport.sourceTimeZone(of: side.snapshot)
+          ?? side.snapshot.revisionHistory.first(where: {
+            $0.revision == 1 && $0.draft.sourceLiterals.contains { $0.field.hasPrefix("import.") }
+          })?.draft.occurredAt.timeZone
       else { return [:] }
       var accountsByUID: [String: (id: String, currency: String)] = [:]
       let currencies = Dictionary(
