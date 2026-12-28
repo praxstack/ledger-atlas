@@ -53,6 +53,7 @@ extension View {
           .padding(.horizontal, -LedgerTheme.Space.l)
           .padding(.vertical, -LedgerTheme.Space.xs)
       }
+      .background { PinnedHeadingWatch().accessibilityHidden(true) }
   }
 }
 

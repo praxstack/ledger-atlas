@@ -301,6 +301,31 @@ func mainTable(in window: NSWindow) -> NSTableView? {
     check("page \(page)")
   }
 
+  // One long turn of the wheel, as a flick sends it.
+  jump(scroll, to: 0)
+  try await Task.sleep(for: .milliseconds(500))
+  for flick in 1...4 {
+    try turnWheel(scroll, by: 215)
+    try await Task.sleep(for: .milliseconds(400))
+    check("flick \(flick)")
+  }
+
+  // Straight from the top to where the next heading already lies under the pinned one, as it did
+  // both times macOS kept the old day.
+  let headings = (1..<list.numberOfRows).filter { isHeading($0, in: list) }
+  for heading in headings.dropFirst().prefix(4) {
+    for gap in [CGFloat(18), 24, 30, 36] {
+      jump(scroll, to: 0)
+      try await Task.sleep(for: .milliseconds(300))
+      let target = list.rect(ofRow: heading).minY - gap - scroll.contentInsets.top
+      clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: target))
+      scroll.reflectScrolledClipView(clip)
+      try await Task.sleep(for: .milliseconds(400))
+      check("row \(heading) \(gap) points below the top")
+      #expect(abs(clip.bounds.minY - target) <= 1, "the list went to \(clip.bounds.minY)")
+    }
+  }
+
   for fraction in [0.15, 0.3, 0.5, 0.75, 1] {
     jump(scroll, to: 0)
     try await Task.sleep(for: .milliseconds(500))
@@ -308,4 +333,31 @@ func mainTable(in window: NSWindow) -> NSTableView? {
     try await Task.sleep(for: .milliseconds(500))
     check("jump to \(fraction)")
   }
+}
+
+/// The same right after changing to Transactions, before its list has settled.
+@MainActor
+@Test func theDayIsRightWhenScrolledStraightAfterOpening() async throws {
+  let mounted = try await MountedRoot(
+    showing: .overview, size: NSSize(width: 1_024, height: 680), appWindow: true,
+    readsInProcess: true)
+  defer { mounted.close() }
+  let sidebar = try #require(mounted.sidebarList())
+  #expect(mounted.window.makeFirstResponder(sidebar))
+  mounted.press(String(UnicodeScalar(NSDownArrowFunctionKey)!), keyCode: 125)
+
+  // The first moment there are days to scroll through.
+  var found: NSTableView?
+  for _ in 0..<500 where found == nil {
+    try await Task.sleep(for: .milliseconds(10))
+    if let list = mainTable(in: mounted.window), list !== sidebar, list.numberOfRows > 10 {
+      found = list
+    }
+  }
+  let list = try #require(found, "Transactions didn't open")
+  let scroll = try #require(list.enclosingScrollView)
+  jump(scroll, to: 0.3)
+  try await Task.sleep(for: .milliseconds(1_000))
+  let wrong = misplacedHeadings(in: list)
+  #expect(wrong.isEmpty, "\(wrong)")
 }
