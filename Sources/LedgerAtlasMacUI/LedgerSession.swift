@@ -201,17 +201,20 @@ package final class LedgerSession {
 
   /// Waits until no earlier request is still opening `url`, then takes its place. The store refuses
   /// a second opening of the same file as busy, and an opening that was replaced or stopped by
-  /// the app lock goes on until its checks end. Pair with `endTurn`.
-  package func waitForTurn(toOpen url: URL) async {
-    let key = url.standardizedFileURL.path
+  /// the app lock goes on until its checks end. Returns the turn, to give back with `endTurn`.
+  package func waitForTurn(toOpen url: URL) async -> String {
+    // The folder's links are resolved, as in `LedgerLocations.isSameFile`. The file may not exist.
+    let key = url.standardizedFileURL.deletingLastPathComponent().resolvingSymlinksInPath()
+      .appendingPathComponent(url.lastPathComponent).path
     while openingQueue[key] != nil {
       await withCheckedContinuation { openingQueue[key]?.append($0) }
     }
     openingQueue[key] = []
+    return key
   }
 
-  package func endTurn(toOpen url: URL) {
-    let waiting = openingQueue.removeValue(forKey: url.standardizedFileURL.path) ?? []
+  package func endTurn(_ turn: String) {
+    let waiting = openingQueue.removeValue(forKey: turn) ?? []
     for next in waiting { next.resume() }
   }
 

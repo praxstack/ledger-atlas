@@ -59,14 +59,45 @@ struct SavedLedgersTests {
     #expect(saved.ledgers.isEmpty)
     #expect(saved.hasFiles)
     let phone = try #require(LedgerLocations.ledgers(in: directory).first)
-    #expect(!phone.isLedger)
+    #expect(phone.isLedger == false)
     #expect(LedgerFilesCard.detail(phone, isOpen: false).hasPrefix("Not a Ledger Atlas ledger · "))
 
     try write("Home.sqlite", in: directory, changed: 2_000)
     let home = try #require(LedgerLocations.ledgers(in: directory).first)
-    #expect(home.isLedger)
+    #expect(home.isLedger == true)
     #expect(
       LedgerFilesCard.detail(home, isOpen: false, isLast: true).hasPrefix("Your last ledger · "))
+  }
+
+  @MainActor
+  @Test("A file that can't be read isn't called something else, and can still be opened")
+  func unreadable() throws {
+    let directory = try folder()
+    try write("Home.sqlite", in: directory, changed: 1_000)
+    let file = directory.appendingPathComponent("Home.sqlite").path
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file) }
+
+    let home = try #require(LedgerLocations.ledgers(in: directory).first)
+    #expect(home.isLedger == nil)
+    #expect(LedgerFilesCard.detail(home, isOpen: false).hasPrefix("Couldn't be read · "))
+    #expect(SavedLedgers.list(in: directory).map(\.name) == ["Home"])
+  }
+
+  @MainActor
+  @Test("Moving the only ledger to the Trash says that it is the only one")
+  func onlyLedger() throws {
+    let directory = try folder()
+    try write("Home.sqlite", in: directory, changed: 2_000)
+    try write("Phone.sqlite", in: directory, changed: 1_000, isLedger: false)
+    func explanation() throws -> String {
+      let ledgers = LedgerLocations.ledgers(in: directory)
+      let home = try #require(ledgers.first { $0.name == "Home" })
+      return LedgerFilesCard.trashExplanation(of: home, among: ledgers)
+    }
+    #expect(try explanation().hasPrefix("This is the only ledger"))
+    try write("Trip.sqlite", in: directory, changed: 3_000)
+    #expect(try explanation().hasPrefix("The whole ledger goes"))
   }
 
   @MainActor

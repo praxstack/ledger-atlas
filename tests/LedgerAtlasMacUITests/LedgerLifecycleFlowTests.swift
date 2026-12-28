@@ -1053,10 +1053,10 @@ import Testing
   #expect(LedgerLifecycleOperation.open.retryButtonTitle == "Open Ledger…")
   #expect(
     LedgerLifecycleGuidance.noLedger.text(retrying: .create)
-      == "Choose Create Ledger to retry. Recovery is reported only after the ledger is validated.")
+      == "Choose Create Ledger to try again.")
   #expect(
     LedgerLifecycleGuidance.unavailable.text(retrying: .open)
-      == "Choose Open Ledger to retry. Recovery is reported only after the ledger is validated.")
+      == "Choose Open Ledger to try again.")
 }
 
 @MainActor

@@ -315,7 +315,12 @@ private func captureClosedLedgers(into output: URL) async throws {
       window.appearance = NSAppearance(named: appearance.name)
       pump(0.6)
       let capture = try #require(windowPNG(window))
-      expectUsable(capture.png, text: text, expecting: screen.expects, for: screen.name)
+      // The opening screen is a spinner and one line of text, so its picture is small and has few
+      // colours.
+      let isOpening = screen.name == "ledger-opening"
+      expectUsable(
+        capture.png, text: text, expecting: screen.expects, for: screen.name,
+        minimumBytes: isOpening ? 10_000 : 20_000, moreColoursThan: isOpening ? 3 : 8)
       try capture.png.write(
         to: output.appendingPathComponent("look-\(screen.name)-\(appearance.rawValue).png"))
     }
@@ -957,11 +962,12 @@ private func captureDirectory() throws -> URL {
 /// that the scrolled part is in view (the scroll itself is checked where it happens). The
 /// home-folder check likewise reads that text, so a path drawn only as pixels would pass.
 private func expectUsable(
-  _ png: Data, text: [String], expecting: [String], for key: String, minimumBytes: Int = 20_000
+  _ png: Data, text: [String], expecting: [String], for key: String, minimumBytes: Int = 20_000,
+  moreColoursThan colours: Int = 8
 ) {
   #expect(png.count > minimumBytes, "\(key): capture is only \(png.count) bytes; it looks blank")
   if let image = NSBitmapImageRep(data: png) {
-    #expect(distinctColours(in: image) > 8, "\(key): capture is almost one colour")
+    #expect(distinctColours(in: image) > colours, "\(key): capture is almost one colour")
   }
   let joined = text.joined(separator: "\n")
   for expected in expecting {

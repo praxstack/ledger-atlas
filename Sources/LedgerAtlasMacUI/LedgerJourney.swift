@@ -326,7 +326,7 @@ public final class LedgerJourney {
   /// file (its SQLite header carries the ledger's application id) and anything far larger than
   /// a phone backup is answered without it.
   nonisolated package static func isMoneyManagerBackup(_ url: URL) -> Bool {
-    guard let handle = try? FileHandle(forReadingFrom: url), !LedgerLocations.isLedger(url)
+    guard let handle = try? FileHandle(forReadingFrom: url), LedgerLocations.isLedger(url) != true
     else { return false }
     defer { try? handle.close() }
     guard let size = try? handle.seekToEnd(), size <= maximumBackupBytes else { return false }

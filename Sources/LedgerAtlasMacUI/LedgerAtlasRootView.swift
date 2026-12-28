@@ -1896,9 +1896,9 @@ public struct LedgerAtlasRootView: View {
     }
     journey.closeLedger()
     session.beginOpening(url)
-    await session.waitForTurn(toOpen: url)
+    let turn = await session.waitForTurn(toOpen: url)
     // The earlier request's store is gone once its call has returned.
-    defer { session.endTurn(toOpen: url) }
+    defer { session.endTurn(turn) }
     return await runLedgerLifecycleInTurn(
       operation, at: url, bookmarkStore: bookmarkStore, widgetPublisher: widgetPublisher,
       journey: journey, session: session, scopeStarter: scopeStarter,

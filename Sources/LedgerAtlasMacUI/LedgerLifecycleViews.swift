@@ -20,7 +20,7 @@ struct LedgerLifecycleGuidanceView: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
+    VStack(spacing: LedgerTheme.Space.xs) {
       Text(guidance.text(retrying: retryOperation))
         .font(LedgerTheme.Typeface.secondary)
         .foregroundStyle(LedgerTheme.inkSecondary)

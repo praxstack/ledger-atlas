@@ -86,7 +86,7 @@ struct LedgerFilesCard: View {
         Button("Delete recovery copy…") { trashRecoveryCopy(of: ledger) }
           .buttonStyle(LedgerSecondaryButtonStyle())
       }
-      if !isOpen, ledger.isLedger {
+      if !isOpen, ledger.isLedger != false {
         Button("Open") { access.open(ledger.url) }
           .buttonStyle(LedgerSecondaryButtonStyle())
           .accessibilityLabel("Open \(ledger.name)")
@@ -114,7 +114,8 @@ struct LedgerFilesCard: View {
     [
       isOpen ? "Open now" : nil,
       isLast ? "Your last ledger" : nil,
-      ledger.isLedger ? nil : "Not a Ledger Atlas ledger",
+      ledger.isLedger == false ? "Not a Ledger Atlas ledger" : nil,
+      ledger.isLedger == nil ? "Couldn't be read" : nil,
       ByteCountFormatter.string(fromByteCount: ledger.bytes, countStyle: .file),
       ledger.changed.map { "changed \($0.formatted(date: .abbreviated, time: .omitted))" },
       ledger.recoveryBytes.map {
@@ -134,12 +135,19 @@ struct LedgerFilesCard: View {
     guard
       Self.confirm(
         "Move “\(ledger.name)” to the Trash?",
-        "The whole ledger goes, with everything the app keeps beside it. You can put it back from the Trash until you empty it.")
+        Self.trashExplanation(of: ledger, among: ledgers))
     else { return }
     change("“\(ledger.name)” is in the Trash.") {
       try LedgerLocations.moveToTrash(
         ledger.url, in: access.directory, openLedger: access.keptLedger)
     }
+  }
+
+  static func trashExplanation(of ledger: LedgerFile, among ledgers: [LedgerFile]) -> String {
+    let isOnly =
+      ledger.isLedger != false && !ledgers.contains { $0.id != ledger.id && $0.isLedger != false }
+    return (isOnly ? "This is the only ledger in Ledger Atlas. " : "")
+      + "The whole ledger goes, with everything the app keeps beside it. You can put it back from the Trash until you empty it."
   }
 
   private func trashRecoveryCopy(of ledger: LedgerFile) {

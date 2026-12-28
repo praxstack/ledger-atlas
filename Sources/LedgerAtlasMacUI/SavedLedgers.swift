@@ -49,7 +49,7 @@ package final class SavedLedgers {
       files
       .compactMap { file -> SavedLedger? in
         guard file.pathExtension == "sqlite",
-          let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true, LedgerLocations.isLedger(file)
+          let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true, LedgerLocations.isLedger(file) != false
         else { return nil }
         return SavedLedger(
           url: file, name: file.deletingPathExtension().lastPathComponent,
