@@ -943,6 +943,7 @@ public struct LedgerAtlasRootView: View {
       log(journey.snapshot == nil ? "ledger did not open: \(journey.lastFailure ?? lifecycleMessage ?? "-")" : "ledger opened")
       var lines: [String] = []
       for (index, destination) in LedgerDemoTour.destinations.enumerated() {
+        log("selecting \(destination.rawValue) from \(selection.rawValue)")
         selection = destination
         let name = String(format: "%02d-%@.png", index + 1, destination.rawValue)
         // The CI script photographs the real screen when it reads this line.
@@ -969,8 +970,10 @@ public struct LedgerAtlasRootView: View {
         }
         for destination in LedgerDemoTour.scrolled {
           number += 1
+          log("selecting \(destination.rawValue) from \(selection.rawValue) in \(appearance.rawValue)")
           selection = destination
           try await Task.sleep(for: .milliseconds(1_000))
+          log("scrolling \(destination.rawValue) in \(appearance.rawValue)")
           LedgerDemoTour.scrollToMiddle()
           log("showing \(number)-\(destination.rawValue)-scrolled-\(appearance.rawValue).png")
           try await Task.sleep(for: .milliseconds(2_500))

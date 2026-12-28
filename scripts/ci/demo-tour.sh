@@ -55,7 +55,17 @@ REC=$!
 exec 3>"$KEYS"
 STARTED=$SECONDS
 sleep 1
-LEDGER_ATLAS_DEMO_TOUR=1 "$APP/Contents/MacOS/LedgerAtlas" >"$LOG" 2>&1 &
+# #256: on a fresh CI Mac, LEDGER_ATLAS_TRACE_CYCLES=1 records the stack at each
+# cycle in tour.log. Use the ad-hoc DMG. The breakpoint is a private OS symbol.
+EXE="$APP/Contents/MacOS/LedgerAtlas"
+TOUR=("$EXE")
+if [ "${LEDGER_ATLAS_TRACE_CYCLES:-}" = 1 ]; then
+  TOUR=(xcrun lldb --batch --no-lldbinit
+    -o 'settings set target.env-vars LEDGER_ATLAS_DEMO_TOUR=1 AG_PRINT_CYCLES=1'
+    -o 'breakpoint set -s AttributeGraph -r "AG::Graph::print_cycle" -G true -C "thread backtrace -c 120"'
+    -o run -o 'breakpoint list' "$EXE")
+fi
+LEDGER_ATLAS_DEMO_TOUR=1 "${TOUR[@]}" >"$LOG" 2>&1 &
 PID=$!
 # Photograph the real screen each time the app says it shows another one. The app's own captures
 # leave out the glass sidebar and anything under a soft scroll edge.
@@ -63,7 +73,7 @@ SHOTS=$(mktemp -d)
 LAST=
 for _ in $(seq 1 900); do
   kill -0 "$PID" 2>/dev/null || break
-  NOW=$(sed -n 's/^\[demo-tour\] showing //p' "$LOG" 2>/dev/null | tail -1)
+  NOW=$(sed -n 's/^\[demo-tour\] showing //p' "$LOG" 2>/dev/null | tail -1 | tr -d '\r')
   if [ -n "$NOW" ] && [ "$NOW" != "$LAST" ]; then
     LAST=$NOW
     sleep 1.2
@@ -93,8 +103,12 @@ kill -INT "$REC" 2>/dev/null || true
 wait "$REC" 2>/dev/null || true
 REC=
 cat "$LOG"
+if [ "${LEDGER_ATLAS_TRACE_CYCLES:-}" = 1 ] && ! grep -q 'frame #0: .*AG::Graph::print_cycle' "$LOG"; then
+  echo "No cycle stack captured. Check breakpoint locations and whether the tour reproduced #256."
+  exit 1
+fi
 
-SRC=$(sed -n 's/^\[demo-tour\] output //p' "$LOG" | head -1)
+SRC=$(sed -n 's/^\[demo-tour\] output //p' "$LOG" | head -1 | tr -d '\r')
 [ -n "$SRC" ] && [ -d "$SRC" ] || { echo "demo tour wrote no output"; exit 1; }
 compgen -G "$SRC/*.png" >/dev/null || { echo "demo tour saved no screens"; exit 1; }
 cp "$SRC"/*.png "$OUT"/
