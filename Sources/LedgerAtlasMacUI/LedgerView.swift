@@ -63,6 +63,9 @@ struct LedgerView: View {
   var forgetBulkEdit: (() -> Void)?
   /// What a bulk change being written off the main thread says, or nil when none is (#246).
   var bulkWork: String? = nil
+  /// Entries the app added that wait for a look, marked in the list, and what takes them off.
+  var waitingIDs: Set<String> = []
+  var markReviewed: (([String]) -> Void)? = nil
   /// To Review (#238): only the waiting entries show, under a bar that marks them reviewed.
   var review: LedgerReviewMode? = nil
 
@@ -139,7 +142,8 @@ struct LedgerView: View {
               } : nil,
             addEntry: review == nil ? { (day: SourceLocalDate) in startEntry(on: day) } : nil,
             // Everything waiting for review is listed, whatever its date.
-            listsUpToToday: review == nil)
+            listsUpToToday: review == nil, showsPeriod: review == nil,
+            waitingIDs: waitingIDs, markReviewed: markReviewed)
         if let lifecycleMessage {
           Text(lifecycleMessage)
             .font(LedgerTheme.Typeface.caption)

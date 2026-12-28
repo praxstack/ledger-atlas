@@ -6,9 +6,9 @@ import UniformTypeIdentifiers
 /// The rows the ledger view shows right now, ready to save as CSV (#170). The ledger view
 /// publishes it while it is in front; File > Export > CSV saves it.
 struct LedgerViewCSV: Sendable {
-  /// "daily", "calendar", …, for the suggested file name.
-  let modeName: String
-  /// Builds the file from the view's current mode and filter.
+  /// "2026-12" or "all-time", for the suggested file name.
+  let periodName: String
+  /// Builds the file from the view's current period and filter.
   let data: @Sendable () -> Data
 }
 
@@ -51,7 +51,7 @@ public struct LedgerViewExportCommands: Commands {
     panel.title = "Export CSV"
     panel.prompt = "Export"
     panel.allowedContentTypes = [csvType]
-    panel.nameFieldStringValue = "ledger-atlas-\(csv.modeName).csv"
+    panel.nameFieldStringValue = "ledger-atlas-\(csv.periodName).csv"
     panel.message = "The rows this view shows, with its filters, in the same order."
     guard panel.runModal() == .OK, let url = panel.url else { return }
     do {

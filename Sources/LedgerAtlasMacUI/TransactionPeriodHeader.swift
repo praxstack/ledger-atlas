@@ -1,0 +1,364 @@
+import LedgerCore
+import SwiftUI
+
+/// The top of Transactions: which month is on show, what was spent in it, how that compares with
+/// the month before, and a bar for each day. It sits straight on the backdrop.
+struct TransactionPeriodHeader: View {
+  enum Period: Equatable {
+    case month(LedgerBrowseMonth)
+    case allTime
+    /// A search or a review list, which looks at every month.
+    case results
+  }
+
+  let period: Period
+  let totals: [LedgerBrowseTotal]
+  /// The days with entries of the month on show.
+  let days: [LedgerBrowseDay]
+  let comparison: String?
+  /// The months with entries, for the menu.
+  let months: [LedgerBrowseMonthSummary]
+  let showsBars: Bool
+  /// Smaller figures, for a short window or beside the calendar.
+  let isCompact: Bool
+  @Binding var selectedDay: SourceLocalDate?
+  let showMonth: (LedgerBrowseMonth) -> Void
+  let showAllTime: () -> Void
+
+  @Environment(\.ledgerFormatter) private var formatter
+  @Environment(\.ledgerToday) private var today
+  @State private var pointedDay: Int?
+
+  private var month: LedgerBrowseMonth? {
+    if case .month(let month) = period { return month }
+    return nil
+  }
+
+  private var unit: String? {
+    TransactionPresentation.leadingUnit(days: days, months: months, totals: totals)
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: LedgerTheme.Space.s) {
+      navigation
+      ViewThatFits(in: .horizontal) {
+        HStack(alignment: .bottom, spacing: LedgerTheme.Space.xxl) {
+          figures(wide: true)
+          Spacer(minLength: 0)
+          if let month, showsBars { bars(month).frame(width: 300) }
+        }
+        figures(wide: true)
+        figures(wide: false)
+      }
+    }
+  }
+
+  // MARK: Which month
+
+  private var navigation: some View {
+    HStack(spacing: LedgerTheme.Space.s) {
+      if let month {
+        step("Previous month", symbol: "chevron.left", to: month, offset: -1, key: "[")
+      }
+      periodMenu
+      if let month {
+        step("Next month", symbol: "chevron.right", to: month, offset: 1, key: "]")
+      }
+      Spacer(minLength: LedgerTheme.Space.s)
+      if let selectedDay {
+        Button("Show whole month") { self.selectedDay = nil }
+          .buttonStyle(LedgerSecondaryButtonStyle())
+          .accessibilityLabel(
+            "Show whole month, not only \(formatter.date(selectedDay, style: .long))")
+      }
+      if let today, let month, !month.contains(today) {
+        Button("This month") { showMonth(LedgerBrowseMonth(containing: today)) }
+          .buttonStyle(LedgerSecondaryButtonStyle())
+          .help("Go to \(formatter.monthTitle(today))")
+      }
+    }
+  }
+
+  private var periodMenu: some View {
+    Menu {
+      if let today {
+        Button("This month") { showMonth(LedgerBrowseMonth(containing: today)) }
+      }
+      Button("All time", action: showAllTime)
+      Divider()
+      ForEach(years, id: \.self) { year in
+        Menu(String(year)) {
+          ForEach(months.filter { $0.month.year == year }) { summary in
+            Button(formatter.monthTitle(summary.month)) { showMonth(summary.month) }
+          }
+        }
+      }
+    } label: {
+      HStack(spacing: LedgerTheme.Space.xs) {
+        Text(title).font(LedgerTheme.Typeface.cardTitle)
+        Image(systemName: "chevron.down").font(LedgerTheme.Typeface.captionEmphasis)
+      }
+      .foregroundStyle(LedgerTheme.ink)
+      .contentShape(.rect)
+    }
+    .menuStyle(.button)
+    .buttonStyle(.plain)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .help("Choose another month, or all time")
+    .accessibilityLabel("Period")
+    .accessibilityValue(title)
+  }
+
+  private var years: [Int] {
+    var seen = Set<Int>()
+    return months.map(\.month.year).filter { seen.insert($0).inserted }
+  }
+
+  private var title: String {
+    switch period {
+    case .month(let month): formatter.monthTitle(month)
+    case .allTime: "All time"
+    case .results: "Results from all time"
+    }
+  }
+
+  private func step(
+    _ label: String, symbol: String, to month: LedgerBrowseMonth, offset: Int, key: KeyEquivalent
+  ) -> some View {
+    let target = LedgerMonthGrid.month(month, movedBy: offset)
+    return Button {
+      if let target { showMonth(target) }
+    } label: {
+      Image(systemName: symbol)
+    }
+    .buttonStyle(LedgerSecondaryButtonStyle())
+    .disabled(target == nil)
+    .keyboardShortcut(key, modifiers: .command)
+    .accessibilityLabel(label)
+    .help(label)
+  }
+
+  // MARK: Figures
+
+  @ViewBuilder private func figures(wide: Bool) -> some View {
+    let lead = totals.first { $0.unitCode == unit }
+    let others = totals.filter { $0.unitCode != unit }
+    VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
+      if let lead, let figures = LedgerBrowseList.summaryFigures(lead) {
+        HStack(alignment: .lastTextBaseline, spacing: LedgerTheme.Space.xxl) {
+          LedgerSummaryFigure(
+            "Spending",
+            MoneyText(
+              figures.expense, size: isCompact || !wide ? .large : .hero, sign: .negativeOnly,
+              tone: .neutral))
+          LedgerSummaryFigure("Money in", MoneyText(figures.income, size: .row, sign: .always))
+          if wide {
+            LedgerSummaryFigure("Net", MoneyText(figures.net, size: .row, sign: .always))
+          }
+        }
+        .accessibilityElement(children: .combine)
+      } else if !totals.isEmpty {
+        quiet(LedgerBrowseList.describe(totals, formatter: formatter))
+      }
+      if !others.isEmpty, lead != nil {
+        quiet("Also " + LedgerBrowseList.describe(others, formatter: formatter, omittingZero: true))
+      }
+      if let comparison { quiet(comparison) }
+    }
+  }
+
+  private func quiet(_ text: String) -> some View {
+    Text(text)
+      .font(LedgerTheme.Typeface.caption)
+      .monospacedDigit()
+      .foregroundStyle(LedgerTheme.inkSecondary)
+      .lineLimit(1)
+  }
+
+  // MARK: Bars
+
+  /// Spending by day. Pressing a day shows only that day, as in Calendar, which is how the
+  /// keyboard and VoiceOver reach single days.
+  private func bars(_ month: LedgerBrowseMonth) -> some View {
+    let shares = TransactionPresentation.dailyShares(month, days: days, unitCode: unit)
+    return VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
+      GeometryReader { proxy in
+        let slot = proxy.size.width / CGFloat(max(shares.count, 1))
+        HStack(alignment: .bottom, spacing: 0) {
+          ForEach(Array(shares.enumerated()), id: \.offset) { index, share in
+            UnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2)
+              .fill(colour(of: index + 1))
+              .frame(width: max(2, slot - 3), height: max(2, proxy.size.height * share))
+              .frame(width: slot)
+          }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        .contentShape(.rect)
+        .onContinuousHover { phase in
+          switch phase {
+          case .active(let point): pointedDay = Self.day(at: point.x, slot: slot, of: shares.count)
+          case .ended: pointedDay = nil
+          }
+        }
+        .onTapGesture { point in
+          guard let day = Self.day(at: point.x, slot: slot, of: shares.count),
+            let date = try? SourceLocalDate(year: month.year, month: month.month, day: day),
+            days.contains(where: { $0.date == date })
+          else { return }
+          selectedDay = selectedDay == date ? nil : date
+        }
+      }
+      .frame(height: isCompact ? 32 : 56)
+      Text(caption(month))
+        .font(LedgerTheme.Typeface.caption)
+        .monospacedDigit()
+        .foregroundStyle(LedgerTheme.inkSecondary)
+        .lineLimit(1)
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("Spending by day")
+    .accessibilityHint("Calendar shows each day.")
+  }
+
+  private func colour(of day: Int) -> Color {
+    if day == selectedDay?.day || (selectedDay == nil && day == pointedDay) {
+      return LedgerTheme.accent
+    }
+    return LedgerTheme.inkSoft
+  }
+
+  static func day(at x: CGFloat, slot: CGFloat, of count: Int) -> Int? {
+    guard slot > 0, x >= 0 else { return nil }
+    let day = Int(x / slot) + 1
+    return day <= count ? day : nil
+  }
+
+  private func caption(_ month: LedgerBrowseMonth) -> String {
+    guard let number = pointedDay ?? selectedDay?.day,
+      let date = try? SourceLocalDate(year: month.year, month: month.month, day: number)
+    else { return "Spending by day" }
+    let money = days.first { $0.date == date }.map {
+      LedgerBrowseList.describe($0.totals, formatter: formatter, omittingZero: true)
+    }
+    let title = formatter.dayTitle(date, today: today)
+    return [title, money ?? "nothing"].filter { !$0.isEmpty }.joined(separator: " · ")
+  }
+}
+
+/// Transactions by month: a row for each, with what was spent, what came in and what was left.
+/// Pressing one opens it.
+struct TransactionMonthsList: View {
+  let months: [LedgerBrowseMonthSummary]
+  /// Room for money in and net beside the spending.
+  let isWide: Bool
+  let show: (LedgerBrowseMonth) -> Void
+  @Environment(\.ledgerFormatter) private var formatter
+
+  private struct Year: Identifiable {
+    let id: Int
+    let months: [LedgerBrowseMonthSummary]
+  }
+
+  private var years: [Year] {
+    var result: [Year] = []
+    var start = 0
+    for index in months.indices
+    where index + 1 == months.count || months[index + 1].month.year != months[index].month.year {
+      result.append(Year(id: months[index].month.year, months: Array(months[start...index])))
+      start = index + 1
+    }
+    return result
+  }
+
+  private func spent(_ summary: LedgerBrowseMonthSummary, _ unit: String?) -> Double {
+    summary.totals.first { $0.unitCode == unit }?.expense.map(OverviewModel.double) ?? 0
+  }
+
+  var body: some View {
+    // The bars compare months in the currency most of them use.
+    let unit = TransactionPresentation.mostUsedUnit(months)
+    let largest = months.map { spent($0, unit) }.max() ?? 0
+    List {
+      ForEach(years) { year in
+        Section {
+          ForEach(year.months) { summary in
+            Button {
+              show(summary.month)
+            } label: {
+              row(summary, unit: unit, share: largest > 0 ? spent(summary, unit) / largest : 0)
+            }
+            .buttonStyle(.plain)
+            .ledgerHoverHighlight(outset: LedgerTheme.Space.xs)
+            .accessibilityLabel(spoken(summary))
+            .accessibilityHint("Opens this month.")
+          }
+        } header: {
+          Text(String(year.id))
+            .font(LedgerTheme.Typeface.captionEmphasis)
+            .foregroundStyle(LedgerTheme.inkSecondary)
+            .accessibilityAddTraits(.isHeader)
+            .ledgerPinnedHeader()
+        }
+      }
+    }
+    .scrollContentBackground(.hidden)
+  }
+
+  private func lead(_ summary: LedgerBrowseMonthSummary, unit: String?) -> LedgerBrowseTotal? {
+    summary.totals.first { $0.unitCode == unit } ?? summary.totals.first
+  }
+
+  /// "12 transactions · also Out $40.00".
+  private func detail(_ summary: LedgerBrowseMonthSummary, unit: String?) -> String {
+    let lead = lead(summary, unit: unit)
+    let others = LedgerBrowseList.describe(
+      summary.totals.filter { $0 != lead }, formatter: formatter, omittingZero: true)
+    return ledgerCount(summary.count, "transaction", "transactions")
+      + (others.isEmpty ? "" : " · also \(others)")
+  }
+
+  private func row(_ summary: LedgerBrowseMonthSummary, unit: String?, share: Double) -> some View {
+    let figures = lead(summary, unit: unit).flatMap { LedgerBrowseList.summaryFigures($0) }
+    return HStack(spacing: LedgerTheme.Space.l) {
+      VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
+        Text(formatter.monthTitle(summary.month))
+          .font(LedgerTheme.Typeface.body)
+          .foregroundStyle(LedgerTheme.ink)
+        Text(detail(summary, unit: unit))
+          .font(LedgerTheme.Typeface.caption)
+          .foregroundStyle(LedgerTheme.inkSecondary)
+      }
+      .lineLimit(1)
+      .frame(minWidth: 150, alignment: .leading)
+      LedgerProgressTrack(fraction: share, tint: LedgerTheme.inkSecondary)
+        .frame(minWidth: 40)
+      if let figures {
+        LedgerSummaryFigure(
+          "Spending", MoneyText(figures.expense, size: .row, sign: .negativeOnly, tone: .neutral))
+          .frame(width: 130, alignment: .leading)
+        if isWide {
+          LedgerSummaryFigure("Money in", MoneyText(figures.income, size: .row, sign: .always))
+            .frame(width: 130, alignment: .leading)
+          LedgerSummaryFigure("Net", MoneyText(figures.net, size: .row, sign: .always))
+            .frame(width: 130, alignment: .leading)
+        }
+      }
+      Image(systemName: "chevron.right")
+        .font(LedgerTheme.Typeface.captionEmphasis)
+        .foregroundStyle(LedgerTheme.inkTertiary)
+        .accessibilityHidden(true)
+    }
+    .frame(minHeight: LedgerTheme.Metrics.tableRow)
+    .contentShape(.rect)
+  }
+
+  private func spoken(_ summary: LedgerBrowseMonthSummary) -> String {
+    let money = LedgerBrowseList.describe(summary.totals, formatter: formatter, omittingZero: true)
+    return [
+      formatter.monthTitle(summary.month),
+      ledgerCount(summary.count, "transaction", "transactions"),
+      formatter.hidesAmounts ? LedgerDisplayFormatter.hiddenAmountLabel : money,
+    ].filter { !$0.isEmpty }.joined(separator: ", ")
+  }
+}

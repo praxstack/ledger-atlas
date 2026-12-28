@@ -1,0 +1,140 @@
+import Foundation
+@testable import LedgerCore
+import Testing
+
+@testable import LedgerAtlasMacUI
+
+// What a Transactions row and the month's header say. Synthetic figures only.
+
+private let origin = try! LedgerOrigin(id: String(repeating: "1", count: 64), label: "local")
+private let cash = String(repeating: "a", count: 64)
+private let bank = String(repeating: "b", count: 64)
+private let food = String(repeating: "c", count: 64)
+private let trip = String(repeating: "e", count: 64)
+private let shown = LedgerDisplayFormatter(locale: Locale(identifier: "en_IN"))
+private let hidden = LedgerDisplayFormatter(locale: Locale(identifier: "en_IN"), hidesAmounts: true)
+
+private func words(_ draft: LedgerTransactionDraft, tags: [String] = []) throws
+  -> TransactionPresentation
+{
+  let id = try StableLedgerID.transaction(origin: origin, localKey: String(repeating: "2", count: 64))
+  let revision = try LedgerTransactionRevision(
+    id: StableLedgerID.revision(transactionID: id, revision: 1), transactionID: id, revision: 1,
+    predecessorID: nil, draft: draft, lifecycle: .active,
+    createdAt: UTCInstant(epochMilliseconds: 0))
+  let browser = LedgerBrowser(
+    transactions: [try LedgerTransactionSnapshot(id: id, currentRevision: revision)],
+    revisionTags: [revision.id: try LedgerTagLinks(tags)])
+  return TransactionPresentation(
+    try #require(browser.entries.first), accountNames: [cash: "Cash", bank: "Bank"],
+    categoryNames: [food: "Food"], tagNames: [trip: "Trip"])
+}
+
+private func when() throws -> SourceTemporal {
+  try SourceTemporal(
+    resolving: SourceLocalDateTime(
+      date: SourceLocalDate(year: 2026, month: 3, day: 4), hour: 9, minute: 5),
+    in: SourceTimeZone(fixedOffsetSeconds: 0), precision: .minute)
+}
+
+private func amount(_ text: String) throws -> CurrencyAmount {
+  try CurrencyAmount(unitCode: "INR", amount: ExactDecimal(text))
+}
+
+private func expense(note: String?, category: String? = food) throws -> LedgerTransactionDraft {
+  try LedgerTransactionDraft(
+    effects: [.init(accountID: cash, direction: .decrease, amount: amount("40"))],
+    categoryID: category, kind: .expense, occurredAt: when(), note: note, origin: origin)
+}
+
+@Test func aRowIsNamedAfterWhoWasPaid() throws {
+  let tea = try words(expense(note: "Tea House <Dining, Friends>\nwith samosas"), tags: [trip])
+  #expect(tea.name == "Tea House")
+  #expect(tea.filing == "Food")
+  #expect(tea.labels == ["Dining", "Friends"])
+  #expect(tea.tags == ["#Trip"])
+  // The note keeps every word it had.
+  #expect(tea.furtherNote == "Tea House <Dining, Friends>\nwith samosas")
+  #expect(
+    tea.spoken(amount: "−₹40.00", conversion: nil)
+      == "Tea House, Food, Expense · Cash · 09:05, −₹40.00, "
+      + "Tea House <Dining, Friends>\nwith samosas, tags #Trip")
+}
+
+@Test func aRowWithoutANoteIsNamedAfterItsCategoryOnce() throws {
+  let plain = try words(expense(note: nil))
+  #expect(plain.name == "Food")
+  #expect(plain.filing == nil)
+  #expect(plain.spoken(amount: "−₹40.00", conversion: nil) == "Food, Expense · Cash · 09:05, −₹40.00")
+  let unfiled = try words(expense(note: "Tea House", category: nil))
+  #expect(unfiled.filing == "No category")
+  #expect(unfiled.furtherNote == nil)
+  #expect(try words(expense(note: nil, category: nil)).name == "Expense")
+}
+
+@Test func aTransferSaysThatNothingWasSpent() throws {
+  let transfer = try words(
+    LedgerTransactionDraft(
+      effects: [
+        .init(accountID: bank, direction: .decrease, amount: amount("500")),
+        .init(accountID: cash, direction: .increase, amount: amount("500")),
+      ], categoryID: nil, kind: .transfer, occurredAt: when(), origin: origin))
+  #expect(transfer.name == "Transfer")
+  #expect(transfer.filing == "Moved, not spent")
+  #expect(transfer.account == "Bank → Cash")
+}
+
+@Test func theHeaderComparesWithTheMonthBefore() throws {
+  func text(_ now: String, _ before: String, same: Bool = false, _ formatter: LedgerDisplayFormatter = shown)
+    throws -> String?
+  {
+    TransactionPresentation.comparison(
+      spending: try ExactDecimal(now), before: try ExactDecimal(before), unitCode: "INR",
+      month: "November", upToSameDay: same, formatter: formatter)
+  }
+  let difference = shown.parts(try amount("150"), sign: .never).text
+  #expect(try text("100", "250") == "\(difference) less than in November")
+  #expect(try text("250", "100", same: true) == "\(difference) more than by this day in November")
+  #expect(try text("100", "100.00") == "The same as in November")
+  // Nothing to compare with, or a direction that a hidden figure must not give away.
+  #expect(try text("100", "0") == nil)
+  #expect(try text("100", "250", hidden) == nil)
+}
+
+@Test func barsMeasureEachDayAgainstTheCostliest() throws {
+  func day(_ number: Int, _ unit: String, _ spent: String) throws -> LedgerBrowseDay {
+    LedgerBrowseDay(
+      date: try SourceLocalDate(year: 2026, month: 2, day: number), count: 1,
+      totals: [.init(unitCode: unit, income: nil, expense: try ExactDecimal(spent))])
+  }
+  let february = LedgerBrowseMonth(year: 2026, month: 2)
+  // A refund bigger than the day's spending has no bar.
+  let days = [
+    try day(1, "INR", "50"), try day(2, "INR", "200"), try day(3, "USD", "900"),
+    try day(28, "INR", "-20"),
+  ]
+  let shares = TransactionPresentation.dailyShares(february, days: days, unitCode: "INR")
+  #expect(shares.count == 28)
+  #expect(shares[0] == 0.25 && shares[1] == 1 && shares[2] == 0 && shares[27] == 0)
+  #expect(
+    TransactionPresentation.dailyShares(february, days: [], unitCode: nil).allSatisfy { $0 == 0 })
+  #expect(
+    TransactionPresentation.leadingUnit(
+      days: days, months: [],
+      totals: [
+        .init(unitCode: "EUR", income: nil, expense: nil),
+        .init(unitCode: "INR", income: nil, expense: nil),
+      ]) == "INR")
+}
+
+@Test func recentDaysAreNamedByWord() throws {
+  let today = try SourceLocalDate(year: 2026, month: 3, day: 1)
+  func title(_ year: Int, _ month: Int, _ day: Int) throws -> String {
+    shown.dayTitle(try SourceLocalDate(year: year, month: month, day: day), today: today)
+  }
+  #expect(try title(2026, 3, 1).hasPrefix("Today, "))
+  #expect(try title(2026, 2, 28).hasPrefix("Yesterday, "))
+  let older = try title(2026, 2, 3)
+  #expect(older.contains("3") && older.contains("February") && !older.contains("2026"))
+  #expect(try title(2025, 12, 31).contains("2025"))
+}

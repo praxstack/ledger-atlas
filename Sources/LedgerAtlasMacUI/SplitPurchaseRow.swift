@@ -9,6 +9,10 @@ struct SplitPurchaseRow: View {
   let accountNames: [String: String]
   let categoryNames: [String: String]
   var tags: [String] = []
+  var isUnseen = false
+  var isWide = false
+  /// Whether its parts show under it. Nil where they can't be shown.
+  var showsLines: Binding<Bool>? = nil
   @Environment(\.ledgerFormatter) private var formatter
 
   static let kindName = "Split purchase"
@@ -22,7 +26,9 @@ struct SplitPurchaseRow: View {
       .compactMap { names[$0] }
   }
 
-  static func title(_ purchase: LedgerSplitPurchase) -> String { purchase.headline ?? kindName }
+  static func title(_ purchase: LedgerSplitPurchase) -> String {
+    LedgerEntryHeadline(note: purchase.note).name ?? kindName
+  }
 
   static func detail(
     _ purchase: LedgerSplitPurchase, accountNames: [String: String],
@@ -41,6 +47,7 @@ struct SplitPurchaseRow: View {
     let detail = Self.detail(
       purchase, accountNames: accountNames, categoryNames: categoryNames, tags: tags)
     let total = Self.spent(purchase)
+    let names = Self.categories(of: purchase, names: categoryNames)
     let spoken = [
       title, title == Self.kindName ? nil : Self.kindName,
       ledgerCount(purchase.lines.count, "part", "parts"), detail.isEmpty ? nil : detail,
@@ -48,31 +55,41 @@ struct SplitPurchaseRow: View {
         ? LedgerDisplayFormatter.hiddenAmountLabel : formatter.parts(total, sign: .always).text,
     ].compactMap { $0 }.joined(separator: ", ")
 
-    HStack(alignment: .center, spacing: LedgerTheme.Space.m) {
-      LedgerIconTile(.symbol("square.split.2x1"), swatch: LedgerTheme.swatch(for: Self.kindName))
-      VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
-        Text(title)
-          .font(LedgerTheme.Typeface.body)
-          .ledgerRowInk(LedgerTheme.ink)
-          .lineLimit(1)
-        if !detail.isEmpty {
-          Text(detail)
-            .font(LedgerTheme.Typeface.caption)
+    TransactionRow(
+      symbol: Self.symbol, swatch: LedgerTheme.swatch(for: Self.kindName), name: title,
+      filing: ledgerCount(names.count, "category", "categories"),
+      keys: names.map(LedgerTheme.paletteColor(for:)),
+      account: accountNames[purchase.accountID] ?? "", tags: tags.map { "#\($0)" }, isUnseen: isUnseen,
+      amount: total, sign: .always, isWide: isWide
+    ) {
+      if let showsLines {
+        Button {
+          showsLines.wrappedValue.toggle()
+        } label: {
+          Image(systemName: showsLines.wrappedValue ? "chevron.up" : "chevron.down")
+            .font(LedgerTheme.Typeface.captionEmphasis)
             .ledgerRowInk(LedgerTheme.inkSecondary)
-            .lineLimit(1)
-            .truncationMode(.tail)
+            .frame(width: 28, height: 28)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(Self.linesTitle(shown: showsLines.wrappedValue))
+      }
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(isUnseen ? "\(spoken), not reviewed yet" : spoken)
+    .accessibilityActions {
+      if let showsLines {
+        Button(Self.linesTitle(shown: showsLines.wrappedValue)) {
+          showsLines.wrappedValue.toggle()
         }
       }
-      .layoutPriority(1)
-      Spacer(minLength: LedgerTheme.Space.s)
-      MoneyText(total, size: .row, sign: .always)
-        .fixedSize()
     }
-    .frame(minHeight: LedgerTheme.Metrics.tableRow - 4)
-    .padding(.vertical, LedgerTheme.Space.xxs)
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel(spoken)
   }
+
+  static let symbol = "square.split.2x1"
+
+  static func linesTitle(shown: Bool) -> String { shown ? "Hide its parts" : "Show its parts" }
 
   /// A purchase is money out, shown with a minus like any expense.
   static func spent(_ purchase: LedgerSplitPurchase) -> CurrencyAmount {
@@ -95,6 +112,7 @@ struct SplitLineRow: View {
     let title = line.description ?? category
     let detail = line.description == nil ? nil : category
     HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.s) {
+      LedgerColorKey(LedgerTheme.paletteColor(for: category))
       Text(title).font(LedgerTheme.Typeface.body).ledgerRowInk(LedgerTheme.ink)
       if let detail {
         Text(detail).font(LedgerTheme.Typeface.caption).ledgerRowInk(LedgerTheme.inkSecondary)

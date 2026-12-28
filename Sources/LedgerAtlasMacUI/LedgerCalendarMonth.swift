@@ -8,14 +8,14 @@ extension EnvironmentValues {
   @Entry var ledgerFirstWeekday: Int = 1
 }
 
-/// Transactions' Calendar: a month of squares under their weekdays, each with the day's money.
+/// Transactions' Calendar: a month of squares under their weekdays, each with the day's money. The
+/// month's name and figures are in the header above it (`TransactionPeriodHeader`).
 /// Picking a day narrows the list below to it; picking it again shows the month.
 struct LedgerCalendarMonth: View {
   let month: LedgerBrowseMonth
   /// The days of the month that have entries.
   let days: [LedgerBrowseDay]
   @Binding var selectedDay: SourceLocalDate?
-  let show: (LedgerBrowseMonth) -> Void
   /// Days that went by without an entry (#174); pressing one adds an entry on it.
   var emptyDays: [SourceLocalDate] = []
   var addEntry: ((SourceLocalDate) -> Void)? = nil
@@ -32,7 +32,6 @@ struct LedgerCalendarMonth: View {
     let unit = LedgerMonthGrid.leadingUnit(of: days)
     let largest = days.compactMap { spending($0, unit) }.max() ?? 0
     return VStack(alignment: .leading, spacing: LedgerTheme.Space.s) {
-      header
       if let grid = LedgerMonthGrid(month, firstWeekday: firstWeekday) {
         LazyVGrid(columns: Self.columns, spacing: LedgerTheme.Space.xs) {
           ForEach(grid.weekdays, id: \.self) { weekday in
@@ -68,46 +67,6 @@ struct LedgerCalendarMonth: View {
   }
 
   private static let squareHeight: CGFloat = 44
-
-  private var header: some View {
-    HStack(spacing: LedgerTheme.Space.s) {
-      monthButton("Previous month", symbol: "chevron.left", offset: -1)
-      Text(title)
-        .font(LedgerTheme.Typeface.cardTitle)
-        .foregroundStyle(LedgerTheme.ink)
-        .accessibilityAddTraits(.isHeader)
-      monthButton("Next month", symbol: "chevron.right", offset: 1)
-      Spacer(minLength: LedgerTheme.Space.s)
-      if let selectedDay {
-        Button("Show whole month") { self.selectedDay = nil }
-          .buttonStyle(LedgerSecondaryButtonStyle())
-          .accessibilityLabel("Show whole month, not only \(formatter.date(selectedDay, style: .long))")
-      }
-      if let today, !month.contains(today) {
-        Button("This month") { show(LedgerBrowseMonth(containing: today)) }
-          .buttonStyle(LedgerSecondaryButtonStyle())
-          .help("Go to \(formatter.monthTitle(today))")
-      }
-    }
-  }
-
-  private var title: String {
-    (try? SourceLocalDate(year: month.year, month: month.month, day: 1)).map(formatter.monthTitle)
-      ?? "\(month.month)/\(month.year)"
-  }
-
-  private func monthButton(_ label: String, symbol: String, offset: Int) -> some View {
-    let target = LedgerMonthGrid.month(month, movedBy: offset)
-    return Button {
-      if let target { show(target) }
-    } label: {
-      Image(systemName: symbol)
-    }
-    .buttonStyle(LedgerSecondaryButtonStyle())
-    .disabled(target == nil)
-    .accessibilityLabel(label)
-    .help(label)
-  }
 
   // MARK: Squares
 

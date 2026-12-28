@@ -66,12 +66,15 @@ import Testing
     try record(root, name, note: "\(destination.sidebarTitle) with the demo ledger open.")
 
     if destination == .ledger {
-      // At this width the five views are one menu in the toolbar.
+      // At this width the views are one menu in the toolbar.
       #expect(
         root.chooseMenuItem("Calendar", from: "Ledger view"), "no Calendar view: \(root.spoken())")
       try await root.settle()
       try record(
         root, name + "-calendar", note: "Transactions as a month calendar.")
+      #expect(root.chooseMenuItem("Months", from: "Ledger view"), "no Months view: \(root.spoken())")
+      try await root.settle()
+      try record(root, name + "-months", note: "Transactions with a row for each month.")
       // The same screen with an entry selected and its inspector open. Sidebar, table and a
       // 320 pt inspector need about 1,270 pt and the runner's display is 1,024 pt wide, so this
       // window starts with the sidebar hidden, as a person on a small screen would have it.

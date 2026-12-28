@@ -397,6 +397,62 @@ struct LedgerBrowserTests {
     #expect(byAmount.entries.map(\.splitPurchaseID) == [Self.bank])
   }
 
+  @Test("months are summed newest first, whichever month is on show")
+  func summarizesMonths() throws {
+    let browser = LedgerBrowser(transactions: try Self.sample())
+    let months = browser.months()
+    #expect(months.map(\.month) == [.init(year: 2026, month: 2), .init(year: 2026, month: 1)])
+    #expect(months.map(\.count) == [4, 3])
+    #expect(months[1].totals.first?.income?.rawLiteral == "100")
+    #expect(months[1].totals.first?.expense?.rawLiteral == "6.75")
+    let looking = LedgerBrowseFilter(
+      day: try SourceLocalDate(year: 2026, month: 1, day: 1), month: .init(year: 2026, month: 1))
+    #expect(browser.months(filter: looking) == months)
+    #expect(browser.months(filter: .init(text: "coffee")).map(\.count) == [1])
+    #expect(LedgerBrowser(transactions: []).months().isEmpty)
+    for summary in months {
+      #expect(browser.totals(mode: .daily, filter: .init(month: summary.month)) == summary.totals)
+    }
+  }
+
+  @Test("a month is compared with the same days of the one before")
+  func comparesWithTheMonthBefore() throws {
+    let browser = LedgerBrowser(
+      transactions: [
+        try Self.transaction(1, year: 2025, month: 12, day: 3, amount: "10"),
+        try Self.transaction(2, year: 2025, month: 12, day: 31, amount: "5"),
+        try Self.transaction(3, year: 2026, month: 1, day: 30, amount: "8"),
+        try Self.transaction(4, year: 2026, month: 2, day: 28, amount: "4"),
+      ])
+    func spent(_ month: LedgerBrowseMonth, _ day: Int?) -> String? {
+      browser.totalsOfMonth(before: month, throughDay: day).first?.expense?.rawLiteral
+    }
+    let january = LedgerBrowseMonth(year: 2026, month: 1)
+    #expect(spent(january, nil) == "15")
+    #expect(spent(january, 20) == "10")
+    // February is shorter: its last day stands for all of it.
+    #expect(spent(.init(year: 2026, month: 3), 31) == "4")
+    #expect(spent(.init(year: 2025, month: 12), nil) == nil)
+  }
+
+  @Test("notes, split payments and a set of entries can be filtered")
+  func filtersNotesSplitsAndIDs() throws {
+    let split = [try LedgerSourceLiteral(field: "split.purchaseID", literal: Self.bank)]
+    let line = try Self.transaction(11, day: 2, amount: "100", literals: split)
+    let sample = try Self.sample()
+    let browser = LedgerBrowser(transactions: sample + [line], countingWithoutRows: [line.id])
+    func ids(_ change: (inout LedgerBrowseFilter) -> Void) -> [String] {
+      var filter = LedgerBrowseFilter()
+      change(&filter)
+      #expect(filter.isActive)
+      return browser.page(mode: .daily, filter: filter, pageIndex: 0).entries.map(\.id)
+    }
+    #expect(Set(ids { $0.withNote = true }) == [sample[0].id, sample[5].id])
+    #expect(ids { $0.splitsOnly = true } == [line.id])
+    #expect(ids { $0.onlyIDs = [sample[2].id, "gone"] } == [sample[2].id])
+    #expect(ids { $0.onlyIDs = [] }.isEmpty)
+  }
+
   @Test func tagFilterAndSearchUseTheCurrentRevisionsTags() throws {
     let transactions = try Self.sample()
     let trip = String(repeating: "e", count: 64)
