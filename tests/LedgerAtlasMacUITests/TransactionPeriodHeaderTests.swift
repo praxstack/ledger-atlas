@@ -1,6 +1,5 @@
 import AppKit
 import LedgerCore
-import LedgerStore
 import SwiftUI
 import Testing
 
@@ -198,37 +197,28 @@ private func isHeading(_ row: Int, in list: NSTableView) -> Bool {
   return list.delegate?.tableView?(list, isGroupRow: row) ?? false
 }
 
-/// What is wrong with the headings: the day being read has to be at the top, or be pushed out by
-/// the next one, and no other may leave its own place.
+/// What is wrong with the headings. The day being read is at the top, over its rows, and every
+/// other heading is in its own place. macOS changes days up to 15 points early, also in a plain
+/// list and before anything was scrolled, so there the next day may be the one at the top.
 @MainActor
 func misplacedHeadings(in list: NSTableView) -> [String] {
-  let drawn = drawnHeadings(in: list)
   guard let scroll = list.enclosingScrollView else { return ["no scroll view"] }
+  let drawn = drawnHeadings(in: list)
   let visible = scroll.contentView.convert(scroll.contentView.bounds, to: list)
   let top = visible.minY + scroll.contentInsets.top
-  let current = (0..<list.numberOfRows).last { row in
-    list.rect(ofRow: row).minY <= top + 1 && isHeading(row, in: list)
+  let headings = (0..<list.numberOfRows).filter { isHeading($0, in: list) }
+  let current = headings.last { list.rect(ofRow: $0).minY <= top + 1 }
+  let next = headings.first { list.rect(ofRow: $0).minY > top + 1 }
+    .flatMap { list.rect(ofRow: $0).minY <= top + 15 ? $0 : nil }
+  let expected = [current, next].compactMap { $0 }
+
+  var problems = drawn.filter { $0.row < 0 || ($0.isPinned && !expected.contains($0.row)) }
+    .map { "\($0) has left its place" }
+  let atTheTop = drawn.filter { abs($0.top) <= 4 }
+  if atTheTop.count != 1 || !expected.contains(atTheTop[0].row) {
+    problems.append("at the top: \(atTheTop), not row \(expected)")
   }
-  let wrong = drawn.filter { $0.row != current && ($0.row < 0 || $0.isPinned) }
-  var problems = wrong.map {
-    "\($0), while the day being read is row \(current ?? -1), of \(drawn)"
-  }
-  if let current {
-    let next = drawn.first { $0.row > current }
-    let isThere: Bool
-    if let heading = drawn.first(where: { $0.row == current }) {
-      let end = heading.top + heading.height
-      let isPushedOut = heading.top < 0 && next.map { abs($0.top - end) <= 4 } == true
-      isThere = abs(heading.top) <= 4 || isPushedOut
-    } else {
-      // Less than a point of it is left once the next heading has reached the top.
-      isThere = next.map { $0.top <= 4 } == true
-    }
-    if !isThere {
-      problems.append("the day being read, row \(current), isn't at the top: \(drawn)")
-    }
-  }
-  return problems
+  return problems.isEmpty ? [] : problems + ["all: \(drawn)"]
 }
 
 @MainActor
@@ -251,57 +241,51 @@ func jump(_ scroll: NSScrollView, to fraction: CGFloat) {
   scroll.reflectScrolledClipView(clip)
 }
 
-/// Transactions with October of the demo ledger, in a window as wide as the list is at 1,024.
+/// The list of the screen on show: the table of the widest scroll view, so not the sidebar.
 @MainActor
-func octoberWindow(_ mounted: MountedRoot) async throws -> (window: NSWindow, list: NSTableView) {
-  let ledger = try LedgerStore.openReadOnly(
-    at: mounted.directory.appendingPathComponent("Demo Household.sqlite")
-  ).readSnapshot()
-  let october = ledger.transactions.filter {
-    $0.currentRevision.draft.occurredAt.localDay.month == 10
+func mainTable(in window: NSWindow) -> NSTableView? {
+  func scrollViews(in view: NSView) -> [NSScrollView] {
+    ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews)
   }
-  let window = FullSizeTestWindow(
-    contentRect: NSRect(x: 0, y: 0, width: 766, height: 600), styleMask: [.titled],
-    backing: .buffered, defer: false)
-  window.isReleasedWhenClosed = false
-  window.contentViewController = NSHostingController(
-    rootView: NavigationStack {
-      LedgerBrowseList(
-        transactions: october, hiddenIDs: [], accounts: ledger.accounts,
-        categories: ledger.categories, splitPurchases: [], selectedIDs: .constant([]), copy: { _ in })
-    }.frame(width: 766, height: 600))
-  window.makeKeyAndOrderFront(nil)
-  func table(in view: NSView?) -> NSTableView? {
-    guard let view else { return nil }
-    return (view as? NSTableView) ?? view.subviews.lazy.compactMap { table(in: $0) }.first
-  }
-  for _ in 0..<40 where (table(in: window.contentView)?.numberOfRows ?? 0) == 0 {
-    try await Task.sleep(for: .milliseconds(100))
-  }
-  try await Task.sleep(for: .milliseconds(800))
-  return (window, try #require(table(in: window.contentView)))
+  return window.contentView.map(scrollViews)?.filter { $0.documentView is NSTableView }
+    .max { $0.frame.width < $1.frame.width }?.documentView as? NSTableView
 }
 
 /// Scrolling keeps the day being read at the top, and only that one: with the wheel, a page at a
-/// time, and in one jump.
+/// time, and in one jump. In the app's whole window, 1,024 points wide.
 @MainActor
 @Test func onlyTheDayBeingReadStaysAtTheTop() async throws {
-  let mounted = try await MountedRoot(showing: .ledger, readsInProcess: true)
+  let mounted = try await MountedRoot(
+    showing: .ledger, size: NSSize(width: 1_024, height: 680), appWindow: true,
+    readsInProcess: true)
   defer { mounted.close() }
-  let (window, list) = try await octoberWindow(mounted)
-  defer { window.close() }
+  let list = try #require(mainTable(in: mounted.window))
   let scroll = try #require(list.enclosingScrollView)
   let clip = scroll.contentView
-
-  #expect((0..<list.numberOfRows).contains { isHeading($0, in: list) }, "the list has no headings")
+  try await Task.sleep(for: .milliseconds(500))
   #expect(!drawnHeadings(in: list).isEmpty, "no heading was found on screen")
 
+  // Which day each heading's row is, so that a heading can't show another day's name.
+  var days: [Int: String] = [:]
+  func check(_ step: String) {
+    var wrong = misplacedHeadings(in: list)
+    for heading in drawnHeadings(in: list) where heading.row >= 0 {
+      let known = days[heading.row]
+      let isTaken = days.contains { $0.key != heading.row && $0.value == heading.text }
+      if heading.text.isEmpty || isTaken || (known != nil && known != heading.text) {
+        wrong.append("\(heading) has another day's name, of \(days)")
+      }
+      if known == nil { days[heading.row] = heading.text }
+    }
+    #expect(wrong.isEmpty, "\(step): \(wrong)")
+  }
+
+  check("at rest")
   let start = clip.bounds.minY
   for step in 1...40 {
     try turnWheel(scroll, by: 12)
     try await Task.sleep(for: .milliseconds(60))
-    let wrong = misplacedHeadings(in: list)
-    #expect(wrong.isEmpty, "wheel step \(step): \(wrong)")
+    check("wheel step \(step)")
   }
   #expect(clip.bounds.minY > start + 200, "the wheel moved the list to \(clip.bounds.minY) only")
 
@@ -310,8 +294,7 @@ func octoberWindow(_ mounted: MountedRoot) async throws -> (window: NSWindow, li
   for page in 1...3 {
     scroll.pageDown(nil)
     try await Task.sleep(for: .milliseconds(600))
-    let wrong = misplacedHeadings(in: list)
-    #expect(wrong.isEmpty, "page \(page): \(wrong)")
+    check("page \(page)")
   }
 
   for fraction in [0.15, 0.3, 0.5, 0.75, 1] {
@@ -319,7 +302,6 @@ func octoberWindow(_ mounted: MountedRoot) async throws -> (window: NSWindow, li
     try await Task.sleep(for: .milliseconds(500))
     jump(scroll, to: fraction)
     try await Task.sleep(for: .milliseconds(500))
-    let wrong = misplacedHeadings(in: list)
-    #expect(wrong.isEmpty, "jump to \(fraction): \(wrong)")
+    check("jump to \(fraction)")
   }
 }
