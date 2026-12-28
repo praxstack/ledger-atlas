@@ -227,7 +227,7 @@ private func activate(_ window: NSWindow) {
 /// Selects the first entry row of the widest table that isn't the sidebar (the transactions
 /// list), the way a click does. Returns false if there is no such row.
 @MainActor
-private func selectFirstEntry(in window: NSWindow) -> Bool {
+func selectFirstEntry(in window: NSWindow) -> Bool {
   func tables(in view: NSView) -> [NSTableView] {
     ((view as? NSTableView).map { [$0] } ?? []) + view.subviews.flatMap(tables)
   }
