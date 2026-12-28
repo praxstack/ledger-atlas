@@ -62,3 +62,11 @@ let package = Package(
       dependencies: ["CSQLite", "LedgerCore", "LedgerStore", "MMImport", "LedgerAtlasMacUI", "LedgerWeb"]),
   ]
 )
+
+// Only the sandbox check needs the private extension APIs. Keep them out of normal builds.
+if Context.environment["LEDGER_ATLAS_SANDBOX_PROBE"] == "1" {
+  package.targets.append(
+    .executableTarget(
+      name: "SandboxProbe", dependencies: ["LedgerCore", "LedgerStore"],
+      path: "scripts/ci/SandboxProbe"))
+}

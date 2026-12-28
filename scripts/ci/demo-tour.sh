@@ -45,12 +45,12 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then
   done
 fi
 
-# Record the screen for at most 180 s (the tour takes about 100 s). screencapture -v
+# Record the screen for at most 200 s (the tour takes about 120 s). screencapture -v
 # stops on a key press on stdin, not on SIGINT, so feed it a newline through a FIFO when the
 # tour ends. The video is also trimmed to the tour's length in case that stop is missed.
 KEYS=$(mktemp -d)/keys
 mkfifo "$KEYS"
-screencapture -x -v -V 180 "$RAW" <"$KEYS" >/dev/null 2>"$OUT/recording.log" &
+screencapture -x -v -V 200 "$RAW" <"$KEYS" >/dev/null 2>"$OUT/recording.log" &
 REC=$!
 exec 3>"$KEYS"
 STARTED=$SECONDS
@@ -61,6 +61,18 @@ PID=$!
 # leave out the glass sidebar and anything under a soft scroll edge.
 SHOTS=$(mktemp -d)
 LAST=
+ASKED=
+# An ordinary folder, outside the app's own container: the app may write there only through the
+# save window.
+SAVE_FOLDER="$HOME/ledger-backup-check"
+rm -rf "$SAVE_FOLDER"
+mkdir "$SAVE_FOLDER"
+press() {
+  osascript -e 'tell application "System Events"' \
+    -e 'set frontmost of (first process whose name is "LedgerAtlas") to true' \
+    -e 'delay 0.5' -e "$1" -e 'end tell' >>"$OUT/save-window.log" 2>&1 || true
+  sleep 2
+}
 for _ in $(seq 1 900); do
   kill -0 "$PID" 2>/dev/null || break
   NOW=$(sed -n 's/^\[demo-tour\] showing //p' "$LOG" 2>/dev/null | tail -1)
@@ -68,6 +80,21 @@ for _ in $(seq 1 900); do
     LAST=$NOW
     sleep 1.2
     screencapture -x "$SHOTS/$NOW" 2>>"$OUT/recording.log" || true
+  fi
+  # The backup check needs a person's part: Continue in the warning, then a folder and Save in the save window.
+  if [ -z "$ASKED" ] && grep -q "backup check: asking" "$LOG" 2>/dev/null; then
+    ASKED=1
+    sleep 2
+    press 'key code 36'
+    sleep 2
+    # Go to Folder, the folder, then Return to close it: the save window now shows that folder.
+    press 'keystroke "g" using {command down, shift down}'
+    press "keystroke \"$SAVE_FOLDER\""
+    press 'key code 36'
+    screencapture -x "$SHOTS/36-save-window.png" 2>>"$OUT/recording.log" || true
+    press 'key code 36'
+    sleep 1
+    screencapture -x "$SHOTS/37-backup-saved.png" 2>>"$OUT/recording.log" || true
   fi
   sleep 0.2
 done
@@ -117,6 +144,21 @@ if grep -q "layout .*overflow" "$LOG"; then FAULT="a screen is taller than its w
 if grep -q "layout .*band" "$LOG"; then FAULT="the title bar's plate hangs over a screen"; fi
 if grep -q "toolbar at .*: hidden" "$LOG"; then FAULT="a toolbar button is in the overflow menu"; fi
 if grep -q "menu bar entry: not open" "$LOG"; then FAULT="the menu bar item did not open its form"; fi
+# The backup check: the file the save window named must be there, whole, and be what the app says
+# it saved. Releases before v1.2.1 don't log this check.
+if grep -q "backup check: asking" "$LOG"; then
+  SAID=$(sed -n 's/.*backup check: Backup saved. SHA-256: \([0-9a-f]*\).*/\1/p' "$LOG" | tail -1)
+  BACKUP="$SAVE_FOLDER/ledger-atlas-backup.sqlite"
+  if [ -z "$SAID" ] || [ ! -f "$BACKUP" ]; then
+    cat "$OUT/save-window.log" 2>/dev/null || true
+    ls -lA "$SAVE_FOLDER" || true   # a file under another name is a fault too
+    echo "backup check: the save window did not save $BACKUP"; exit 1
+  fi
+  [ "$(shasum -a 256 "$BACKUP" | cut -d' ' -f1)" = "$SAID" ] || { echo "backup check: the file is not what the app said it saved"; exit 1; }
+  [ "$(sqlite3 "file:$BACKUP?mode=ro&immutable=1" 'pragma integrity_check')" = ok ] || { echo "backup check: the backup is damaged"; exit 1; }
+  echo "backup check: saved through the save window, checksum matches"
+  rm -rf "$SAVE_FOLDER"
+fi
 # The import check: a made-up Money Manager backup, imported and reopened by the shipped app.
 grep -q "import check: backup recognised true" "$LOG" || { echo "import check: Open Ledger did not recognise the backup"; exit 1; }
 grep -q "import check: approve imported, 1 transactions" "$LOG" || { echo "import check: the import did not finish"; exit 1; }

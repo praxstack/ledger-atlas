@@ -595,6 +595,44 @@ private func makeStoreWithAccountForRevisionTests() throws
     try LedgerStore.openReadOnly(at: destination).semanticChecksum() == store.semanticChecksum())
 }
 
+@Test func backupNeedsSearchAndWriteButNotReadAccessToTheFolder() throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let picked = directory.appendingPathComponent("picked")
+  try FileManager.default.createDirectory(at: picked, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let fixture = try makeFileBackedMutationFixture(in: directory)
+  let store = try LedgerStore.openReadOnly(at: fixture.url)
+  let destination = picked.appendingPathComponent("backup.sqlite")
+  try #require(chmod(picked.path, 0o300) == 0)
+  defer { _ = chmod(picked.path, 0o700) }
+
+  // A failed copy must free the picked name even without directory read access.
+  #expect(throws: TestError.injected) {
+    try store.backupCanonicalDatabase(to: destination) { phase in
+      if phase == .afterDestinationCopyBeforeValidation { throw TestError.injected }
+    }
+  }
+  try store.backupCanonicalDatabase(to: destination)
+  #expect(
+    try LedgerStore.openReadOnly(at: destination).semanticChecksum() == store.semanticChecksum())
+}
+
+@Test func backupRefusesAnExistingDestinationWithoutChangingIt() throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let fixture = try makeFileBackedMutationFixture(in: directory)
+  let store = try LedgerStore.openReadOnly(at: fixture.url)
+  let destination = directory.appendingPathComponent("backup.sqlite")
+  let original = Data("keep this file".utf8)
+  try original.write(to: destination)
+
+  #expect(throws: LedgerStore.Error.backupDestinationExists) {
+    try store.backupCanonicalDatabase(to: destination)
+  }
+  #expect(try Data(contentsOf: destination) == original)
+}
+
 @Test func backupIsOwnerOnlyAndReportsTheChecksumOfItsExactBytes() throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
