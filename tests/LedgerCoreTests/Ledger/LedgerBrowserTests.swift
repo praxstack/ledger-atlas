@@ -357,6 +357,8 @@ struct LedgerBrowserTests {
     for index in 1...2 {
       let one = browser.page(mode: .daily, pageIndex: index, pageSize: 1)
       #expect(one.pageCount == 3 && one.sections.map { spent($0.totals) } == ["127"])
+      // It holds one of the day's two rows, so the day's total doesn't just repeat that row.
+      #expect(one.sections.map(\.entries.count) == [1] && one.sections.map(\.rowCount) == [2])
     }
     #expect(browser.pageIndex(of: paid.id, mode: .daily, pageSize: 1) == 2)
     #expect(browser.pageIndex(ofSplitPurchase: Self.bank, mode: .daily, pageSize: 1) == 1)

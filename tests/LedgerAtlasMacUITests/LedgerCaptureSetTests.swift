@@ -500,7 +500,7 @@ private func captureKeyStates(
     }
     if form.name == "split-purchase" {
       // The same purchase open and selected: only its own row should be highlighted.
-      openAndSelectFirstGroup(in: sheet)
+      try openAndSelectFirstGroup(in: sheet)
       pump(0.6)
       try #require(windowPNG(sheet)).png.write(
         to: output.appendingPathComponent("look-split-purchase-open.png"))

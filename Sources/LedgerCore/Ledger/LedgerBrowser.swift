@@ -134,6 +134,8 @@ public struct LedgerBrowseSection: Identifiable, Equatable, Sendable {
   public let id: String
   /// The rows, in order. A split purchase is one of them, as its first matching line.
   public let entries: [LedgerBrowseEntry]
+  /// How many rows the section has in all, including ones on other pages.
+  public let rowCount: Int
   /// Totals for every matching entry in this section, including ones on other pages.
   public let totals: [LedgerBrowseTotal]
 }
@@ -338,7 +340,7 @@ public struct LedgerBrowser: Sendable {
         sections.append(
           .init(
             id: Self.sectionKey(firstVisible, mode: mode), entries: visible,
-            totals: totals.totals))
+            rowCount: group.count, totals: totals.totals))
       }
     }
     return LedgerBrowsePage(

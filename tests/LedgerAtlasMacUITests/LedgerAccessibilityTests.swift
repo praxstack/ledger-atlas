@@ -80,6 +80,7 @@ func everyControlOnEveryScreenHasAVoiceOverLabel(_ destination: AppDestination) 
 
 /// A selected Transactions row keeps its own inks on the soft selection fill, so each of them has
 /// to be readable there too.
+@MainActor
 @Test func everyInkIsReadableOnASelectedTransaction() throws {
   for (name, color) in LedgerTheme.textTokens {
     for (normal, high) in themeAppearancePairs {

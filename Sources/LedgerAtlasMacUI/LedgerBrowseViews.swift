@@ -693,10 +693,11 @@ struct LedgerBrowseList: View {
   private func deleteSelection() {
     if selectedIDs.count > 1 {
       bulkEdit?(.delete, Array(selectedIDs))
-    } else if let selectedID,
-      browser.entries.first(where: { $0.id == selectedID })?.lifecycle == .active
-    {
-      tombstone?(selectedID)
+    } else if let selectedEntry, selectedEntry.lifecycle == .active {
+      // A large ledger is listed again in the background, so for a moment the list still has an
+      // entry that is by now only the first line of its split.
+      guard !splitLineIDs.contains(selectedEntry.id) else { return }
+      tombstone?(selectedEntry.id)
     } else if let selectedSplit {
       closeSplit?(selectedSplit)
     }
@@ -722,7 +723,7 @@ struct LedgerBrowseList: View {
   static func totalRepeatsRow(
     _ section: LedgerBrowseSection, purchases: [String: LedgerSplitPurchase]
   ) -> Bool {
-    guard section.entries.count == 1 else { return false }
+    guard section.rowCount == 1 else { return false }
     guard let purchase = section.entries[0].splitPurchaseID.flatMap({ purchases[$0] }) else {
       return true
     }
@@ -1080,16 +1081,15 @@ struct LedgerBrowseList: View {
       selectedIDs = []
       selectedSplitID = split
     }
-    if following, !coversAllTime, let date = selectedDate, let month, !month.contains(date) || (filter.day != nil && filter.day != date)
+    if following, !coversAllTime, let date = selectedDate, let month,
+      !month.contains(date) || (filter.day != nil && filter.day != date)
     {
       self.month = LedgerBrowseMonth(containing: date)
       filter.day = nil
     }
     var matches = browser.matches(mode: .daily, filter: query)
     if let today, listsUpToToday, view != .calendar {
-      if let selectedID, let entry = browser.entry(id: selectedID), entry.occurredAt.date > today {
-        showsLater = true
-      }
+      if selectedIDs.count < 2, let date = selectedDate, date > today { showsLater = true }
       let count = browser.count(after: today, mode: .daily, filter: query)
       laterCount = count.later
       hidesLater = !showsLater && count.later > 0 && count.later < count.all

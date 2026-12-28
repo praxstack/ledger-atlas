@@ -94,34 +94,11 @@ struct TransactionFilterBar: View {
 
   private var filterMenu: some View {
     Menu {
-      choice("Account", "All accounts", $filter.accountID, accounts.map { ($0.id, $0.name) })
-      choice("Category", "All categories", $filter.categoryID, categories.map { ($0.id, $0.name) })
-      if !tags.isEmpty {
-        choice(
-          "Tag", "All tags", $filter.tagID,
-          AnnotationPresentation.sortedTags(tags).map { ($0.id, $0.name) })
-      }
-      Menu("Kind") {
-        ForEach(LedgerTransactionKind.allCases, id: \.self) { kind in
-          Toggle(kind.rawValue.capitalized, isOn: kindBinding(kind))
-        }
-      }
+      belongsTo
       Divider()
-      Toggle("With a note", isOn: $filter.withNote)
-      if hasSplits { Toggle("Split purchases", isOn: $filter.splitsOnly) }
-      Toggle("Show deleted", isOn: $filter.includesClosed)
+      looksLike
     } label: {
-      HStack(spacing: LedgerTheme.Space.xs) {
-        Image(systemName: "line.3.horizontal.decrease")
-          .font(LedgerTheme.Typeface.captionEmphasis)
-        Text("Filter").font(LedgerTheme.Typeface.secondary.weight(.medium))
-      }
-      .foregroundStyle(LedgerTheme.ink)
-      .padding(.horizontal, 10)
-      .frame(height: 26)
-      .background(LedgerTheme.fieldFill, in: .rect(cornerRadius: LedgerTheme.Radius.control))
-      .overlay(focusRing(menuIsFocused))
-      .contentShape(.rect)
+      menuLabel
     }
     .menuStyle(.button)
     .buttonStyle(.plain)
@@ -131,6 +108,41 @@ struct TransactionFilterBar: View {
     .help("Show only some transactions")
     .accessibilityLabel("Filter")
     .accessibilityValue(tokens.isEmpty ? "none" : tokens.map(\.title).joined(separator: ", "))
+  }
+
+  @ViewBuilder private var belongsTo: some View {
+    choice("Account", "All accounts", $filter.accountID, accounts.map { ($0.id, $0.name) })
+    choice("Category", "All categories", $filter.categoryID, categories.map { ($0.id, $0.name) })
+    if !tags.isEmpty { choice("Tag", "All tags", $filter.tagID, tagOptions) }
+    Menu("Kind") {
+      ForEach(LedgerTransactionKind.allCases, id: \.self) { kind in
+        Toggle(kind.rawValue.capitalized, isOn: kindBinding(kind))
+      }
+    }
+  }
+
+  private var tagOptions: [(String, String)] {
+    AnnotationPresentation.sortedTags(tags).map { ($0.id, $0.name) }
+  }
+
+  @ViewBuilder private var looksLike: some View {
+    Toggle("With a note", isOn: $filter.withNote)
+    if hasSplits { Toggle("Split purchases", isOn: $filter.splitsOnly) }
+    Toggle("Show deleted", isOn: $filter.includesClosed)
+  }
+
+  private var menuLabel: some View {
+    HStack(spacing: LedgerTheme.Space.xs) {
+      Image(systemName: "line.3.horizontal.decrease")
+        .font(LedgerTheme.Typeface.captionEmphasis)
+      Text("Filter").font(LedgerTheme.Typeface.secondary.weight(.medium))
+    }
+    .foregroundStyle(LedgerTheme.ink)
+    .padding(.horizontal, 10)
+    .frame(height: 26)
+    .background(LedgerTheme.fieldFill, in: .rect(cornerRadius: LedgerTheme.Radius.control))
+    .overlay(focusRing(menuIsFocused))
+    .contentShape(.rect)
   }
 
   private func choice(

@@ -140,57 +140,138 @@ func demoSplitList(
   #expect(pick([]).entries.isEmpty && pick([]).split == nil)
 }
 
-/// Splitting the selected entry selects the purchase, so the inspector never shows its first line
-/// as if it were the whole expense, and Delete never means that line.
-@MainActor
-@Test func splittingTheSelectedEntrySelectsThePurchase() throws {
-  let whole = try expense("1", day: 2, amount: "100")
-  let line = try expense("1", day: 2, amount: "60", purchase: purchaseID)
-  let second = try expense("2", day: 2, amount: "40", purchase: purchaseID)
-  let other = try expense("3", day: 1, amount: "5")
+/// What a list on screen is given, and what it asked to have deleted.
+@MainActor @Observable
+private final class ListedLedger {
+  var transactions: [LedgerTransactionSnapshot]
+  var splits: [LedgerSplitPurchase] = []
+  var splitLineIDs: Set<String> = []
+  var selectedIDs: Set<String> = []
+  var deletedEntries: [String] = []
+  var deletedSplits: [String] = []
 
-  let before = LedgerBrowser(transactions: [whole, other])
-  #expect(LedgerBrowseList.splitReplacing([whole.id], in: before) == nil)
-
-  let after = LedgerBrowser(
-    transactions: [line, second, other], countingWithoutRows: [line.id, second.id])
-  #expect(line.id == whole.id)
-  #expect(LedgerBrowseList.splitReplacing([whole.id], in: after) == purchaseID)
-  #expect(LedgerBrowseList.splitReplacing([other.id], in: after) == nil)
-  #expect(LedgerBrowseList.splitReplacing([], in: after) == nil)
+  init(_ transactions: [LedgerTransactionSnapshot]) { self.transactions = transactions }
 }
 
-/// Going to another month leaves the selected purchase behind: Delete must not remove what isn't shown.
-@MainActor
-@Test func aSplitPurchaseOutOfSightIsNotTheOneToDelete() throws {
-  let lines = [
-    try expense("1", day: 2, amount: "60", purchase: purchaseID),
-    try expense("2", day: 2, amount: "40", purchase: purchaseID),
-  ]
-  let browser = LedgerBrowser(
-    transactions: lines + [try expense("3", day: 1, amount: "5")],
-    countingWithoutRows: Set(lines.map(\.id)))
-  func shown(_ index: Int) -> Bool {
-    LedgerBrowseList.isShown(
-      splitPurchase: purchaseID,
-      on: browser.page(mode: .daily, pageIndex: index, pageSize: 1))
+private struct ListedLedgerView: View {
+  @Bindable var ledger: ListedLedger
+
+  var body: some View {
+    NavigationStack {
+      LedgerBrowseList(
+        transactions: ledger.transactions, hiddenIDs: [], splitLineIDs: ledger.splitLineIDs,
+        accounts: [], categories: [], splitPurchases: ledger.splits,
+        selectedIDs: $ledger.selectedIDs, copy: { _ in },
+        tombstone: { ledger.deletedEntries.append($0) },
+        closeSplit: { ledger.deletedSplits.append($0.id) })
+    }
   }
-  #expect(shown(0))
-  #expect(!shown(1))
-  #expect(!LedgerBrowseList.isShown(splitPurchase: purchaseID, on: nil))
+}
+
+/// The list in a window of its own, used through its table and the keyboard.
+@MainActor
+private struct ListWindow {
+  let ledger: ListedLedger
+  let window: NSWindow
+
+  init(_ transactions: [LedgerTransactionSnapshot]) throws {
+    ledger = ListedLedger(transactions)
+    window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 1000, height: 600), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentViewController = NSHostingController(rootView: ListedLedgerView(ledger: ledger))
+    window.setContentSize(NSSize(width: 1000, height: 600))
+    window.makeKeyAndOrderFront(nil)
+  }
+
+  /// Presses ⌫ in the list.
+  func pressDelete() throws {
+    let list = try #require(ledgerTable(in: window.contentView), "the list isn't there")
+    #expect(window.makeFirstResponder(list))
+    try press("\u{7f}", keyCode: 51)
+  }
+
+  func press(_ characters: String, keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = []) throws {
+    let event = try #require(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: modifiers,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: characters, charactersIgnoringModifiers: characters,
+        isARepeat: false, keyCode: keyCode))
+    if !window.performKeyEquivalent(with: event) { window.sendEvent(event) }
+    pump(0.3)
+  }
+}
+
+/// The table of a list, at any depth.
+@MainActor
+private func ledgerTable(in view: NSView?) -> NSTableView? {
+  guard let view else { return nil }
+  if let table = view as? NSTableView { return table }
+  return view.subviews.lazy.compactMap { ledgerTable(in: $0) }.first
+}
+
+/// Splitting the selected entry selects the purchase, so Delete asks about the whole of it and
+/// never means its first line.
+@MainActor
+@Test func deleteAfterSplittingTheSelectedEntryMeansThePurchase() throws {
+  let whole = try expense("1", day: 2, amount: "100")
+  let other = try expense("3", day: 1, amount: "5")
+  let list = try ListWindow([whole, other])
+  defer { list.window.close() }
+  pump(0.6)
+  list.ledger.selectedIDs = [whole.id]
+  pump(0.6)
+
+  // The first line of a split keeps the entry's ID.
+  let first = try expense("1", day: 2, amount: "60", purchase: purchaseID)
+  let second = try expense("2", day: 2, amount: "40", purchase: purchaseID)
+  #expect(first.id == whole.id)
+  list.ledger.splits = [try purchase(of: [first, second], paid: "100")]
+  list.ledger.splitLineIDs = [first.id, second.id]
+  list.ledger.transactions = [first, second, other]
+  pump(0.6)
+  #expect(list.ledger.selectedIDs.isEmpty, "the first line stayed selected as if it were the whole")
+
+  try list.pressDelete()
+  #expect(list.ledger.deletedEntries.isEmpty)
+  #expect(list.ledger.deletedSplits == [purchaseID])
+}
+
+/// Going to another month leaves the selection behind: Delete must not remove what isn't shown.
+@MainActor
+@Test func deleteLeavesAnEntryOfAnotherMonthAlone() throws {
+  let shown = try expense("1", month: 2, day: 2, amount: "100")
+  let earlier = try expense("3", day: 1, amount: "5")
+  let list = try ListWindow([shown, earlier])
+  defer { list.window.close() }
+  pump(0.6)
+  list.ledger.selectedIDs = [shown.id]
+  pump(0.6)
+  try list.press("[", keyCode: 33, .command)
+  #expect(list.ledger.selectedIDs.isEmpty)
+  try list.pressDelete()
+  #expect(list.ledger.deletedEntries.isEmpty)
+
+  // The key does reach the list: an entry that is on screen goes.
+  list.ledger.selectedIDs = [earlier.id]
+  pump(0.6)
+  try list.pressDelete()
+  #expect(list.ledger.deletedEntries == [earlier.id])
 }
 
 private let purchaseID = String(repeating: "a", count: 64)
 
 private func expense(
-  _ digit: String, day: Int, amount: String, purchase: String? = nil
+  _ digit: String, month: Int = 1, day: Int, amount: String, purchase: String? = nil
 ) throws -> LedgerTransactionSnapshot {
   let origin = try LedgerOrigin(id: String(repeating: "c", count: 64), label: "local")
   let id = try StableLedgerID.transaction(
     origin: origin, localKey: String(repeating: digit, count: 64))
   let when = try SourceTemporal(
     resolving: SourceLocalDateTime(
-      date: SourceLocalDate(year: 2026, month: 1, day: day), hour: 9),
+      date: SourceLocalDate(year: 2026, month: month, day: day), hour: 9),
     in: SourceTimeZone(fixedOffsetSeconds: 0), precision: .minute)
   let money = try CurrencyAmount(unitCode: "INR", amount: ExactDecimal(amount))
   let literals = try purchase.map {
@@ -212,21 +293,32 @@ private func expense(
 
 /// Opens the first row of a list that has lines and selects it, for a photograph.
 @MainActor
-func openAndSelectFirstGroup(in window: NSWindow) {
-  func outline(in view: NSView?) -> NSOutlineView? {
-    guard let view else { return nil }
-    if let found = view as? NSOutlineView { return found }
-    return view.subviews.lazy.compactMap { outline(in: $0) }.first
-  }
-  guard let list = outline(in: window.contentView) else { return }
+func openAndSelectFirstGroup(in window: NSWindow) throws {
+  let list = try #require(
+    ledgerTable(in: window.contentView) as? NSOutlineView, "the list can't open its rows")
   for row in 0..<list.numberOfRows {
     let rows = list.numberOfRows
     list.expandItem(list.item(atRow: row))
     guard list.numberOfRows > rows else { continue }
     list.selectRowIndexes([row], byExtendingSelection: false)
-    window.makeFirstResponder(list)
+    #expect(window.makeFirstResponder(list) && list.selectedRow == row)
     return
   }
+  Issue.record("no row of the list opened")
+}
+
+private func purchase(
+  of lines: [LedgerTransactionSnapshot], paid: String
+) throws -> LedgerSplitPurchase {
+  let draft = lines[0].currentRevision.draft
+  return try LedgerSplitPurchase(
+    id: purchaseID, accountID: draft.effects[0].accountID,
+    parentAmount: CurrencyAmount(unitCode: "INR", amount: ExactDecimal(paid)),
+    lines: lines.enumerated().map { index, line in
+      try LedgerSplitLine(
+        id: line.id, amount: line.currentRevision.draft.effects[0].amount,
+        categoryID: String(repeating: "d", count: 64), displayOrder: index)
+    }, occurredAt: draft.occurredAt, note: nil, origin: draft.origin)
 }
 
 private func purchase(note: String?) throws -> LedgerSplitPurchase {
