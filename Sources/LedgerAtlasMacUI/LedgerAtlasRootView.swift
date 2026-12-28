@@ -497,11 +497,29 @@ public struct LedgerAtlasRootView: View {
     handedOff = true
     Task {
       defer { url.stopAccessingSecurityScopedResource() }
+      let entries = await Task.detached { ImportMemory.entryCount(of: url) }.value ?? 0
+      if let bytes = ImportMemory.bytesNeeded(entries: entries),
+        !Self.confirmLargeImport(entries: entries, bytes: bytes)
+      {
+        return
+      }
+      // The app may have been locked, or an import started, while the question was open.
+      guard !appLock.isLocked else { return }
       await journey.selectSourceInBackground(
         url, stagingDatabaseURL: directory.appendingPathComponent("stage.sqlite"),
         canonicalDatabaseURL: canonical, sourceTimeZone: sourceTimeZone, updating: updating)
       explainStoppedUpdate(backup: url)
     }
+  }
+
+  private static func confirmLargeImport(entries: Int, bytes: UInt64) -> Bool {
+    let alert = NSAlert()
+    alert.messageText = "Import a very large backup?"
+    alert.informativeText = ImportReviewWording.largeImport(
+      entries: entries, bytes: bytes, physicalMemory: ProcessInfo.processInfo.physicalMemory)
+    alert.addButton(withTitle: "Import Anyway")
+    alert.addButton(withTitle: "Cancel")
+    return alert.runModal() == .alertFirstButtonReturn
   }
 
   private enum ImportTarget { case update, newLedger, cancel }

@@ -1682,6 +1682,9 @@ private func nativeJourney(in directory: URL) throws
   #expect(
     ImportReviewWording.timeZoneFitsFew(days: 5, of: 9, fittingMost: ["Asia/Kolkata"]).contains(
       "Most entries fit Asia/Kolkata."))
+  let large = ImportReviewWording.largeImport(
+    entries: 50_000, bytes: 9 << 30, physicalMemory: 8 << 30)
+  #expect(large.contains("about 9 GB of memory, and this Mac has 8 GB"))
   let tooLarge = LedgerJourney.failureMessage(
     for: StagingError.totalLimitExceeded, otherwise: "The backup could not be read.")
   #expect(tooLarge.contains("up to 512 MB of records"))

@@ -82,6 +82,15 @@ package enum ImportReviewWording {
     "This phone was used in more than one time zone, and in this one \(moved.formatted()) of \(entries.formatted()) entries would move to another day, so nothing was imported. Most entries fit \(fittingMost.formatted(.list(type: .or))). Choose it, then choose the backup again. The other entries keep their day too."
   }
 
+  /// Asked before an import that needs more memory than this Mac can well spare.
+  package static func largeImport(entries: Int, bytes: UInt64, physicalMemory: UInt64) -> String {
+    func size(_ bytes: UInt64) -> String {
+      ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .memory)
+    }
+    return
+      "This backup has \(entries.formatted()) entries. Importing them can need about \(size(bytes)) of memory, and this Mac has \(size(physicalMemory)). The Mac may be very slow until it is done, or macOS may stop the import. Close other apps first. Nothing is saved until you approve the import."
+  }
+
   package struct Row: Equatable, Sendable {
     package let label: String
     package let value: String
