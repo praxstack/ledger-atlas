@@ -159,9 +159,7 @@ struct LedgerBrowseList: View {
 
   /// Text and the entries to review are looked for in every month; everything else narrows the
   /// month on show.
-  private var isSearching: Bool {
-    !filter.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || filter.onlyIDs != nil
-  }
+  private var isSearching: Bool { Self.isSearch(filter) }
 
   private var coversAllTime: Bool {
     guard showsPeriod else { return true }
@@ -270,12 +268,19 @@ struct LedgerBrowseList: View {
       .onChange(of: revisionTags) { _, _ in rebuild() }
       .onChange(of: tags) { _, _ in rebuild() }
       .onChange(of: view) { _, _ in
-        if view == .months { filter.day = nil }
+        if view == .months {
+          filter.day = nil
+          // Months has no rows to select, so nothing there may be acted on out of sight.
+          selectedIDs = []
+          selectedSplitID = nil
+        }
+        filter.day = Self.day(in: filter, after: filter, coversAllTime: coversAllTime)
         refresh()
       }
       .onChange(of: filter) { old, new in
-        // Words are looked for in every month, so a picked day would only hide what they find.
-        if old.text != new.text, isSearching, new.day != nil { filter.day = nil }
+        // What waits for a look can be in any month, so it is listed and not laid on a calendar.
+        if old.onlyIDs == nil, new.onlyIDs != nil { view = .list }
+        filter.day = Self.day(in: new, after: old, coversAllTime: coversAllTime)
         rowLimit = Self.rowStep
         refresh()
       }
@@ -476,11 +481,13 @@ struct LedgerBrowseList: View {
   }
 
   private func showMonth(_ month: LedgerBrowseMonth) {
+    // Words and To Review look through every month, so going to one leaves them. The calendar
+    // looks for them in its own month, so there they stay.
+    let leavesSearch = isSearching && coversAllTime
     self.month = month
     showsAllTime = false
     if view == .months { view = .list }
-    // Words and To Review look through every month, so going to one leaves them.
-    if isSearching {
+    if leavesSearch {
       filter.text = ""
       filter.onlyIDs = nil
     }
@@ -488,6 +495,19 @@ struct LedgerBrowseList: View {
     selectedIDs = []
     selectedSplitID = nil
     refresh()
+  }
+
+  /// The day that stays picked once the filter changed from `old` to `new`. Words and To Review
+  /// are looked for in every month, so there a day would only hide what they find.
+  static func day(
+    in new: LedgerBrowseFilter, after old: LedgerBrowseFilter, coversAllTime: Bool
+  ) -> SourceLocalDate? {
+    let startsReview = old.onlyIDs == nil && new.onlyIDs != nil
+    return startsReview || (coversAllTime && isSearch(new)) ? nil : new.day
+  }
+
+  private static func isSearch(_ filter: LedgerBrowseFilter) -> Bool {
+    !filter.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || filter.onlyIDs != nil
   }
 
   private func showAllTime() {
@@ -590,13 +610,17 @@ struct LedgerBrowseList: View {
 
   private var entryList: some View {
     let purchases = purchasesByID
+    let waitingLines = Dictionary(grouping: waitingIDs.compactMap { browser.entry(id: $0) }) {
+      $0.splitPurchaseID ?? ""
+    }
     return ScrollViewReader { proxy in
       List(selection: listSelection) {
         ForEach(page?.sections ?? []) { section in
           Section {
             ForEach(section.entries) { entry in
               if let purchase = entry.splitPurchaseID.flatMap({ purchases[$0] }) {
-                splitRow(purchase, entry: entry)
+                splitRow(
+                  purchase, entry: entry, waiting: waitingLines[purchase.id, default: []].map(\.id))
                   .tag(Self.splitTag(purchase.id))
                   .id(Self.splitTag(purchase.id))
               } else {
@@ -823,7 +847,10 @@ struct LedgerBrowseList: View {
   }
 
   /// A split purchase on its day, like any other entry. It opens to show its parts.
-  private func splitRow(_ purchase: LedgerSplitPurchase, entry: LedgerBrowseEntry) -> some View {
+  /// Any of its lines can be the one that waits for a look.
+  private func splitRow(
+    _ purchase: LedgerSplitPurchase, entry: LedgerBrowseEntry, waiting: [String]
+  ) -> some View {
     DisclosureGroup {
       ForEach(purchase.lines, id: \.id) { line in
         SplitLineRow(line: line, categoryNames: categoryNames)
@@ -834,7 +861,7 @@ struct LedgerBrowseList: View {
     } label: {
       SplitPurchaseRow(
         purchase: purchase, accountNames: accountNames, categoryNames: categoryNames,
-        tags: entry.tagIDs.compactMap { tagNames[$0] }, isUnseen: waitingIDs.contains(entry.id),
+        tags: entry.tagIDs.compactMap { tagNames[$0] }, isUnseen: !waiting.isEmpty,
         isWide: measuredSize.width >= Self.columnsWidth)
         .modifier(QuietRowInks(isQuiet: hasQuietSelection))
         .background { QuietTableSelection { hasQuietSelection = true } }
@@ -845,6 +872,9 @@ struct LedgerBrowseList: View {
     .contextMenu {
       if let editSplit {
         Button("Edit split…") { editSplit(purchase) }
+      }
+      if let markReviewed, !waiting.isEmpty {
+        Button("Mark Reviewed") { markReviewed(waiting) }
       }
       if let closeSplit {
         Button("Delete purchase", role: .destructive) { closeSplit(purchase) }
@@ -1056,6 +1086,7 @@ struct LedgerBrowseList: View {
   static let backgroundIndexThreshold = 5_000
 
   private func apply(_ built: LedgerBrowser) {
+    let added = isLoading ? nil : Self.dayAdded(to: built, since: browser)
     browser = built
     isLoading = false
     if month == nil {
@@ -1063,7 +1094,25 @@ struct LedgerBrowseList: View {
         newestFirst: browser.entries.lazy.map(\.occurredAt.date),
         today: today ?? EntryDateField.today())
     }
+    // What was just saved shows, also when it is the first entry of its month.
+    if let added, !coversAllTime, month?.contains(added) == false {
+      month = LedgerBrowseMonth(containing: added)
+      filter.day = nil
+      selectedIDs = []
+      selectedSplitID = nil
+    }
     refresh(following: true)
+  }
+
+  /// The day of the entries that are new in `built`. Nil without any, or when they are dated on
+  /// several days, as after an import: then the month on show stays.
+  static func dayAdded(to built: LedgerBrowser, since old: LedgerBrowser) -> SourceLocalDate? {
+    var day: SourceLocalDate?
+    for entry in built.entries where old.entry(id: entry.id) == nil {
+      if let day, day != entry.occurredAt.date { return nil }
+      day = entry.occurredAt.date
+    }
+    return day
   }
 
   /// The day of what is selected, the latest of several.

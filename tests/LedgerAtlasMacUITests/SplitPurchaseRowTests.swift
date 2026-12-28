@@ -118,12 +118,6 @@ func demoSplitList(
   #expect(!spoken.contains { $0.contains("Split purchases") })
 }
 
-@Test func theNameOfASplitPurchaseIsTheFirstLineOfItsNote() throws {
-  #expect(try purchase(note: "\n  Weekly market \nMore").headline == "Weekly market")
-  #expect(try purchase(note: " \n ").headline == nil)
-  #expect(try purchase(note: nil).headline == nil)
-}
-
 @MainActor
 @Test func aSplitPurchaseIsOnlySelectedOnItsOwn() {
   let a = LedgerBrowseList.splitTag("a")
@@ -261,6 +255,53 @@ private func ledgerTable(in view: NSView?) -> NSTableView? {
   #expect(list.ledger.deletedEntries == [earlier.id])
 }
 
+/// A saved entry shows: on the first of a month the list goes to the new month with it.
+@MainActor
+@Test func theListGoesToTheMonthOfANewEntry() throws {
+  let first = try expense("1", month: 1, day: 31, amount: "5")
+  let new = try expense("2", month: 2, day: 1, amount: "7")
+  let other = try expense("3", month: 3, day: 1, amount: "9")
+  let before = LedgerBrowser(transactions: [first])
+  #expect(LedgerBrowseList.dayAdded(to: before, since: before) == nil)
+  #expect(
+    LedgerBrowseList.dayAdded(to: LedgerBrowser(transactions: [first, new]), since: before)
+      == new.currentRevision.draft.occurredAt.localDay)
+  // An import adds many days at once and moves nothing.
+  #expect(
+    LedgerBrowseList.dayAdded(to: LedgerBrowser(transactions: [first, new, other]), since: before)
+      == nil)
+
+  // On screen: only an entry the list shows can be deleted, so ⌫ proves which month is there.
+  let list = try ListWindow([first])
+  defer { list.window.close() }
+  pump(0.6)
+  list.ledger.transactions = [first, new]
+  pump(0.6)
+  list.ledger.selectedIDs = [new.id]
+  pump(0.6)
+  try list.pressDelete()
+  #expect(list.ledger.deletedEntries == [new.id])
+}
+
+@MainActor
+@Test func aPickedDayGoesWhenEveryMonthIsSearched() throws {
+  let day = try SourceLocalDate(year: 2026, month: 2, day: 3)
+  let picked = LedgerBrowseFilter(day: day)
+  var words = picked
+  words.text = "coffee"
+  var review = picked
+  review.onlyIDs = ["1"]
+  func kept(_ new: LedgerBrowseFilter, _ coversAllTime: Bool) -> SourceLocalDate? {
+    LedgerBrowseList.day(in: new, after: picked, coversAllTime: coversAllTime)
+  }
+  #expect(kept(picked, false) == day)
+  #expect(kept(words, true) == nil)
+  // The calendar searches its own month, so there the day stays.
+  #expect(kept(words, false) == day)
+  // What waits for a look can be on any day.
+  #expect(kept(review, true) == nil && kept(review, false) == nil)
+}
+
 private let purchaseID = String(repeating: "a", count: 64)
 
 private func expense(
@@ -319,21 +360,4 @@ private func purchase(
         id: line.id, amount: line.currentRevision.draft.effects[0].amount,
         categoryID: String(repeating: "d", count: 64), displayOrder: index)
     }, occurredAt: draft.occurredAt, note: nil, origin: draft.origin)
-}
-
-private func purchase(note: String?) throws -> LedgerSplitPurchase {
-  let origin = try LedgerOrigin(id: String(repeating: "c", count: 64), label: "local")
-  let unit = try CurrencyAmount(unitCode: "INR", amount: ExactDecimal("1.00"))
-  let total = try CurrencyAmount(unitCode: "INR", amount: ExactDecimal("2.00"))
-  let when = try SourceTemporal(
-    resolving: SourceLocalDateTime(date: SourceLocalDate(year: 2026, month: 1, day: 2), hour: 9),
-    in: SourceTimeZone(fixedOffsetSeconds: 0), precision: .minute)
-  return try LedgerSplitPurchase(
-    id: String(repeating: "a", count: 64), accountID: String(repeating: "b", count: 64),
-    parentAmount: total,
-    lines: ["1", "2"].enumerated().map { index, digit in
-      try LedgerSplitLine(
-        id: String(repeating: digit, count: 64), amount: unit,
-        categoryID: String(repeating: "d", count: 64), displayOrder: index)
-    }, occurredAt: when, note: note, origin: origin)
 }

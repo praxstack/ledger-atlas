@@ -174,6 +174,7 @@ struct QuietTableSelection: NSViewRepresentable {
 
   final class Finder: NSView {
     private let isQuiet: () -> Void
+    private var hasReported = false
 
     init(isQuiet: @escaping () -> Void) {
       self.isQuiet = isQuiet
@@ -192,10 +193,12 @@ struct QuietTableSelection: NSViewRepresentable {
       guard window != nil, let table = enclosingScrollView?.documentView as? NSTableView else {
         return
       }
-      guard table.selectionHighlightStyle != .none else { return }
-      table.selectionHighlightStyle = .none
-      // Not while SwiftUI is still updating the row this sits in.
-      Task { [weak self] in self?.isQuiet() }
+      if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
+      guard !hasReported else { return }
+      hasReported = true
+      // Not while SwiftUI is still updating the row this sits in. Every row says it once, and the
+      // row may be gone by then: without the word, a selected row would have no fill at all.
+      Task { [isQuiet] in isQuiet() }
     }
   }
 }
