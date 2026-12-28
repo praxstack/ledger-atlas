@@ -278,10 +278,10 @@ import Testing
 }
 
 @Test func theUpgradeQuestionNamesTheCopyAndWhatOlderVersionsLose() {
-  let words = LedgerUpgradeWording.explanation(size: 1_000_000)
+  let words = LedgerUpgradeWording.explanation(size: 1_000_000_000)
   #expect(words.contains("untouched copy"))
   #expect(words.contains("Earlier versions of Ledger Atlas can't open the ledger"))
-  #expect(words.contains("3 MB"))
+  #expect(words.contains("4.07 GB"))
   #expect(LedgerUpgradeWording.title(name: "Home") == "“Home” needs an upgrade")
 }
 
@@ -479,7 +479,7 @@ import Testing
     await Task.yield()
     #expect(events.values.filter { $0.hasPrefix("stop") }.isEmpty)
     #expect(events.values.contains("heartbeat"))
-    #expect(session.screen == .noLedger)
+    #expect(session.screen == .loading)
     #expect(journey.ledgerURL == nil)
     await gate.release()
 
