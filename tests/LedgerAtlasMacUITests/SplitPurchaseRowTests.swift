@@ -209,23 +209,25 @@ private func expense(
       createdAt: UTCInstant(epochMilliseconds: 0)))
 }
 
-/// Opens the first row of a list that has lines and selects it, for a photograph.
+/// Opens the first row of a list that has lines and selects it, for a photograph. Says what it did.
 @MainActor
-func openAndSelectFirstGroup(in window: NSWindow) {
-  func outline(in view: NSView?) -> NSOutlineView? {
+func openAndSelectFirstGroup(in window: NSWindow) -> String {
+  func table(in view: NSView?) -> NSTableView? {
     guard let view else { return nil }
-    if let found = view as? NSOutlineView { return found }
-    return view.subviews.lazy.compactMap { outline(in: $0) }.first
+    if let found = view as? NSTableView { return found }
+    return view.subviews.lazy.compactMap { table(in: $0) }.first
   }
-  guard let list = outline(in: window.contentView) else { return }
-  for row in 0..<list.numberOfRows {
-    let rows = list.numberOfRows
-    list.expandItem(list.item(atRow: row))
-    guard list.numberOfRows > rows else { continue }
-    list.selectRowIndexes([row], byExtendingSelection: false)
-    window.makeFirstResponder(list)
-    return
+  guard let list = table(in: window.contentView) else { return "no list" }
+  guard let outline = list as? NSOutlineView else { return "\(type(of: list)) can't open rows" }
+  let before = outline.numberOfRows
+  for row in 0..<before {
+    outline.expandItem(outline.item(atRow: row))
+    guard outline.numberOfRows > before else { continue }
+    window.makeFirstResponder(outline)
+    outline.selectRowIndexes([row], byExtendingSelection: false)
+    return "opened row \(row), \(before) rows became \(outline.numberOfRows)"
   }
+  return "none of \(before) rows opened"
 }
 
 private func purchase(note: String?) throws -> LedgerSplitPurchase {
