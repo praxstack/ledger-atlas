@@ -418,7 +418,9 @@ import Testing
     await Task.yield()
     #expect(events.values.filter { $0.hasPrefix("stop") }.isEmpty)
     #expect(events.values.contains("heartbeat"))
-    #expect(session.screen == .noLedger)
+    // Not `.noLedger`: that is Welcome, which offers to open the ledger being opened (v1.2.2).
+    #expect(session.screen == .loading)
+    #expect(session.openingLedger == destination)
     #expect(journey.ledgerURL == nil)
     await gate.release()
 
@@ -481,6 +483,67 @@ import Testing
     #expect(journey.ledgerURL == selected)
     #expect(session.screen == .loaded)
   }
+}
+
+/// v1.2.2: the first open after an update takes a minute, a press on Open in that time started a
+/// second open of the same file, the store refused it as busy, and the first result was dropped.
+@MainActor
+@Test func openingALedgerThatIsAlreadyOpeningWaitsAndOpensIt() async throws {
+  try await withFlowDirectory { directory in
+    let saved = directory.appendingPathComponent("saved.sqlite")
+    _ = try LedgerStoreLifecycle.create(at: saved)
+    let (bookmarks, defaults, suite) = try makeBookmarkStore()
+    defer { defaults.removePersistentDomain(forName: suite) }
+    try bookmarks.save(saved)
+    let journey = LedgerJourney()
+    let session = LedgerSession(testingScopeStarter: { _ in true })
+    let gate = BlockingLifecycleGate()
+    let current = IntBox(1)
+
+    let atLaunch = Task { @MainActor in
+      await LedgerAtlasRootView.reopenSavedLedger(
+        bookmarkStore: bookmarks, widgetPublisher: nil, journey: journey,
+        session: session, scopeStarter: { _ in true }, scopeStopper: { _ in },
+        lifecycle: { _, url in
+          // Holds the store's own lease on the file, as the long check does.
+          try LedgerStoreLifecycle.open(at: url) { phase in
+            if phase == .afterLeaseAcquired { gate.block() }
+          }
+        }, isCurrent: { current.value == 1 })
+    }
+    for _ in 0..<5_000 where !gate.hasStarted { try? await Task.sleep(for: .milliseconds(1)) }
+    try #require(gate.hasStarted)
+    #expect(throws: LedgerStoreLifecycle.Error.busy) { try LedgerStoreLifecycle.open(at: saved) }
+
+    current.value = 2
+    atLaunch.cancel()
+    let pressed = Task { @MainActor in
+      await LedgerAtlasRootView.performLedgerLifecycle(
+        .open, at: saved, bookmarkStore: bookmarks, widgetPublisher: nil, journey: journey,
+        session: session, scopeStarter: { _ in true }, scopeStopper: { _ in },
+        isCurrent: { current.value == 2 })
+    }
+    try? await Task.sleep(for: .milliseconds(100))
+    #expect(session.screen == .loading)
+    gate.release()
+    _ = await atLaunch.value
+    let outcome = await pressed.value
+
+    #expect(outcome.kind == .opened, "\(outcome.message ?? "")")
+    #expect(session.screen == .loaded)
+    #expect(session.openingLedger == nil)
+    #expect(journey.ledgerURL == saved)
+  }
+}
+
+@MainActor
+@Test func theLoggedReasonNamesTheFailureAndNothingPrivate() {
+  #expect(LedgerAtlasRootView.lifecycleFailureReason(LedgerStoreLifecycle.Error.busy) == "busy")
+  #expect(
+    LedgerAtlasRootView.lifecycleFailureReason(LedgerStoreLifecycle.Error.ioFailure(code: 10))
+      == "ioFailure(code: 10)")
+  let other = CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: "/Home budget.sqlite"])
+  #expect(!LedgerAtlasRootView.lifecycleFailureReason(other).contains("Home"))
 }
 
 @MainActor

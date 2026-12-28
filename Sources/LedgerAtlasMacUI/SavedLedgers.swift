@@ -21,6 +21,8 @@ package final class SavedLedgers {
   package static let shared = SavedLedgers()
 
   package private(set) var ledgers: [SavedLedger] = []
+  /// Whether the folder holds any database at all, also one that isn't a ledger.
+  package private(set) var hasFiles = false
 
   package init() {}
 
@@ -29,13 +31,15 @@ package final class SavedLedgers {
   package func refresh(locked: Bool, directory: URL? = nil) {
     guard !locked, let directory = directory ?? (try? LedgerLocations.ledgersDirectory()) else {
       ledgers = []
+      hasFiles = false
       return
     }
     ledgers = Self.list(in: directory)
+    hasFiles = !LedgerLocations.ledgers(in: directory).isEmpty
   }
 
   /// The ledger files in `directory`. Hidden files (an import still being written) and what
-  /// SQLite keeps beside a ledger are left out.
+  /// SQLite keeps beside a ledger are left out, and so is another app's database.
   package nonisolated static func list(in directory: URL) -> [SavedLedger] {
     let keys: Set<URLResourceKey> = [.isRegularFileKey, .contentModificationDateKey]
     let files =
@@ -45,7 +49,7 @@ package final class SavedLedgers {
       files
       .compactMap { file -> SavedLedger? in
         guard file.pathExtension == "sqlite",
-          let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true
+          let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true, LedgerLocations.isLedger(file)
         else { return nil }
         return SavedLedger(
           url: file, name: file.deletingPathExtension().lastPathComponent,
@@ -93,49 +97,5 @@ struct SavedLedgerUpdates: ViewModifier {
       ) { note in
         if let url = note.object as? URL { open(url) }
       }
-  }
-}
-
-/// Welcome's list of the ledgers already on this Mac.
-struct SavedLedgerList: View {
-  let ledgers: [SavedLedger]
-  let open: (URL) -> Void
-
-  @Environment(\.locale) private var locale
-  @State private var showsAll = false
-  /// Enough to find the ledger someone was just using without pushing the import card away.
-  static let shortCount = 4
-
-  private var shown: [SavedLedger] {
-    showsAll ? ledgers : Array(ledgers.prefix(Self.shortCount))
-  }
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: LedgerTheme.Space.s) {
-      LedgerCardHeader("Ledgers on this Mac")
-      ForEach(shown) { ledger in
-        LedgerRow(ledger.name, detail: changed(ledger)) {
-          Button("Open") { open(ledger.url) }
-            .buttonStyle(LedgerSecondaryButtonStyle())
-            .accessibilityLabel("Open \(ledger.name)")
-            .accessibilityHint("Opens this ledger where it is. Nothing is copied.")
-        }
-        if ledger.id != shown.last?.id { LedgerRowDivider() }
-      }
-      if ledgers.count > shown.count {
-        Button("Show all \(ledgers.count)") { showsAll = true }
-          .buttonStyle(LedgerLinkButtonStyle())
-          .accessibilityLabel("Show all \(ledgers.count) ledgers")
-      }
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .ledgerCard()
-  }
-
-  private func changed(_ ledger: SavedLedger) -> String? {
-    ledger.lastChanged.map {
-      "Last changed "
-        + $0.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale))
-    }
   }
 }

@@ -1,4 +1,6 @@
 import Foundation
+import LedgerCore
+import LedgerStore
 
 /// One ledger in the app's own storage, for the Backup screen's list (#196).
 package struct LedgerFile: Identifiable, Equatable, Sendable {
@@ -8,6 +10,8 @@ package struct LedgerFile: Identifiable, Equatable, Sendable {
   package let changed: Date?
   /// The copy an upgrade kept of the ledger from before it, when there is one.
   package let recoveryBytes: Int64?
+  /// False for another app's database that was copied in, such as a phone app's own file.
+  package let isLedger: Bool
 
   package var id: String { url.path }
   package var name: String { url.deletingPathExtension().lastPathComponent }
@@ -32,9 +36,21 @@ extension LedgerLocations {
         bytes: companionSuffixes.reduce(attributes.size) {
           $0 + (regularFile(url.path + $1)?.size ?? 0)
         },
-        changed: attributes.changed, recoveryBytes: recoveryBytes)
+        changed: attributes.changed, recoveryBytes: recoveryBytes, isLedger: isLedger(url))
     }
     .sorted { ($1.changed ?? .distantPast, $0.name) < ($0.changed ?? .distantPast, $1.name) }
+  }
+
+  /// Whether the file says it is a Ledger Atlas ledger. Reads its first 100 bytes and checks
+  /// nothing else: only opening it tells whether it is complete.
+  package static func isLedger(_ url: URL) -> Bool {
+    guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+    defer { try? handle.close() }
+    guard let header = try? handle.read(upToCount: 100), header.count == 100,
+      header.starts(with: Data("SQLite format 3\0".utf8))
+    else { return false }
+    let applicationID = header[68..<72].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+    return applicationID == UInt32(bitPattern: CanonicalLedgerSchema.applicationID)
   }
 
   /// Moves a ledger and everything kept beside it to the Trash, where the person can get it

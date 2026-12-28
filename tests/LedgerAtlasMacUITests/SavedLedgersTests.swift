@@ -1,4 +1,6 @@
 import Foundation
+import LedgerCore
+import LedgerStore
 import Testing
 
 @testable import LedgerAtlasMacUI
@@ -10,9 +12,19 @@ struct SavedLedgersTests {
     return try LedgerLocations.ledgersDirectory(base: base)
   }
 
-  private func write(_ name: String, in directory: URL, changed: TimeInterval) throws {
+  /// The first 100 bytes of a ledger, or of another app's database.
+  private func header(isLedger: Bool = true) -> Data {
+    var header = Data("SQLite format 3\0".utf8) + Data(count: 84)
+    let id = UInt32(bitPattern: isLedger ? CanonicalLedgerSchema.applicationID : 0)
+    withUnsafeBytes(of: id.bigEndian) { header.replaceSubrange(68..<72, with: $0) }
+    return header
+  }
+
+  private func write(
+    _ name: String, in directory: URL, changed: TimeInterval, isLedger: Bool = true
+  ) throws {
     let file = directory.appendingPathComponent(name)
-    try Data("ledger".utf8).write(to: file)
+    try header(isLedger: isLedger).write(to: file)
     try FileManager.default.setAttributes(
       [.modificationDate: Date(timeIntervalSince1970: changed)], ofItemAtPath: file.path)
   }
@@ -34,6 +46,46 @@ struct SavedLedgersTests {
 
     #expect(ledgers.map(\.name) == ["Money Manager import", "Trip", "Home"])
     #expect(ledgers.allSatisfy { LedgerLocations.isInside($0.url, directory) })
+  }
+
+  /// Two phone databases copied in by hand were offered as ledgers and could never open.
+  @MainActor
+  @Test("Another app's database isn't offered to open, but is listed so it can go to the Trash")
+  func notALedger() throws {
+    let directory = try folder()
+    try write("Phone.sqlite", in: directory, changed: 1_000, isLedger: false)
+    let saved = SavedLedgers()
+    saved.refresh(locked: false, directory: directory)
+    #expect(saved.ledgers.isEmpty)
+    #expect(saved.hasFiles)
+    let phone = try #require(LedgerLocations.ledgers(in: directory).first)
+    #expect(!phone.isLedger)
+    #expect(LedgerFilesCard.detail(phone, isOpen: false).hasPrefix("Not a Ledger Atlas ledger · "))
+
+    try write("Home.sqlite", in: directory, changed: 2_000)
+    let home = try #require(LedgerLocations.ledgers(in: directory).first)
+    #expect(home.isLedger)
+    #expect(
+      LedgerFilesCard.detail(home, isOpen: false, isLast: true).hasPrefix("Your last ledger · "))
+  }
+
+  @MainActor
+  @Test("With no ledger open, the one the app opens next is the one that stays")
+  func keptLedger() throws {
+    let directory = try folder()
+    let (last, other) = (
+      directory.appendingPathComponent("Last.sqlite"), directory.appendingPathComponent("Other.sqlite"))
+    func access(open: URL?) -> LedgerFilesAccess {
+      LedgerFilesAccess(
+        directory: directory, openLedger: open, lastLedger: last, canRemoveRecoveryCopy: false,
+        open: { _ in })
+    }
+    #expect(access(open: nil).keptLedger == last)
+    #expect(access(open: other).keptLedger == other)
+    #expect(throws: LedgerLocations.TrashError.notRemovable) {
+      try LedgerLocations.moveToTrash(
+        last, in: directory, openLedger: access(open: nil).keptLedger, trash: { _ in })
+    }
   }
 
   @MainActor

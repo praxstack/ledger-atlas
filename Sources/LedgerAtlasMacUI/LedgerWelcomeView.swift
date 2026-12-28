@@ -15,17 +15,14 @@ struct LedgerWelcomeView: View {
   var waitingScreen: String? = nil
   /// Ledgers already in the app's storage, listed first so a person whose ledger wasn't reopened
   /// can go straight back to it.
-  var savedLedgers: [SavedLedger] = []
-  var openSavedLedger: (URL) -> Void = { _ in }
+  @Environment(\.ledgerFiles) private var ledgerFiles
 
   var body: some View {
     ScrollView {
       VStack(spacing: LedgerTheme.Space.xxl) {
         if let waitingScreen { waitingNotice(waitingScreen) }
         header
-        if !savedLedgers.isEmpty {
-          SavedLedgerList(ledgers: savedLedgers, open: openSavedLedger)
-        }
+        if let ledgerFiles { LedgerFilesCard(access: ledgerFiles, shortCount: 4) }
         importPanel
         steps
         alternatives

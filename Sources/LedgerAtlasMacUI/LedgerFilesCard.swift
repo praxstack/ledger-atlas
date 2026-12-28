@@ -2,24 +2,41 @@ import AppKit
 import SwiftUI
 
 extension EnvironmentValues {
-  /// The app's own ledger storage, for the Backup screen's list. Nil hides the list: the app is
-  /// locked, or the open ledger isn't in that storage.
+  /// The app's own ledger storage, for the list on the Backup screen and on the screens shown
+  /// while no ledger is open. Nil hides the list: the app is locked, the storage is empty, or the
+  /// open ledger isn't in it.
   @Entry var ledgerFiles: LedgerFilesAccess?
 }
 
-/// A value rather than closures, so the list is read again only when something changed.
+/// Equal for the same files, so the list is read again only when something changed.
 struct LedgerFilesAccess: Equatable {
   let directory: URL
-  let openLedger: URL
+  let openLedger: URL?
+  /// The ledger the app opens when it starts. While none is open it is the one the person was
+  /// using, so it can't go to the Trash either.
+  let lastLedger: URL?
   /// The open ledger opened as it was saved, without an upgrade, so the copy an earlier upgrade
   /// kept has done its work.
   let canRemoveRecoveryCopy: Bool
+  let open: @MainActor (URL) -> Void
+
+  /// The ledger that stays: the open one, or the one the app opens next.
+  var keptLedger: URL? { openLedger ?? lastLedger }
+
+  static func == (one: Self, other: Self) -> Bool {
+    one.directory == other.directory && one.openLedger == other.openLedger
+      && one.lastLedger == other.lastLedger
+      && one.canRemoveRecoveryCopy == other.canRemoveRecoveryCopy
+  }
 }
 
-/// Every ledger in the app's storage, with a way to see it in Finder and to be rid of it (#196).
-/// Restore, merge, reset and import each make a new ledger file and keep the old one.
+/// Every ledger in the app's storage, with a way to open it, see it in Finder and be rid of it
+/// (#196). Restore, merge, reset and import each make a new ledger file and keep the old one.
 struct LedgerFilesCard: View {
   let access: LedgerFilesAccess
+  /// How many to show before "Show all", so the list doesn't push the rest of Welcome away.
+  var shortCount = Int.max
+  @State private var showsAll = false
   @State private var ledgers: [LedgerFile] = []
   @State private var failure: String?
   @State private var status: String?
@@ -28,9 +45,17 @@ struct LedgerFilesCard: View {
     VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
       LedgerCardHeader("Ledgers on this Mac") { Text("Kept in the app's storage") }
       VStack(alignment: .leading, spacing: 0) {
-        ForEach(ledgers) { ledger in
+        let shown = showsAll ? ledgers : Array(ledgers.prefix(shortCount))
+        ForEach(shown) { ledger in
           row(ledger)
-          if ledger.id != ledgers.last?.id { LedgerRowDivider() }
+          if ledger.id != shown.last?.id { LedgerRowDivider() }
+        }
+        if shown.count < ledgers.count {
+          LedgerRowDivider()
+          Button("Show all \(ledgers.count)") { showsAll = true }
+            .buttonStyle(LedgerLinkButtonStyle())
+            .accessibilityLabel("Show all \(ledgers.count) ledgers")
+            .padding(.vertical, LedgerTheme.Space.s)
         }
       }
       .padding(.horizontal, LedgerTheme.Space.m)
@@ -45,12 +70,13 @@ struct LedgerFilesCard: View {
 
   private func row(_ ledger: LedgerFile) -> some View {
     let isOpen = LedgerLocations.isSameFile(ledger.url, access.openLedger)
+    let isKept = LedgerLocations.isSameFile(ledger.url, access.keptLedger)
     return HStack(spacing: LedgerTheme.Space.s) {
       VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
         Text(ledger.name)
           .font(LedgerTheme.Typeface.bodyEmphasis)
           .foregroundStyle(LedgerTheme.ink)
-        Text(Self.detail(ledger, isOpen: isOpen))
+        Text(Self.detail(ledger, isOpen: isOpen, isLast: isKept && !isOpen))
           .font(LedgerTheme.Typeface.caption)
           .foregroundStyle(LedgerTheme.inkSecondary)
       }
@@ -60,12 +86,21 @@ struct LedgerFilesCard: View {
         Button("Delete recovery copy…") { trashRecoveryCopy(of: ledger) }
           .buttonStyle(LedgerSecondaryButtonStyle())
       }
-      Button("Show in Finder") {
+      if !isOpen, ledger.isLedger {
+        Button("Open") { access.open(ledger.url) }
+          .buttonStyle(LedgerSecondaryButtonStyle())
+          .accessibilityLabel("Open \(ledger.name)")
+          .accessibilityHint("Opens this ledger where it is. Nothing is copied.")
+      }
+      Button {
         NSWorkspace.shared.activateFileViewerSelecting([ledger.url])
+      } label: {
+        Image(systemName: "folder")
       }
       .buttonStyle(LedgerSecondaryButtonStyle())
+      .help("Show in Finder")
       .accessibilityLabel("Show \(ledger.name) in Finder")
-      if !isOpen {
+      if !isKept {
         Button("Move to Trash…") { trash(ledger) }
           .buttonStyle(LedgerDestructiveButtonStyle())
           .accessibilityLabel("Move \(ledger.name) to the Trash")
@@ -75,9 +110,11 @@ struct LedgerFilesCard: View {
   }
 
   /// "Open now · 12 MB · changed 3 Mar 2026"
-  static func detail(_ ledger: LedgerFile, isOpen: Bool) -> String {
+  static func detail(_ ledger: LedgerFile, isOpen: Bool, isLast: Bool = false) -> String {
     [
       isOpen ? "Open now" : nil,
+      isLast ? "Your last ledger" : nil,
+      ledger.isLedger ? nil : "Not a Ledger Atlas ledger",
       ByteCountFormatter.string(fromByteCount: ledger.bytes, countStyle: .file),
       ledger.changed.map { "changed \($0.formatted(date: .abbreviated, time: .omitted))" },
       ledger.recoveryBytes.map {
@@ -101,7 +138,7 @@ struct LedgerFilesCard: View {
     else { return }
     change("“\(ledger.name)” is in the Trash.") {
       try LedgerLocations.moveToTrash(
-        ledger.url, in: access.directory, openLedger: access.openLedger)
+        ledger.url, in: access.directory, openLedger: access.keptLedger)
     }
   }
 
@@ -127,8 +164,10 @@ struct LedgerFilesCard: View {
     do {
       try action()
       status = done
+      // The File menu lists the same ledgers.
+      SavedLedgers.shared.refresh(locked: false, directory: access.directory)
     } catch {
-      failure = "It could not be moved to the Trash. Choose Show in Finder and move it from there."
+      failure = "It could not be moved to the Trash. Press the folder button to see it in Finder, and move it from there."
     }
     Task { await reload() }
   }
