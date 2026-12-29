@@ -47,6 +47,8 @@ struct LedgerUpdateTests {
     let kept = try #require(names.first { $0.hasPrefix("Home before ") && $0.hasSuffix(".sqlite") })
     #expect(!names.contains { $0.hasPrefix(".") })
     #expect(try home.revisions(in: kept) == before)
+    // The window offers to clear older copies, never this one.
+    #expect(home.journey.keptByUpdate?.lastPathComponent == kept)
 
     // The same backup once more brings nothing and loses nothing.
     await home.importBackup(changes: Self.newerBackup)
@@ -130,6 +132,7 @@ struct LedgerUpdateTests {
     try FileManager.default.createDirectory(
       at: list.appendingPathComponent("folder"), withIntermediateDirectories: true)
     #expect(!(await home.journey.approveInBackground(into: LedgerSession())))
+    #expect(home.journey.keptByUpdate == nil)
     #expect(home.journey.lastFailure != nil)
     #expect(try home.revisions() == before)
     #expect(LedgerReviewQueue.read(besideLedgerAt: home.ledger) == queue)
