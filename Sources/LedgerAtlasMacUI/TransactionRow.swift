@@ -11,6 +11,8 @@ struct TransactionRow<Actions: View>: View {
   let name: String
   /// The category, or what stands in its place.
   var filing: String? = nil
+  /// A category to file it under, in the category's place.
+  var suggestion: TransactionSuggestion? = nil
   /// The colour keys of a split payment's categories; the first five show.
   var keys: [Color] = []
   var account = ""
@@ -36,8 +38,9 @@ struct TransactionRow<Actions: View>: View {
       LedgerIconTile(.symbol(symbol), swatch: swatch)
       VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
         nameLine
-        if !isWide, !detail.isEmpty {
+        if !isWide, suggestion != nil || !detail.isEmpty {
           HStack(spacing: LedgerTheme.Space.xs) {
+            suggestion
             colourKeys
             detailText(detail)
           }
@@ -48,8 +51,9 @@ struct TransactionRow<Actions: View>: View {
       actions
       if isWide {
         HStack(spacing: LedgerTheme.Space.xs) {
+          suggestion
           colourKeys
-          detailText(filing ?? "")
+          if suggestion == nil { detailText(filing ?? "") }
         }
         .frame(width: Self.filingWidth, alignment: .leading)
         detailText(account)
@@ -96,7 +100,7 @@ struct TransactionRow<Actions: View>: View {
   }
 
   private var detail: String {
-    ([filing, account.isEmpty ? nil : account] + tags).compactMap { $0 }
+    ([suggestion == nil ? filing : nil, account.isEmpty ? nil : account] + tags).compactMap { $0 }
       .joined(separator: " · ")
   }
 
@@ -129,16 +133,42 @@ extension TransactionRow where Actions == EmptyView {
 extension TransactionRow {
   init(
     _ entry: LedgerBrowseEntry, _ words: TransactionPresentation, conversion: String?,
-    isUnseen: Bool = false, isWide: Bool = false, @ViewBuilder actions: () -> Actions
+    isUnseen: Bool = false, looksRepeated: Bool = false,
+    suggestion: TransactionSuggestion? = nil, isWide: Bool = false,
+    @ViewBuilder actions: () -> Actions
   ) {
     let signed = LedgerBrowseList.signedAmount(entry)
     self.init(
       symbol: LedgerCategorySymbol.name(for: words.category, kind: entry.reportKind),
       swatch: LedgerTheme.swatch(for: words.colourKey), name: words.name, filing: words.filing,
-      account: words.account, tags: words.tags,
-      badge: entry.isRefund && words.name != words.kind ? words.kind : nil, isUnseen: isUnseen,
+      suggestion: suggestion, account: words.account, tags: words.tags,
+      badge: looksRepeated
+        ? "Twice?" : entry.isRefund && words.name != words.kind ? words.kind : nil, isUnseen: isUnseen,
       isDeleted: entry.lifecycle == .tombstoned, amount: signed.amount, sign: signed.sign,
       conversion: conversion, isWide: isWide, actions: actions)
+  }
+}
+
+/// A category for an entry without one. Pressing it files the entry there.
+struct TransactionSuggestion: View {
+  let category: String
+  let accept: () -> Void
+
+  var body: some View {
+    Button(action: accept) {
+      Label("\(category)?", systemImage: "sparkles")
+        .labelStyle(.titleAndIcon)
+        .font(LedgerTheme.Typeface.caption)
+        .foregroundStyle(LedgerTheme.ink)
+        .lineLimit(1)
+        .padding(.horizontal, LedgerTheme.Space.s)
+        .padding(.vertical, LedgerTheme.Space.xxs)
+        .background(LedgerTheme.accentSoft, in: .capsule)
+        .contentShape(.capsule)
+    }
+    .buttonStyle(.plain)
+    .help("File under \(category), like the others with this name")
+    .accessibilityLabel("\(category), suggested category")
   }
 }
 

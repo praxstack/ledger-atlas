@@ -31,6 +31,7 @@ package struct LedgerUpdate: Sendable {
   package let unchangedAccountCount: Int
   let hidden: URL
   let reviewQueue: LedgerReviewQueue
+  let distinctEntries: LedgerDistinctEntries
   let receipt: ImportBalanceReceipt?
   let version: FileVersion
 
@@ -40,7 +41,7 @@ package struct LedgerUpdate: Sendable {
   /// nothing under the hidden name when it fails.
   static func prepare(
     _ prepared: ImportWorkspace.PreparedHandle, workspace: ImportWorkspace, at hidden: URL,
-    for ledger: URL, waitingForReview: LedgerReviewQueue
+    for ledger: URL, waitingForReview: LedgerReviewQueue, distinctEntries: LedgerDistinctEntries
   ) throws -> LedgerUpdate {
     do {
       let version = try FileVersion(of: ledger)
@@ -55,7 +56,7 @@ package struct LedgerUpdate: Sendable {
         importID: new.latestImportID(), recurrenceRules: imported.recurrenceRules)
       let old = try LedgerStore.openReadOnly(at: ledger)
       let outcome = try LedgerReimport.carryForward(
-        from: old, to: new, waitingForReview: waitingForReview,
+        from: old, to: new, waitingForReview: waitingForReview, distinctEntries: distinctEntries,
         oldHasPhoneMarks: ImportBalanceReceipt.accountMarksApplied(
           besideLedgerAt: ledger, latestImportID: old.latestImportID()))
       let balances = try balances(before: old.readSnapshot(), after: new.readSnapshot())
@@ -64,7 +65,8 @@ package struct LedgerUpdate: Sendable {
         ledger: ledger, summary: outcome.summary,
         changedBalances: balances.filter { $0.before != $0.after },
         unchangedAccountCount: balances.count { $0.before == $0.after }, hidden: hidden,
-        reviewQueue: outcome.reviewQueue, receipt: receipt, version: version)
+        reviewQueue: outcome.reviewQueue, distinctEntries: outcome.distinctEntries,
+        receipt: receipt, version: version)
     } catch {
       LedgerLocations.removeLedgerFiles(at: hidden)
       throw error
@@ -78,7 +80,8 @@ package struct LedgerUpdate: Sendable {
     // Where the Mac and the phone disagree is only written in this list, so it is saved before
     // the ledger is replaced, and the update stops when it can't be.
     try reviewQueue.write(besideLedgerAt: hidden)
-    // The receipt can be done without.
+    // The receipt can be done without, and so can these answers: the app asks again.
+    try? distinctEntries.write(besideLedgerAt: hidden)
     try? receipt?.write(besideLedgerAt: hidden)
     return try LedgerLocations.publishUpdate(
       hidden, replacing: ledger, keepingItAs: Self.keptName(ledgerName, on: day))
