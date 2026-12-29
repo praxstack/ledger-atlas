@@ -353,7 +353,8 @@ struct TransactionMonthsList: View {
           .foregroundStyle(LedgerTheme.inkSecondary)
       }
       .lineLimit(1)
-      .frame(minWidth: 150, alignment: .leading)
+      // A month named by its two dates is longer; the bars still start under each other.
+      .frame(minWidth: summary.month.startDay == 1 ? 150 : 190, alignment: .leading)
       LedgerProgressTrack(fraction: share, tint: LedgerTheme.inkSecondary)
         .frame(minWidth: 40)
       if let figures {

@@ -180,11 +180,11 @@ import Testing
     try record(root, name, note: note)
   }
   try await plans(
-    "23-goals", showing: .budgets, add: PlansDemo.addGoals, expects: [PlansDemo.goal, "62%"],
+    "23-goals", showing: .budgets, add: PlansDemo.addGoals, expects: [PlansDemo.goal, "₹1,50,000.00 saved"],
     note: "Budgets with two savings goals, one with a date.")
   try await plans(
     "24-weekly-budget", showing: .budgets, add: PlansDemo.addCardAndBudget,
-    expects: [PlansDemo.weeklyBudget, "Weekly"], note: "Budgets with a weekly budget.")
+    expects: [PlansDemo.weeklyBudget, "₹1,104.50 left, ends Nov 22, 2026"], note: "Budgets with a weekly budget.")
   try await plans(
     "25-card-statement", showing: .accounts, add: PlansDemo.addCardAndBudget,
     expects: ["Pay ₹10,680.25 by", "goes on the next statement"], note: "Accounts with a card statement to pay.")
