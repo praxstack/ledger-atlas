@@ -352,8 +352,10 @@ def scenario_direct(old, new):
     own_was = digest(own)
     launch(new)
     wait_for("Upgrade Ledger")
+    picture("question-at-start")
     press("Upgrade Ledger")
     wait_for("Upgrade Ledger", "Opening", "Upgrading", gone=True, seconds=120)
+    picture("upgraded")
     same("the upgraded ledger", before, export("after"))
     leave()
     recovery = Path(f"{own}.v10-recovery")
@@ -446,11 +448,14 @@ def scenario_stops(old, new):
         capture_output=True,
         text=True,
     ).stdout.split()[-1]
+    # The made-up phone is in India. In another zone the app rightly refuses the backup.
+    subprocess.run(["sudo", "-n", "systemsetup", "-settimezone", "Asia/Kolkata"], check=True)
     launch(old)
     press("Choose Money Manager backup to import")
     time.sleep(2)
     choose_file(source)
-    wait_for("Approve import", seconds=900)
+    screen = wait_for("Approve import", "nothing was imported", seconds=900)
+    check("the backup was read", "Approve import" in screen)
     picture("import-review")
     press("Approve import")
     wait_for("Approve import", gone=True, seconds=900)
@@ -514,6 +519,7 @@ def scenario_stops(old, new):
     if "Upgrade Ledger" in texts():
         press("Upgrade Ledger")
     wait_for("Upgrade Ledger", "Opening", "Upgrading", gone=True, seconds=600)
+    picture("finished-after-the-stops")
     same("the ledger after the stops", before, export("after"))
     leave()
 
