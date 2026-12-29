@@ -106,10 +106,16 @@ public enum LedgerTheme {
     light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.10, darkAlpha: 0.12,
     highContrastLightAlpha: 0.16, highContrastDarkAlpha: 0.2)
 
-  /// Pointer feedback: the fill under a row or quiet control while the pointer is over it.
+  /// Pointer feedback: the fill under a row or quiet control while the pointer is over it. Text is
+  /// read on it (`everyInkIsReadableUnderThePointer`), so with Increase Contrast it is faint and
+  /// `hoverEdge` marks the row.
   public static let hoverFill = dynamic(
     light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.045, darkAlpha: 0.07,
-    highContrastLightAlpha: 0.1, highContrastDarkAlpha: 0.14)
+    highContrastLightAlpha: 0.03, highContrastDarkAlpha: 0.05)
+  /// The line around `hoverFill`, only with Increase Contrast.
+  public static let hoverEdge = dynamic(
+    light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0, darkAlpha: 0,
+    highContrastLightAlpha: 0.5, highContrastDarkAlpha: 0.5)
 
   /// The backdrop's colour field (see `LedgerBackdrop`): three soft glows at the top of the
   /// window, so the glass sidebar and toolbar have colour to refract. Decoration only, and gone
@@ -148,7 +154,8 @@ public enum LedgerTheme {
       ("hairlineSoft", hairlineSoft), ("fieldFill", fieldFill), ("fieldFillPressed", fieldFillPressed),
       ("accentSoft", accentSoft), ("selectionFill", selectionFill), ("accentPressed", accentPressed), ("onAccent", onAccent),
       ("track", track), ("positiveSoft", positiveSoft), ("inkSoft", inkSoft),
-      ("cardShadow", cardShadow), ("hoverFill", hoverFill), ("washAccent", washAccent),
+      ("cardShadow", cardShadow), ("hoverFill", hoverFill), ("hoverEdge", hoverEdge),
+      ("washAccent", washAccent),
       ("washPositive", washPositive), ("washWarm", washWarm), ("washAccentEdge", washAccentEdge),
       ("washPositiveEdge", washPositiveEdge), ("washWarmEdge", washWarmEdge),
     ]

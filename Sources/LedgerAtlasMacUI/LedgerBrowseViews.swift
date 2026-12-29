@@ -263,6 +263,7 @@ struct LedgerBrowseList: View {
         if !picked.isEmpty { selectedSplitID = nil }
         refreshSelection()
       }
+      .onChange(of: selectedSplitID) { _, _ in refreshSelection() }
       .onChange(of: showsLater) { _, _ in refresh() }
       .onChange(of: today) { _, _ in refresh() }
       .onChange(of: waitingIDs) { _, waiting in
@@ -571,9 +572,11 @@ struct LedgerBrowseList: View {
   /// Goes to an entry, whatever is on show: its month, without filters that leave it out.
   private func reveal(_ id: String) {
     guard browser.entry(id: id) != nil else { return }
-    if browser.pageIndex(of: id, mode: .daily, filter: filter) == nil {
-      filter = LedgerBrowseFilter()
-    }
+    let purchaseID = browser.entry(id: id)?.splitPurchaseID
+    let place =
+      purchaseID.map { browser.pageIndex(ofSplitPurchase: $0, mode: .daily, filter: filter) }
+      ?? browser.pageIndex(of: id, mode: .daily, filter: filter)
+    if place == nil { filter = LedgerBrowseFilter() }
     selectedSplitID = nil
     selectedIDs = [id]
     refresh(following: true)
@@ -1305,11 +1308,20 @@ struct LedgerBrowseList: View {
 
   private func refreshSelection() {
     selectionTotals = selectedIDs.count > 1 ? browser.totals(of: selectedIDs) : []
-    related = selectedID.map(relatedEntries) ?? []
+    related =
+      if let selectedID {
+        Self.related(to: selectedID, in: browser, transactions: transactions)
+      } else if selectedIDs.isEmpty, let selectedSplitID {
+        Self.refunds(ofSplit: selectedSplitID, in: browser, transactions: transactions)
+      } else {
+        []
+      }
   }
 
   /// The purchase a refund pays back, or the refunds of a purchase, newest first.
-  private func relatedEntries(of id: String) -> [LedgerBrowseEntry] {
+  static func related(
+    to id: String, in browser: LedgerBrowser, transactions: [LedgerTransactionSnapshot]
+  ) -> [LedgerBrowseEntry] {
     guard let entry = browser.entry(id: id) else { return [] }
     if entry.isRefund {
       let refunded = transactions.first { $0.id == id }?
@@ -1317,9 +1329,27 @@ struct LedgerBrowseList: View {
       return refunded.flatMap { browser.entry(id: $0) }.map { [$0] } ?? []
     }
     guard entry.kind == .expense else { return [] }
-    let refunds = transactions.filter {
-      $0.currentRevision.lifecycle == .active
-        && $0.currentRevision.draft.refundedTransactionID == id
+    return refunds(of: [id], in: browser, transactions: transactions)
+  }
+
+  /// What came back from a split purchase. A refund is made from an entry, so it names one of the
+  /// purchase's parts.
+  static func refunds(
+    ofSplit purchaseID: String, in browser: LedgerBrowser,
+    transactions: [LedgerTransactionSnapshot]
+  ) -> [LedgerBrowseEntry] {
+    let parts = browser.entries.filter { $0.splitPurchaseID == purchaseID }.map(\.id)
+    return refunds(of: Set(parts), in: browser, transactions: transactions)
+  }
+
+  private static func refunds(
+    of ids: Set<String>, in browser: LedgerBrowser, transactions: [LedgerTransactionSnapshot]
+  ) -> [LedgerBrowseEntry] {
+    let refunds = transactions.filter { transaction in
+      guard transaction.currentRevision.lifecycle == .active,
+        let paidFor = transaction.currentRevision.draft.refundedTransactionID
+      else { return false }
+      return ids.contains(paidFor)
     }
     return refunds.compactMap { browser.entry(id: $0.id) }.sorted { $0.occurredAt > $1.occurredAt }
   }

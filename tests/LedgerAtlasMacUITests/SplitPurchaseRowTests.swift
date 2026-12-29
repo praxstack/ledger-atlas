@@ -205,6 +205,53 @@ private func splitList(
   #expect(pick([]).entries.isEmpty && pick([]).split == nil)
 }
 
+/// A refund names one part of a split purchase; the purchase finds it, and the refund the part.
+@MainActor
+@Test func aSplitPurchaseFindsTheRefundsOfItsParts() async throws {
+  let mounted = try await MountedRoot(showing: .ledger, readsInProcess: true)
+  defer { mounted.close() }
+  let ledger = try LedgerStore.openReadOnly(
+    at: mounted.directory.appendingPathComponent("Demo Household.sqlite")
+  ).readSnapshot()
+  let expenses = ledger.transactions.filter {
+    $0.currentRevision.draft.kind == .expense && LedgerJourney.splitProblem(for: $0) == nil
+  }
+  let entry = try #require(expenses.first)
+  let other = try #require(expenses.last { $0.id != entry.id })
+  let split = try DemoSplit(entry, in: ledger)
+
+  func refund(of paid: LedgerTransactionSnapshot, _ key: String) throws
+    -> LedgerTransactionSnapshot
+  {
+    let draft = paid.currentRevision.draft
+    let id = try StableLedgerID.transaction(
+      origin: draft.origin, localKey: String(repeating: key, count: 64))
+    return try LedgerTransactionSnapshot(
+      id: id,
+      currentRevision: LedgerTransactionRevision(
+        id: StableLedgerID.revision(transactionID: id, revision: 1), transactionID: id,
+        revision: 1, predecessorID: nil,
+        draft: .refund(
+          draft.effects[0].amount, into: draft.effects[0].accountID, categoryID: draft.categoryID,
+          of: paid.id, occurredAt: draft.occurredAt, origin: draft.origin),
+        lifecycle: .active, createdAt: UTCInstant(epochMilliseconds: 0)))
+  }
+  let ofPart = try refund(of: split.lines[1], "e")
+  let ofOther = try refund(of: other, "f")
+  let transactions = split.lines + [other, ofPart, ofOther]
+  let browser = LedgerBrowser(
+    transactions: transactions, countingWithoutRows: Set(split.lines.map(\.id)))
+
+  let found = LedgerBrowseList.refunds(
+    ofSplit: split.purchase.id, in: browser, transactions: transactions)
+  #expect(found.map(\.id) == [ofPart.id])
+  let paidFor = LedgerBrowseList.related(
+    to: ofPart.id, in: browser, transactions: transactions)
+  #expect(paidFor.map(\.id) == [split.lines[1].id])
+  let ofPlain = LedgerBrowseList.related(to: other.id, in: browser, transactions: transactions)
+  #expect(ofPlain.map(\.id) == [ofOther.id])
+}
+
 /// What a list on screen is given, and what it asked to have deleted.
 @MainActor @Observable
 private final class ListedLedger {

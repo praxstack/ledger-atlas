@@ -295,6 +295,32 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) asy
   #expect(!root.shows("Show whole month"))
 }
 
+/// VoiceOver finds each day with entries among the bars, where its bar is, and pressing one lists
+/// only that day.
+@MainActor
+@Test func eachDaysBarIsAButtonThatShowsTheDay() async throws {
+  let root = try await MountedRoot(
+    showing: .ledger, size: NSSize(width: 1_400, height: 900), appWindow: true,
+    readsInProcess: true)
+  defer { root.close() }
+  func days() -> [String] {
+    inProcessAccessibilityTree(of: root.window)
+      .filter { $0.role == "AXButton" && $0.spokenName.contains("day, November ") }
+      .map(\.spokenName).filter { $0.contains(" · ") }
+  }
+  let all = days()
+  let day = try #require(all.last, "no day among the bars: \(root.spoken())")
+  #expect(all.count > 1 && Set(all).count == all.count, "\(all)")
+  let list = try #require(mainTable(in: root.window))
+  let rows = list.numberOfRows
+  #expect(root.click(named: day))
+  try await root.settle()
+  #expect(list.numberOfRows < rows, "pressing \(day) left \(list.numberOfRows) of \(rows) rows")
+  #expect(root.click(named: day))
+  try await root.settle()
+  #expect(list.numberOfRows == rows, "pressing \(day) again left \(list.numberOfRows) rows")
+}
+
 /// A month is listed under its name and figures, the arrows and the row for a month in Months go to
 /// another one, and the months the arrows pass stay as they are.
 @MainActor

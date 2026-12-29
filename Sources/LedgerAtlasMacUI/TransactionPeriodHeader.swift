@@ -197,8 +197,8 @@ struct TransactionPeriodHeader: View {
 
   // MARK: Bars
 
-  /// Spending by day. Pressing a day shows only that day, as in Calendar, which is how the
-  /// keyboard and VoiceOver reach single days.
+  /// Spending by day. Pressing a day shows only that day. VoiceOver reads each day with entries;
+  /// the keyboard reaches single days in Calendar.
   private func bars(_ month: LedgerBrowseMonth) -> some View {
     let shares = TransactionPresentation.dailyShares(month, days: days, unitCode: unit)
     return VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
@@ -225,7 +225,7 @@ struct TransactionPeriodHeader: View {
             let date = try? SourceLocalDate(year: month.year, month: month.month, day: day),
             days.contains(where: { $0.date == date })
           else { return }
-          selectedDay = selectedDay == date ? nil : date
+          pick(date)
         }
       }
       .frame(height: isCompact ? 32 : 56)
@@ -237,7 +237,35 @@ struct TransactionPeriodHeader: View {
     }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("Spending by day")
-    .accessibilityHint("Calendar shows each day.")
+    .accessibilityChildren { spokenDays(month, count: shares.count) }
+  }
+
+  /// The bars for VoiceOver: a button for each day with entries, where its bar is.
+  private func spokenDays(_ month: LedgerBrowseMonth, count: Int) -> some View {
+    HStack(spacing: 0) {
+      ForEach(Array(1...max(count, 1)), id: \.self) { number in
+        if let day = days.first(where: { $0.date.day == number && month.contains($0.date) }) {
+          Button(spoken(day)) { pick(day.date) }
+            .accessibilityAddTraits(selectedDay == day.date ? .isSelected : [])
+            .accessibilityHint(
+              selectedDay == day.date ? "Shows the whole month." : "Shows only this day.")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+          Color.clear.accessibilityHidden(true)
+        }
+      }
+    }
+  }
+
+  private func pick(_ date: SourceLocalDate) {
+    selectedDay = selectedDay == date ? nil : date
+  }
+
+  /// The day and what was spent on it, as the line under the bars says it.
+  private func spoken(_ day: LedgerBrowseDay) -> String {
+    let money = LedgerBrowseList.describe(day.totals, formatter: formatter, omittingZero: true)
+    return [formatter.dayTitle(day.date, today: today), money].filter { !$0.isEmpty }
+      .joined(separator: " · ")
   }
 
   private func colour(of day: Int) -> Color {
@@ -257,11 +285,8 @@ struct TransactionPeriodHeader: View {
     guard let number = pointedDay ?? selectedDay?.day,
       let date = try? SourceLocalDate(year: month.year, month: month.month, day: number)
     else { return "Spending by day" }
-    let money = days.first { $0.date == date }.map {
-      LedgerBrowseList.describe($0.totals, formatter: formatter, omittingZero: true)
-    }
-    let title = formatter.dayTitle(date, today: today)
-    return [title, money ?? "nothing"].filter { !$0.isEmpty }.joined(separator: " · ")
+    return days.first { $0.date == date }.map(spoken)
+      ?? "\(formatter.dayTitle(date, today: today)) · nothing"
   }
 }
 

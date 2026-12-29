@@ -84,10 +84,7 @@ struct LedgerHoverReader<Content: View>: View {
     content(isHovered)
       .background {
         if Self.drawsFill(isHovered: isHovered, isSelected: isSelected) {
-          RoundedRectangle(cornerRadius: radius)
-            .fill(LedgerTheme.hoverFill)
-            .padding(-outset)
-            .allowsHitTesting(false)
+          LedgerHoverShape(radius: radius).padding(-outset)
         }
       }
       .contentShape(.rect)
@@ -141,6 +138,18 @@ extension View {
   func ledgerRowInk(_ color: Color) -> some View { modifier(LedgerRowInk(color: color)) }
 }
 
+/// What marks a row or control under the pointer.
+private struct LedgerHoverShape: View {
+  let radius: CGFloat
+
+  var body: some View {
+    RoundedRectangle(cornerRadius: radius)
+      .fill(LedgerTheme.hoverFill)
+      .strokeBorder(LedgerTheme.hoverEdge)
+      .allowsHitTesting(false)
+  }
+}
+
 /// A soft fill under a view while the pointer is over it. The fill appears at once and has no
 /// animation, so it needs no Reduce Motion branch. A disabled control shows none.
 struct LedgerHoverHighlight: ViewModifier {
@@ -154,10 +163,7 @@ struct LedgerHoverHighlight: ViewModifier {
     content
       .background {
         if isHovered && isEnabled {
-          RoundedRectangle(cornerRadius: radius)
-            .fill(LedgerTheme.hoverFill)
-            .padding(-outset)
-            .allowsHitTesting(false)
+          LedgerHoverShape(radius: radius).padding(-outset)
         }
       }
       .onHover { isHovered = $0 }

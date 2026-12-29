@@ -107,6 +107,29 @@ func everyControlOnEveryScreenHasAVoiceOverLabel(_ destination: AppDestination) 
   }
 }
 
+/// The same for a row or a control under the pointer, on the canvas and on a card.
+@MainActor
+@Test func everyInkIsReadableUnderThePointer() throws {
+  for (name, color) in LedgerTheme.textTokens {
+    for (normal, high) in themeAppearancePairs {
+      for (appearance, minimum) in [(normal, 4.5), (high, 7.0)] {
+        for (surfaceName, surface) in [("canvas", LedgerTheme.canvas), ("card", LedgerTheme.card)] {
+          let background = composite(
+            try resolvedThemeColor(LedgerTheme.hoverFill, appearance), strength: 1,
+            over: try resolvedThemeColor(surface, appearance))
+          let ratio = contrastRatio(try resolvedThemeColor(color, appearance), over: background)
+          #expect(
+            ratio >= minimum,
+            """
+            \(name) under the pointer on the \(surfaceName) in \(appearance.rawValue) is \
+            \(ratio):1, needs \(minimum):1
+            """)
+        }
+      }
+    }
+  }
+}
+
 /// Text stays readable over the backdrop's colour field: every text colour reaches 4.5:1 at
 /// every point of the field, glows overlapping included. The field is nothing under Increase
 /// Contrast (`themeColoursHaveIncreaseContrastValues` covers the tokens), so the 7:1 check on
