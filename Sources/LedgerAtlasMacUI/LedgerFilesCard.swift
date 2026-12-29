@@ -343,6 +343,19 @@ struct LedgerFilesCard: View {
     Task { await reload() }
   }
 
+  static func scrollingList(_ list: String) -> NSScrollView {
+    let scroll = NSTextView.scrollableTextView()
+    scroll.frame = NSRect(x: 0, y: 0, width: 360, height: 200)
+    if let text = scroll.documentView as? NSTextView {
+      text.string = list
+      text.isEditable = false
+      text.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+      text.textColor = .labelColor
+      text.setAccessibilityLabel("Ledgers to move to the Trash")
+    }
+    return scroll
+  }
+
   static func confirm(
     _ title: String, _ explanation: String, listing ledgers: [LedgerFile] = []
   ) -> Bool {
@@ -350,17 +363,7 @@ struct LedgerFilesCard: View {
     alert.alertStyle = .warning
     alert.messageText = title
     alert.informativeText = explanation
-    if let list = longList(ledgers) {
-      let scroll = NSTextView.scrollableTextView()
-      scroll.frame = NSRect(x: 0, y: 0, width: 360, height: 200)
-      if let text = scroll.documentView as? NSTextView {
-        text.string = list
-        text.isEditable = false
-        text.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        text.setAccessibilityLabel("Ledgers to move to the Trash")
-      }
-      alert.accessoryView = scroll
-    }
+    if let list = longList(ledgers) { alert.accessoryView = scrollingList(list) }
     // Cancel comes first, so Return never deletes anything (#202).
     alert.addButton(withTitle: "Cancel")
     alert.addButton(withTitle: "Move to Trash").hasDestructiveAction = true

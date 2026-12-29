@@ -246,6 +246,15 @@ private func captureExchangeRates(into output: URL) async throws {
   }
 }
 
+/// The list a question about more than 12 ledgers has inside it.
+private struct TrashList: NSViewRepresentable {
+  let ledgers: [LedgerFile]
+  func makeNSView(context: Context) -> NSScrollView {
+    LedgerFilesCard.scrollingList(LedgerFilesCard.longList(ledgers) ?? "")
+  }
+  func updateNSView(_ view: NSScrollView, context: Context) {}
+}
+
 /// The screens shown while no ledger is open: one being opened, one that didn't open with the other
 /// ledgers under it, and Welcome with the same list. For looking at; not part of the baseline.
 @MainActor
@@ -273,6 +282,12 @@ private func captureClosedLedgers(into output: URL) async throws {
   let access = LedgerFilesAccess(
     directory: folder, openLedger: nil, lastLedger: last, canRemoveRecoveryCopy: false,
     open: { _ in })
+  let many = (1...14).map { day in
+    LedgerFile(
+      url: folder.appendingPathComponent("Household before \(day) Nov 2026.sqlite"),
+      bytes: 1_400_000, changed: Date(timeIntervalSinceNow: -86_400 * Double(day)),
+      recoveryBytes: nil, isLedger: true)
+  }
   let screens: [(name: String, view: AnyView, expects: [String])] = [
     ("ledger-opening", AnyView(OpeningLedgerView(name: "Household")), ["Opening"]),
     (
@@ -304,6 +319,15 @@ private func captureClosedLedgers(into output: URL) async throws {
         ).frame(maxWidth: 640)),
       ["Select Household restored", "Kept from before an update", "2 ledgers, "]
     ),
+    (
+      "ledger-trash-list",
+      AnyView(
+        VStack(alignment: .leading) {
+          Text("The list inside the question")
+          TrashList(ledgers: many).frame(width: 360, height: 200)
+        }),
+      ["The list inside the question"]
+    ),
   ]
   for screen in screens {
     let window = FullSizeTestWindow(
@@ -327,12 +351,12 @@ private func captureClosedLedgers(into output: URL) async throws {
       window.appearance = NSAppearance(named: appearance.name)
       pump(0.6)
       let capture = try #require(windowPNG(window))
-      // The opening screen is a spinner and one line of text, so its picture is small and has few
-      // colours.
-      let isOpening = screen.name == "ledger-opening"
+      // The opening screen is a spinner and one line of text, and the list is a small box, so their
+      // pictures are small and have few colours.
+      let isSmall = ["ledger-opening", "ledger-trash-list"].contains(screen.name)
       expectUsable(
         capture.png, text: text, expecting: screen.expects, for: screen.name,
-        minimumBytes: isOpening ? 10_000 : 20_000, moreColoursThan: isOpening ? 3 : 8)
+        minimumBytes: isSmall ? 10_000 : 20_000, moreColoursThan: isSmall ? 3 : 8)
       try capture.png.write(
         to: output.appendingPathComponent("look-\(screen.name)-\(appearance.rawValue).png"))
     }
