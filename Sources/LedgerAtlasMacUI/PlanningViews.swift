@@ -889,6 +889,16 @@ struct BudgetsView: View {
     /// Budgets over their limit while the headline says that money is left. Nil when the headline
     /// is over too, or when no budget is.
     let overLimit: Int?
+    /// Budgets listed but not added in, because their category belongs to another budget's.
+    let inside: Int
+
+    var insideLine: String? {
+      switch inside {
+      case 0: nil
+      case 1: "1 budget is inside another one's category, so it is listed but not added in"
+      default: "\(inside) budgets are inside another one's category, so they are listed but not added in"
+      }
+    }
 
     var overLimitLine: String? {
       overLimit.map {
@@ -928,14 +938,17 @@ struct BudgetsView: View {
       let lead = byUnit.max(by: { ($0.value.count, $1.key) < ($1.value.count, $0.key) })
     else { return nil }
     let watched = lead.value.map { $0.budget.watchedCategoryIDs(in: categories) }
+    func isInside(_ item: (budget: LedgerBudget, status: LedgerBudgetStatus)) -> Bool {
+      zip(lead.value, watched).contains { other, ids in
+        other.budget.categoryID != item.budget.categoryID && ids.contains(item.budget.categoryID)
+      }
+    }
     let counted = lead.value.filter { item in
       guard
         lead.value.filter({ $0.budget.categoryID == item.budget.categoryID })
           .max(by: { isCounted($1, before: $0) })?.budget.id == item.budget.id
       else { return false }
-      return !zip(lead.value, watched).contains { other, ids in
-        other.budget.categoryID != item.budget.categoryID && ids.contains(item.budget.categoryID)
-      }
+      return !isInside(item)
     }
     guard
       let first = counted.first,
@@ -983,7 +996,8 @@ struct BudgetsView: View {
       period: onePeriod ? (first.status.periodStart, first.status.periodEnd) : nil,
       day: day, periodLength: length,
       otherCurrencies: standing.count - lead.value.count,
-      overLimit: isOver || over == 0 ? nil : over)
+      overLimit: isOver || over == 0 ? nil : over,
+      inside: lead.value.count(where: isInside))
   }
 
   /// Whole days from `start` to `end` (negative when `end` is earlier).
@@ -1044,6 +1058,12 @@ private struct BudgetsHero: View {
         }
       }
       BudgetPaceBar(segments: summary.segments, elapsed: summary.elapsed)
+      if let inside = summary.insideLine {
+        Text(inside)
+          .font(LedgerTheme.Typeface.caption)
+          .foregroundStyle(LedgerTheme.inkTertiary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
       if let overLimit = summary.overLimitLine {
         Text(overLimit)
           .font(LedgerTheme.Typeface.captionEmphasis)

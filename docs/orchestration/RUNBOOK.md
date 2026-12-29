@@ -39,6 +39,21 @@ Run the narrow test while developing, then the repository verifier:
 ./scripts/verify.sh --full
 ```
 
+Swift tests use an in-memory Keychain by default. To reproduce the optimized import
+job, enable the test storage at compile time and simulate a missing iCloud entitlement.
+
+```sh
+LEDGER_ATLAS_TEST_NO_ICLOUD=1 swift test -c release -Xswiftc -enable-testing \
+  -Xswiftc -DLEDGER_KEYCHAIN_TESTS --no-parallel \
+  --filter 'ObservedV19FullSchemaImportTests|ImportWorkspaceTests'
+```
+
+This keeps `DEBUG` off and tests the fallback to a private file in a temporary folder.
+Without `-DLEDGER_KEYCHAIN_TESTS`, a release test stops before calling Security.
+Leave `LEDGER_ATLAS_TEST_KEYCHAIN` unset locally. GitHub's Macs set it to `1`
+for two real Keychain tests and the separate probe. They use fresh services and
+remove their own items. Leave old Keychain entries alone. A real ledger may need them.
+
 For imports, money, migrations, backup, restore, package formats, security, and
 privacy, also run the named acceptance tests and obtain an independent review of
 the actual diff. Review findings must be fixed or explicitly rejected with evidence.

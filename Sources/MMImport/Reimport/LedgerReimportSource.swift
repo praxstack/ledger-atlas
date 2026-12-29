@@ -31,6 +31,12 @@ extension LedgerReimport {
   /// deletion.
   static let keptPhoneKeyField = "phone.entryKey"
 
+  /// Only the separators before the ID replaced NUL. The ID itself can contain U+001F.
+  private static func restoredKey(_ literal: String) -> String {
+    literal.split(separator: "\u{1F}", maxSplits: literal.hasPrefix("row\u{1F}") ? 2 : 1,
+      omittingEmptySubsequences: false).joined(separator: "\u{0}")
+  }
+
   static func entries(of side: LedgerReimportSide) -> [Entry] {
     let histories = Dictionary(grouping: side.snapshot.revisionHistory, by: \.transactionID)
     return side.snapshot.transactions.sorted { $0.id < $1.id }.compactMap { transaction in
@@ -50,7 +56,7 @@ extension LedgerReimport {
         }
           ?? kept.map {
             .init(
-              key: $0.replacingOccurrences(of: "\u{1F}", with: "\u{0}"), note: first.draft.note,
+              key: restoredKey($0), note: first.draft.note,
               categoryUID: nil, changedAt: nil)
           }, isGoneFromPhone: event == nil && kept != nil)
     }

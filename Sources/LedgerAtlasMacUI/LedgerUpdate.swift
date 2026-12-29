@@ -224,9 +224,12 @@ package enum LedgerUpdateWording {
       "Accounts set as on the phone", summary.accountMarksChanged,
       "Closed when deleted there, hidden, left out of totals, or counted again. Net worth changes with them; spending and income don't.")
     for account in receipt?.rows ?? [] {
+      guard let amounts = account.oddAmounts else { continue }
+      let keepingEdits = summary.keptDespiteOmission > 0
       add(
-        "Left out of \(account.name)", account.oddAmounts?.count ?? 0,
-        account.oddAmountNotes.joined(separator: " "))
+        keepingEdits ? "Phone amounts to check in \(account.name)" : "Left out of \(account.name)",
+        amounts.count + (amounts.selfTransfers?.count ?? 0),
+        account.oddAmountNotes(keepingEdits: keepingEdits).joined(separator: " "))
     }
     add("Phone entries you changed on the Mac", summary.editsKept, "Your version is kept.")
     add("Entries you added on the Mac", summary.macEntriesKept, "All of them are kept.")

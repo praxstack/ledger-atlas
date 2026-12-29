@@ -1119,10 +1119,13 @@ public final class LedgerStore {
     guard request.draft.origin == predecessor.draft.origin else {
       throw Error.incompatibleCanonicalStore
     }
+    // The history below proves the original category. Undo files it at the merge destination.
+    let draft = toOwnClosedCategory
+      ? try Self.followingMerges(request.draft, in: snapshot) : request.draft
     let revision = try makeRevision(
       transactionID: request.transactionID, number: predecessor.revision + 1,
       predecessorID: predecessor.id,
-      draft: request.draft, lifecycle: .active,
+      draft: draft, lifecycle: .active,
       createdAt: Self.creationTime(request.createdAt, after: predecessor))
     let storedTags = try lookup?.tags ?? Self.loadRevisionTags(on: database)
     let previousTags = storedTags[predecessor.id] ?? .empty
@@ -1152,7 +1155,7 @@ public final class LedgerStore {
         }
         && snapshot.revisionHistory.contains {
           $0.transactionID == revision.transactionID
-            && $0.draft.reportCategoryID == revision.draft.reportCategoryID
+            && $0.draft.reportCategoryID == request.draft.reportCategoryID
         }, onClosedAccounts: onClosedAccounts, in: snapshot, on: database)
     try Self.insert(revision, on: database)
     try Self.writeRevisionTags(
@@ -1210,8 +1213,7 @@ public final class LedgerStore {
       let lookup = try revisionLookup(in: snapshot)
       let results = try steps.map { step -> MutationResult in
         switch step {
-        case .correct(var request):
-          request.draft = try Self.followingMerges(request.draft, onlyToOpen: true, in: snapshot)
+        case .correct(let request):
           // A refund refiled with its expense goes back with it, on an account closed since too.
           // An entry can go back to a category of its own that was closed since.
           return try applyCorrection(
@@ -1249,11 +1251,10 @@ public final class LedgerStore {
   }
 
   /// The draft, filed where its category was merged into, if it was.
-  static func followingMerges(
-    _ draft: LedgerTransactionDraft, onlyToOpen: Bool = false, in snapshot: LedgerReadSnapshot
+  private static func followingMerges(
+    _ draft: LedgerTransactionDraft, in snapshot: LedgerReadSnapshot
   ) throws -> LedgerTransactionDraft {
-    guard let target = draft.reportCategoryID.flatMap(snapshot.categories.mergeDestination(of:)),
-      target.lifecycle == .active || !onlyToOpen
+    guard let target = draft.reportCategoryID.flatMap(snapshot.categories.mergeDestination(of:))
     else { return draft }
     return try LedgerBulkEditPlan.correctedDraft(draft, categoryID: target.id)
   }
@@ -1267,7 +1268,9 @@ public final class LedgerStore {
     else { throw Error.incompatibleCanonicalStore }
     var draft = try Self.withoutImportMarkers(request.draft ?? predecessor.draft)
     // Its category was merged into another while the entry was closed: it goes where the rest went.
-    if lifecycle == .active { draft = try Self.followingMerges(draft, in: snapshot) }
+    if lifecycle == .active || request.draft != nil {
+      draft = try Self.followingMerges(draft, in: snapshot)
+    }
     let revision = try makeRevision(
       transactionID: request.transactionID, number: predecessor.revision + 1,
       predecessorID: predecessor.id, draft: draft, lifecycle: lifecycle,
@@ -1484,9 +1487,12 @@ public final class LedgerStore {
   private static func keepingMergeMark(
     _ category: LedgerCategory, replacing existing: LedgerCategory
   ) throws -> LedgerCategory {
+    if existing.isMergedAway, category.lifecycle == .tombstoned, category.parentID != existing.parentID {
+      throw Error.incompatibleCanonicalStore
+    }
     let hidden =
       category.lifecycle == .tombstoned
-      ? existing.isMergedAway && category.parentID == existing.parentID
+      ? existing.isMergedAway
       : category.hidden && !existing.isMergedAway
     guard hidden != category.hidden else { return category }
     return try LedgerCategory(

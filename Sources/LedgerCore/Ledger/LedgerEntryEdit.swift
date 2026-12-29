@@ -116,6 +116,9 @@ public struct LedgerEntryEdit: Equatable, Sendable {
     guard amount > zero else { throw LedgerEntryEditError.amountNotPositive }
     let sent = try CurrencyAmount(unitCode: unit(accountID), amount: amount)
     var literals = current.sourceLiterals.filter { !$0.field.hasPrefix("import.") }
+    if categoryID != current.categoryID || type == .refund {
+      literals.removeAll { $0.field == LedgerTransactionDraft.mergeDestinationField }
+    }
     var rounding = current.roundingPolicy
     var effects: [LedgerTransactionEffect]
 
@@ -175,6 +178,9 @@ public struct LedgerEntryEdit: Equatable, Sendable {
 }
 
 extension LedgerTransactionDraft {
+  /// The category an imported entry followed automatically during a merge.
+  package static let mergeDestinationField = "category.mergedInto"
+
   /// Marks an entry whose split was undone. Its links to the closed lines stay in the ledger, as
   /// all links do, so the entry itself says that it no longer belongs to a split.
   package static let wholeAgainField = "split.undone"

@@ -142,7 +142,7 @@ public struct LedgerBulkEditPlan: Sendable {
       targets.append(
         Target(
           current: current, currentTags: currentTags,
-          draft: try correctedDraft(current.draft, categoryID: categoryID), tags: tags))
+          draft: try refiled(current.draft, categoryID: categoryID, automatic: false), tags: tags))
     }
     guard !targets.isEmpty else { throw LedgerBulkEditRefusal.nothingToChange }
     let closedAccounts = Set(snapshot.accounts.filter { $0.lifecycle != .active }.map(\.id))
@@ -274,12 +274,26 @@ public struct LedgerBulkEditPlan: Sendable {
     }.map(\.id).sorted()
   }
 
-  /// The draft with another category. Import receipt markers stay on the imported revision, as
-  /// for any correction.
-  static func correctedDraft(
+  /// Automatic refiling by a merge or by following one. A person's bulk edit goes through
+  /// the separate path above, even if it picks the same destination.
+  package static func correctedDraft(
     _ draft: LedgerTransactionDraft, categoryID: String?
   ) throws -> LedgerTransactionDraft {
-    let literals = draft.sourceLiterals.filter { !$0.field.hasPrefix("import.") }
+    try refiled(draft, categoryID: categoryID, automatic: true)
+  }
+
+  private static func refiled(
+    _ draft: LedgerTransactionDraft, categoryID: String?, automatic: Bool
+  ) throws -> LedgerTransactionDraft {
+    var literals = draft.sourceLiterals.filter { !$0.field.hasPrefix("import.") }
+    // The origin survives edits, deletion and undo. Import markers only exist on revision one.
+    if draft.categoryID != categoryID, !draft.isRefund {
+      let field = LedgerTransactionDraft.mergeDestinationField
+      literals.removeAll { $0.field == field }
+      if automatic, draft.origin.carriesImportProvenance, let categoryID {
+        literals.append(try LedgerSourceLiteral(field: field, literal: categoryID))
+      }
+    }
     return try LedgerTransactionDraft(
       effects: draft.effects, categoryID: draft.isRefund ? nil : categoryID, kind: draft.kind,
       occurredAt: draft.occurredAt, note: draft.note, roundingPolicy: draft.roundingPolicy,

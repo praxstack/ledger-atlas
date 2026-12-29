@@ -21,6 +21,7 @@ public struct LedgerCategoryMergePlan: Equatable, Sendable {
   public let ruleCount: Int
   public let templateCount: Int
   public let budgetCount: Int
+  public let installmentPlanCount: Int
 
   public static func make(
     merging sourceID: String, into targetID: String, in snapshot: LedgerStore.LedgerReadSnapshot
@@ -33,19 +34,18 @@ public struct LedgerCategoryMergePlan: Equatable, Sendable {
     guard !snapshot.categories.contains(where: { $0.parentID == sourceID && $0.lifecycle == .active })
     else { throw LedgerCategoryMergeRefusal.hasSubcategories }
     let budgets = snapshot.budgets.filter { $0.lifecycle == .active }
-    let moving = budgets.filter { $0.categoryID == sourceID }.count
-    guard moving == 0 || !budgets.contains(where: { $0.categoryID == targetID }) else {
+    if budgets.contains(where: { $0.categoryID == sourceID }),
+      budgets.contains(where: { $0.categoryID == targetID })
+    {
       throw LedgerCategoryMergeRefusal.bothHaveBudgets
     }
     return LedgerCategoryMergePlan(
       sourceID: sourceID, targetID: targetID,
       entryCount: entries(in: sourceID, of: snapshot).count,
-      ruleCount: snapshot.recurrenceRules.filter {
-        $0.categoryID == sourceID && $0.lifecycle == .active
-      }.count,
-      templateCount: snapshot.transactionTemplates.filter {
-        $0.categoryID == sourceID && $0.lifecycle == .active
-      }.count, budgetCount: moving)
+      ruleCount: snapshot.recurrenceRules.filter { $0.categoryID == sourceID }.count,
+      templateCount: snapshot.transactionTemplates.filter { $0.categoryID == sourceID }.count,
+      budgetCount: snapshot.budgets.filter { $0.categoryID == sourceID }.count,
+      installmentPlanCount: snapshot.installmentPlans.filter { $0.categoryID == sourceID }.count)
   }
 
   static func entries(in categoryID: String, of snapshot: LedgerStore.LedgerReadSnapshot)
