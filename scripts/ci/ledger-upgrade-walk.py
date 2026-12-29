@@ -31,43 +31,8 @@ OUT = Path(os.environ.get("OUT_DIR", "dist/upgrade-walk"))
 SAMPLE = "Sample Household"
 BACKUP = "ledger-atlas-backup"
 
-# Lists or presses what is in the app's windows. Properties are read for all children of an element
-# at once, because each read is a message to the app.
-TREE_JS = r"""
-function run(argv) {
-  const mode = argv[0], wanted = argv[1] || "";
-  const app = Application("System Events").processes.byName("LedgerAtlas");
-  const found = [];
-  const many = (kids, name) => { try { return kids[name]() } catch (e) { return [] } };
-  function walk(parent, depth) {
-    if (depth > 40) return false;
-    const kids = parent.uiElements;
-    const roles = many(kids, "role");
-    if (!roles.length) return false;
-    const names = many(kids, "name"), labels = many(kids, "description"), values = many(kids, "value");
-    for (let i = 0; i < roles.length; i++) {
-      const texts = [names[i], labels[i], values[i]].filter(t => typeof t === "string" && t.length);
-      if (mode === "press" && ["AXButton", "AXTextField"].includes(roles[i])
-          && texts.some(t => t.replace("…", "").trim() === wanted)) {
-        if (roles[i] === "AXButton") kids[i].actions.byName("AXPress").perform();
-        else kids[i].focused = true;
-        found.push("pressed " + wanted);
-        return true;
-      }
-      if (texts.length) found.push(roles[i] + "\t" + texts.join(" | ").replace(/\n/g, " "));
-      if (!["AXStaticText", "AXButton", "AXImage", "AXMenuButton"].includes(roles[i])
-          && walk(kids[i], depth + 1)) return true;
-    }
-    return false;
-  }
-  const windows = app.windows;
-  for (let i = 0; i < windows.length; i++) {
-    found.push("AXWindow\t" + (windows[i].name() || "") + " " + (windows[i].subrole() || ""));
-    if (walk(windows[i], 0)) break;
-  }
-  return found.join("\n");
-}
-"""
+# scripts/ci/window-reader.swift, built when the walk starts.
+READER = HOME / "upgrade-walk/window-reader"
 
 
 class Failed(Exception):
@@ -78,24 +43,21 @@ def say(text):
     print(f"walk: {text}", flush=True)
 
 
-def osascript(*lines, js=None, args=(), seconds=60):
+def osascript(*lines):
     command = ["osascript"]
-    if js:
-        command += ["-l", "JavaScript", "-e", js, *args]
-    else:
-        for line in lines:
-            command += ["-e", line]
-    try:
-        done = subprocess.run(command, capture_output=True, text=True, timeout=seconds, check=False)
-    except subprocess.TimeoutExpired:
-        return None
-    if done.returncode:
-        return None
-    return done.stdout.strip()
+    for line in lines:
+        command += ["-e", line]
+    subprocess.run(command, capture_output=True, timeout=60, check=False)
+
+
+def reader(*args):
+    return subprocess.run(
+        [str(READER), APP, *args], capture_output=True, text=True, timeout=120, check=False
+    ).stdout
 
 
 def texts():
-    return osascript(js=TREE_JS, args=["list"]) or ""
+    return reader("list")
 
 
 def picture(name):
@@ -118,13 +80,11 @@ def wait_for(*wanted, seconds=60, gone=False):
 
 
 def press(label, seconds=30):
-    """Presses a button by its name. A press that opens a question may not return until it closes, so
-    the caller checks what came of it."""
+    """Presses a button by its name. The caller checks what came of it."""
     end = time.time() + seconds
     while time.time() < end:
-        answer = osascript(js=TREE_JS, args=["press", label], seconds=20)
-        if answer is None or f"pressed {label}" in answer:
-            say(f"pressed {label}" + (" (no answer yet)" if answer is None else ""))
+        if f"pressed {label}" in reader("press", label):
+            say(f"pressed {label}")
             time.sleep(1)
             return
         time.sleep(0.5)
@@ -568,7 +528,7 @@ def stop_when(moment, reached, own, own_was):
         return False
     # Not waited for: the press may return only when the question closes.
     pressing = subprocess.Popen(
-        ["osascript", "-l", "JavaScript", "-e", TREE_JS, "press", "Upgrade Ledger"],
+        [str(READER), APP, "press", "Upgrade Ledger"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -648,10 +608,13 @@ def main():
         sys.exit("ledger-upgrade-walk: only runs on GitHub Actions")
     name, old, new = sys.argv[1:4]
     OUT.mkdir(parents=True, exist_ok=True)
+    READER.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["swiftc", "-O", "scripts/ci/window-reader.swift", "-o", READER], check=True)
     try:
         SCENARIOS[name](app_from(old, "old version"), app_from(new, "test build"))
     except Failed as problem:
         picture("stopped-here")
+        (OUT / "names.txt").write_text(reader("names"))
         say(f"FAILED: {problem}")
         sys.exit(1)
     finally:

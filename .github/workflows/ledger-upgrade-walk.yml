@@ -18,6 +18,7 @@ on:
     paths:
       - ".github/workflows/ledger-upgrade-walk.yml"
       - "scripts/ci/ledger-upgrade-walk.py"
+      - "scripts/ci/window-reader.swift"
 
 concurrency:
   group: ledger-upgrade-walk-${{ github.ref }}
