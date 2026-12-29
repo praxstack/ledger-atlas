@@ -271,33 +271,16 @@ package enum LedgerLocations {
     return folder
   }
 
-  /// A picked backup in a form the store reads.
-  package struct ReadableBackup: Sendable {
-    package let url: URL
-    fileprivate let folder: URL?
-
-    /// Deletes the copy, if one was made. Never touches the picked file.
-    package func discard() {
-      if let folder { try? FileManager.default.removeItem(at: folder) }
-    }
-  }
-
   /// The store opens only a file nobody else may read. A backup kept on an exFAT disk or fetched
   /// from a cloud drive has other permissions, and the picked file is never changed, so such a
-  /// backup is read from a private copy.
-  package static func readableBackup(_ source: URL) throws -> ReadableBackup {
+  /// backup is read from a copy in `folder`. Any other is read where it is.
+  package static func readableBackup(_ source: URL, copyingInto folder: URL) throws -> URL {
     var value = stat()
     guard lstat(source.path, &value) == 0, value.st_mode & S_IFMT == S_IFREG,
       value.st_mode & mode_t(0o777) != mode_t(S_IRUSR | S_IWUSR) || value.st_uid != getuid()
         || value.st_nlink != 1
-    else { return ReadableBackup(url: source, folder: nil) }
-    let folder = try makePrivateBackupFolder()
-    do {
-      return ReadableBackup(url: try importCopy(of: source, into: folder), folder: folder)
-    } catch {
-      try? FileManager.default.removeItem(at: folder)
-      throw error
-    }
+    else { return source }
+    return try importCopy(of: source, into: folder)
   }
 
   /// Copies a ledger the person picked into app storage and returns the copy. The original is

@@ -147,18 +147,17 @@ func aBackupWithOtherPermissionsIsRead(mode: mode_t, older: Bool) async throws {
   let bytes = try Data(contentsOf: picked)
   #expect(chmod(picked.path, mode) == 0)
 
-  let backup = try LedgerLocations.readableBackup(picked)
-  #expect((backup.url == picked) == (mode == 0o600))
+  let folder = try LedgerLocations.makePrivateBackupFolder(in: directory)
+  let backup = try LedgerLocations.readableBackup(picked, copyingInto: folder)
+  #expect((backup == picked) == (mode == 0o600))
   if older {
-    #expect(LedgerStoreLifecycle.sizeIfUpgradeNeeded(at: backup.url) != nil)
+    #expect(LedgerStoreLifecycle.sizeIfUpgradeNeeded(at: backup) != nil)
   } else {
     let contents = try #require(
-      try await LedgerJourney().checkBackupInBackground(backup.url))
+      try await LedgerJourney().checkBackupInBackground(backup))
     #expect(contents.transactions == 0)
   }
-  _ = try LedgerJourney.incomingPackage(from: backup.url)
-  backup.discard()
-  #expect(FileManager.default.fileExists(atPath: backup.url.path) == (mode == 0o600))
+  _ = try LedgerJourney.incomingPackage(from: backup)
   #expect(try Data(contentsOf: picked) == bytes)
   var value = stat()
   #expect(lstat(picked.path, &value) == 0 && value.st_mode & 0o777 == mode)
@@ -192,6 +191,11 @@ func aBackupWithOtherPermissionsIsRead(mode: mode_t, older: Bool) async throws {
       toCopyAndUpgrade: .max / 2, in: FileManager.default.temporaryDirectory) != nil)
   #expect(
     LedgerUpgradeWording.noRoomToRestore(missing: 2_000_000_000).contains("Nothing was changed"))
+
+  #expect(
+    LedgerUpgradeWording.backupNotRead(CocoaError(.fileWriteOutOfSpace)).contains("free space"))
+  #expect(
+    LedgerUpgradeWording.backupNotRead(CocoaError(.fileReadUnknown)).contains("could not be read"))
 
   let merge = LedgerJourney.mergeFailureMessage
   for error: any Error in [

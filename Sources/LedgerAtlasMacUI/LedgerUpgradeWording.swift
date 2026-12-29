@@ -32,6 +32,12 @@ package enum LedgerUpgradeWording {
       "This backup was saved by an earlier version of Ledger Atlas. A copy of it is upgraded to this version's format, and the original backup stays unchanged. That needs up to \(bytes) of free space, and a large ledger can take a few minutes."
   }
 
+  package static func backupNotRead(_ error: any Error) -> String {
+    (error as? CocoaError)?.code == .fileWriteOutOfSpace
+      ? "There isn't enough free space on this Mac to read this backup. Free some space, then restore it again. Nothing was changed."
+      : "The backup could not be read. The original is unchanged."
+  }
+
   package static func noRoomToRestore(missing: UInt64) -> String {
     let bytes = ByteCountFormatter.string(
       fromByteCount: Int64(clamping: missing), countStyle: .file)

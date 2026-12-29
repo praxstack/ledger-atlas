@@ -1483,22 +1483,26 @@ public struct LedgerAtlasRootView: View {
 
   private func restoreBackup(from picked: URL) async {
     let name = picked.deletingPathExtension().lastPathComponent + " restored"
-    let backup: LedgerLocations.ReadableBackup?
+    var folder: URL?
+    // Also when the app is locked while the copy is being made.
+    defer { if let folder { try? FileManager.default.removeItem(at: folder) } }
+    let source: URL
     do {
-      backup = try await journey.workOnFile("Checking the backup…") {
-        try LedgerLocations.readableBackup(picked)
+      let made = try LedgerLocations.makePrivateBackupFolder()
+      folder = made
+      let readable = try await journey.workOnFile("Checking the backup…") {
+        try LedgerLocations.readableBackup(picked, copyingInto: made)
       }
+      // Locked or closed meanwhile.
+      guard let readable else { return }
+      source = readable
     } catch is LedgerLocations.UnfinishedSave {
       journey.recordFailure(LedgerUpgradeWording.unfinishedSave(picked))
       return
     } catch {
-      journey.recordFailure("The backup could not be read. The original is unchanged.")
+      journey.recordFailure(LedgerUpgradeWording.backupNotRead(error))
       return
     }
-    // Locked or closed meanwhile.
-    guard let backup else { return }
-    defer { backup.discard() }
-    let source = backup.url
     var contents: LedgerJourney.BackupContents?
     do {
       do {
