@@ -145,6 +145,16 @@ public enum LedgerStoreLifecycle {
     return UInt64(max(value.st_size, 0))
   }
 
+  /// Whether a ledger from an earlier version holds an import. Nothing else is judged.
+  package static func holdsImportedHistory(at url: URL) -> Bool {
+    let descriptor = Darwin.open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+    guard descriptor >= 0 else { return false }
+    defer { Darwin.close(descriptor) }
+    guard let database = try? openReadOnlyDatabase(descriptor) else { return false }
+    defer { sqlite3_close(database) }
+    return scalarInt(database, "SELECT EXISTS(SELECT 1 FROM import_receipt)") == 1
+  }
+
   /// The free space an upgrade of a ledger this size asks for at most: the recovery copy, the
   /// finished replacement, and the scratch copy that is packed and compared with it before the
   /// swap. Packing writes the scratch copy out twice.
@@ -152,6 +162,35 @@ public enum LedgerStoreLifecycle {
     ledgerBytes.multipliedReportingOverflow(
       by: migrationCopiesOnLedgerVolume(recoveryExists: false, scratchSharesVolume: true)
     ).partialValue &+ migrationSpaceMargin
+  }
+
+  /// How much more free space the volume of `directory` needs before a ledger this size can be
+  /// copied there and the copy upgraded. Nil when there is enough, or macOS doesn't say.
+  package static func missingSpace(
+    toCopyAndUpgrade ledgerBytes: UInt64, in directory: URL
+  ) -> UInt64? {
+    let descriptor = Darwin.open(directory.path, O_RDONLY | O_CLOEXEC)
+    guard descriptor >= 0 else { return nil }
+    defer { Darwin.close(descriptor) }
+    var volume = statfs()
+    guard fstatfs(descriptor, &volume) == 0 else { return nil }
+    return missingSpace(
+      toCopyAndUpgrade: ledgerBytes,
+      availableBytes: UInt64(volume.f_bavail) &* UInt64(volume.f_bsize))
+  }
+
+  package static func missingSpace(
+    toCopyAndUpgrade ledgerBytes: UInt64, availableBytes: UInt64
+  ) -> UInt64? {
+    let needed = copyAndUpgradeSpace(ledgerBytes: ledgerBytes)
+    return needed > availableBytes ? needed - availableBytes : nil
+  }
+
+  /// `upgradeSpace` and the copy that is upgraded.
+  package static func copyAndUpgradeSpace(ledgerBytes: UInt64) -> UInt64 {
+    let (needed, overflow) = upgradeSpace(ledgerBytes: ledgerBytes)
+      .addingReportingOverflow(ledgerBytes)
+    return overflow ? .max : needed
   }
 
   public static func create(at url: URL) throws -> Result {
@@ -426,9 +465,49 @@ public enum LedgerStoreLifecycle {
       }
       try requireSourceCompanionsStillSafe(source, at: url)
       try clearUnpublishedUpgradeState(source, at: url, lease: lease, hook: hook)
-      var upgraded = try upgrade(source, at: url, lease: lease, hook: hook)
+      let recoveryLeaf = recoveryImageURL(for: url).lastPathComponent
+      let hadRecovery = entryExists(recoveryLeaf, in: destination.parentDescriptor)
+      var upgraded: Result
+      do {
+        upgraded = try upgrade(source, at: url, lease: lease, hook: hook)
+      } catch Error.insufficientSpace {
+        if !hadRecovery {
+          removeUnneededRecovery(of: source, at: url, lease: lease, destination: destination)
+        }
+        throw Error.insufficientSpace
+      }
       upgraded.rolledBackInterruptedSave = repair == .rolledBackInterruptedSave
       return upgraded
+    }
+  }
+
+  /// Takes back the recovery copy of an upgrade that ran out of room, so that nothing was changed
+  /// and the space is free again. Only while the ledger is still the untouched one that the copy
+  /// was made of, byte for byte, and no upgrade under way needs it. Otherwise the copy stays.
+  private static func removeUnneededRecovery(
+    of source: PinnedFile, at url: URL, lease: LifecycleLease, destination: Destination
+  ) {
+    let parent = destination.parentDescriptor
+    let recoveryURL = recoveryImageURL(for: url)
+    let stateLeaf = upgradeStateURL(for: url).lastPathComponent
+    do {
+      if entryExists(stateLeaf, in: parent) {
+        guard try inactiveUpgradeState(stateLeaf, parentDescriptor: parent) else { return }
+      }
+      let recovery = try openValidatedRecovery(
+        source: source, url: recoveryURL, leaf: recoveryURL.lastPathComponent,
+        parentDescriptor: parent)
+      defer { Darwin.close(recovery.descriptor) }
+      try requireFileStillSafe(
+        source.descriptor, expectedIdentity: source.identity,
+        expectedDigest: source.contentDigest, leaf: destination.leaf, parentDescriptor: parent)
+      try requireFileBinding(
+        recovery.descriptor, expectedIdentity: recovery.identity,
+        leaf: recoveryURL.lastPathComponent, parentDescriptor: parent)
+      try lease.requireBound(destination)
+      if unlinkat(parent, recoveryURL.lastPathComponent, 0) == 0 { _ = fsync(parent) }
+    } catch {
+      // The copy is one more way back, so it stays when any of this isn't certain.
     }
   }
 

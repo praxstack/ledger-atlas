@@ -1667,12 +1667,16 @@ public final class LedgerJourney {
   }
 
   /// Reads a backup the person picked as a package: either an exact SQLite backup or a
-  /// portable package file. Nothing is written.
+  /// portable package file. The picked file is never changed; a backup from an earlier version
+  /// is read from an upgraded copy, which is deleted again.
   nonisolated public static func incomingPackage(from source: URL) throws
     -> (manifest: LedgerExportManifest, payload: Data)
   {
     if let store = try? LedgerStore.openReadOnly(at: source) {
       return try LedgerApplication(store: store).exportPackage()
+    }
+    if let size = LedgerStoreLifecycle.sizeIfUpgradeNeeded(at: source) {
+      return try packageOfOlderBackup(at: source, size: size)
     }
     let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
     guard values.isRegularFile == true, values.isSymbolicLink != true else {
@@ -1684,6 +1688,22 @@ public final class LedgerJourney {
     } catch {
       throw LedgerApplication.Error.invalidCommand
     }
+  }
+
+  nonisolated private static func packageOfOlderBackup(at source: URL, size: UInt64) throws
+    -> (manifest: LedgerExportManifest, payload: Data)
+  {
+    // A merge refuses imported history. Say so before minutes of upgrading.
+    guard !LedgerStoreLifecycle.holdsImportedHistory(at: source) else {
+      throw LedgerMergeError.importedHistory
+    }
+    let folder = try LedgerLocations.makePrivateBackupFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    guard LedgerStoreLifecycle.missingSpace(toCopyAndUpgrade: size, in: folder) == nil else {
+      throw LedgerStoreLifecycle.Error.insufficientSpace
+    }
+    let copy = try LedgerLocations.importCopy(of: source, into: folder)
+    return try LedgerApplication(store: LedgerStoreLifecycle.open(at: copy).store).exportPackage()
   }
 
   /// What merging `incoming` into the open ledger would add. Nothing is written.
@@ -1754,6 +1774,24 @@ public final class LedgerJourney {
     }
     if let storage = error as? LedgerStore.Error, storage.isStorageFailure {
       return failureMessage(for: storage, otherwise: "Nothing was merged.")
+    }
+    // A backup from an earlier version is copied and upgraded before it is merged.
+    if error is LedgerLocations.UnfinishedSave {
+      return
+        "The last save to this backup never finished, so nothing was merged. Open it in Ledger Atlas on the Mac where it was last used, which undoes that save, then copy it from there again."
+    }
+    let noRoom =
+      "There isn't enough free space on this Mac to upgrade a copy of this backup for the merge. Free some space, then try again. Nothing was changed."
+    if (error as? CocoaError)?.code == .fileWriteOutOfSpace { return noRoom }
+    switch error as? LedgerStoreLifecycle.Error {
+    case .insufficientSpace, .storageFull: return noRoom
+    case .ioFailure:
+      return failureMessage(
+        for: LedgerStore.Error.ioFailure(code: 0), otherwise: "Nothing was merged.")
+    case .some:
+      return
+        "This backup is from an earlier version of Ledger Atlas, and a copy of it couldn't be upgraded for the merge. It may be damaged. Nothing was changed."
+    case nil: break
     }
     return
       "This backup can't be merged. Merging needs ledgers made in Ledger Atlas; imported ledgers can be restored as a separate ledger. Nothing was changed."

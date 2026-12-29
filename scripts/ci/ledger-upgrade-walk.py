@@ -390,6 +390,45 @@ def scenario_direct(old, new):
     leave()
 
 
+def restored(before, name, saying=None):
+    """The restored copy is open, without another question, and holds what was backed up."""
+    wait_for("Replace open ledger", "Copying", "Opening", "Upgrading", gone=True, seconds=120)
+    if saying:
+        wait_for(saying)
+        picture(name)
+    check("no second question", "Upgrade Ledger" not in texts())
+    same("the backup", before, export(name))
+
+
+def scenario_files_exfat(backup, before):
+    """The same backup on an exFAT disk, where macOS shows other file permissions."""
+    image = folder("exfat") / "walk.dmg"
+    disk = Path("/Volumes/WALKDISK")
+    subprocess.run(
+        ["hdiutil", "create", "-size", "200m", "-fs", "ExFAT", "-volname", disk.name, str(image)],
+        check=True,
+    )
+    subprocess.run(["hdiutil", "attach", str(image)], check=True)
+    try:
+        on_disk = disk / "Disk backup.sqlite"
+        shutil.copyfile(backup, on_disk)
+        mode, was = on_disk.stat().st_mode & 0o777, digest(on_disk)
+        say(f"permissions on the exFAT disk: {mode:o}")
+        go("Backup & Restore")
+        press("Restore backup")
+        time.sleep(2)
+        choose_file(on_disk)
+        wait_for("Replace open ledger")
+        picture("restoring-from-an-exfat-disk")
+        press("Replace open ledger")
+        restored(before, "restored-from-exfat", saying="Backup restored as a new ledger")
+        check("its copy is there", "Disk backup restored.sqlite" in ledger_files())
+        check("the file on the disk is unchanged", digest(on_disk) == was)
+    finally:
+        subprocess.run(["hdiutil", "detach", str(disk), "-force"], check=False)
+    go("Backup & Restore")
+
+
 def scenario_files(old, new):
     """A 1:1 backup and a portable package from the earlier version, brought into the new one."""
     make_sample(old)
@@ -414,22 +453,24 @@ def scenario_files(old, new):
     screen = wait_for("saved by a different version", "Replace open ledger")
     picture("restoring-an-older-backup")
     if "Replace open ledger" in screen:
+        check("the one question says a copy is upgraded", "A copy of it is upgraded" in screen)
         press("Replace open ledger")
-        name = f"{BACKUP} restored"
+        restored(before, "restored", saying="Backup restored as a new ledger")
+        check("the restored copy has its own name", f"{BACKUP} restored.sqlite" in ledger_files())
+        check("the backup file is unchanged", digest(backup) == backup_was)
+        scenario_files_exfat(backup, before)
     else:
         # v1.5.0-test.1 can't restore an older backup (#346), but says what can.
         check("Restore points to Open Ledger", "Choose Open Ledger and pick it" in screen)
         press("Open another ledger")
         time.sleep(2)
         choose_file(backup)
-        name = BACKUP
-    screen = wait_for("needs an upgrade")
-    picture("question-for-the-backup")
-    check("the question names the backup", f"“{name}” needs an upgrade" in screen)
-    press("Upgrade Ledger")
-    wait_for("Upgrade Ledger", "Opening", "Upgrading", gone=True, seconds=120)
-    same("the backup", before, export("restored"))
-    check("the backup file is unchanged", digest(backup) == backup_was)
+        screen = wait_for("needs an upgrade")
+        picture("question-for-the-backup")
+        check("the question names the backup", f"“{BACKUP}” needs an upgrade" in screen)
+        press("Upgrade Ledger")
+        restored(before, "restored")
+        check("the backup file is unchanged", digest(backup) == backup_was)
 
     press("Import portable package")
     time.sleep(2)
@@ -437,7 +478,7 @@ def scenario_files(old, new):
     wait_for("Replace open ledger")
     press("Replace open ledger")
     # The app opens the imported ledger on Overview. Its message about it isn't shown there.
-    wait_for("Net worth", seconds=120)
+    wait_for("Portable package imported as a new ledger", "Net worth", seconds=120)
     time.sleep(2)
     check("the package became a ledger of its own", f"{package.stem}.sqlite" in ledger_files())
     same("the imported package", before, export("package-export"))

@@ -248,13 +248,53 @@ package enum LedgerLocations {
     throw UnfinishedSave()
   }
 
+  private static let privateBackupPrefix = "ledger-atlas-backup-copy-"
+
+  /// A new folder of the app's own for a copy that is only read. The caller deletes it; one that
+  /// a crash left behind goes a day later, when the next is made. This run's own folders stay: a
+  /// question about one of them can wait longer than that.
+  package static func makePrivateBackupFolder(
+    in temporary: URL = FileManager.default.temporaryDirectory, now: Date = Date(),
+    process: Int32 = getpid()
+  ) throws -> URL {
+    let files = FileManager.default
+    let own = "\(privateBackupPrefix)\(process)-"
+    for name in (try? files.contentsOfDirectory(atPath: temporary.path)) ?? []
+    where name.hasPrefix(privateBackupPrefix) && !name.hasPrefix(own) {
+      let left = temporary.appendingPathComponent(name)
+      if let made = try? files.attributesOfItem(atPath: left.path)[.modificationDate] as? Date,
+        now.timeIntervalSince(made) > 86_400
+      {
+        try? files.removeItem(at: left)
+      }
+    }
+    let folder = temporary.appendingPathComponent(
+      own + UUID().uuidString, isDirectory: true)
+    try files.createDirectory(at: folder, withIntermediateDirectories: true)
+    return folder
+  }
+
+  /// The store opens only a file nobody else may read. A backup kept on an exFAT disk or fetched
+  /// from a cloud drive has other permissions, and the picked file is never changed, so such a
+  /// backup is read from a copy in `folder`. Any other is read where it is.
+  package static func readableBackup(_ source: URL, copyingInto folder: URL) throws -> URL {
+    var value = stat()
+    guard lstat(source.path, &value) == 0, value.st_mode & S_IFMT == S_IFREG,
+      value.st_mode & mode_t(0o777) != mode_t(S_IRUSR | S_IWUSR) || value.st_uid != getuid()
+        || value.st_nlink != 1
+    else { return source }
+    return try importCopy(of: source, into: folder)
+  }
+
   /// Copies a ledger the person picked into app storage and returns the copy. The original is
   /// only read. A ledger with a half-made save is refused with `UnfinishedSave`. The caller opens (and if needed upgrades) the copy through the normal lifecycle,
   /// which validates it.
   ///
   /// The copy gets its own name only once it is complete. One cut short by a full disk or an
   /// unplugged drive is removed; one cut short by a crash is removed by the next copy.
-  package static func importCopy(of source: URL, into directory: URL) throws -> URL {
+  package static func importCopy(
+    of source: URL, into directory: URL, named name: String? = nil
+  ) throws -> URL {
     let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
     for name in names where name.hasPrefix(copyInProgressPrefix) {
       try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
@@ -271,7 +311,7 @@ package enum LedgerLocations {
       return try publishImport(
         copy,
         as: availableURL(
-          named: source.deletingPathExtension().lastPathComponent, in: directory))
+          named: name ?? source.deletingPathExtension().lastPathComponent, in: directory))
     } catch {
       try? FileManager.default.removeItem(at: copy)
       throw error
