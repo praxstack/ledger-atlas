@@ -20,16 +20,13 @@ struct PinnedHeadingWatch: NSViewRepresentable {
 
 /// Puts the right heading at the top of a list after a long jump.
 ///
-/// macOS can keep the old heading when a list jumps in one step: "Friday, October 23" stood over
-/// the entries of the 18th in a test, and the packaged app's tour showed the same. Both times the
-/// next heading already lay under the pinned one. The check runs on the turn after the scroll, so
-/// the old heading may show for a moment.
+/// When a list jumps past a whole section in one step and the next heading lands 15 to 18 points
+/// below the top, macOS keeps the heading that was there before: "Friday, October 23" stood over
+/// the entries of the 18th. A plain list does the same (measured on macOS 26). Going to the
+/// start of the section and back puts it right; turning `floatsGroupRows` off and on, a new
+/// layout or a scroll by one point doesn't.
 @MainActor
 final class PinnedHeadingKeeper: NSObject {
-  enum Repair { case chooseAnew, comeBackInSteps }
-  /// Both, tried in this order. The tests measure each alone, to keep only what is needed.
-  static var repairs: [Repair] = [.chooseAnew, .comeBackInSteps]
-
   private static let keepers = NSMapTable<NSTableView, PinnedHeadingKeeper>.weakToStrongObjects()
 
   static func watch(_ table: NSTableView) {
@@ -39,13 +36,11 @@ final class PinnedHeadingKeeper: NSObject {
     keepers.setObject(PinnedHeadingKeeper(table, in: scroll), forKey: table)
   }
 
-  static func isWatching(_ table: NSTableView) -> Bool { keepers.object(forKey: table) != nil }
-
   private weak var table: NSTableView?
   private var isMending = false
   private var isWaiting = false
-  /// The person holds the scroller or has fingers on the trackpad: the list isn't moved under
-  /// their hand.
+  /// The person holds the scroller or has fingers on the trackpad. The list isn't moved under
+  /// their hand; it is checked when they let go.
   private var isHeld = false
 
   private init(_ table: NSTableView, in scroll: NSScrollView) {
@@ -73,7 +68,7 @@ final class PinnedHeadingKeeper: NSObject {
 
   /// On the next turn, when the list has finished the scroll it is in.
   @objc private func checkSoon() {
-    guard !isWaiting, !isMending else { return }
+    guard !isHeld, !isWaiting, !isMending else { return }
     isWaiting = true
     Task { [weak self] in
       self?.isWaiting = false
@@ -82,68 +77,67 @@ final class PinnedHeadingKeeper: NSObject {
   }
 
   private func check() {
-    guard let table, let scroll = table.enclosingScrollView else { return }
+    guard !isHeld, let table, table.floatsGroupRows, let scroll = table.enclosingScrollView,
+      let heading = headingToPin(in: table, scroll)
+    else { return }
     isMending = true
     defer { isMending = false }
-    for repair in Self.repairs {
-      guard let heading = headingToPin(in: table, scroll) else { return }
-      switch repair {
-      case .chooseAnew:
-        table.floatsGroupRows = false
-        table.layoutSubtreeIfNeeded()
-        table.floatsGroupRows = true
-        table.layoutSubtreeIfNeeded()
-      case .comeBackInSteps:
-        if !isHeld { comeBack(to: heading, in: table, scroll) }
-      }
-    }
-  }
-
-  /// Goes to the start of the section and back to the same row, not the same height: rows that
-  /// macOS had only estimated may get their real height on the way.
-  private func comeBack(to heading: Int, in table: NSTableView, _ scroll: NSScrollView) {
     let clip = scroll.contentView
     let place = clip.bounds.origin
-    let row = table.row(at: NSPoint(x: table.bounds.midX, y: max(place.y, 0)))
-    let offset = row >= 0 ? place.y - table.rect(ofRow: row).minY : 0
+    // Back to the same row, not the same height: rows that macOS had only estimated may get
+    // their real height on the way.
+    let row = Self.row(at: place.y, in: table)
+    let offset = row.map { place.y - table.rect(ofRow: $0).minY }
     func move(to y: CGFloat) {
       clip.scroll(to: NSPoint(x: place.x, y: y))
       scroll.reflectScrolledClipView(clip)
       table.layoutSubtreeIfNeeded()
     }
     move(to: table.rect(ofRow: heading).minY - scroll.contentInsets.top)
-    move(to: row >= 0 ? table.rect(ofRow: row).minY + offset : place.y)
+    if let row, let offset {
+      move(to: table.rect(ofRow: row).minY + offset)
+    } else {
+      move(to: place.y)
+    }
   }
 
-  /// The heading that belongs at the top while an older one is there; nil when all is well.
+  /// The heading that belongs at the top while an older or a much later one covers it; nil when
+  /// all is well.
   private func headingToPin(in table: NSTableView, _ scroll: NSScrollView) -> Int? {
-    guard table.floatsGroupRows else { return nil }
     let top = scroll.contentView.bounds.minY + scroll.contentInsets.top
-    let first = table.row(at: NSPoint(x: table.bounds.midX, y: max(top + 1, 0)))
-    guard first >= 0, let current = (0...first).last(where: { Self.isHeading($0, in: table) })
+    let floating = Self.rowViews(in: scroll).filter {
+      $0.isFloating && !$0.isHiddenOrHasHiddenAncestor
+    }
+    guard !floating.isEmpty, let first = Self.row(at: top + 1, in: table),
+      let current = (0...first).last(where: { Self.isHeading($0, in: table) })
     else { return nil }
-    // Several may float while one day follows another. Wrong is one from before the current
-    // section that still covers the top, or one from far below. macOS brings the next heading up
-    // a little early, which is right.
-    var isWrong = false
-    // Looked for among the views: a heading that floats far from its own place may not be among
-    // the rows the list calls available.
-    for view in Self.rowViews(in: scroll) where view.isFloating && !view.isHiddenOrHasHiddenAncestor
-    {
+    let isWrong = floating.contains { view in
       let row = table.row(for: view)
-      let bottom = view.convert(view.bounds, to: table).maxY
-      if row < current ? bottom > top + 1 : table.rect(ofRow: row).minY > top + Self.earliness {
-        isWrong = true
-      }
+      // An older one may float on while it is pushed out. macOS brings the next one to the top
+      // a little early.
+      return row < current
+        ? view.convert(view.bounds, to: table).maxY > top + 1
+        : table.rect(ofRow: row).minY > top + 16
     }
     return isWrong ? current : nil
   }
 
-  private static func rowViews(in view: NSView) -> [NSTableRowView] {
-    ((view as? NSTableRowView).map { [$0] } ?? []) + view.subviews.flatMap(rowViews)
+  /// The last row that starts at or above this height, by the rows' own places. The table's
+  /// `row(at:)` answers with the floating heading at the top, whatever is under it.
+  private static func row(at y: CGFloat, in table: NSTableView) -> Int? {
+    var low = 0
+    var high = table.numberOfRows
+    while low < high {
+      let middle = (low + high) / 2
+      if table.rect(ofRow: middle).minY <= y { low = middle + 1 } else { high = middle }
+    }
+    return low > 0 ? low - 1 : nil
   }
 
-  private static let earliness: CGFloat = 16
+  private static func rowViews(in view: NSView) -> [NSTableRowView] {
+    if let row = view as? NSTableRowView { return [row] }
+    return view.subviews.flatMap(rowViews)
+  }
 
   private static func isHeading(_ row: Int, in table: NSTableView) -> Bool {
     if let outline = table as? NSOutlineView, let item = outline.item(atRow: row) {

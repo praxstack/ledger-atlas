@@ -259,7 +259,8 @@ func mainTable(in window: NSWindow) -> NSTableView? {
 @MainActor
 func placeAtTop(of list: NSTableView) -> (row: Int, offset: CGFloat) {
   let top = list.enclosingScrollView?.contentView.bounds.minY ?? 0
-  let row = list.row(at: NSPoint(x: list.bounds.midX, y: max(top, 0)))
+  // Not `row(at:)`, which answers with the floating heading.
+  let row = (0..<list.numberOfRows).last { list.rect(ofRow: $0).minY <= top } ?? -1
   return (row, row >= 0 ? top - list.rect(ofRow: row).minY : top)
 }
 
@@ -318,11 +319,11 @@ func placeAtTop(of list: NSTableView) -> (row: Int, offset: CGFloat) {
     check("flick \(flick)")
   }
 
-  // Straight from the top to where the next heading already lies under the pinned one, as it did
-  // both times macOS kept the old day.
+  // Straight from the top to just before the next heading. With it 15 to 18 points below the
+  // top, macOS alone keeps the old day.
   let headings = (1..<list.numberOfRows).filter { isHeading($0, in: list) }
   for heading in headings.dropFirst().prefix(4) {
-    for gap in [CGFloat(18), 24, 30, 36] {
+    for gap in [CGFloat(15), 16, 18, 20, 24] {
       jump(scroll, to: 0)
       try await Task.sleep(for: .milliseconds(300))
       let target = list.rect(ofRow: heading).minY - gap - scroll.contentInsets.top
