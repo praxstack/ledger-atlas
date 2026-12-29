@@ -567,6 +567,34 @@ import Testing
   }
 }
 
+/// The second opening was replaced before its turn came, or the lock stopped it. The third must wait
+/// for the first all the same (#318).
+@MainActor
+@Test func anOpeningWaitsForEveryOpeningOfTheSameLedgerBeforeIt() async {
+  let session = LedgerSession(testingScopeStarter: { _ in true })
+  let ledger = URL(fileURLWithPath: "/ledgers/Home.sqlite")
+  let first = await session.waitForTurn(toOpen: ledger)
+  let order = IntBox(0)
+  let later = (1...2).map { place in
+    Task { @MainActor in
+      let turn = await session.waitForTurn(toOpen: ledger)
+      #expect(order.value == place - 1)
+      order.value = place
+      session.endTurn(turn)
+    }
+  }
+  for _ in 0..<20 { await Task.yield() }
+  #expect(order.value == 0)
+  // Another ledger doesn't wait.
+  let other = URL(fileURLWithPath: "/ledgers/Work.sqlite")
+  #expect(!session.isBeingOpened(other))
+  session.endTurn(await session.waitForTurn(toOpen: other))
+  session.endTurn(first)
+  for opening in later { await opening.value }
+  #expect(order.value == 2)
+  #expect(!session.isBeingOpened(ledger))
+}
+
 @MainActor
 @Test func staleAutomaticReopenSuccessCannotOverwriteANewerSelection() async throws {
   try await withFlowDirectory { directory in

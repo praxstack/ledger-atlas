@@ -6,12 +6,20 @@ import UniformTypeIdentifiers
 /// The rows the ledger view shows right now, ready to save as CSV (#170). The ledger view
 /// publishes it while it is in front; File > Export > CSV saves it.
 struct LedgerViewCSV: Sendable {
-  /// "2026-12" or "all-time", for the suggested file name.
+  /// "2026-12", "2026-12-15-to-2027-01-14" or "all-time", for the suggested file name.
   let periodName: String
   /// Which entries the file holds, for the save window.
   let message: String
   /// Builds the file from the view's current period and filter.
   let data: @Sendable () -> Data
+
+  /// "2026-12", or the first and last day of a month that starts on another day than the 1st.
+  static func periodName(_ month: LedgerBrowseMonth) -> String {
+    guard month.startDay > 1, let first = month.dates.first, let last = month.dates.last else {
+      return String(format: "%04d-%02d", month.year, month.month)
+    }
+    return "\(LedgerPeriodStatistics.isoText(first))-to-\(LedgerPeriodStatistics.isoText(last))"
+  }
 
   /// - Parameters:
   ///   - period: "December 2026", or nil for all time.

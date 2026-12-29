@@ -53,6 +53,11 @@ struct GoalRows: View {
       .accessibilityAddTraits(.isHeader)
       .listRowSeparator(.hidden)
       .listRowBackground(Color.clear)
+      // In line with the cards above and below it.
+      .listRowInsets(
+        EdgeInsets(
+          top: LedgerTheme.Space.m, leading: LedgerTheme.Space.m, bottom: LedgerTheme.Space.xs,
+          trailing: LedgerTheme.Space.m))
     ForEach(Array((open + closed).enumerated()), id: \.element.id) { index, goal in
       GoalRow(
         goal: goal, progress: standing[goal.id],
@@ -119,11 +124,17 @@ private struct GoalRow: View {
               .font(LedgerTheme.Typeface.secondary)
               .foregroundStyle(LedgerTheme.inkSecondary)
           }
-          Text(GoalText.detail(progress, formatter: formatter))
-            .font(LedgerTheme.Typeface.caption)
-            .foregroundStyle(progress.isPastTarget && !progress.isReached
-              ? LedgerTheme.negative : LedgerTheme.inkTertiary)
-            .lineLimit(1)
+          // On two lines where one is too narrow, so the months left are never cut off.
+          let detail = GoalText.detail(progress, formatter: formatter)
+          ViewThatFits(in: .horizontal) {
+            Text(detail).lineLimit(1)
+            Text(detail.replacingOccurrences(of: " · ", with: "\n"))
+              .lineLimit(2)
+              .multilineTextAlignment(.trailing)
+          }
+          .font(LedgerTheme.Typeface.caption)
+          .foregroundStyle(progress.isPastTarget && !progress.isReached
+            ? LedgerTheme.negative : LedgerTheme.inkTertiary)
         }
         ZStack {
           LedgerProgressRing(

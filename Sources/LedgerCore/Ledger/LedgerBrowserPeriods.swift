@@ -11,9 +11,10 @@ public struct LedgerBrowseMonthSummary: Equatable, Identifiable, Sendable {
 }
 
 extension LedgerBrowser {
-  /// Every month with matching entries, newest first. The filter's own month and day are left
+  /// Every month with matching entries, newest first, each starting on `startDay`. The filter's own month and day are left
   /// out, so the answer is the same whichever month is on show.
-  public func months(filter: LedgerBrowseFilter = .init()) -> [LedgerBrowseMonthSummary] {
+  public func months(startDay: Int = 1, filter: LedgerBrowseFilter = .init())
+    -> [LedgerBrowseMonthSummary] {
     var filter = filter
     filter.month = nil
     filter.day = nil
@@ -28,7 +29,7 @@ extension LedgerBrowser {
     // Entries are newest first, so each month is one stretch of them.
     for position in counted(mode: .monthly, filter: filter) {
       let entry = entries[position]
-      let month = LedgerBrowseMonth(containing: entry.occurredAt.date)
+      let month = LedgerBrowseMonth(containing: entry.occurredAt.date, startDay: startDay)
       if month != current {
         close()
         current = month
@@ -42,22 +43,22 @@ extension LedgerBrowser {
     return result
   }
 
-  /// What the month before `month` came to, for "more than last month": up to the same day of
-  /// that month when `day` is given, because half a month can't be compared with a whole one.
+  /// What the month before `month` came to, for "more than last month": up to the same day a
+  /// calendar month earlier when `today` is given, because half a month can't be compared with a
+  /// whole one.
   public func totalsOfMonth(
-    before month: LedgerBrowseMonth, throughDay day: Int? = nil, filter: LedgerBrowseFilter = .init()
+    before month: LedgerBrowseMonth, through today: SourceLocalDate? = nil, filter: LedgerBrowseFilter = .init()
   ) -> [LedgerBrowseTotal] {
-    let previous =
-      month.month == 1
-      ? LedgerBrowseMonth(year: month.year - 1, month: 12)
-      : LedgerBrowseMonth(year: month.year, month: month.month - 1)
+    let previous = month.moved(by: -1)
     var filter = filter
     filter.day = nil
     filter.month = previous
-    filter.through = day.flatMap { day in
-      let last = LedgerSchedule.daysInMonth(year: previous.year, month: previous.month)
-      return try? SourceLocalDate(
-        year: previous.year, month: previous.month, day: min(day, last))
+    filter.through = today.flatMap { today in
+      let earlier = LedgerBrowseMonth(containing: today).moved(by: -1).dates
+      let same = earlier.isEmpty ? nil : earlier[min(today.day, earlier.count) - 1]
+      // On the first day of a month that starts late, such as 28 February for the 31st, the same
+      // day a month earlier is still before that month began.
+      return [same, previous.dates.first].compactMap { $0 }.max()
     }
     return totals(mode: .daily, filter: filter)
   }

@@ -14,7 +14,7 @@ package enum ImportReviewWording {
     case imported
     /// A backup was read, and this came of it.
     case verdict(ImportReviewSummary.Decision)
-    /// A backup is being read. There is no verdict until it ends.
+    /// A backup is being read, so there is no verdict yet, or an approved one is being written.
     case working(LedgerJourney.BackgroundWork)
     /// No backup was read yet, or reading it stopped with a reason of its own.
     case nothing
@@ -25,6 +25,9 @@ package enum ImportReviewWording {
   package static func status(
     of summary: ImportReviewSummary, imported: Bool, work: LedgerJourney.BackgroundWork?
   ) -> Status {
+    // Once approved, the backup is no longer waiting: "Ready to import" stayed on screen while the
+    // ledger was being updated (#318).
+    if let work, work.writesApprovedImport { return .working(work) }
     if imported { return .imported }
     if summary != .awaitingSyntheticMetadata { return .verdict(summary.decision) }
     return work.map(Status.working) ?? .nothing
@@ -63,16 +66,37 @@ package enum ImportReviewWording {
   package static let timeZoneHelp =
     "The time zone your phone was in when you used Money Manager. It decides which day and time each entry falls on, and can't be changed after the import."
 
-  package static func timeZoneMismatch(days moved: Int, of entries: Int, fitting: [String])
-    -> String
-  {
-    let start =
-      "In this time zone \(moved.formatted()) of \(entries.formatted()) entries would move to another day, so nothing was imported."
-    guard !fitting.isEmpty else {
-      return start
-        + " No single time zone fits every entry, which happens when the phone was used in more than one. Ledger Atlas can't import such a backup yet."
+  package static func daysInNoTimeZone(_ impossible: Int, of entries: Int) -> String {
+    "\(impossible.formatted()) of \(entries.formatted()) entries have a date on the phone that doesn't belong to their time in any time zone, so nothing was imported. In Money Manager, set the date of those entries again, then make a new backup."
+  }
+
+  /// Another time zone fits more entries than the chosen one. After a trip that can happen with the
+  /// right zone too, so it is a question.
+  package static func keepTimeZoneQuestion(
+    _ zone: String, better: MoneyManagerV19AdapterError.BetterTimeZones
+  ) -> String {
+    "\(fit(better, in: zone)) Choose the one the phone was in most of the time. Entries made elsewhere keep the day the phone shows. This can't be changed after the import."
+  }
+
+  package static func otherTimeZonesFitMore(
+    _ better: MoneyManagerV19AdapterError.BetterTimeZones
+  ) -> String {
+    "Nothing was imported. \(fit(better, in: "the chosen time zone")) Choose the time zone the phone was in most of the time, then choose the backup again."
+  }
+
+  private static func fit(
+    _ better: MoneyManagerV19AdapterError.BetterTimeZones, in zone: String
+  ) -> String {
+    "\(better.fitting.formatted()) of \(better.entries.formatted()) entries have the phone's day in \(zone), and \(better.fittingThose.formatted()) in \(better.zones.formatted(.list(type: .or)))."
+  }
+
+  /// Asked before an import that needs more memory than this Mac can well spare.
+  package static func largeImport(entries: Int, bytes: UInt64, physicalMemory: UInt64) -> String {
+    func size(_ bytes: UInt64) -> String {
+      ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .memory)
     }
-    return start + " This backup fits \(fitting.formatted(.list(type: .or))). Choose it, then choose the backup again."
+    return
+      "This backup has \(entries.formatted()) entries. Importing them can need about \(size(bytes)) of memory, and this Mac has \(size(physicalMemory)). The Mac may be very slow until it is done, or macOS may stop the import. Close other apps first. Nothing is saved until you approve the import."
   }
 
   package struct Row: Equatable, Sendable {
@@ -107,7 +131,9 @@ package enum ImportReviewWording {
     rows.append(
       Row(
         label: "Time zone", value: timeZone,
-        detail: "Every entry keeps the day it has on the phone."))
+        detail: contents.awayCount == 0
+          ? "Every entry keeps the day it has on the phone."
+          : "Every entry keeps the day it has on the phone. \(contents.awayCount.formatted()) of them \(contents.awayCount == 1 ? "was" : "were") made in another time zone."))
     return rows
   }
 }

@@ -5,21 +5,51 @@ public enum LedgerBrowseMode: String, CaseIterable, Sendable {
   case daily, calendar, monthly, total, note
 }
 
-/// One calendar month, the period Transactions shows.
+/// One month, the period Transactions shows: a calendar month, or the month from `startDay` on when
+/// the person's months start on another day (the setting "Month starts on day").
 public struct LedgerBrowseMonth: Equatable, Hashable, Comparable, Sendable {
+  /// The calendar month it starts in.
   public let year: Int
   public let month: Int
+  /// 1…31. In a calendar month shorter than this it starts on that month's last day.
+  public let startDay: Int
 
-  public init(year: Int, month: Int) {
+  public init(year: Int, month: Int, startDay: Int = 1) {
     self.year = year
     self.month = month
+    self.startDay = min(max(startDay, 1), 31)
   }
 
-  public init(containing date: SourceLocalDate) {
-    self.init(year: date.year, month: date.month)
+  public init(containing date: SourceLocalDate, startDay: Int = 1) {
+    let own = Self(year: date.year, month: date.month, startDay: startDay)
+    self = date.day >= own.firstDay ? own : own.moved(by: -1)
   }
 
-  public func contains(_ date: SourceLocalDate) -> Bool { date.year == year && date.month == month }
+  public func contains(_ date: SourceLocalDate) -> Bool {
+    Self(containing: date, startDay: startDay) == self
+  }
+
+  /// The month `offset` months away, starting on the same day.
+  public func moved(by offset: Int) -> Self {
+    let index = year * 12 + (month - 1) + offset
+    let place = (index % 12 + 12) % 12
+    return Self(year: (index - place) / 12, month: place + 1, startDay: startDay)
+  }
+
+  /// Its days in order. Empty outside the dates a ledger can hold.
+  public var dates: [SourceLocalDate] {
+    guard (1...12).contains(month) else { return [] }
+    let next = moved(by: 1)
+    let own = (firstDay...LedgerSchedule.daysInMonth(year: year, month: month))
+      .compactMap { try? SourceLocalDate(year: year, month: month, day: $0) }
+    return own
+      + (1..<next.firstDay).compactMap {
+        try? SourceLocalDate(year: next.year, month: next.month, day: $0)
+      }
+  }
+
+  /// The day of the calendar month it starts on.
+  private var firstDay: Int { min(startDay, LedgerSchedule.daysInMonth(year: year, month: month)) }
 
   public static func < (lhs: Self, rhs: Self) -> Bool {
     (lhs.year, lhs.month) < (rhs.year, rhs.month)
@@ -33,7 +63,7 @@ public struct LedgerBrowseFilter: Equatable, Sendable {
   public var categoryID: String?
   public var kinds: Set<LedgerTransactionKind>
   public var includesClosed: Bool
-  /// A calendar day picked by the person; only that day's entries match.
+  /// A day picked by the person; only that day's entries match.
   public var day: SourceLocalDate?
   /// The month on show; only its entries match. It is where the person is looking, not a filter
   /// they set, so it does not count as active.
@@ -420,7 +450,7 @@ public struct LedgerBrowser: Sendable {
   }
 
   /// One row per day of the month that has matching entries.
-  public func calendar(year: Int, month: Int, filter: LedgerBrowseFilter = .init())
+  public func calendar(_ month: LedgerBrowseMonth, filter: LedgerBrowseFilter = .init())
     -> [LedgerBrowseDay]
   {
     var dayFilter = filter
@@ -431,7 +461,7 @@ public struct LedgerBrowser: Sendable {
     for position in counted(mode: .calendar, filter: dayFilter) {
       let entry = entries[position]
       let date = entry.occurredAt.date
-      guard date.year == year, date.month == month else { continue }
+      guard month.contains(date) else { continue }
       var day = byDay[date] ?? (0, TotalsAccumulator())
       // A split purchase is one entry on its day, however many lines it has.
       if entry.splitPurchaseID.map({ purchases.insert($0).inserted }) ?? true { day.count += 1 }

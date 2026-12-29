@@ -190,8 +190,13 @@ public struct LedgerDisplayFormatter: Sendable {
     return symbols.indices.contains(weekday - 1) ? symbols[weekday - 1] : ""
   }
 
+  /// "November 2026", or the first and last day of a month that starts on another day than the 1st,
+  /// as Insights names it.
   public func monthTitle(_ month: LedgerBrowseMonth) -> String {
-    (try? SourceLocalDate(year: month.year, month: month.month, day: 1)).map(monthTitle)
+    if month.startDay > 1, let first = month.dates.first, let last = month.dates.last {
+      return "\(date(first)) – \(date(last))"
+    }
+    return (try? SourceLocalDate(year: month.year, month: month.month, day: 1)).map(monthTitle)
       ?? "\(month.month)/\(month.year)"
   }
 
