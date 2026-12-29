@@ -349,7 +349,7 @@ struct LedgerFilesCard: View {
     if let text = scroll.documentView as? NSTextView {
       text.string = list
       text.isEditable = false
-      text.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+      text.font = .preferredFont(forTextStyle: .subheadline)
       text.textColor = .labelColor
       text.setAccessibilityLabel("Ledgers to move to the Trash")
     }
