@@ -757,7 +757,8 @@ public struct LedgerAtlasRootView: View {
   }
 
   private func performLedgerSelection(
-    _ operation: LedgerLifecycleOperation, url: URL?, removingCopyIfRefused: Bool = false
+    _ operation: LedgerLifecycleOperation, url: URL?, removingCopyIfRefused: Bool = false,
+    upgradeAgreed: Bool = false
   ) {
     guard !appLock.isLocked, let url else { return }
     // Asked again for the ledger already being opened: the opening under way is the answer.
@@ -777,7 +778,7 @@ public struct LedgerAtlasRootView: View {
         operation, url: url, bookmarkStore: bookmarkStore,
         widgetPublisher: widgetProjectionPublisher, journey: journey, session: session,
         scopeStarter: scopeStarter, scopeStopper: scopeStopper,
-        confirmUpgrade: { Self.confirmUpgrade(of: $0, size: $1) },
+        confirmUpgrade: { upgradeAgreed ? true : Self.confirmUpgrade(of: $0, size: $1) },
         isCurrent: { !appLock.isLocked && lifecycleGeneration == generation })
       if removingCopyIfRefused, Self.shouldRemoveRefusedCopy(outcome) {
         LedgerLocations.removeLedgerFiles(at: url)
@@ -797,7 +798,8 @@ public struct LedgerAtlasRootView: View {
         selection = productSettings.startScreen
       } else if outcome.needsRecoveryKey {
         ledgerAwaitingKey = url
-        await addRecoveryKey(removingCopyIfRefused: removingCopyIfRefused)
+        await addRecoveryKey(
+          removingCopyIfRefused: removingCopyIfRefused, upgradeAgreed: upgradeAgreed)
       } else if outcome.failure == .recoveryImageExists, clearOldRecoveryCopy(of: url) {
         performLedgerSelection(.open, url: url)
       }
@@ -807,7 +809,9 @@ public struct LedgerAtlasRootView: View {
   /// Asks for the recovery key of the ledger that couldn't be opened without it, and opens that
   /// ledger once the key is added. Cancelling keeps the ledger; the closed screen offers this
   /// again, also when the saved ledger couldn't reopen at launch (#225).
-  private func addRecoveryKey(removingCopyIfRefused: Bool = false) async {
+  private func addRecoveryKey(
+    removingCopyIfRefused: Bool = false, upgradeAgreed: Bool = false
+  ) async {
     guard !appLock.isLocked, let url = ledgerAwaitingKey else { return }
     let mismatch = lifecycleMessage == Self.receiptKeyMismatchExplanation
     guard let key = chooseRecoveryKey(replacingStoredKey: mismatch) else { return }
@@ -823,7 +827,8 @@ public struct LedgerAtlasRootView: View {
       guard lifecycleGeneration == generation else { return }
     }
     guard recoveryKeyInstalled(installed) else { return }
-    performLedgerSelection(.open, url: url, removingCopyIfRefused: removingCopyIfRefused)
+    performLedgerSelection(
+      .open, url: url, removingCopyIfRefused: removingCopyIfRefused, upgradeAgreed: upgradeAgreed)
   }
 
   /// Other ledgers in app storage may have been made from the same backup and then share the
@@ -1489,6 +1494,14 @@ public struct LedgerAtlasRootView: View {
         guard let installed, recoveryKeyInstalled(installed) else { return }
         contents = try await journey.checkBackupInBackground(source)
       }
+    } catch LedgerStore.Error.schemaMismatch {
+      let size = await Task.detached { LedgerStoreLifecycle.sizeIfUpgradeNeeded(at: source) }.value
+      guard let size else {
+        journey.recordFailure(Self.backupPreviewFailureMessage(for: LedgerStore.Error.schemaMismatch))
+        return
+      }
+      await restoreOlderBackup(from: source, size: size)
+      return
     } catch {
       journey.recordFailure(Self.backupPreviewFailureMessage(for: error))
       return
@@ -1518,6 +1531,41 @@ public struct LedgerAtlasRootView: View {
       lifecycleMessage = "Backup restored as a new ledger."
     } catch {
       journey.recordFailure("The backup could not be restored without replacing existing data.")
+    }
+  }
+
+  /// A backup from an earlier version is copied into app storage, and the copy is upgraded as it
+  /// opens, the way Open Ledger does it. The question here covers that upgrade, so it isn't asked
+  /// again.
+  private func restoreOlderBackup(from source: URL, size: UInt64) async {
+    switch chooseRestoreMode(
+      title: "Restore this backup?", contents: LedgerUpgradeWording.olderBackup(size: size))
+    {
+    case .cancel: return
+    case .merge:
+      await mergeBackup(from: source)
+      return
+    case .replace: break
+    }
+    guard let directory = try? LedgerLocations.ledgersDirectory() else {
+      journey.recordFailure("Ledger Atlas could not prepare its ledger storage.")
+      return
+    }
+    do {
+      let copy = try await journey.workOnFile("Copying the backup…") {
+        try LedgerLocations.importCopy(
+          of: source, into: directory,
+          named: source.deletingPathExtension().lastPathComponent + " restored")
+      }
+      // Locked or closed meanwhile: the copy stays in app storage, where Open Ledger finds it.
+      guard let copy else { return }
+      performLedgerSelection(
+        .open, url: copy, removingCopyIfRefused: true, upgradeAgreed: true)
+    } catch is LedgerLocations.UnfinishedSave {
+      journey.recordFailure(LedgerUpgradeWording.unfinishedSave(source))
+    } catch {
+      journey.recordFailure(
+        "The backup could not be copied into Ledger Atlas. The original is unchanged.")
     }
   }
 
@@ -1855,7 +1903,7 @@ public struct LedgerAtlasRootView: View {
   package static func backupPreviewFailureMessage(for error: any Swift.Error) -> String {
     if error as? LedgerStore.Error == .schemaMismatch {
       return
-        "This backup was saved by a different version of Ledger Atlas. Choose Open Ledger and pick it instead: a copy is opened and the backup stays unchanged."
+        "This backup was saved by a version of Ledger Atlas that this one can't read. If it was a newer version, update the app, then restore it again. The backup stays unchanged."
     }
     return LedgerJourney.failureMessage(
       for: error, otherwise: "The selected backup could not be validated.")

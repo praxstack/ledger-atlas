@@ -1476,7 +1476,7 @@ private enum FlowTestError: Error { case sqlite, injected }
       == "Backup could not be saved. The disk is full. Free some space, then try again.")
   #expect(
     LedgerAtlasRootView.backupPreviewFailureMessage(for: LedgerStore.Error.schemaMismatch)
-      .contains("a different version of Ledger Atlas"))
+      .contains("If it was a newer version, update the app"))
   let failures: [LedgerStoreLifecycle.Error] = [.busy, .storageFull, .ioFailure(code: 778)]
   for failure in failures {
     let message = LedgerAtlasRootView.lifecycleFailureMessage(.open, failure)

@@ -138,7 +138,8 @@ On the **Backup** screen:
   Use this for regular backups and before big changes.
 - **Restore backup…** shows what the backup holds, then builds a new ledger from it. With a
   ledger open you choose **Replace open ledger** or **Merge into open ledger…**. Either way the
-  current ledger file is kept, so you can go back to it.
+  current ledger file is kept, so you can go back to it. A backup saved by an earlier version works
+  too: a copy of it is upgraded first, and the backup itself never changes.
 - Backups are not encrypted in v1. Store them somewhere private.
 
 ### Moving to another Mac

@@ -23,6 +23,17 @@ package enum LedgerUpgradeWording {
       """
   }
 
+  /// Said when a backup from an earlier version is restored: the copy, then its upgrade.
+  package static func olderBackup(size: UInt64) -> String {
+    let needed = LedgerStoreLifecycle.upgradeSpace(ledgerBytes: size)
+      .addingReportingOverflow(size)
+    let bytes = ByteCountFormatter.string(
+      fromByteCount: Int64(clamping: needed.overflow ? .max : needed.partialValue),
+      countStyle: .file)
+    return
+      "This backup was saved by an earlier version of Ledger Atlas. A copy of it is upgraded to this version's format, and the original backup stays unchanged. That needs up to \(bytes) of free space, and a large ledger can take a few minutes."
+  }
+
   package static let importMustWait =
     "Import the backup once the ledger has opened. Nothing was imported."
 

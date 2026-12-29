@@ -145,6 +145,16 @@ public enum LedgerStoreLifecycle {
     return UInt64(max(value.st_size, 0))
   }
 
+  /// Whether a ledger from an earlier version holds an import. Nothing else is judged.
+  package static func holdsImportedHistory(at url: URL) -> Bool {
+    let descriptor = Darwin.open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+    guard descriptor >= 0 else { return false }
+    defer { Darwin.close(descriptor) }
+    guard let database = try? openReadOnlyDatabase(descriptor) else { return false }
+    defer { sqlite3_close(database) }
+    return scalarInt(database, "SELECT EXISTS(SELECT 1 FROM import_receipt)") == 1
+  }
+
   /// The free space an upgrade of a ledger this size asks for at most: the recovery copy, the
   /// finished replacement, and the scratch copy that is packed and compared with it before the
   /// swap. Packing writes the scratch copy out twice.

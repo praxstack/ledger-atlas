@@ -1667,12 +1667,16 @@ public final class LedgerJourney {
   }
 
   /// Reads a backup the person picked as a package: either an exact SQLite backup or a
-  /// portable package file. Nothing is written.
+  /// portable package file. The picked file is never changed; a backup from an earlier version
+  /// is read from an upgraded copy, which is deleted again.
   nonisolated public static func incomingPackage(from source: URL) throws
     -> (manifest: LedgerExportManifest, payload: Data)
   {
     if let store = try? LedgerStore.openReadOnly(at: source) {
       return try LedgerApplication(store: store).exportPackage()
+    }
+    if LedgerStoreLifecycle.sizeIfUpgradeNeeded(at: source) != nil {
+      return try packageOfOlderBackup(at: source)
     }
     let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
     guard values.isRegularFile == true, values.isSymbolicLink != true else {
@@ -1684,6 +1688,21 @@ public final class LedgerJourney {
     } catch {
       throw LedgerApplication.Error.invalidCommand
     }
+  }
+
+  nonisolated private static func packageOfOlderBackup(at source: URL) throws
+    -> (manifest: LedgerExportManifest, payload: Data)
+  {
+    // A merge refuses imported history. Say so before minutes of upgrading.
+    guard !LedgerStoreLifecycle.holdsImportedHistory(at: source) else {
+      throw LedgerMergeError.importedHistory
+    }
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "ledger-atlas-older-backup-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let copy = try LedgerLocations.importCopy(of: source, into: folder)
+    return try LedgerApplication(store: LedgerStoreLifecycle.open(at: copy).store).exportPackage()
   }
 
   /// What merging `incoming` into the open ledger would add. Nothing is written.

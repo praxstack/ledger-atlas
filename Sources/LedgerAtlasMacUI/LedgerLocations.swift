@@ -254,7 +254,9 @@ package enum LedgerLocations {
   ///
   /// The copy gets its own name only once it is complete. One cut short by a full disk or an
   /// unplugged drive is removed; one cut short by a crash is removed by the next copy.
-  package static func importCopy(of source: URL, into directory: URL) throws -> URL {
+  package static func importCopy(
+    of source: URL, into directory: URL, named name: String? = nil
+  ) throws -> URL {
     let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
     for name in names where name.hasPrefix(copyInProgressPrefix) {
       try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
@@ -271,7 +273,7 @@ package enum LedgerLocations {
       return try publishImport(
         copy,
         as: availableURL(
-          named: source.deletingPathExtension().lastPathComponent, in: directory))
+          named: name ?? source.deletingPathExtension().lastPathComponent, in: directory))
     } catch {
       try? FileManager.default.removeItem(at: copy)
       throw error
