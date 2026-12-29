@@ -213,10 +213,7 @@ struct TransactionPeriodHeader: View {
         let slot = proxy.size.width / CGFloat(max(shares.count, 1))
         HStack(alignment: .bottom, spacing: 0) {
           ForEach(Array(shares.enumerated()), id: \.offset) { index, share in
-            UnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2)
-              .fill(colour(of: dates[index]))
-              .frame(width: max(2, slot - 3), height: max(2, proxy.size.height * share))
-              .frame(width: slot)
+            bar(dates[index], share: share, slot: slot, height: proxy.size.height)
           }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
@@ -240,27 +237,29 @@ struct TransactionPeriodHeader: View {
         .monospacedDigit()
         .foregroundStyle(LedgerTheme.inkSecondary)
         .lineLimit(1)
+        .accessibilityHidden(true)
     }
-    .accessibilityElement(children: .ignore)
+    .accessibilityElement(children: .contain)
     .accessibilityLabel("Spending by day")
-    .accessibilityChildren { spokenDays(dates) }
   }
 
-  /// The bars for VoiceOver: a button for each day with entries, where its bar is.
-  private func spokenDays(_ dates: [SourceLocalDate]) -> some View {
-    HStack(spacing: 0) {
-      ForEach(dates, id: \.self) { date in
-        if let day = days.first(where: { $0.date == date }) {
-          Button(spoken(day)) { pick(day.date) }
-            .accessibilityAddTraits(selectedDay == day.date ? .isSelected : [])
-            .accessibilityHint(
-              selectedDay == day.date ? "Shows the whole month." : "Shows only this day.")
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-          Color.clear.accessibilityHidden(true)
-        }
-      }
-    }
+  /// One day's bar, over the whole height the bars have. A day with entries is a button for
+  /// VoiceOver; the mouse is read by all bars together, so the gaps between them count too.
+  private func bar(_ date: SourceLocalDate, share: Double, slot: CGFloat, height: CGFloat)
+    -> some View
+  {
+    let day = days.first { $0.date == date }
+    let isSelected = selectedDay == date
+    return UnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2)
+      .fill(colour(of: date))
+      .frame(width: max(2, slot - 3), height: max(2, height * share))
+      .frame(width: slot, height: height, alignment: .bottom)
+      .accessibilityElement()
+      .accessibilityLabel(day.map(spoken) ?? "")
+      .accessibilityHint(isSelected ? "Shows the whole month." : "Shows only this day.")
+      .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+      .accessibilityAction { pick(date) }
+      .accessibilityHidden(day == nil)
   }
 
   private func pick(_ date: SourceLocalDate) {
