@@ -59,12 +59,13 @@ enum LedgerWebPages {
   {
     let model = try OverviewModel(snapshot: snapshot, today: context.today, rule: context.rule)
     let format = context.formatter
+    let worth = format.parts(model.netWorth)
     return LedgerWebOverview(
       header: context.header,
-      netWorth: LedgerWebAmount(
-        format.parts(model.netWorth).text, tone: model.netWorth.amount.isNegative ? .negative : .plain),
+      netWorth: LedgerWebAmount(worth.text, tone: worth.sign == .minus ? .negative : .plain),
       netWorthChange: model.monthChange.map {
-        LedgerWebAmount(format.parts($0, sign: .always).text, tone: $0.amount.isPositive ? .positive : .plain)
+        let change = format.parts($0, sign: .always)
+        return LedgerWebAmount(change.text, tone: change.sign == .plus ? .positive : .plain)
       },
       monthTitle: model.month.title(format),
       month: cashFlow(model.month.statistics, context),
@@ -101,7 +102,8 @@ enum LedgerWebPages {
       guard date >= period.start, date < period.end else { continue }
       if let account, !draft.effects.contains(where: { $0.accountID == account }) { continue }
       if let needle, !needle.isEmpty {
-        let haystack = ([draft.note, draft.reportCategoryID.flatMap { categoryNames[$0] }]
+        let purchaseNote = draft.sourceLiterals.first { $0.field == "split.note" }?.literal
+        let haystack = ([draft.note, purchaseNote, draft.reportCategoryID.flatMap { categoryNames[$0] }]
           + draft.effects.map { accountNames[$0.accountID] })
           .compactMap { $0 }.joined(separator: " ")
           .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: context.settings.locale)
@@ -227,15 +229,15 @@ enum LedgerWebPages {
   private static func cashFlow(_ statistics: LedgerPeriodStatistics, _ context: Context) -> LedgerWebCashFlow {
     let unit = statistics.unitCode
     let format = context.formatter
-    func money(_ value: ExactDecimal, sign: LedgerDisplayFormatter.SignStyle) -> String {
-      (try? CurrencyAmount(unitCode: unit, amount: value)).map { format.parts($0, sign: sign).text } ?? ""
+    let net = (try? CurrencyAmount(unitCode: unit, amount: statistics.net)).map {
+      format.parts($0, sign: .always)
     }
     return LedgerWebCashFlow(
-      income: LedgerWebAmount(money(statistics.income, sign: .never), tone: .positive),
-      expense: LedgerWebAmount(money(statistics.expense, sign: .never)),
+      income: LedgerWebAmount(amountText(statistics.income, unit: unit, context), tone: .positive),
+      expense: LedgerWebAmount(amountText(statistics.expense, unit: unit, context)),
       net: LedgerWebAmount(
-        money(statistics.net, sign: .always),
-        tone: statistics.net.isNegative ? .negative : (statistics.net.isPositive ? .positive : .plain)))
+        net?.text ?? "",
+        tone: net?.sign == .minus ? .negative : (net?.sign == .plus ? .positive : .plain)))
   }
 
   private static func accountGroups(_ snapshot: LedgerStore.LedgerReadSnapshot, _ context: Context) throws
@@ -246,12 +248,10 @@ enum LedgerWebPages {
     let visible = snapshot.accounts.filter { $0.lifecycle == .active && !$0.hidden }
     func rows(_ accounts: [LedgerAccount]) -> [LedgerWebAccount] {
       AccountsView.sortedAccounts(accounts).map { account in
-        let balance = sheet.balances[account.id]
+        let balance = sheet.balances[account.id].map { context.formatter.parts($0) }
         return LedgerWebAccount(
           id: account.id, name: account.name,
-          balance: LedgerWebAmount(
-            balance.map { context.formatter.parts($0).text } ?? "",
-            tone: balance?.amount.isNegative == true ? .negative : .plain))
+          balance: LedgerWebAmount(balance?.text ?? "", tone: balance?.sign == .minus ? .negative : .plain))
       }
     }
     let activeGroups = AccountsView.sortedGroups(snapshot.accountGroups.filter { $0.lifecycle == .active })

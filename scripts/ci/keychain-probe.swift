@@ -1,14 +1,18 @@
 // Keychain probe. Built optimized (no DEBUG) and ad-hoc signed with the app's sandbox and
 // app-group entitlements, like the shipped DMG. It reports what the Keychain allows for the
 // receipt trust key (synchronizable first, as LedgerReceiptTrust does) and the app-lock item.
-// Mode "write" creates items; mode "read" only reads, for a second, differently signed build.
+// The first build adds the items and removes them after the second build reads them.
 import Foundation
 import Security
 
-let mode = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "write"
+guard ProcessInfo.processInfo.environment["LEDGER_ATLAS_TEST_KEYCHAIN"] == "1",
+  CommandLine.arguments.count == 4, let runID = UUID(uuidString: CommandLine.arguments[3])
+else { exit(1) }
+
+let mode = CommandLine.arguments[1]
 // Each signing family gets its own items, so one family's items never answer the other's reads.
-let family = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : "adhoc"
-let service = "com.praxstack.ledger-atlas.keychain-probe.\(family)"
+let family = CommandLine.arguments[2]
+let service = "com.praxstack.ledger-atlas.keychain-probe.\(family).\(runID.uuidString)"
 var rows: [String] = []
 
 func name(_ status: OSStatus) -> String {
@@ -56,6 +60,17 @@ if mode == "write" {
   row("read device-only", read("local", synchronizable: nil))
   row("read device-only, synchronizable any", read("local", synchronizable: kSecAttrSynchronizableAny))
   row("add device-only, data protection keychain", add("dp", synchronizable: nil, dataProtection: true))
+} else if mode == "remove" {
+  for account in ["sync", "local", "dp"] {
+    var query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service,
+      kSecAttrAccount as String: account,
+    ]
+    if account == "sync" { query[kSecAttrSynchronizable as String] = true }
+    if account == "dp" { query[kSecUseDataProtectionKeychain as String] = true }
+    row("remove \(account)", SecItemDelete(query as CFDictionary))
+  }
 } else {
   row("read synchronizable (other build)", read("sync", synchronizable: true))
   row("read device-only (other build)", read("local", synchronizable: nil))

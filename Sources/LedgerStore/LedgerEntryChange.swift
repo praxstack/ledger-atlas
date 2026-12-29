@@ -10,9 +10,23 @@ public struct LedgerEntryChange: Equatable, Sendable {
     public let draft: LedgerTransactionDraft
     public let tags: LedgerTagLinks
 
-    /// The same, filed where its category was merged into since.
-    func followingMerges(in snapshot: LedgerStore.LedgerReadSnapshot) throws -> State {
-      State(draft: try LedgerStore.followingMerges(draft, in: snapshot), tags: tags)
+    /// A closed entry can still name an earlier category in a chain of merges.
+    func matches(_ current: State, in snapshot: LedgerStore.LedgerReadSnapshot) throws -> Bool {
+      if self == current { return true }
+      guard tags == current.tags, let target = current.draft.reportCategoryID,
+        var id = draft.reportCategoryID, id != target
+      else { return false }
+      var seen: Set<String> = []
+      while seen.insert(id).inserted,
+        let category = snapshot.categories.first(where: { $0.id == id }),
+        category.isMergedAway, let parent = category.parentID
+      {
+        if parent == target {
+          return try LedgerBulkEditPlan.correctedDraft(draft, categoryID: target) == current.draft
+        }
+        id = parent
+      }
+      return false
     }
   }
 
@@ -21,9 +35,10 @@ public struct LedgerEntryChange: Equatable, Sendable {
     /// What the entry said, or nil where it was closed or did not exist yet.
     public let before: State?
     public let after: State?
-    /// What the entry was closed with, when that isn't what it said before: a line that made way
-    /// for the first one of its split.
-    var closedAs: LedgerTransactionDraft?
+    /// A removed line can change places or trade entries with the first line.
+    let closedAs: State?
+    /// Adding IDs to the lines of an older split did not split a whole entry.
+    let madeSplit: Bool
   }
 
   public let entries: [Entry]
@@ -31,7 +46,11 @@ public struct LedgerEntryChange: Equatable, Sendable {
   /// The change that leads back.
   public var reversed: LedgerEntryChange {
     LedgerEntryChange(
-      entries: entries.map { .init(transactionID: $0.transactionID, before: $0.after, after: $0.before, closedAs: $0.closedAs) })
+      entries: entries.map {
+        .init(
+          transactionID: $0.transactionID, before: $0.after, after: $0.before,
+          closedAs: $0.closedAs, madeSplit: $0.madeSplit)
+      })
   }
 
   /// What differs between two readings of one ledger. Nil when no entry changed, or when the
@@ -41,18 +60,22 @@ public struct LedgerEntryChange: Equatable, Sendable {
     _ old: LedgerStore.LedgerReadSnapshot, _ new: LedgerStore.LedgerReadSnapshot
   ) throws -> LedgerEntryChange? {
     let before = Dictionary(
-      old.transactions.map { ($0.id, $0.currentRevision) }, uniquingKeysWith: { first, _ in first })
+      old.transactions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     var entries: [Entry] = []
     for transaction in new.transactions {
-      let (was, now) = (before[transaction.id], transaction.currentRevision)
+      let previous = before[transaction.id]
+      let (was, now) = (previous?.currentRevision, transaction.currentRevision)
       guard was?.id != now.id else { continue }
-      let entry = Entry(
-        transactionID: transaction.id, before: try was.flatMap { try state(of: $0, in: old) },
-        after: try state(of: now, in: new),
-        closedAs: now.lifecycle == .tombstoned && was?.lifecycle == .active
-          && (was?.draft.effects != now.draft.effects
-            || lineID(was?.draft) != lineID(now.draft)) ? now.draft : nil)
-      if entry.before != entry.after { entries.append(entry) }
+      let earlier = try was.map { try contents(of: $0, in: old) }
+      let later = try contents(of: now, in: new)
+      let from = was?.lifecycle == .active ? earlier : nil
+      let to = now.lifecycle == .active ? later : nil
+      guard from != to else { continue }
+      let closed = to == nil ? later : (from == nil ? earlier : nil)
+      entries.append(
+        Entry(
+          transactionID: transaction.id, before: from, after: to, closedAs: closed,
+          madeSplit: now.draft.isSplitLineDraft && previous.map(LedgerEntryEdit.isSplitLine) == false))
     }
     guard !entries.isEmpty, old.installmentPlans == new.installmentPlans else { return nil }
     // Merging a category closes it, and entries can't go back to a closed one.
@@ -62,14 +85,16 @@ public struct LedgerEntryChange: Equatable, Sendable {
     return LedgerEntryChange(entries: entries)
   }
 
-  private static func lineID(_ draft: LedgerTransactionDraft?) -> String? {
-    draft?.sourceLiterals.first { $0.field == "split.lineID" }?.literal
-  }
-
   static func state(
     of revision: LedgerTransactionRevision, in snapshot: LedgerStore.LedgerReadSnapshot
   ) throws -> State? {
     guard revision.lifecycle == .active else { return nil }
+    return try contents(of: revision, in: snapshot)
+  }
+
+  fileprivate static func contents(
+    of revision: LedgerTransactionRevision, in snapshot: LedgerStore.LedgerReadSnapshot
+  ) throws -> State {
     return State(
       draft: try LedgerStore.withoutImportMarkers(revision.draft).markedWholeAgain(false),
       tags: snapshot.revisionTags[revision.id] ?? .empty)
@@ -105,50 +130,37 @@ extension LedgerApplication {
     let current = Dictionary(
       snapshot.transactions.map { ($0.id, $0.currentRevision) },
       uniquingKeysWith: { first, _ in first })
-    let history = Dictionary(
-      snapshot.revisionHistory.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     var steps: [LedgerStore.EntryStep] = []
     var moved = 0
     for entry in change.entries {
-      let now = try current[entry.transactionID].flatMap {
-        try LedgerEntryChange.state(of: $0, in: snapshot)
-      }
-      let expected = try [entry.after, entry.after?.followingMerges(in: snapshot)]
-      guard let revision = current[entry.transactionID], expected.contains(now) else {
+      // Check the actual closing revision. Its predecessor may be a later restore.
+      // Undoing an addition closes it with the contents it was added with.
+      guard let revision = current[entry.transactionID],
+        (revision.lifecycle == .active) == (entry.after != nil),
+        let expected = entry.after ?? entry.closedAs ?? entry.before,
+        try expected.matches(LedgerEntryChange.contents(of: revision, in: snapshot), in: snapshot)
+      else {
         moved += 1
         continue
       }
       guard let before = entry.before else {
-        if entry.after != nil {
-          steps.append(
-            .close(
-              .init(
-                transactionID: entry.transactionID, expectedCurrentRevisionID: revision.id,
-                createdAt: createdAt, draft: entry.closedAs)))
-        }
+        let draft = try entry.closedAs?.draft.markedWholeAgain(revision.draft.isWholeAgain)
+        steps.append(
+          .close(
+            .init(
+              transactionID: entry.transactionID, expectedCurrentRevisionID: revision.id,
+              createdAt: createdAt, draft: draft)))
         continue
       }
+      let draft = try before.draft.markedWholeAgain(
+        (revision.draft.isWholeAgain || entry.madeSplit) && !before.draft.isSplitLineDraft)
       if entry.after == nil {
-        // A closed entry comes back as it was before it was closed, which has to be what the
-        // change found. A line that made way for the first one says something else since.
-        guard let last = revision.predecessorID.flatMap({ history[$0] }),
-          try LedgerEntryChange.state(of: last, in: snapshot) == before
-        else {
-          moved += 1
-          continue
-        }
         steps.append(
           .reopen(
             .init(
               transactionID: entry.transactionID, expectedCurrentRevisionID: revision.id,
-              createdAt: createdAt, draft: last.draft)))
+              createdAt: createdAt, draft: draft)))
       } else {
-        // Undoing a split: the entry says it is whole, because its links can't be taken away.
-        let isJoined =
-          revision.draft.isWholeAgain
-          || (revision.draft.isSplitLineDraft && !before.draft.isSplitLineDraft)
-        let draft = try before.draft.markedWholeAgain(
-          isJoined && !before.draft.isSplitLineDraft)
         steps.append(
           .correct(
             .init(

@@ -228,6 +228,17 @@ struct PlanningInsightsTests {
     #expect(unlimited?.categoryName == "Food")
   }
 
+  @Test("tiny positive spending still rounds up to a whole unit")
+  func tinyBudgetSuggestion() throws {
+    let suggestion = PlanningInsights.budgetSuggestion(
+      budgets: [], accounts: [Self.cash], categories: [try Self.category(Self.food, "Food")],
+      transactions: [
+        try Self.spend(1, "0.000000001", on: Self.date(2026, 9, 3)),
+        try Self.spend(2, "0.000000001", on: Self.date(2026, 10, 3)),
+      ], unit: "INR", today: try Self.date(2026, 11, 5))
+    #expect(suggestion?.monthly == (try Self.money("1")))
+  }
+
   @Test("the suggested amount is added up exactly, in any order (#192)")
   func suggestionAddsUpExactly() throws {
     let snacks = String(repeating: "7", count: 64)
@@ -290,6 +301,11 @@ struct PlanningInsightsTests {
     #expect(summary.available == available)
     #expect(summary.segments.map(\.name) == ["Food", "Rent"])
     #expect(summary.categoryIDs == [Self.food, snacks, Self.rent])
+    #expect(
+      summary.insideLine == "1 budget is inside another one's category, so it is listed but not added in")
+    // Without the one inside Food there is nothing to explain.
+    let apart = BudgetsView.summary(of: Array(all.dropFirst()), categories: categories, today: today)
+    #expect(try #require(apart).insideLine == nil)
   }
 
   @MainActor
@@ -315,6 +331,7 @@ struct PlanningInsightsTests {
     #expect(summary.spent == spent)
     #expect(summary.available == available)
     #expect(summary.overLimitLine == nil)
+    #expect(summary.insideLine == nil)
   }
 
   @MainActor

@@ -4,6 +4,11 @@
 # update), writes items with the first and reads them with the second. Informational: it never
 # fails the build. A read that hangs means macOS showed an access prompt.
 set -euo pipefail
+if [[ "${LEDGER_ATLAS_TEST_KEYCHAIN:-}" != 1 ]]; then
+  echo "The Keychain probe runs only on an opted-in CI Mac." >&2
+  exit 1
+fi
+probe_id=$(uuidgen)
 work="${RUNNER_TEMP:-$(mktemp -d)}/keychain-probe"
 rm -rf "$work" && mkdir -p "$work"
 here=$(cd "$(dirname "$0")" && pwd)
@@ -79,17 +84,19 @@ done
 run() {
   set +e
   # perl alarm: macOS has no `timeout`. A prompt blocks the call, so 20 s means "prompted".
-  perl -e 'alarm shift; exec @ARGV' 20 "$@" >> "$work/result.md" 2>> "$work/stderr.txt"
+  perl -e 'alarm shift; exec @ARGV' 20 "$@" "$probe_id" >> "$work/result.md" 2>> "$work/stderr.txt"
   local status=$?
   set -e
   [ "$status" -eq 0 ] || echo "| $2 | exited with $status (142 = timed out, likely a prompt) | |" >> "$work/result.md"
 }
 run "$work/first" write adhoc
 run "$work/second" read adhoc
+run "$work/first" remove adhoc
 echo "| | **self-signed certificate builds** | |" >> "$work/result.md"
 if [ -n "$cert_hash" ]; then
   run "$work/certfirst" write cert
   run "$work/certsecond" read cert
+  run "$work/certfirst" remove cert
 else
   echo "| cert | could not create a signing identity | |" >> "$work/result.md"
 fi

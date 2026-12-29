@@ -184,15 +184,15 @@ import Testing
     note: "Budgets with two savings goals, one with a date.")
   try await plans(
     "24-weekly-budget", showing: .budgets, add: PlansDemo.addCardAndBudget,
-    expects: [PlansDemo.weeklyBudget, "₹1,104.50 left, ends Nov 22, 2026"], note: "Budgets with a weekly budget.")
+    expects: [PlansDemo.weeklyBudget, "₹1,104.50 left, ends Nov 22, 2026", "inside another one's category"], note: "Budgets with a weekly budget.")
   try await plans(
     "25-card-statement", showing: .accounts, add: PlansDemo.addCardAndBudget,
     expects: ["Pay ₹10,680.25 by", "goes on the next statement"], note: "Accounts with a card statement to pay.")
 
   captureLog("review 26-split")
-  // Undecided, the inspector would stay closed at this width.
-  func openInspector(in root: MountedRoot) async throws {
-    UserDefaults.standard.set(1, forKey: LedgerBrowseList.inspectorDefaultsKey)
+  // Every window starts undecided, and then the width decides.
+  func setInspector(open: Bool, in root: MountedRoot) async throws {
+    UserDefaults.standard.set(open ? 1 : 0, forKey: LedgerBrowseList.inspectorDefaultsKey)
     try await root.settle()
   }
   defer { UserDefaults.standard.removeObject(forKey: LedgerBrowseList.inspectorDefaultsKey) }
@@ -200,7 +200,7 @@ import Testing
     showing: .ledger, size: captureSize, appWindow: true, readsInProcess: true,
     prepareLedger: PlansDemo.addCardAndBudget, columns: .detailOnly)
   defer { split.close() }
-  try await openInspector(in: split)
+  try await setInspector(open: true, in: split)
   #expect(selectFirstEntry(in: split.window), "no entry row to select")
   expect([PlansDemo.split, "Film tickets"], in: split, "26-split")
   try record(split, "26-split", note: "A payment split over Food and Entertainment, selected.")
@@ -211,6 +211,8 @@ import Testing
     prepareLedger: PlansDemo.addCardAndBudget, columns: .detailOnly,
     settings: .init(periodStartDay: 15, startScreen: .ledger))
   defer { fromThe15th.close() }
+  // Closed, or it takes the room of the bars this picture is about.
+  try await setInspector(open: false, in: fromThe15th)
   try record(
     fromThe15th, "27-month-from-15", note: "Transactions with months that start on the 15th.")
   #expect(fromThe15th.click(named: "Previous month"))
@@ -228,7 +230,7 @@ import Testing
     }, "no day with entries")
   #expect(fromThe15th.click(named: day))
   #expect(fromThe15th.chooseMenuItem("List", from: "Ledger view"), "no List view")
-  try await openInspector(in: fromThe15th)
+  try await setInspector(open: true, in: fromThe15th)
   expect(["Show whole month", "This month"], in: fromThe15th, "27-month-from-15-narrow")
   try record(
     fromThe15th, "27-month-from-15-narrow",

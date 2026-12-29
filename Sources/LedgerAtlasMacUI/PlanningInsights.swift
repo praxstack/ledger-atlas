@@ -112,9 +112,12 @@ enum PlanningInsights {
       if lhs.cost != rhs.cost { return lhs.cost < rhs.cost }
       return lhs.depth != rhs.depth ? lhs.depth < rhs.depth : lhs.id > rhs.id
     }
-    guard let top, let name = candidates[top.id], let total = whole[top.id], total > zero,
-      let averaged = try? ExactDecimal(String(min(thisMonth - firstMonth, 3))),
-      let monthly = try? total.withoutBinaryNoise.divided(
+    guard let top, let name = candidates[top.id], let total = whole[top.id], total > zero else {
+      return nil
+    }
+    let shown = total.withoutBinaryNoise
+    guard let averaged = try? ExactDecimal(String(min(thisMonth - firstMonth, 3))),
+      let monthly = try? (shown.isPositive ? shown : total).divided(
         by: averaged, scale: 0, rounding: .ceiling),
       let amount = try? CurrencyAmount(unitCode: unit, amount: monthly)
     else { return nil }

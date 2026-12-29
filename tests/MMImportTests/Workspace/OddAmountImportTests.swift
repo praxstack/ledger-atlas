@@ -89,6 +89,30 @@ struct OddAmountImportTests {
     }
   }
 
+  @Test("a self transfer of zero or below is named once", arguments: ["0", "-3"])
+  func namedSelfTransfer(_ amount: String) throws {
+    try withDirectory { directory in
+      var old = try importBackup(in: directory, "old", phone: .android)
+      for name in ["new", "again"] {
+        let new = try importBackup(
+          in: directory, name, phone: .android,
+          changes: """
+            UPDATE INOUTCOME SET ZMONEY='\(amount)', IN_ZMONEY='\(amount)',
+              AMOUNT_ACCOUNT=\(amount), ZCONTENT='Moving cash'
+              WHERE uid IN ('tx-self-out', 'tx-self-in');
+            """)
+        _ = try LedgerReimport.carryForward(from: old.store, to: new.store)
+        let row = try wallet(new)
+        let notes = row.leftOutNotes.joined(separator: " ")
+        #expect(notes.components(separatedBy: "“Moving cash” on 3 Feb 2025").count == 2)
+        #expect(notes.contains("1 transfer from this account to itself"))
+        #expect(!notes.contains("yourself"))
+        #expect(row.notImportedEntryCount == (try wallet(old).notImportedEntryCount))
+        old = new
+      }
+    }
+  }
+
   @Test("half a transfer never moves money alone")
   func oneOddHalf() throws {
     try withDirectory { directory in

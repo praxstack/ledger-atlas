@@ -14,16 +14,15 @@ package enum LedgerSecretStorage: String, CaseIterable, Sendable {
 
   private static let defaultsKey = "ledger-atlas.secret-storage.v1"
 
-  /// The defaults that hold the choice. Replaceable for tests only.
-  nonisolated(unsafe) package static var defaults: UserDefaults = .standard
-
   /// The chosen place. Nothing chosen means `appFiles`.
-  package static var current: LedgerSecretStorage {
+  package static var current: LedgerSecretStorage { current(in: .standard) }
+
+  package static func current(in defaults: UserDefaults) -> LedgerSecretStorage {
     defaults.string(forKey: defaultsKey).flatMap(Self.init(rawValue:)) ?? .appFiles
   }
 
   /// Records the choice. Call it only after the secrets have moved there.
-  package static func record(_ choice: LedgerSecretStorage) {
+  package static func record(_ choice: LedgerSecretStorage, in defaults: UserDefaults = .standard) {
     defaults.set(choice.rawValue, forKey: defaultsKey)
   }
 }

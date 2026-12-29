@@ -60,6 +60,9 @@ enum CategoryMerging {
       moving.append(ledgerCount(plan.templateCount, "template", "templates"))
     }
     if plan.budgetCount > 0 { moving.append(ledgerCount(plan.budgetCount, "budget", "budgets")) }
+    if plan.installmentPlanCount > 0 {
+      moving.append(ledgerCount(plan.installmentPlanCount, "installment plan", "installment plans"))
+    }
     let last = moving.removeLast()
     let list = moving.isEmpty ? last : moving.joined(separator: ", ") + " and " + last
     return "Moves \(list), then closes this category. Newer phone backups follow the merge. "

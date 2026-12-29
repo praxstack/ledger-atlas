@@ -21,6 +21,8 @@ public struct MoneyManagerV19SourceBalances: Codable, Equatable, Sendable {
     public var zero = Entries()
     /// Their amount is below zero. Money Manager counts them.
     public var belowZero = Entries()
+    /// Named once per transfer. Both rows already count in selfTransferRowCount.
+    public var selfTransfers: Entries?
 
     public init() {}
     public var count: Int { zero.count + belowZero.count }
@@ -189,6 +191,7 @@ enum MoneyManagerV19BalanceOracle {
     var running: [String: Running] = [:]
     var throughDay: String?
     var countedRows = 0
+    var namedSelfTransfers: Set<String> = []
     for row in input.transactions {
       guard MoneyManagerV19Vocabulary.isTransactionTable(row.tableName) else { continue }
       if let deleted = literal(row, MoneyManagerV19Vocabulary.deletedAliases), !deleted.isEmpty,
@@ -214,6 +217,17 @@ enum MoneyManagerV19BalanceOracle {
           payingAccountByCard[other] ?? other == accountUID
         {
           state.selfTransfers += 1
+          let reason = preservedReasons[row.sourceRecordID]
+          if reason == .zeroAmount || reason == .negativeAmount {
+            let group = literal(row, MoneyManagerV19Vocabulary.transferGroupAliases)
+            if namedSelfTransfers.insert(group ?? row.sourceRecordID).inserted {
+              var names = state.oddAmounts.selfTransfers ?? .init()
+              names.add(
+                title: literal(row, MoneyManagerV19Semantics.noteAliases) ?? "",
+                day: literal(row, MoneyManagerV19Vocabulary.wdateAliases).flatMap(civilDay))
+              state.oddAmounts.selfTransfers = names
+            }
+          }
         } else {
           let title = literal(row, MoneyManagerV19Semantics.noteAliases) ?? ""
           let day = literal(row, MoneyManagerV19Vocabulary.wdateAliases).flatMap(civilDay)
