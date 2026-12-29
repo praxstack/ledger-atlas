@@ -1,6 +1,8 @@
+import AppKit
 import Foundation
 import LedgerCore
 import LedgerStore
+import SwiftUI
 import Testing
 
 @testable import LedgerAtlasMacUI
@@ -96,6 +98,181 @@ private func withFixture(_ body: (Fixture) throws -> Void) throws {
     let saved = try ledger.entry(id).currentRevision
     #expect(saved.revision == 2)
     #expect(LedgerEntryEdit(saved.draft) == edit)
+  }
+}
+
+/// Keep the same view and selection as the journey publishes each edit.
+private struct EditableLedger: View {
+  let journey: LedgerJourney
+
+  var body: some View {
+    if let snapshot = journey.snapshot {
+      LedgerView(
+        state: .loaded(LedgerSession.Presentation(snapshot: snapshot)), isEditing: true,
+        accounts: snapshot.accounts, categories: snapshot.categories,
+        transactions: snapshot.transactions, splitPurchases: [], splitTransactionIDs: [],
+        splitNotice: nil, intentRequest: nil, consumeIntent: {}, open: {},
+        lifecycleMessage: nil, lastFailure: nil, beginEditing: {}, saveAmount: { _, _ in },
+        saveDate: { _, _ in }, tombstone: { _ in }, copy: { _ in }, addMacTransaction: { _ in },
+        createTransaction: { _, _, _, _, _, _, _, _ in .saved }, createSplit: { _ in nil })
+    }
+  }
+}
+
+@MainActor
+@Test func theCorrectionFieldTracksTheAmountAndIgnoresNoteEdits() async throws {
+  let root = try await MountedRoot(showing: .overview, appWindow: true, readsInProcess: true)
+  defer { root.close() }
+  let ledger = try Fixture(root.directory.appendingPathComponent("Expense.sqlite"))
+  let id = try ledger.expense("500.00").transactionID
+  root.window.contentViewController = NSHostingController(
+    rootView: NavigationStack { EditableLedger(journey: ledger.journey) })
+  root.window.setContentSize(NSSize(width: 1240, height: 600))
+  try await root.settle()
+
+  let label = "Corrected amount for the selected transaction"
+  func fieldText() -> String? {
+    root.accessibilityElements().first { $0.spokenName == label }?.value
+  }
+  func waitForText(_ text: String) async throws {
+    for _ in 0..<30 where fieldText() != text {
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    try #require(fieldText() == text)
+  }
+
+  try #require(selectFirstEntry(in: root.window))
+  try await waitForText("500.00")
+  try ledger.journey.correctAmount(transactionID: id, amountLiteral: "800.00", createdAt: later)
+  try await waitForText("800.00")
+
+  try #require(root.click(named: label))
+  let editor = try #require(root.window.firstResponder as? NSTextView)
+  editor.selectAll(nil)
+  editor.insertText("925.50")
+  try #require(root.window.makeFirstResponder(nil))
+  try await waitForText("925.50")
+
+  let revision = try ledger.entry(id).currentRevision
+  var edit = LedgerEntryEdit(revision.draft)
+  edit.note = "Dinner"
+  try ledger.journey.editEntry(
+    transactionID: id, expectedRevisionID: revision.id, to: edit, createdAt: later)
+  // Wait for the new note so we don't check the draft against the old snapshot.
+  for _ in 0..<30 where !root.spoken().contains(where: { $0.contains("Dinner") }) {
+    try await Task.sleep(for: .milliseconds(100))
+  }
+  #expect(root.spoken().contains { $0.contains("Dinner") })
+  #expect(fieldText() == "925.50")
+}
+
+/// Which form is open, and what Delete was asked for one by one.
+@MainActor @Observable
+private final class SplittingState {
+  var sheet: EntrySheet?
+  var selectedIDs: Set<String> = []
+  var deletedEntries: [String] = []
+}
+
+/// The list and its forms put together as in Transactions, over a ledger that is really written.
+private struct SplittingLedger: View {
+  let journey: LedgerJourney
+  @Bindable var state: SplittingState
+
+  var body: some View {
+    if let snapshot = journey.snapshot {
+      let listing = LedgerApplication.splitPurchaseListing(from: snapshot)
+      let lineIDs = Set(snapshot.transactions.filter(LedgerEntryEdit.isSplitLine).map(\.id))
+        .subtracting(listing.closedTransactionIDs)
+      LedgerBrowseList(
+        transactions: snapshot.transactions, hiddenIDs: [], splitLineIDs: lineIDs,
+        purchaseLineIDs: lineIDs, accounts: snapshot.accounts, categories: snapshot.categories,
+        splitPurchases: listing.purchases, selectedIDs: $state.selectedIDs, copy: { _ in },
+        tombstone: { state.deletedEntries.append($0) },
+        closeSplit: { try? journey.closeSplit(purchaseID: $0.id, createdAt: later) }
+      )
+      .modifier(
+        EntrySheets(
+          sheet: $state.sheet, transactions: snapshot.transactions, accounts: snapshot.accounts,
+          categories: snapshot.categories, saveEdit: { _, _, _ in nil }, saveRefund: { _ in nil },
+          saveSplit: { journey.saveSplit(of: $0, as: $1, createdAt: later) }))
+    }
+  }
+}
+
+/// The amount of each line in the split form, from the top. They are the form's narrow fields: how
+/// a text field passes on its spoken name differs between Macs, so that can't find them.
+@MainActor
+private func amountFields(in form: NSWindow) -> [NSTextField] {
+  func fields(in view: NSView) -> [NSTextField] {
+    ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(fields)
+  }
+  func top(_ view: NSView) -> CGFloat { view.convert(view.bounds, to: nil).maxY }
+  return (form.contentView.map(fields) ?? [])
+    .filter { $0.isEditable && !$0.isHiddenOrHasHiddenAncestor && $0.frame.width < 150 }
+    .sorted { top($0) > top($1) }
+}
+
+/// Click an entry, split it in the form, press Delete: with no click in between, the key reaches
+/// the list again after the form closes, and deletes the whole purchase.
+@MainActor
+@Test func deleteRightAfterSplittingInTheFormDeletesThePurchase() async throws {
+  let root = try await MountedRoot(showing: .overview, appWindow: true, readsInProcess: true)
+  defer { root.close() }
+  let ledger = try Fixture(root.directory.appendingPathComponent("Split.sqlite"))
+  try ledger.expense("500.00", note: "Market")
+  try ledger.expense("500.00", note: "Shop")
+  let state = SplittingState()
+  root.window.contentViewController = NSHostingController(
+    rootView: NavigationStack { SplittingLedger(journey: ledger.journey, state: state) })
+  root.window.setContentSize(NSSize(width: 1240, height: 600))
+  try await root.settle()
+
+  try #require(selectFirstEntry(in: root.window))
+  let id = try #require(state.selectedIDs.first, "the click selected nothing")
+  state.sheet = .split(id)
+  for _ in 0..<30 where root.window.attachedSheet == nil {
+    try await Task.sleep(for: .milliseconds(100))
+  }
+  let form = try #require(root.window.attachedSheet, "the form didn't open")
+  try await Task.sleep(for: .milliseconds(800))
+  captureLog("split form says: \(root.spoken(in: form))")
+  let fields = amountFields(in: form)
+  try #require(fields.count == 2, "\(fields.map(\.frame)) of: \(root.spoken(in: form))")
+  for (field, amount) in zip(fields, ["300", "200"]) {
+    try #require(form.makeFirstResponder(field))
+    let editor = try #require(form.firstResponder as? NSTextView, "\(field) isn't edited")
+    editor.selectAll(nil)
+    editor.insertText(amount, replacementRange: editor.selectedRange())
+    try await Task.sleep(for: .milliseconds(200))
+  }
+  try #require(
+    root.chooseMenuItem("Travel", from: "Category of line 2", orRow: 1, in: form),
+    "no category for line 2")
+  try #require(root.click(named: "Split entry", in: form))
+  for _ in 0..<30 where root.window.attachedSheet != nil {
+    try await Task.sleep(for: .milliseconds(100))
+  }
+  try #require(
+    root.window.attachedSheet == nil, "the form stayed open: \(root.spoken(in: form))")
+  // Not `pump`, which holds back what SwiftUI does on the main queue, such as moving the focus.
+  try await Task.sleep(for: .milliseconds(800))
+  let saved = try #require(ledger.journey.snapshot)
+  let lines = saved.transactions.filter(LedgerEntryEdit.isSplitLine).map(\.id)
+  try #require(lines.count == 2)
+  #expect(state.selectedIDs.isEmpty)
+
+  let focus = root.window.firstResponder.map { "\(type(of: $0))" } ?? "none"
+  root.press("\u{7f}", keyCode: 51)
+  try await Task.sleep(for: .milliseconds(300))
+  #expect(state.deletedEntries.isEmpty)
+  for other in saved.transactions where !lines.contains(other.id) {
+    #expect(try ledger.entry(other.id).currentRevision.lifecycle == .active)
+  }
+  for line in lines {
+    #expect(
+      try ledger.entry(line).currentRevision.lifecycle == .tombstoned,
+      "Delete did nothing: first responder \(focus), key window \(root.window.isKeyWindow)")
   }
 }
 

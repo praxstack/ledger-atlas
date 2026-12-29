@@ -33,7 +33,8 @@ public struct LedgerTextSearch: Sendable {
       if text.contains(needle.text) { return true }
       if let literal = needle.literal, text.contains(literal) { return true }
       guard let wanted = needle.amount else { return false }
-      return amounts().contains { !($0 < wanted) && !(wanted < $0) }
+      // An amount is found as it is stored and as it is shown, without a long binary tail.
+      return amounts().contains { $0.isSame(as: wanted) || $0.withoutBinaryNoise.isSame(as: wanted) }
     }
   }
 
@@ -85,6 +86,11 @@ public struct LedgerTextSearch: Sendable {
     return text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
       .lowercased()
   }
+}
+
+extension ExactDecimal {
+  /// The same number, however many zeros it was written with.
+  fileprivate func isSame(as other: ExactDecimal) -> Bool { !(self < other) && !(other < self) }
 }
 
 extension Character {
