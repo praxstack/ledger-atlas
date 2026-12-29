@@ -15,6 +15,7 @@ import fcntl
 import hashlib
 import os
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -35,25 +36,42 @@ BACKUP = "ledger-atlas-backup"
 READER = HOME / "upgrade-walk/window-reader"
 
 
+STARTED = time.monotonic()
+LONGEST = 60 * 60  # less than the job's own limit, which would take the log and the pictures along
+
+
 class Failed(Exception):
     pass
 
 
+def out_of_time(*_):
+    raise Failed(f"not finished after {LONGEST // 60} minutes")
+
+
 def say(text):
-    print(f"walk: {text}", flush=True)
+    minutes, seconds = divmod(int(time.monotonic() - STARTED), 60)
+    print(f"walk: {minutes:02d}:{seconds:02d} {text}", flush=True)
 
 
 def osascript(*lines):
     command = ["osascript"]
     for line in lines:
         command += ["-e", line]
-    subprocess.run(command, capture_output=True, timeout=60, check=False)
+    try:
+        subprocess.run(command, capture_output=True, timeout=60, check=False)
+    except subprocess.TimeoutExpired:
+        say(f"no answer to: {lines[-2] if len(lines) > 1 else lines[0]}")
 
 
 def reader(*args):
-    return subprocess.run(
-        [str(READER), APP, *args], capture_output=True, text=True, timeout=120, check=False
-    ).stdout
+    """What the app's windows say. Nothing while the app is too busy to answer."""
+    try:
+        return subprocess.run(
+            [str(READER), APP, *args], capture_output=True, text=True, timeout=120, check=False
+        ).stdout
+    except subprocess.TimeoutExpired:
+        say("the app doesn't answer")
+        return ""
 
 
 def texts():
@@ -636,6 +654,8 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     READER.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["swiftc", "-O", "scripts/ci/window-reader.swift", "-o", READER], check=True)
+    signal.signal(signal.SIGALRM, out_of_time)
+    signal.alarm(LONGEST)
     try:
         SCENARIOS[name](app_from(old, "old version"), app_from(new, "test build"))
     except Failed as problem:
