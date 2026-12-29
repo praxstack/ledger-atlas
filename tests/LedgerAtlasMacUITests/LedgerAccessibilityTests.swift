@@ -928,7 +928,10 @@ final class MountedRoot {
   /// Waits for the ledger to open and the screen to settle.
   func settle() async throws {
     var previous = -1
-    for _ in 0..<30 {
+    // Opening the ledger doesn't use up the attempts: a busy Mac can take longer than the screen
+    // needs to settle, and the opening screen holds still too.
+    var (attempts, openings) = (0, 0)
+    while attempts < 30, openings < 150 {
       try await Task.sleep(for: .milliseconds(200))
       window.contentView?.layoutSubtreeIfNeeded()
       // Waiting reads in-process whatever the test reads with: a whole-window system read every
@@ -936,6 +939,15 @@ final class MountedRoot {
       // until a run ended early (runs 42196159643 and #177's).
       let elements = inProcessElements()
       if readTimedOut { break }
+      if elements.contains(where: {
+        $0.spokenName == "Opening ledger" || $0.spokenName.hasPrefix("Opening “")
+          || $0.value.hasPrefix("Opening “")
+      }) {
+        openings += 1
+        previous = -1
+        continue
+      }
+      attempts += 1
       // Keep waiting while the saved ledger is still opening.
       // The empty-ledger prompt's title is exactly "Open a ledger".
       showsNoLedgerPrompt = elements.contains {
