@@ -1421,6 +1421,20 @@ private enum FlowTestError: Error { case sqlite, injected }
       .init(kind: .failed, recoveryImageExists: false, message: nil, failure: .busy)))
 }
 
+/// A restore, merge, import or reset says what it did once its ledger is open, and a ledger that
+/// didn't open says why instead.
+@MainActor
+@Test func aRestoredLedgerSaysThatItWasRestored() {
+  func said(_ kind: LedgerLifecycleOutcome.Kind, _ done: String?) -> String? {
+    LedgerAtlasRootView.messageAfterOpening(
+      .init(kind: kind, recoveryImageExists: false, message: "how it opened"), saying: done)
+  }
+  let done = LedgerAtlasRootView.backupRestoredMessage
+  #expect(said(.opened, done) == done && said(.upgraded, done) == done)
+  #expect(said(.failed, done) == "how it opened" && said(.cancelled, done) == "how it opened")
+  #expect(said(.opened, nil) == "how it opened")
+}
+
 /// A ledger whose receipt key is on another Mac is not called damaged, and its copy in app
 /// storage stays so the key can be added and the ledger opened (#182).
 @MainActor
@@ -1476,7 +1490,7 @@ private enum FlowTestError: Error { case sqlite, injected }
       == "Backup could not be saved. The disk is full. Free some space, then try again.")
   #expect(
     LedgerAtlasRootView.backupPreviewFailureMessage(for: LedgerStore.Error.schemaMismatch)
-      .contains("a different version of Ledger Atlas"))
+      .contains("If it was a newer version, update the app"))
   let failures: [LedgerStoreLifecycle.Error] = [.busy, .storageFull, .ioFailure(code: 778)]
   for failure in failures {
     let message = LedgerAtlasRootView.lifecycleFailureMessage(.open, failure)
