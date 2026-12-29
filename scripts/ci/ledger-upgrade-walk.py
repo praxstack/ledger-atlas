@@ -525,22 +525,25 @@ def scenario_stops(old, new):
         filler.unlink()
     leave()
 
-    for delay in (0.5, 2, 5):
+    recovery, state = Path(f"{own}.v10-recovery"), Path(f"{own}.upgrade-state")
+    moments = {
+        "while the upgraded copy is written": lambda: any(
+            p.stat().st_size > 1 << 20
+            for p in (CONTAINER / "tmp").glob("ledger-atlas-migration-*/migration.sqlite")
+        ),
+        "once the recovery copy appears": recovery.exists,
+        "just before the swap": state.exists,
+    }
+    halfway = 0
+    for moment, reached in moments.items():
         launch(new)
         time.sleep(3)
         if "Upgrade Ledger" not in texts():
-            say("the upgrade had finished before the app was stopped")
+            say("an earlier stop came after the swap, so nothing is left to upgrade")
             leave()
             break
-        press("Upgrade Ledger")
-        time.sleep(delay)
-        subprocess.run(["pkill", "-KILL", "-x", APP], check=False)
-        time.sleep(1)
-        say(
-            f"stopped about {delay + 1:g}s into the upgrade: "
-            + ", ".join(f"{p.name} {p.stat().st_size}" for p in sorted(LEDGERS.iterdir()))
-        )
-    recovery = Path(f"{own}.v10-recovery")
+        halfway += stop_when(moment, reached, own, own_was)
+    check(f"{halfway} stops came in the middle of an upgrade", halfway > 0)
     if recovery.exists():
         kept = folder("recovery") / "Kept copy.sqlite"
         shutil.copyfile(recovery, kept)
@@ -553,6 +556,39 @@ def scenario_stops(old, new):
     wait_for("Upgrade Ledger", "Opening", "Upgrading", gone=True, seconds=600)
     same("the ledger after the stops", before, export("after"))
     leave()
+
+
+def stop_when(moment, reached, own, own_was):
+    """Presses Upgrade Ledger and kills the app at that moment. True when that was halfway: the app
+    was still running, work had begun, and the ledger is still the old one."""
+    if reached():
+        say(f"{moment}: already so from an earlier stop, so not tried")
+        press("Not Now")
+        leave()
+        return False
+    # Not waited for: the press may return only when the question closes.
+    pressing = subprocess.Popen(
+        ["osascript", "-l", "JavaScript", "-e", TREE_JS, "press", "Upgrade Ledger"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    end, inode = time.time() + 300, own.stat().st_ino
+    begun = False
+    while time.time() < end and own.stat().st_ino == inode:
+        begun = reached()
+        if begun:
+            break
+        time.sleep(0.02)
+    was_running = running()
+    subprocess.run(["pkill", "-KILL", "-x", APP], check=False)
+    pressing.kill()
+    time.sleep(1)
+    halfway = begun and was_running and digest(own) == own_was
+    say(
+        f"stopped {moment}: {'halfway' if halfway else 'not halfway'}; "
+        + ", ".join(f"{p.name} {p.stat().st_size}" for p in sorted(LEDGERS.iterdir()))
+    )
+    return halfway
 
 
 def fill_disk(leaving):
