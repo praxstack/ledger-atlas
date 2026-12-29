@@ -11,9 +11,11 @@ Only for a throwaway CI machine: it makes ledgers in the app's storage and stops
 usage: ledger-upgrade-walk.py SCENARIO OLD.dmg NEW.dmg
 """
 
+import fcntl
 import hashlib
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -84,7 +86,7 @@ def osascript(*lines, js=None, args=(), seconds=60):
         for line in lines:
             command += ["-e", line]
     try:
-        done = subprocess.run(command, capture_output=True, text=True, timeout=seconds)
+        done = subprocess.run(command, capture_output=True, text=True, timeout=seconds, check=False)
     except subprocess.TimeoutExpired:
         return None
     if done.returncode:
@@ -133,7 +135,10 @@ def keys(line):
     osascript(
         'tell application "System Events"',
         f'set frontmost of (first process whose name is "{APP}") to true',
-        "delay 0.4", line, "end tell")
+        "delay 0.4",
+        line,
+        "end tell",
+    )
     time.sleep(1.5)
 
 
@@ -141,7 +146,9 @@ def go(screen):
     osascript(
         'tell application "System Events" to tell process "LedgerAtlas"',
         "set frontmost to true",
-        f'click menu item "{screen}" of menu "Go" of menu bar 1', "end tell")
+        f'click menu item "{screen}" of menu "Go" of menu bar 1',
+        "end tell",
+    )
     time.sleep(1.5)
 
 
@@ -170,7 +177,7 @@ def save_into(folder, name):
 
 
 def running():
-    return subprocess.run(["pgrep", "-x", APP], capture_output=True).returncode == 0
+    return subprocess.run(["pgrep", "-x", APP], capture_output=True, check=False).returncode == 0
 
 
 def launch(app):
@@ -211,17 +218,21 @@ def workbook(path):
         if "xl/sharedStrings.xml" in file.namelist():
             for item in ElementTree.fromstring(file.read("xl/sharedStrings.xml")):
                 shared.append("".join(t.text or "" for t in item.iter(f"{main}t")))
-        titles = [s.get("name") for s in ElementTree.fromstring(
-            file.read("xl/workbook.xml")).iter(f"{main}sheet")]
+        titles = [
+            s.get("name")
+            for s in ElementTree.fromstring(file.read("xl/workbook.xml")).iter(f"{main}sheet")
+        ]
         sheets = {}
         for number, title in enumerate(titles, 1):
             rows = []
-            for row in ElementTree.fromstring(
-                file.read(f"xl/worksheets/sheet{number}.xml")).iter(f"{main}row"):
+            for row in ElementTree.fromstring(file.read(f"xl/worksheets/sheet{number}.xml")).iter(
+                f"{main}row"
+            ):
                 cells = []
                 for cell in row.iter(f"{main}c"):
                     text = "".join(
-                        t.text or "" for t in cell.iter() if t.tag in (f"{main}t", f"{main}v"))
+                        t.text or "" for t in cell.iter() if t.tag in (f"{main}t", f"{main}v")
+                    )
                     if cell.get("t") == "s":
                         text = shared[int(text)]
                     cells.append((cell.get("r"), text))
@@ -343,8 +354,12 @@ def scenario_copy(old, new):
     launch(old)
     screen = wait_for("Ledger unavailable")
     picture("old-app-refuses-the-copy")
-    say("the old app says: " + " / ".join(
-        line.split("\t")[1] for line in screen.splitlines() if line.startswith("AXStaticText"))[:900])
+    say(
+        "the old app says: "
+        + " / ".join(
+            line.split("\t")[1] for line in screen.splitlines() if line.startswith("AXStaticText")
+        )[:900]
+    )
     check("the old app leaves the upgraded copy alone", digest(copy) == copy_was)
     press(f"Open {SAMPLE}")
     wait_for("Ledger unavailable", gone=True)
@@ -369,21 +384,225 @@ def scenario_copy(old, new):
     leave()
 
 
-SCENARIOS = {"copy": scenario_copy}
+def scenario_direct(old, new):
+    """The own ledger, last saved by the earlier version and upgraded at the first start."""
+    own = make_sample(old)
+    before = export("before")
+    leave()
+    own_was = digest(own)
+    launch(new)
+    wait_for("Upgrade Ledger")
+    press("Upgrade Ledger")
+    wait_for("Upgrade Ledger", "Opening", "Upgrading", gone=True, seconds=120)
+    same("the upgraded ledger", before, export("after"))
+    leave()
+    recovery = Path(f"{own}.v10-recovery")
+    check("the recovery copy is the ledger as it was", digest(recovery) == own_was)
+    launch(new)
+    time.sleep(5)
+    check("no second question", "Upgrade Ledger" not in texts())
+    same("the reopened ledger", before, export("reopened"))
+    leave()
+
+
+def scenario_files(old, new):
+    """A 1:1 backup and a portable package from the earlier version, brought into the new one."""
+    make_sample(old)
+    before = export("before")
+    backup = save_backup("backup")
+    press("Export portable package")
+    wait_for("Continue")
+    press("Continue")
+    time.sleep(2)
+    package = save_into(folder("package"), "ledger-atlas.ledgerpackage")
+    leave()
+    launch(new)
+    wait_for("Upgrade Ledger")
+    press("Upgrade Ledger")
+    wait_for("Upgrade Ledger", "Opening", "Upgrading", gone=True, seconds=120)
+
+    go("Backup & Restore")
+    press("Restore backup")
+    time.sleep(2)
+    choose_file(backup)
+    wait_for("Replace open ledger")
+    press("Replace open ledger")
+    screen = wait_for("needs an upgrade")
+    picture("question-for-a-restored-backup")
+    check(
+        "the question names the restored backup", f"“{BACKUP} restored” needs an upgrade" in screen
+    )
+    press("Upgrade Ledger")
+    wait_for("Upgrade Ledger", "Opening", "Upgrading", gone=True, seconds=120)
+    same("the restored backup", before, export("restored"))
+
+    press("Import portable package")
+    time.sleep(2)
+    choose_file(package)
+    wait_for("Replace open ledger")
+    press("Replace open ledger")
+    wait_for("Portable package imported", seconds=120)
+    time.sleep(2)
+    same("the imported package", before, export("package-export"))
+    picture("imported-package")
+    leave()
+
+
+def scenario_lock(old, new):
+    """An app lock set in the earlier version still opens in the new one, which then upgrades."""
+    code = "walk-" + os.urandom(4).hex()  # made up for this run, never printed
+    make_sample(old)
+    before = export("before")
+    go_settings()
+    press("Set passcode")
+    time.sleep(1)
+    keys(f'keystroke "{code}"')
+    keys("key code 48")
+    keys(f'keystroke "{code}"')
+    keys("key code 36")
+    wait_for("App lock is on")
+    leave()
+
+    launch(new)
+    screen = wait_for("Ledger Atlas is locked")
+    check("nothing is asked while locked", "Upgrade Ledger" not in screen)
+    picture("locked")
+    keys(f'keystroke "{code}"')
+    keys("key code 36")
+    wait_for("Upgrade Ledger")
+    picture("question-after-unlocking")
+    press("Upgrade Ledger")
+    wait_for("Upgrade Ledger", "Opening", "Upgrading", gone=True, seconds=120)
+    same("the ledger behind the lock", before, export("after"))
+    leave()
+
+
+def scenario_stops(old, new):
+    """A ledger the size of a real one: a full disk, then the app stopped during its upgrade."""
+    source = folder("phone") / "MM(walk).mmbak"
+    made = subprocess.run(
+        ["python3", "scripts/ci/make-synthetic-backup.py", str(source), "7500"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()[-1]
+    launch(old)
+    press("Choose Money Manager backup to import")
+    time.sleep(2)
+    choose_file(source)
+    wait_for("Approve import", seconds=900)
+    picture("import-review")
+    press("Approve import")
+    wait_for("Approve import", gone=True, seconds=900)
+    end = time.time() + 900
+    while not ledger_files() and time.time() < end:
+        time.sleep(1)
+    time.sleep(5)
+    before = export("before")
+    check(f"all {made} entries were imported", len(before["Transactions"]) - 1 == int(made))
+    leave()
+    own = LEDGERS / ledger_files()[0]
+    own_was, size = digest(own), own.stat().st_size
+
+    launch(new)
+    wait_for("Upgrade Ledger")
+    filler = fill_disk(leaving=size * 2)
+    try:
+        press("Upgrade Ledger")
+        screen = wait_for("Ledger unavailable", seconds=300)
+        picture("too-little-space")
+        say(
+            "with too little space the app says: "
+            + " / ".join(
+                line.split("\t")[1]
+                for line in screen.splitlines()
+                if line.startswith("AXStaticText")
+            )[:700]
+        )
+        check("it names the missing space", "space" in screen)
+        check("a full disk leaves the ledger as it was", digest(own) == own_was)
+    finally:
+        filler.unlink()
+    leave()
+
+    for delay in (0.5, 2, 5):
+        launch(new)
+        time.sleep(3)
+        if "Upgrade Ledger" not in texts():
+            say("the upgrade had finished before the app was stopped")
+            leave()
+            break
+        press("Upgrade Ledger")
+        time.sleep(delay)
+        subprocess.run(["pkill", "-KILL", "-x", APP], check=False)
+        time.sleep(1)
+        say(
+            f"stopped about {delay + 1:g}s into the upgrade: "
+            + ", ".join(f"{p.name} {p.stat().st_size}" for p in sorted(LEDGERS.iterdir()))
+        )
+    recovery = Path(f"{own}.v10-recovery")
+    if recovery.exists():
+        kept = folder("recovery") / "Kept copy.sqlite"
+        shutil.copyfile(recovery, kept)
+        # Any copy that has its final name must be whole.
+        check("the recovery copy is the ledger as it was", digest(kept) == own_was)
+    launch(new)
+    time.sleep(5)
+    if "Upgrade Ledger" in texts():
+        press("Upgrade Ledger")
+    wait_for("Upgrade Ledger", "Opening", "Upgrading", gone=True, seconds=600)
+    same("the ledger after the stops", before, export("after"))
+    leave()
+
+
+def fill_disk(leaving):
+    """Takes the disk's free space but `leaving` bytes, without writing them (F_PREALLOCATE)."""
+    path = HOME / "upgrade-walk/filler"
+    with open(path, "wb") as file:
+        for _ in range(50):
+            free = shutil.disk_usage(HOME).free
+            take = min(free - leaving, 20 << 30)
+            if take < 1 << 20:
+                break
+            # fstore_t: F_ALLOCATEALL, F_PEOFPOSMODE, offset, length, bytes allocated.
+            store = struct.pack("@Iiqqq", 4, 3, 0, take, 0)
+            fcntl.fcntl(file.fileno(), 42, store)
+    say(f"free space is now {shutil.disk_usage(HOME).free} bytes")
+    return path
+
+
+def go_settings():
+    keys('keystroke "," using {command down}')
+
+
+SCENARIOS = {
+    "copy": scenario_copy,
+    "direct": scenario_direct,
+    "files": scenario_files,
+    "lock": scenario_lock,
+    "stops": scenario_stops,
+}
 
 
 def app_from(dmg, name):
     """The app out of its disk image, in a folder of its own."""
-    mount = subprocess.run(["mktemp", "-d"], capture_output=True, text=True, check=True).stdout.strip()
+    mount = subprocess.run(
+        ["mktemp", "-d"], capture_output=True, text=True, check=True
+    ).stdout.strip()
     subprocess.run(
         ["hdiutil", "attach", dmg, "-nobrowse", "-readonly", "-mountpoint", mount],
-        check=True, stdout=subprocess.DEVNULL)
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
     app = folder(name) / "Ledger Atlas.app"
     subprocess.run(["ditto", f"{mount}/Ledger Atlas.app", str(app)], check=True)
     subprocess.run(["hdiutil", "detach", mount, "-force"], check=False, stdout=subprocess.DEVNULL)
     version = subprocess.run(
         ["defaults", "read", f"{app}/Contents/Info", "CFBundleShortVersionString"],
-        capture_output=True, text=True, check=True).stdout.strip()
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
     say(f"{name}: {version}")
     return app
 
