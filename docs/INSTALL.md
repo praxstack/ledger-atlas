@@ -84,8 +84,8 @@ Ledgers live **inside the app's own storage**, not in a folder you pick:
   screen while no ledger is open, where the last ledger you used stays. **File › Manage Ledgers…**
   goes to the list from anywhere.
 - **The list says what an older ledger is**, such as "Kept from before an update" or "Made by a
-  restore". It reads that from the name the app gave the file, so a ledger you named yourself has no
-  such note. **Select Several…** moves more than one to the Trash at once.
+  restore". It reads that from the file's name, so a ledger you named yourself shows such a note only
+  if its name looks like one the app gives. **Select Several…** moves more than one to the Trash at once.
 - **After an update from the phone** the app offers to move the copies from before earlier updates
   to the Trash. It names each with its size and last change, and does nothing if you cancel. The copy it just made
   stays, and a copy changed after the day in its name is not offered. A change made on that same day
