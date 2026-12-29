@@ -2317,6 +2317,36 @@ private func simulateSaveCutOffByACrash(at url: URL) throws -> Int {
       recoveryExists: true, scratchSharesVolume: false) == 1)
 }
 
+/// The first check can pass and the room still run out later. The recovery copy then goes again,
+/// unless it was there before.
+@Test func anUpgradeThatRunsOutOfRoomLeavesNoRecoveryCopy() throws {
+  try withLifecycleDirectory { directory in
+    let url = directory.appendingPathComponent("ledger.sqlite")
+    _ = try writeV10Ledger(to: url)
+    let bytes = try Data(contentsOf: url)
+    let recovery = LedgerStoreLifecycle.recoveryImageURL(for: url)
+    func upgrade(failingAt phase: LedgerStoreLifecycle.TestPhase, with error: any Error) {
+      #expect(throws: (any Error).self) {
+        try LedgerStoreLifecycle.open(at: url) { if $0 == phase { throw error } }
+      }
+    }
+    for phase in [
+      LedgerStoreLifecycle.TestPhase.afterReplacementCreated, .afterReplacementMigrated,
+    ] {
+      upgrade(failingAt: phase, with: LedgerStoreLifecycle.Error.insufficientSpace)
+      #expect(!FileManager.default.fileExists(atPath: recovery.path))
+      #expect(try Data(contentsOf: url) == bytes)
+    }
+    // Any other stop keeps the copy, and running out of room later doesn't take that one.
+    upgrade(failingAt: .afterReplacementCreated, with: LedgerStoreLifecycle.Error.interrupted)
+    #expect(try Data(contentsOf: recovery) == bytes)
+    upgrade(
+      failingAt: .afterReplacementCreated, with: LedgerStoreLifecycle.Error.insufficientSpace)
+    #expect(try Data(contentsOf: recovery) == bytes)
+    #expect(try LedgerStoreLifecycle.open(at: url).disposition == .upgraded)
+  }
+}
+
 @Test func scratchMigrationsAKilledUpgradeLeftBehindAreSwept() throws {
   try withLifecycleDirectory { root in
     let fileManager = FileManager.default
