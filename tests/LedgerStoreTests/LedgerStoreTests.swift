@@ -1013,16 +1013,16 @@ private func makeStoreWithAccountForRevisionTests() throws
   }
   #expect(try anotherProgramCanWrite())
   let store = try LedgerStore.openForMutation(at: fixture.url)
-  _ = try store.performAtomically { _ in
-    #expect(try !anotherProgramCanWrite())
+  _ = try store.performAtomically { _ throws in
+    #expect(try anotherProgramCanWrite() == false)
     for access in [O_RDONLY, O_RDWR] {
       let descriptor = Darwin.open(fixture.url.path, access | O_CLOEXEC | O_NOFOLLOW)
       #expect(descriptor >= 0)
       #expect(Darwin.close(descriptor) == 0)
-      #expect(try !anotherProgramCanWrite())
+      #expect(try anotherProgramCanWrite() == false)
     }
     #expect(LedgerStoreLifecycle.sizeIfUpgradeNeeded(at: fixture.url) == nil)
-    #expect(try !anotherProgramCanWrite())
+    #expect(try anotherProgramCanWrite() == false)
   }
   #expect(try anotherProgramCanWrite())
 }
