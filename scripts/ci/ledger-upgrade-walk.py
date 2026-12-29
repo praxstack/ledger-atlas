@@ -377,6 +377,7 @@ def scenario_files(old, new):
     press("Continue")
     time.sleep(2)
     package = save_into(folder("package"), "ledger-atlas.ledgerpackage")
+    backup_was = digest(backup)
     leave()
     launch(new)
     wait_for("Upgrade Ledger")
@@ -387,16 +388,25 @@ def scenario_files(old, new):
     press("Restore backup")
     time.sleep(2)
     choose_file(backup)
-    wait_for("Replace open ledger")
-    press("Replace open ledger")
+    screen = wait_for("saved by a different version", "Replace open ledger")
+    picture("restoring-an-older-backup")
+    if "Replace open ledger" in screen:
+        press("Replace open ledger")
+        name = f"{BACKUP} restored"
+    else:
+        # v1.5.0-test.1 can't restore an older backup (#346), but says what can.
+        check("Restore points to Open Ledger", "Choose Open Ledger and pick it" in screen)
+        press("Open another ledger")
+        time.sleep(2)
+        choose_file(backup)
+        name = BACKUP
     screen = wait_for("needs an upgrade")
-    picture("question-for-a-restored-backup")
-    check(
-        "the question names the restored backup", f"“{BACKUP} restored” needs an upgrade" in screen
-    )
+    picture("question-for-the-backup")
+    check("the question names the backup", f"“{name}” needs an upgrade" in screen)
     press("Upgrade Ledger")
     wait_for("Upgrade Ledger", "Opening", "Upgrading", gone=True, seconds=120)
-    same("the restored backup", before, export("restored"))
+    same("the backup", before, export("restored"))
+    check("the backup file is unchanged", digest(backup) == backup_was)
 
     press("Import portable package")
     time.sleep(2)
@@ -449,7 +459,7 @@ def scenario_stops(old, new):
         text=True,
     ).stdout.split()[-1]
     # The made-up phone is in India. In another zone the app rightly refuses the backup.
-    subprocess.run(["sudo", "-n", "systemsetup", "-settimezone", "Asia/Kolkata"], check=True)
+    subprocess.run(["sudo", "-n", "systemsetup", "-settimezone", "Asia/Calcutta"], check=True)
     launch(old)
     press("Choose Money Manager backup to import")
     time.sleep(2)

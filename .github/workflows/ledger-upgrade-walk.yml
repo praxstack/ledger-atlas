@@ -38,10 +38,10 @@ jobs:
       max-parallel: 2   # GitHub drops Mac jobs that wait too long
       matrix:
         include:
-          - {scenario: copy, from: v1.4.0}
-          - {scenario: files, from: v1.4.0}
-          - {scenario: lock, from: v1.4.0}
           - {scenario: stops, from: v1.4.0}
+          - {scenario: files, from: v1.4.0}
+          - {scenario: copy, from: v1.4.0}
+          - {scenario: lock, from: v1.4.0}
           - {scenario: direct, from: v1.2.2}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
