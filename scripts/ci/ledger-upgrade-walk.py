@@ -205,7 +205,8 @@ def workbook(path):
 def export(name):
     """What the open ledger holds, through the app's own spreadsheet export."""
     go("Backup & Restore")
-    press("Export spreadsheet")
+    # Behind the button a large ledger may still be opening.
+    press("Export spreadsheet", seconds=300)
     wait_for("Continue")
     press("Continue")
     time.sleep(2)
@@ -515,8 +516,7 @@ def scenario_stops(old, new):
     halfway = 0
     for moment, reached in moments.items():
         launch(new)
-        time.sleep(3)
-        if "Upgrade Ledger" not in texts():
+        if "Upgrade Ledger" not in wait_for("Upgrade Ledger", "Net worth", seconds=300):
             say("an earlier stop came after the swap, so nothing is left to upgrade")
             leave()
             break
@@ -528,10 +528,9 @@ def scenario_stops(old, new):
         # Any copy that has its final name must be whole.
         check("the recovery copy is the ledger as it was", digest(kept) == own_was)
     launch(new)
-    time.sleep(5)
-    if "Upgrade Ledger" in texts():
+    if "Upgrade Ledger" in wait_for("Upgrade Ledger", "Net worth", seconds=300):
         press("Upgrade Ledger")
-    wait_for("Upgrade Ledger", "Opening", "Upgrading", gone=True, seconds=600)
+        wait_for("Net worth", seconds=900)
     picture("finished-after-the-stops")
     same("the ledger after the stops", before, export("after"))
     leave()
@@ -589,6 +588,7 @@ def fill_disk(leaving):
                 file.truncate(take)
             except OSError:
                 take //= 2
+        time.sleep(0.3)  # until macOS counts it
     say(f"free space is now {shutil.disk_usage(HOME).free} bytes")
     return filler
 
