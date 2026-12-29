@@ -59,7 +59,10 @@ extension LedgerLocations {
   /// The copies that updates of `ledger` kept, all but the newest. Nothing else is in it: a ledger
   /// from before a restore, a reset or a merge has its own name, and may be the only way back.
   package static func olderUpdateCopies(of ledger: URL, among files: [LedgerFile]) -> [LedgerFile] {
-    let name = LedgerUpdate.keptStem(ledger.deletingPathExtension().lastPathComponent)
+    let name = ledger.deletingPathExtension().lastPathComponent
+    // A copy keeps only the start of a long name, which another ledger can share. Its copies could
+    // then pass for this one's, so a long name gets no offer.
+    guard name.count < LedgerUpdate.keptNameLength else { return [] }
     let copies = files.compactMap { file -> (file: LedgerFile, day: Int)? in
       guard file.isLedger == true, !isSameFile(file.url, ledger),
         case .keptByUpdate(name, let day) = file.origin

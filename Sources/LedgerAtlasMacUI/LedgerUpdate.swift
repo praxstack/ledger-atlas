@@ -91,10 +91,11 @@ package struct LedgerUpdate: Sendable {
   /// "Home before 26 Dec 2026". The date is always in English, so that every language gives a
   /// name the file system and Open Ledger sort the same.
   static func keptName(_ name: String, on day: SourceLocalDate) -> String {
-    "\(keptStem(name)) before \(day.day) \(months[day.month - 1]) \(day.year)"
+    "\(name.prefix(keptNameLength)) before \(day.day) \(months[day.month - 1]) \(day.year)"
   }
 
-  static func keptStem(_ name: String) -> String { String(name.prefix(40)) }
+  /// How much of the ledger's name a copy keeps.
+  static let keptNameLength = 40
 
   static let months = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",

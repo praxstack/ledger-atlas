@@ -151,6 +151,22 @@ struct SavedLedgersTests {
     #expect(LedgerLocations.ledgers(in: directory).count == 6)
   }
 
+  @Test("Ledgers whose long names start alike never have each other's copies offered")
+  func longNames() throws {
+    let directory = try folder()
+    let start = String(repeating: "a", count: LedgerUpdate.keptNameLength)
+    for (index, day) in ["3 Nov 2026", "26 Dec 2026"].enumerated() {
+      try write("\(start) before \(day).sqlite", in: directory, changed: Double(index))
+    }
+    for name in [start, start + " one", start + " two"] {
+      try write("\(name).sqlite", in: directory, changed: 9_000)
+      let older = LedgerLocations.olderUpdateCopies(
+        of: directory.appendingPathComponent("\(name).sqlite"),
+        among: LedgerLocations.ledgers(in: directory))
+      #expect(older.isEmpty)
+    }
+  }
+
   @MainActor
   @Test("Moving several says what went when one can't, and never takes the ledger in use")
   func severalLedgers() throws {
