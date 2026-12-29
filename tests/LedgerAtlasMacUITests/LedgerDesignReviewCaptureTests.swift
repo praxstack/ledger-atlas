@@ -12,7 +12,8 @@ import Testing
 
 /// The design-review set: every screen a person reaches from the sidebar, the Transactions
 /// screen with a row selected and its inspector open, the welcome screen, the lock screen and
-/// the forms that correct an entry, each in light and dark, with the window active so the title
+/// the forms that correct an entry, goals, a card statement, a weekly budget and months from
+/// the 15th, each in light and dark, with the window active so the title
 /// bar, toolbar and selection show as they do in use. These feed the screenshot council and the before/after page.
 ///
 /// The PNGs and an index go to `$LEDGER_ATLAS_TEST_ARTIFACTS/design-review`, which CI uploads
@@ -159,11 +160,85 @@ import Testing
     }
   }
 
+  // What the demo ledger has none of: goals, a card statement, a weekly budget, a payment split
+  // over two categories, and months that start on the 15th.
+  func expect(_ texts: [String], in root: MountedRoot, _ name: String) {
+    let shown = root.accessibilityElements().map { "\($0.spokenName) \($0.value)" }
+    for text in texts {
+      #expect(shown.contains { $0.contains(text) }, "\(name) doesn't show “\(text)”: \(shown)")
+    }
+  }
+  func plans(
+    _ name: String, showing screen: AppDestination, add: @escaping (URL) throws -> Void,
+    expects: [String], note: String
+  ) async throws {
+    captureLog("review \(name)")
+    let root = try await MountedRoot(
+      showing: screen, size: captureSize, appWindow: true, readsInProcess: true, prepareLedger: add)
+    defer { root.close() }
+    expect(expects, in: root, name)
+    try record(root, name, note: note)
+  }
+  try await plans(
+    "23-goals", showing: .budgets, add: PlansDemo.addGoals, expects: [PlansDemo.goal, "62%"],
+    note: "Budgets with two savings goals, one with a date.")
+  try await plans(
+    "24-weekly-budget", showing: .budgets, add: PlansDemo.addCardAndBudget,
+    expects: [PlansDemo.weeklyBudget, "Weekly"], note: "Budgets with a weekly budget.")
+  try await plans(
+    "25-card-statement", showing: .accounts, add: PlansDemo.addCardAndBudget,
+    expects: ["Pay ₹10,680.25 by", "goes on the next statement"], note: "Accounts with a card statement to pay.")
+
+  captureLog("review 26-split")
+  // Undecided, the inspector would stay closed at this width.
+  func openInspector(in root: MountedRoot) async throws {
+    UserDefaults.standard.set(1, forKey: LedgerBrowseList.inspectorDefaultsKey)
+    try await root.settle()
+  }
+  defer { UserDefaults.standard.removeObject(forKey: LedgerBrowseList.inspectorDefaultsKey) }
+  let split = try await MountedRoot(
+    showing: .ledger, size: captureSize, appWindow: true, readsInProcess: true,
+    prepareLedger: PlansDemo.addCardAndBudget, columns: .detailOnly)
+  defer { split.close() }
+  try await openInspector(in: split)
+  #expect(selectFirstEntry(in: split.window), "no entry row to select")
+  expect([PlansDemo.split, "Film tickets"], in: split, "26-split")
+  try record(split, "26-split", note: "A payment split over Food and Entertainment, selected.")
+
+  captureLog("review 27-month-from-15")
+  let fromThe15th = try await MountedRoot(
+    showing: .ledger, size: captureSize, appWindow: true, readsInProcess: true,
+    prepareLedger: PlansDemo.addCardAndBudget, columns: .detailOnly,
+    settings: .init(periodStartDay: 15, startScreen: .ledger))
+  defer { fromThe15th.close() }
+  try record(
+    fromThe15th, "27-month-from-15", note: "Transactions with months that start on the 15th.")
+  #expect(fromThe15th.click(named: "Previous month"))
+  try await fromThe15th.settle()
+  #expect(fromThe15th.chooseMenuItem("Months", from: "Ledger view"), "no Months view")
+  try await fromThe15th.settle()
+  try record(
+    fromThe15th, "27-month-from-15-months", note: "The same, with a row for each month.")
+  #expect(fromThe15th.chooseMenuItem("Calendar", from: "Ledger view"), "no Calendar view")
+  try await fromThe15th.settle()
+  try record(fromThe15th, "27-month-from-15-calendar", note: "The same, as a calendar.")
+  let day = try #require(
+    inProcessAccessibilityTree(of: fromThe15th.window).map(\.spokenName).first {
+      $0.contains(" 2026, ") && $0.contains(" transaction")
+    }, "no day with entries")
+  #expect(fromThe15th.click(named: day))
+  #expect(fromThe15th.chooseMenuItem("List", from: "Ledger view"), "no List view")
+  try await openInspector(in: fromThe15th)
+  expect(["Show whole month", "This month"], in: fromThe15th, "27-month-from-15-narrow")
+  try record(
+    fromThe15th, "27-month-from-15-narrow",
+    note: "One day of an earlier month, with the inspector open and the list at its narrowest.")
+
   let data = try JSONSerialization.data(
     withJSONObject: ["captures": index, "window": ["width": 1000, "height": 700]],
     options: [.prettyPrinted, .sortedKeys])
   try data.write(to: output.appendingPathComponent("index.json"))
-  #expect(index.count >= 2 * (LedgerDemoTour.destinations.count + 4))
+  #expect(index.count >= 2 * (LedgerDemoTour.destinations.count + 12))
 }
 
 // MARK: - Helpers
