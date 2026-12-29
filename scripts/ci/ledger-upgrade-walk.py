@@ -50,7 +50,10 @@ def out_of_time(*_):
 
 def say(text):
     minutes, seconds = divmod(int(time.monotonic() - STARTED), 60)
-    print(f"walk: {minutes:02d}:{seconds:02d} {text}", flush=True)
+    line = f"{minutes:02d}:{seconds:02d} {text}"
+    print(f"walk: {line}", flush=True)
+    with open(OUT / "log.txt", "a") as log:
+        log.write(f"{line}\n")
 
 
 def osascript(*lines):
@@ -181,7 +184,8 @@ def folder(name):
 
 
 def digest(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    with open(path, "rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
 
 
 def ledger_files():
@@ -470,8 +474,8 @@ def scenario_lock(old, new):
     leave()
 
 
-def scenario_stops(old, new):
-    """A ledger the size of a real one: a full disk, then the app stopped during its upgrade."""
+def make_large(old):
+    """A ledger the size of a real one, from a made-up phone. Returns it and what it holds."""
     source = folder("phone") / "MM(walk).mmbak"
     made = subprocess.run(
         ["python3", "scripts/ci/make-synthetic-backup.py", str(source), "7500"],
@@ -497,31 +501,46 @@ def scenario_stops(old, new):
     before = export("before")
     check(f"all {made} entries were imported", len(before["Transactions"]) - 1 == int(made))
     leave()
-    own = LEDGERS / ledger_files()[0]
-    own_was, size = digest(own), own.stat().st_size
+    return LEDGERS / ledger_files()[0], before
 
+
+def scenario_space(old, new):
+    """A large ledger and too little free space for its upgrade. Then there is enough again."""
+    own, before = make_large(old)
+    own_was, size = digest(own), own.stat().st_size
     launch(new)
     wait_for("Upgrade Ledger")
-    filler = fill_disk(leaving=size * 2)
+    # The upgrade asks for four times the ledger's size. The Mac itself needs what is left: with
+    # twice the size free, GitHub lost its machine.
+    filler = fill_disk(leaving=size * 7 // 2)
     try:
-        check("the disk is nearly full", shutil.disk_usage(HOME).free < size * 3)
+        check("there is too little space", shutil.disk_usage(HOME).free < size * 4)
         press("Upgrade Ledger")
         screen = wait_for("Ledger unavailable", seconds=300)
-        picture("too-little-space")
-        say(
-            "with too little space the app says: "
-            + " / ".join(
-                line.split("\t")[1]
-                for line in screen.splitlines()
-                if line.startswith("AXStaticText")
-            )[:700]
-        )
-        check("it names the missing space", "space" in screen)
-        check("a full disk leaves the ledger as it was", digest(own) == own_was)
     finally:
         shutil.rmtree(filler)
+    picture("too-little-space")
+    say(
+        "with too little space the app says: "
+        + " / ".join(
+            line.split("\t")[1] for line in screen.splitlines() if line.startswith("AXStaticText")
+        )[:700]
+    )
+    check("it names the missing space", "enough free space" in screen)
+    check("the ledger is as it was", digest(own) == own_was)
+    leave()
+    launch(new)
+    wait_for("Upgrade Ledger")
+    press("Upgrade Ledger")
+    wait_for("Net worth", seconds=900)
+    same("the ledger, upgraded with enough space", before, export("after"))
     leave()
 
+
+def scenario_stops(old, new):
+    """A large ledger, and the app stopped hard at three moments of its upgrade."""
+    own, before = make_large(old)
+    own_was = digest(own)
     recovery, state = Path(f"{own}.v10-recovery"), Path(f"{own}.upgrade-state")
     moments = {
         "while the upgraded copy is written": lambda: any(
@@ -582,6 +601,7 @@ def stop_when(moment, reached, own, own_was):
     halfway = begun and was_running and digest(own) == own_was
     say(
         f"stopped {moment}: {'halfway' if halfway else 'not halfway'}; "
+        f"{shutil.disk_usage(HOME).free} bytes free; "
         + ", ".join(f"{p.name} {p.stat().st_size}" for p in sorted(LEDGERS.iterdir()))
     )
     return halfway
@@ -620,6 +640,7 @@ SCENARIOS = {
     "direct": scenario_direct,
     "files": scenario_files,
     "lock": scenario_lock,
+    "space": scenario_space,
     "stops": scenario_stops,
 }
 

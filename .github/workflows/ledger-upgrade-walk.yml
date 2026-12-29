@@ -39,6 +39,7 @@ jobs:
       matrix:
         include:
           - {scenario: stops, from: v1.4.0}
+          - {scenario: space, from: v1.4.0}
           - {scenario: files, from: v1.4.0}
           - {scenario: copy, from: v1.4.0}
           - {scenario: lock, from: v1.4.0}
