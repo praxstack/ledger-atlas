@@ -35,6 +35,19 @@ struct LedgerMonthGrid: Equatable, Sendable {
     return moved.dates.isEmpty ? nil : moved
   }
 
+  /// What to show in place of `month` once months start on `startDay`: the month that holds the
+  /// picked day, or today when it was on show. Any other month keeps its name's year and month, so
+  /// going through the days in Settings never wanders off.
+  static func month(
+    _ month: LedgerBrowseMonth, startingOn startDay: Int, picked: SourceLocalDate?,
+    today: SourceLocalDate?
+  ) -> LedgerBrowseMonth {
+    if let day = picked ?? today.flatMap({ month.contains($0) ? $0 : nil }) {
+      return LedgerBrowseMonth(containing: day, startDay: startDay)
+    }
+    return LedgerBrowseMonth(year: month.year, month: month.month, startDay: startDay)
+  }
+
   /// The month the calendar opens on: this month when it has entries, otherwise the latest one
   /// that has some (`newestFirst` is in the ledger's order). Entries dated ahead, such as a year
   /// of installments, never pull it into the future while there are earlier ones.

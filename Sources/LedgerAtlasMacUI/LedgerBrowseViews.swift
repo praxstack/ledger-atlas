@@ -508,12 +508,11 @@ struct LedgerBrowseList: View {
     }
   }
 
-  /// The setting "Month starts on day" changed: shows the month that holds the day looked at, or
-  /// today when it was in the month on show.
+  /// The setting "Month starts on day" changed.
   private func restartMonth() {
-    guard let month else { return }
-    let day = filter.day ?? today.flatMap { month.contains($0) ? $0 : nil } ?? month.dates.first
-    self.month = day.map { LedgerBrowseMonth(containing: $0, startDay: monthStartDay) }
+    month = month.map {
+      LedgerMonthGrid.month($0, startingOn: monthStartDay, picked: filter.day, today: today)
+    }
     refresh()
   }
 

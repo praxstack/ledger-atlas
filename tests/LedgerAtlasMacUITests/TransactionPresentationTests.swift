@@ -223,3 +223,29 @@ private func expense(note: String?, category: String? = food) throws -> LedgerTr
     month: nil, upToSameDay: true, formatter: shown)
   #expect(text?.hasSuffix("less than by this day in the month before") == true)
 }
+
+@Test func anotherStartDayKeepsTheMonthLookedAt() throws {
+  func date(_ year: Int, _ month: Int, _ day: Int) throws -> SourceLocalDate {
+    try SourceLocalDate(year: year, month: month, day: day)
+  }
+  let today = try date(2026, 12, 3)
+  let march = LedgerBrowseMonth(year: 2026, month: 3)
+  #expect(
+    LedgerMonthGrid.month(march, startingOn: 5, picked: nil, today: today)
+      == .init(year: 2026, month: 3, startDay: 5))
+  // One day at a time, as the stepper in Settings goes.
+  var stepped = march
+  for day in 2...31 {
+    stepped = LedgerMonthGrid.month(stepped, startingOn: day, picked: nil, today: today)
+  }
+  #expect(stepped == .init(year: 2026, month: 3, startDay: 31))
+
+  // Today and a picked day stay on show.
+  let december = LedgerBrowseMonth(year: 2026, month: 12)
+  #expect(
+    LedgerMonthGrid.month(december, startingOn: 15, picked: nil, today: today)
+      == .init(year: 2026, month: 11, startDay: 15))
+  #expect(
+    LedgerMonthGrid.month(march, startingOn: 15, picked: try date(2026, 3, 2), today: today)
+      == .init(year: 2026, month: 2, startDay: 15))
+}
