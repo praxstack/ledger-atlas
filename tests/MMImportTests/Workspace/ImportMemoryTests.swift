@@ -30,8 +30,8 @@ struct ImportMemoryTests {
     let eight: UInt64 = 8 << 30
     #expect(ImportMemory.bytesNeeded(entries: 7_500, physicalMemory: eight) == nil)
     #expect(ImportMemory.bytesNeeded(entries: 30_000, physicalMemory: eight) == nil)
-    #expect(ImportMemory.bytesNeeded(entries: 40_000, physicalMemory: eight) != nil)
-    #expect(ImportMemory.bytesNeeded(entries: 40_000, physicalMemory: eight * 2) == nil)
+    #expect(ImportMemory.bytesNeeded(entries: 45_000, physicalMemory: eight) != nil)
+    #expect(ImportMemory.bytesNeeded(entries: 45_000, physicalMemory: eight * 2) == nil)
     #expect(ImportMemory.bytesNeeded(entries: .max, physicalMemory: eight) == .max)
   }
 }

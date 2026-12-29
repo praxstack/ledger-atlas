@@ -5,9 +5,9 @@ import LedgerAdapterSemantics
 /// How much memory an import needs, so the app can ask before one this Mac may not have room for
 /// (#204).
 public enum ImportMemory {
-  /// Measured with made-up backups of 2,500 to 22,500 entries, on Linux in a release build: the
-  /// import holds every row and its receipt at once, about 0.17 GB for every 1,000 entries.
-  public static let bytesPerEntry: UInt64 = 180_000
+  /// Measured with made-up backups of 7,500 and 22,500 entries, on Linux in a release build: the
+  /// import holds every row and its receipt at once, about 0.15 GB for every 1,000 entries.
+  public static let bytesPerEntry: UInt64 = 160_000
 
   /// The entries in a Money Manager backup, or nil when the file isn't a plain backup this can
   /// read quickly, such as one in a ZIP. The file is only read.
