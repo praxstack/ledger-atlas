@@ -100,6 +100,78 @@ struct SavedLedgersTests {
     #expect(try explanation().hasPrefix("The whole ledger goes"))
   }
 
+  @Test("A ledger's name says what the app made it for")
+  func origins() {
+    let expected: [(String, LedgerFileOrigin?)] = [
+      ("Money Manager import", .imported), ("Money Manager import 2", .imported),
+      ("Sample Household", .sample), ("Home restored", .restored), ("Home restored 3", .restored),
+      ("Home merged", .merged), ("Home reset", .reset), ("Home", nil), ("Trip 2", nil),
+      ("Home before cleanup", nil), ("Home before 26 Foo 2026", nil), ("restored", nil),
+    ]
+    for (name, origin) in expected { #expect(LedgerFileOrigin(name: name) == origin, "\(name)") }
+    for name in ["Home before 26 Dec 2026", "Home before 26 Dec 2026 2"] {
+      #expect(LedgerFileOrigin(name: name) == .keptByUpdate(ledger: "Home", day: 20_261_126))
+    }
+    #expect(
+      LedgerFileOrigin(name: "Home restored before 3 Jan 2027")
+        == .keptByUpdate(ledger: "Home restored", day: 20_270_003))
+  }
+
+  @MainActor
+  @Test("After an update only that ledger's older update copies are offered, never the newest")
+  func olderCopies() throws {
+    let directory = try folder()
+    let home = directory.appendingPathComponent("Home.sqlite")
+    try write("Home.sqlite", in: directory, changed: 9_000)
+    // The dates in the names decide, not when a file was last touched.
+    try write("Home before 2 Jan 2027.sqlite", in: directory, changed: 1_000)
+    try write("Home before 26 Dec 2026.sqlite", in: directory, changed: 8_000)
+    try write("Home before 26 Dec 2026 2.sqlite", in: directory, changed: 8_500)
+    try write("Home before 3 Nov 2026.sqlite", in: directory, changed: 3_000)
+    for name in ["Home restored", "Home before cleanup", "Trip before 1 Nov 2026"] {
+      try write("\(name).sqlite", in: directory, changed: 500)
+    }
+    try write("Home before 1 Nov 2026.sqlite", in: directory, changed: 100, isLedger: false)
+    func older() -> [LedgerFile] {
+      LedgerLocations.olderUpdateCopies(of: home, among: LedgerLocations.ledgers(in: directory))
+    }
+    #expect(
+      older().map(\.name)
+        == ["Home before 26 Dec 2026 2", "Home before 26 Dec 2026", "Home before 3 Nov 2026"])
+    let explanation = LedgerFilesCard.olderCopiesExplanation(older())
+    #expect(explanation.contains("• Home before 3 Nov 2026 ("))
+    #expect(!explanation.contains("2 Jan 2027"))
+
+    let result = LedgerFilesCard.moveToTrash(older(), in: directory, keeping: home) {
+      try FileManager.default.removeItem(at: $0)
+    }
+    #expect(result.status == "3 ledgers are in the Trash.")
+    #expect(result.failure == nil)
+    #expect(older().isEmpty)
+    #expect(LedgerLocations.ledgers(in: directory).count == 6)
+  }
+
+  @MainActor
+  @Test("Moving several says what went when one can't, and never takes the ledger in use")
+  func severalLedgers() throws {
+    let directory = try folder()
+    for (index, name) in ["Home", "Old", "Older"].enumerated() {
+      try write("\(name).sqlite", in: directory, changed: 3_000 - Double(index))
+    }
+    let ledgers = LedgerLocations.ledgers(in: directory)
+    #expect(ledgers.map(\.name) == ["Home", "Old", "Older"])
+    #expect(LedgerFilesCard.trashExplanation(of: ledgers, among: ledgers).contains("No ledger would stay"))
+    let two = Array(ledgers.dropFirst())
+    #expect(!LedgerFilesCard.trashExplanation(of: two, among: ledgers).contains("No ledger would stay"))
+
+    let result = LedgerFilesCard.moveToTrash(
+      [ledgers[1], ledgers[0], ledgers[2]], in: directory, keeping: ledgers[0].url
+    ) { try FileManager.default.removeItem(at: $0) }
+    #expect(result.status == "“Old” is in the Trash.")
+    #expect(result.failure?.hasPrefix("“Home” could not be moved") == true)
+    #expect(LedgerLocations.ledgers(in: directory).map(\.name) == ["Home", "Older"])
+  }
+
   @MainActor
   @Test("With no ledger open, the one the app opens next is the one that stays")
   func keptLedger() throws {

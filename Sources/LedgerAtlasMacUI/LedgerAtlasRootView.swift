@@ -2107,6 +2107,32 @@ public struct LedgerAtlasRootView: View {
     }
   }
 
+  /// After an update that worked, offers to clear the copies earlier updates kept.
+  private func approveReviewedImport() async {
+    let updated = journey.pendingUpdate?.ledger
+    await approveImport()
+    guard let updated, journey.pendingUpdate == nil, journey.updateFailure == nil,
+      session.screen == .loaded,
+      LedgerLocations.isSameFile(updated, journey.ledgerURL)
+    else { return }
+    let directory = updated.deletingLastPathComponent()
+    let ledgers = await Task.detached(priority: .userInitiated) {
+      LedgerLocations.ledgers(in: directory)
+    }.value
+    let older = LedgerLocations.olderUpdateCopies(of: updated, among: ledgers)
+    // Locked or changed meanwhile.
+    guard !older.isEmpty, !appLock.isLocked,
+      LedgerLocations.isSameFile(updated, journey.ledgerURL),
+      LedgerFilesCard.confirm(
+        older.count == 1
+          ? "Move an older copy to the Trash?" : "Move \(older.count) older copies to the Trash?",
+        LedgerFilesCard.olderCopiesExplanation(older))
+    else { return }
+    let result = LedgerFilesCard.moveToTrash(older, in: directory, keeping: updated)
+    lifecycleMessage = result.status
+    if let failure = result.failure { journey.recordFailure(failure) }
+  }
+
   private static func confirmUpdate(_ title: String, _ text: String) -> Bool {
     let alert = NSAlert()
     alert.alertStyle = .warning
@@ -2192,7 +2218,7 @@ public struct LedgerAtlasRootView: View {
         backgroundWork: journey.backgroundWork, importStep: journey.importStep,
         canApprove: journey.phase == .reviewing,
         chooseBackup: { isChoosingImportSource = true },
-        approve: { Task { await approveImport() } },
+        approve: { Task { await approveReviewedImport() } },
         balanceReceipt: shownBalanceReceipt, saveReceipt: exportBalanceReceipt,
         continueTitle: justImported ? "Continue to \(productSettings.startScreen.sidebarTitle)" : nil,
         continueAfterReceipt: {

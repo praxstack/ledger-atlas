@@ -292,6 +292,18 @@ private func captureClosedLedgers(into output: URL) async throws {
           importBackup: {}, createLedger: {}, openLedger: {}, trySampleData: {})),
       ["Move Household restored to the Trash", "Show all 5 ledgers"]
     ),
+    (
+      "ledger-select",
+      AnyView(
+        LedgerFilesCard(
+          access: access,
+          selecting: Set(
+            ["Household before 20 Nov 2026", "Phone backup"].map {
+              folder.appendingPathComponent("\($0).sqlite").path
+            })
+        ).frame(maxWidth: 640)),
+      ["Select Household restored", "Kept from before an update", "2 ledgers, "]
+    ),
   ]
   for screen in screens {
     let window = FullSizeTestWindow(

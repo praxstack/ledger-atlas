@@ -81,7 +81,13 @@ Ledgers live **inside the app's own storage**, not in a folder you pick:
   resetting and importing each keep the ledger from before, so this is where to clear old ones:
   **Move to Trash…** takes a ledger with everything kept beside it, and the folder button shows it
   in Finder. The open ledger can't be moved; open another one first. The same list is on the first
-  screen while no ledger is open, where the last ledger you used stays.
+  screen while no ledger is open, where the last ledger you used stays. **File › Manage Ledgers…**
+  goes to the list from anywhere.
+- **The list says what an older ledger is**, such as "Kept from before an update" or "Made by a
+  restore". It reads that from the name the app gave the file, so a ledger you named yourself has no
+  such note. **Select Several…** moves more than one to the Trash at once.
+- **After an update from the phone** the app offers to move the copies from before earlier updates
+  to the Trash. It names them with their sizes, keeps the newest, and does nothing if you cancel.
 - **The first opening after an update of the app takes longer.** It checks every record again, about
   a minute for a ledger of 1 GB or more. The app says "Opening" until it is done.
 - An upgrade keeps a **recovery copy** of the ledger from before it. Once the upgraded ledger
