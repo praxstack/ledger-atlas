@@ -60,7 +60,7 @@ public struct LedgerAtlasRootView: View {
   /// The open ledger opened as it was saved, so an earlier upgrade's recovery copy can go (#196).
   @State private var openedWithoutUpgrade = false
   /// The ledger that couldn't be opened because its receipt key isn't on this Mac (#225).
-  @State private var ledgerAwaitingKey: URL?
+  @State private var ledgerAwaitingKey: AwaitingKey?
   /// The ledger the app opens when it starts, for the list shown while none is open.
   @State private var lastLedger: URL?
   @State private var lifecycleGeneration = 0
@@ -374,7 +374,9 @@ public struct LedgerAtlasRootView: View {
 
   private var addRecoveryKeyAction: LedgerAddRecoveryKeyAction? {
     guard let ledgerAwaitingKey else { return nil }
-    return LedgerAddRecoveryKeyAction(ledger: ledgerAwaitingKey) { Task { await addRecoveryKey() } }
+    return LedgerAddRecoveryKeyAction(ledger: ledgerAwaitingKey.url) {
+      Task { await addRecoveryKey() }
+    }
   }
 
   private var isWorkingOnFile: Bool {
@@ -798,10 +800,8 @@ public struct LedgerAtlasRootView: View {
         // Overview has no place for a message, so the screen that was used says what was done.
         selection = done == nil ? productSettings.startScreen : .backupRestore
       } else if outcome.needsRecoveryKey {
-        ledgerAwaitingKey = url
-        await addRecoveryKey(
-          removingCopyIfRefused: removingCopyIfRefused, upgradeAgreed: upgradeAgreed,
-          saying: done)
+        ledgerAwaitingKey = AwaitingKey(url: url, upgradeAgreed: upgradeAgreed, done: done)
+        await addRecoveryKey(removingCopyIfRefused: removingCopyIfRefused)
       } else if outcome.failure == .recoveryImageExists, clearOldRecoveryCopy(of: url) {
         performLedgerSelection(.open, url: url, saying: done)
       }
@@ -817,13 +817,20 @@ public struct LedgerAtlasRootView: View {
     return done
   }
 
+  /// A ledger that needs its recovery key, and what was already agreed and is to be said when it
+  /// opens, also when the key is only chosen later.
+  private struct AwaitingKey {
+    let url: URL
+    var upgradeAgreed = false
+    var done: String?
+  }
+
   /// Asks for the recovery key of the ledger that couldn't be opened without it, and opens that
   /// ledger once the key is added. Cancelling keeps the ledger; the closed screen offers this
   /// again, also when the saved ledger couldn't reopen at launch (#225).
-  private func addRecoveryKey(
-    removingCopyIfRefused: Bool = false, upgradeAgreed: Bool = false, saying done: String? = nil
-  ) async {
-    guard !appLock.isLocked, let url = ledgerAwaitingKey else { return }
+  private func addRecoveryKey(removingCopyIfRefused: Bool = false) async {
+    guard !appLock.isLocked, let awaiting = ledgerAwaitingKey else { return }
+    let url = awaiting.url
     let mismatch = lifecycleMessage == Self.receiptKeyMismatchExplanation
     guard let key = chooseRecoveryKey(replacingStoredKey: mismatch) else { return }
     let generation = lifecycleGeneration
@@ -839,8 +846,8 @@ public struct LedgerAtlasRootView: View {
     }
     guard recoveryKeyInstalled(installed) else { return }
     performLedgerSelection(
-      .open, url: url, removingCopyIfRefused: removingCopyIfRefused, upgradeAgreed: upgradeAgreed,
-      saying: done)
+      .open, url: url, removingCopyIfRefused: removingCopyIfRefused,
+      upgradeAgreed: awaiting.upgradeAgreed, saying: awaiting.done)
   }
 
   /// Other ledgers in app storage may have been made from the same backup and then share the
@@ -1006,7 +1013,7 @@ public struct LedgerAtlasRootView: View {
       noteLastLedger()
       if outcome.needsRecoveryKey {
         switch bookmarkStore.reopen(.canonicalLedger) {
-        case .resolved(let url), .stale(let url): ledgerAwaitingKey = url
+        case .resolved(let url), .stale(let url): ledgerAwaitingKey = AwaitingKey(url: url)
         case .missing, .corrupt: break
         }
       }
@@ -1528,12 +1535,19 @@ public struct LedgerAtlasRootView: View {
         contents = try await journey.checkBackupInBackground(source)
       }
     } catch LedgerStore.Error.schemaMismatch {
-      let size = await Task.detached { LedgerStoreLifecycle.sizeIfUpgradeNeeded(at: source) }.value
-      guard let size else {
-        journey.recordFailure(Self.backupPreviewFailureMessage(for: LedgerStore.Error.schemaMismatch))
-        return
+      do {
+        let size = try await journey.workOnFile("Checking the backup…") {
+          guard let size = LedgerStoreLifecycle.sizeIfUpgradeNeeded(at: source) else {
+            throw LedgerStore.Error.schemaMismatch
+          }
+          return size
+        }
+        // Locked or closed meanwhile: nothing is asked on a locked screen.
+        guard let size else { return }
+        await restoreOlderBackup(from: source, size: size, name: name)
+      } catch {
+        journey.recordFailure(Self.backupPreviewFailureMessage(for: error))
       }
-      await restoreOlderBackup(from: source, size: size, name: name)
       return
     } catch {
       journey.recordFailure(Self.backupPreviewFailureMessage(for: error))

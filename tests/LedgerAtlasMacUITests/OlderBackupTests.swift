@@ -167,11 +167,14 @@ func aBackupWithOtherPermissionsIsRead(mode: mode_t, older: Bool) async throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: directory) }
-  let first = try LedgerLocations.makePrivateBackupFolder(in: directory)
-  let second = try LedgerLocations.makePrivateBackupFolder(in: directory)
+  let first = try LedgerLocations.makePrivateBackupFolder(in: directory, process: 1)
+  let second = try LedgerLocations.makePrivateBackupFolder(in: directory, process: 1)
+  // Still in use: its question can stay open for more than a day.
+  let waiting = try LedgerLocations.makePrivateBackupFolder(in: directory)
   #expect(FileManager.default.fileExists(atPath: first.path))
   _ = try LedgerLocations.makePrivateBackupFolder(
     in: directory, now: Date(timeIntervalSinceNow: 90_000))
+  #expect(FileManager.default.fileExists(atPath: waiting.path))
   #expect(!FileManager.default.fileExists(atPath: first.path))
   #expect(!FileManager.default.fileExists(atPath: second.path))
 }

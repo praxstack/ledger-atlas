@@ -251,13 +251,16 @@ package enum LedgerLocations {
   private static let privateBackupPrefix = "ledger-atlas-backup-copy-"
 
   /// A new folder of the app's own for a copy that is only read. The caller deletes it; one that
-  /// a crash left behind goes a day later, when the next is made.
+  /// a crash left behind goes a day later, when the next is made. This run's own folders stay: a
+  /// question about one of them can wait longer than that.
   package static func makePrivateBackupFolder(
-    in temporary: URL = FileManager.default.temporaryDirectory, now: Date = Date()
+    in temporary: URL = FileManager.default.temporaryDirectory, now: Date = Date(),
+    process: Int32 = getpid()
   ) throws -> URL {
     let files = FileManager.default
+    let own = "\(privateBackupPrefix)\(process)-"
     for name in (try? files.contentsOfDirectory(atPath: temporary.path)) ?? []
-    where name.hasPrefix(privateBackupPrefix) {
+    where name.hasPrefix(privateBackupPrefix) && !name.hasPrefix(own) {
       let left = temporary.appendingPathComponent(name)
       if let made = try? files.attributesOfItem(atPath: left.path)[.modificationDate] as? Date,
         now.timeIntervalSince(made) > 86_400
@@ -266,7 +269,7 @@ package enum LedgerLocations {
       }
     }
     let folder = temporary.appendingPathComponent(
-      privateBackupPrefix + UUID().uuidString, isDirectory: true)
+      own + UUID().uuidString, isDirectory: true)
     try files.createDirectory(at: folder, withIntermediateDirectories: true)
     return folder
   }
