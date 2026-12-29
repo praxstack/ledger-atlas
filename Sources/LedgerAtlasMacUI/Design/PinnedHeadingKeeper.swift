@@ -39,6 +39,8 @@ final class PinnedHeadingKeeper: NSObject {
     keepers.setObject(PinnedHeadingKeeper(table, in: scroll), forKey: table)
   }
 
+  static func isWatching(_ table: NSTableView) -> Bool { keepers.object(forKey: table) != nil }
+
   private weak var table: NSTableView?
   private var isMending = false
   private var isWaiting = false
@@ -124,14 +126,21 @@ final class PinnedHeadingKeeper: NSObject {
     // section that still covers the top, or one from far below. macOS brings the next heading up
     // a little early, which is right.
     var isWrong = false
-    table.enumerateAvailableRowViews { view, row in
-      guard view.isFloating else { return }
+    // Looked for among the views: a heading that floats far from its own place may not be among
+    // the rows the list calls available.
+    for view in Self.rowViews(in: scroll) where view.isFloating && !view.isHiddenOrHasHiddenAncestor
+    {
+      let row = table.row(for: view)
       let bottom = view.convert(view.bounds, to: table).maxY
       if row < current ? bottom > top + 1 : table.rect(ofRow: row).minY > top + Self.earliness {
         isWrong = true
       }
     }
     return isWrong ? current : nil
+  }
+
+  private static func rowViews(in view: NSView) -> [NSTableRowView] {
+    ((view as? NSTableRowView).map { [$0] } ?? []) + view.subviews.flatMap(rowViews)
   }
 
   private static let earliness: CGFloat = 16
