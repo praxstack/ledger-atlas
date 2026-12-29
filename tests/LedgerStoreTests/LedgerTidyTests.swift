@@ -312,6 +312,102 @@ struct LedgerSplitEntryTests {
     #expect(listing.purchases.first?.lines.map(\.categoryID) == [f.home.id, f.snacks.id, f.food.id])
   }
 
+  @Test("undo and redo remember both places of a restored middle line")
+  func undoRestoredLine() throws {
+    let f = try Tidy()
+    defer { f.done() }
+    let paid = try f.spend(20, "100", f.food)
+    let purchase = try f.split(paid, [("50", f.food), ("30", f.home), ("20", f.snacks)])
+    let old = try f.app.snapshot()
+    let last = purchase.lines[2]
+    let moved = try LedgerSplitLine(
+      id: last.id, amount: last.amount, categoryID: last.categoryID, displayOrder: 1)
+    let smaller = try f.app.editSplit(
+      LedgerSplitDraft(
+        id: purchase.id, accountID: f.bank.id, parentAmount: f.inr("70"),
+        lines: [purchase.lines[0], moved], occurredAt: purchase.occurredAt,
+        note: purchase.note, origin: f.origin), createdAt: at(20))
+    let cut = try f.app.snapshot()
+    let removal = try #require(try LedgerEntryChange.between(old, cut))
+    let gone = try #require(cut.transactions.first { $0.currentRevision.lifecycle == .tombstoned })
+    try f.app.reopenTransactions([gone.id], createdAt: at(21))
+    let restore = try #require(try LedgerEntryChange.between(cut, f.app.snapshot()))
+    let restored = try #require(try f.app.splitPurchases().first)
+    #expect(restored.lines.last?.id == purchase.lines[1].id)
+    #expect(restored.parentAmount == purchase.parentAmount)
+    for round: Int64 in 0..<3 {
+      let time = 30 + round * 4
+      try f.app.undo(restore, createdAt: at(time))
+      #expect(try f.current(gone.id).currentRevision.draft == gone.currentRevision.draft)
+      #expect(try f.app.splitPurchases() == [smaller])
+      try f.app.undo(removal, createdAt: at(time + 1))
+      #expect(try f.app.splitPurchases() == [purchase])
+      try f.app.undo(removal.reversed, createdAt: at(time + 2))
+      #expect(try f.app.splitPurchases() == [smaller])
+      try f.app.undo(restore.reversed, createdAt: at(time + 3))
+      #expect(try f.app.splitPurchases() == [restored])
+    }
+    // A person putting the lines back in the old order is still an edit.
+    _ = try f.app.editSplit(
+      LedgerSplitDraft(
+        id: purchase.id, accountID: f.bank.id, parentAmount: purchase.parentAmount,
+        lines: purchase.lines, occurredAt: purchase.occurredAt, note: purchase.note,
+        origin: f.origin), createdAt: at(50))
+    let checksum = try f.app.checksum()
+    #expect(throws: LedgerEntryChangeRefusal.changedSince(count: 1)) {
+      try f.app.undo(restore, createdAt: at(51))
+    }
+    #expect(try f.app.checksum() == checksum)
+  }
+
+  @Test("a category on a child of an older split finds the purchase")
+  func olderSplitFilter() throws {
+    let f = try Tidy()
+    defer { f.done() }
+    let lines = try f.app.createSplit(
+      idempotencyKey: hex(50), accountID: f.bank.id, parentAmount: f.inr("30"),
+      components: [(f.inr("20"), f.food.id), (f.inr("10"), f.home.id)],
+      occurredAt: f.when(), origin: f.origin, createdAt: at(1))
+    let browser = LedgerBrowser(
+      transactions: try f.app.snapshot().transactions,
+      countingWithoutRows: Set(lines.map(\.transactionID)))
+    let purchase = try #require(try f.app.splitPurchases().first)
+    let matches = browser.splitPurchaseIDs(mode: .daily, filter: .init(categoryID: f.home.id))
+    #expect(matches == [purchase.id])
+    #expect(browser.splitPurchaseIDs(mode: .daily, filter: .init()) == [purchase.id])
+  }
+
+  @Test("redo closes the right line of an older split with equal amounts")
+  func olderSplitEqualLines() throws {
+    let f = try Tidy()
+    defer { f.done() }
+    let lines = try f.app.createSplit(
+      idempotencyKey: hex(50), accountID: f.bank.id, parentAmount: f.inr("90"),
+      components: [(f.inr("30"), f.food.id), (f.inr("30"), f.home.id), (f.inr("30"), f.snacks.id)],
+      occurredAt: f.when(), origin: f.origin, createdAt: at(1))
+    let purchase = try #require(try f.app.splitPurchases().first)
+    let old = try f.app.snapshot()
+    let smaller = try f.app.editSplit(
+      LedgerSplitDraft(
+        id: purchase.id, accountID: f.bank.id, parentAmount: f.inr("60"),
+        lines: purchase.lines.filter { $0.id != lines[0].transactionID },
+        occurredAt: purchase.occurredAt, origin: f.origin), createdAt: at(2))
+    let cut = try f.app.snapshot()
+    let change = try #require(try LedgerEntryChange.between(old, cut))
+    let gone = try #require(cut.transactions.first { $0.currentRevision.lifecycle == .tombstoned })
+    #expect(gone.currentRevision.draft.categoryID == f.food.id)
+    for round: Int64 in 0..<3 {
+      try f.app.undo(change, createdAt: at(10 + 2 * round))
+      #expect(try f.app.splitPurchases() == [purchase])
+      #expect(try f.app.snapshot().transactions.allSatisfy { LedgerEntryEdit.isSplitLine($0) })
+      try f.app.undo(change.reversed, createdAt: at(11 + 2 * round))
+      #expect(try f.app.splitPurchases() == [smaller])
+      #expect(try f.current(gone.id).currentRevision.draft == gone.currentRevision.draft)
+    }
+    try f.app.reopenTransactions([gone.id], createdAt: at(20))
+    #expect(try f.app.splitPurchases() == [purchase])
+  }
+
   @Test("replacing every line keeps the entry the phone knows, and new lines get its tags")
   func everyLineReplaced() throws {
     let f = try Tidy()
@@ -490,10 +586,105 @@ struct LedgerCategoryMergeTests {
     #expect(try f.current(paid.transactionID).currentRevision.draft.categoryID == f.food.id)
     try f.app.undo(change.reversed, createdAt: at(13))
     #expect(try f.current(paid.transactionID).currentRevision.lifecycle == .tombstoned)
+    try f.app.undo(change, createdAt: at(14))
+    #expect(try f.current(paid.transactionID).currentRevision.draft.categoryID == f.food.id)
+    try f.app.undo(change.reversed, createdAt: at(15))
     // Closed by hand since, it is still where the rest of the merged category is.
     try f.app.tombstoneCategory(f.food.id)
-    try f.app.reopenTransactions([paid.transactionID], createdAt: at(14))
+    try f.app.reopenTransactions([paid.transactionID], createdAt: at(16))
     #expect(try f.current(paid.transactionID).currentRevision.draft.categoryID == f.food.id)
+  }
+
+  @Test("add and delete keep their tags and refunds through repeated undo across a merge")
+  func undoAcrossMerge() throws {
+    let f = try Tidy()
+    defer { f.done() }
+    let empty = try f.app.snapshot()
+    let paid = try f.spend(20, "100", f.snacks)
+    let back = try f.refund(21, "20", f.snacks, of: paid.transactionID)
+    let ids = [paid.transactionID, back.transactionID]
+    let old = try f.app.snapshot()
+    let added = try #require(try LedgerEntryChange.between(empty, old))
+    let spent = try f.spent()
+    _ = try f.app.applyBulkEdit(
+      LedgerBulkEditPlan.make(.delete, transactionIDs: ids, in: old), createdAt: at(3))
+    let deleted = try #require(try LedgerEntryChange.between(old, f.app.snapshot()))
+    try f.app.mergeCategory(f.snacks.id, into: f.food.id, createdAt: at(4))
+    func checkOpen() throws {
+      let snapshot = try f.app.snapshot()
+      for entry in snapshot.transactions {
+        let revision = entry.currentRevision
+        #expect(revision.lifecycle == .active && revision.draft.reportCategoryID == f.food.id)
+        let tags = snapshot.tags(forRevision: revision.id)
+        #expect(tags.tagIDs == (entry.id == paid.transactionID ? [f.trip.id] : []))
+      }
+      #expect(try f.spent() == spent)
+    }
+    for round: Int64 in 0..<3 {
+      let time = 10 + 4 * round
+      try f.app.undo(deleted, createdAt: at(time))
+      try checkOpen()
+      try f.app.undo(added, createdAt: at(time + 1))
+      #expect(try f.app.snapshot().transactions.allSatisfy { $0.currentRevision.lifecycle == .tombstoned })
+      try f.app.undo(added.reversed, createdAt: at(time + 2))
+      try checkOpen()
+      try f.app.undo(deleted.reversed, createdAt: at(time + 3))
+    }
+    try f.app.undo(deleted, createdAt: at(30))
+    let current = try f.current(paid.transactionID).currentRevision
+    _ = try f.app.correctTransaction(
+      transactionID: paid.transactionID, expectedCurrentRevisionID: current.id,
+      draft: current.draft, createdAt: at(31), tags: .empty)
+    _ = try f.app.applyBulkEdit(
+      LedgerBulkEditPlan.make(.delete, transactionIDs: ids, in: f.app.snapshot()), createdAt: at(32))
+    let checksum = try f.app.checksum()
+    #expect(throws: LedgerEntryChangeRefusal.changedSince(count: 1)) {
+      try f.app.undo(deleted, createdAt: at(33))
+    }
+    #expect(try f.app.checksum() == checksum)
+  }
+
+  @Test("undo follows a merge even when its destination has since closed")
+  func undoToClosedDestination() throws {
+    let f = try Tidy()
+    defer { f.done() }
+    let paid = try f.spend(20, "100", f.snacks)
+    let back = try f.refund(21, "20", f.snacks, of: paid.transactionID)
+    let old = try f.app.snapshot()
+    let spent = try f.spent()
+    var edit = LedgerEntryEdit(paid.draft)
+    edit.categoryID = f.home.id
+    _ = try f.app.editEntry(
+      transactionID: paid.transactionID, expectedCurrentRevisionID: paid.id, to: edit, createdAt: at(3))
+    let change = try #require(try LedgerEntryChange.between(old, f.app.snapshot()))
+    try f.app.mergeCategory(f.snacks.id, into: f.food.id, createdAt: at(4))
+    try f.app.tombstoneCategory(f.food.id)
+    for round: Int64 in 0..<3 {
+      try f.app.undo(change, createdAt: at(10 + round * 2))
+      for id in [paid.transactionID, back.transactionID] {
+        #expect(try f.current(id).currentRevision.draft.reportCategoryID == f.food.id)
+      }
+      #expect(try f.spent() == spent)
+      try f.app.undo(change.reversed, createdAt: at(11 + round * 2))
+      for id in [paid.transactionID, back.transactionID] {
+        #expect(try f.current(id).currentRevision.draft.reportCategoryID == f.home.id)
+      }
+    }
+  }
+
+  @Test("moving a closed merged category cannot erase its destination")
+  func movingMergedCategory() throws {
+    let f = try Tidy()
+    defer { f.done() }
+    try f.app.mergeCategory(f.snacks.id, into: f.food.id, createdAt: at(1))
+    let before = try f.app.checksum()
+    for parent in [nil, f.home.id] {
+      let moved = try LedgerCategory(
+        id: f.snacks.id, name: f.snacks.name, kind: .expense, origin: f.origin,
+        lifecycle: .tombstoned, parentID: parent, hidden: true)
+      #expect(throws: LedgerStore.Error.incompatibleCanonicalStore) { try f.app.updateCategory(moved) }
+      #expect(try f.app.checksum() == before)
+    }
   }
 
   @Test("only a merge marks a category as merged, and opening it again takes that away")

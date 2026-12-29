@@ -15,7 +15,8 @@ private func key(_ seed: String) -> String { String(repeating: seed, count: 64 /
 
 private func entry(
   _ seed: String, _ account: LedgerAccount, _ direction: LedgerEffectDirection, _ literal: String,
-  kind: LedgerTransactionKind, category: LedgerCategory? = nil, month: Int, day: Int, note: String? = nil
+  kind: LedgerTransactionKind, category: LedgerCategory? = nil, month: Int, day: Int,
+  note: String? = nil, literals: [LedgerSourceLiteral] = []
 ) throws -> LedgerTransactionSnapshot {
   let when = try SourceTemporal(
     resolving: SourceLocalDateTime(date: SourceLocalDate(year: 2026, month: month, day: day)),
@@ -25,7 +26,8 @@ private func entry(
       try LedgerTransactionEffect(
         accountID: account.id, direction: direction,
         amount: try CurrencyAmount(unitCode: "INR", amount: ExactDecimal(literal)))
-    ], categoryID: category?.id, kind: kind, occurredAt: when, note: note, origin: origin)
+    ], categoryID: category?.id, kind: kind, occurredAt: when, note: note,
+    sourceLiterals: literals, origin: origin)
   let id = try StableLedgerID.transaction(origin: origin, localKey: key(seed))
   let revision = try LedgerTransactionRevision(
     id: try StableLedgerID.revision(transactionID: id, revision: 1), transactionID: id, revision: 1,
@@ -75,6 +77,32 @@ private struct Fixture {
       // 20 Nov 2026, 12:00 in India.
       now: Date(timeIntervalSince1970: 1_795_156_200))
   }
+}
+
+@Test func phoneSearchFindsTheWholePaymentNoteOnEachSplitLine() throws {
+  let fixture = try Fixture()
+  let input = fixture.input()
+  let literals = [
+    try LedgerSourceLiteral(field: "split.purchaseID", literal: key("9")),
+    try LedgerSourceLiteral(field: "split.note", literal: "Café market"),
+  ]
+  let lines = [
+    try entry("5", fixture.bank, .decrease, "20", kind: .expense, month: 11, day: 5,
+      note: "Tea", literals: literals),
+    try entry("6", fixture.bank, .decrease, "30", kind: .expense, month: 11, day: 5,
+      note: "Rice", literals: literals),
+  ]
+  let snapshot = LedgerStore.LedgerReadSnapshot(
+    accounts: [fixture.bank], transactions: lines, revisionHistory: lines.map(\.currentRevision),
+    undisplayedImportedEventCount: 0)
+  let page = LedgerWebPages.page(
+    for: .entries(day: "2026-11-05", accountID: fixture.bank.id, query: "CAFE MARKET"),
+    input: .init(snapshot: snapshot, ledgerName: "Home", settings: input.settings, now: input.now))
+  guard case let .entries(search) = page else {
+    Issue.record("Expected an entries page")
+    return
+  }
+  #expect(search.matchCount == 2)
 }
 
 @Test func overviewPageMatchesTheMacFigures() throws {
@@ -140,6 +168,27 @@ private struct Fixture {
   #expect(page.month.income.text.contains("1,07,000"))
   #expect(page.groups.flatMap(\.accounts).map(\.name).contains("Family fund"))
   #expect(!page.groups.flatMap(\.accounts).map(\.name).contains("Closed card"))
+}
+
+@Test func aBalanceShownAsZeroHasNoNegativeColour() throws {
+  let fixture = try Fixture()
+  let expense = try entry(
+    "5", fixture.wallet, .decrease, "0.00000000000582", kind: .expense, month: 11, day: 5)
+  let snapshot = LedgerStore.LedgerReadSnapshot(
+    accounts: [fixture.wallet], transactions: [expense], revisionHistory: [expense.currentRevision],
+    undisplayedImportedEventCount: 0, categories: [])
+  let shared = fixture.input()
+  let input = LedgerWebPages.Input(
+    snapshot: snapshot, ledgerName: shared.ledgerName, settings: shared.settings, now: shared.now)
+  guard case let .overview(page) = LedgerWebPages.page(for: .overview, input: input) else {
+    Issue.record("Missing overview")
+    return
+  }
+  let account = try #require(page.groups.first?.accounts.first)
+  for amount in [account.balance, page.netWorth, page.month.net] {
+    #expect(amount.text == "₹0.00")
+    #expect(amount.tone == .plain)
+  }
 }
 
 @Test func hideAmountsOnTheMacMasksThePhone() throws {

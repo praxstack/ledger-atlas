@@ -643,6 +643,66 @@ func anEntryWithABinaryTailIsSplitInTheForm(stored: String) throws {
   }
 }
 
+@Test func mergeSummaryIncludesPlansAndDeletedItems() throws {
+  let origin = try LedgerOrigin.macNative()
+  func key(_ digit: Character) -> String { String(repeating: digit, count: 64) }
+  let home = try LedgerCategory(id: key("1"), name: "Home", kind: .expense, origin: origin)
+  let rent = try LedgerCategory(id: key("2"), name: "Rent", kind: .expense, origin: origin)
+  let bank = try LedgerAccount(id: key("3"), name: "Bank", currencyUnit: "INR", origin: origin)
+  let amount = try CurrencyAmount(unitCode: "INR", amount: ExactDecimal("30"))
+  let snapshot = try LedgerStore.LedgerReadSnapshot(
+    accounts: [bank], transactions: [], revisionHistory: [], undisplayedImportedEventCount: 0,
+    categories: [home, rent],
+    recurrenceRules: [
+      LedgerRecurrenceRule(
+        id: key("4"), origin: origin, accountID: bank.id, categoryID: rent.id, kind: .expense,
+        amount: amount, frequency: .monthly, interval: 1, timeZone: SourceTimeZone(fixedOffsetSeconds: 0),
+        start: day(3, 1), lifecycle: .tombstoned)
+    ], budgets: [
+      LedgerBudget(
+        id: key("5"), origin: origin, name: "Old", categoryID: rent.id, amount: amount,
+        period: .monthly, rollover: false, start: day(3, 1), lifecycle: .tombstoned),
+      LedgerBudget(
+        id: key("6"), origin: origin, name: "Current", categoryID: home.id, amount: amount,
+        period: .monthly, rollover: false, start: day(3, 1)),
+    ], installmentPlans: [
+      LedgerInstallmentPlan(
+        id: key("7"), origin: origin, accountID: bank.id, categoryID: rent.id,
+        principal: amount, occurrenceCount: 3)
+    ], transactionTemplates: [
+      LedgerTransactionTemplate(
+        id: key("8"), name: "Rent", kind: .expense, categoryID: rent.id, amount: amount,
+        accountID: bank.id, origin: origin, lifecycle: .tombstoned)
+    ])
+  let reading = CategoryMerging.reading(rent.id, into: home.id, in: snapshot)
+  #expect(reading.plan?.ruleCount == 1)
+  #expect(reading.plan?.templateCount == 1)
+  #expect(reading.plan?.budgetCount == 1)
+  #expect(reading.message.contains("1 installment plan"))
+}
+
+@MainActor
+@Test func aSavedMergeReportsWhenTheLedgerCannotBeReadAgain() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let ledger = try Fixture(directory.appendingPathComponent("canonical.sqlite"))
+  let journey = ledger.journey
+  let plan = try LedgerCategoryMergePlan.make(
+    merging: ledger.home.id, into: ledger.food.id, in: #require(journey.snapshot))
+  journey.readAfterBackgroundWrite = { _ in throw LedgerApplication.Error.invalidCommand }
+  do {
+    try await journey.mergeCategory(plan, createdAt: now)
+    Issue.record("Expected the failed read to be reported")
+  } catch {
+    #expect(error is LedgerJourney.SavedButNotShown)
+    #expect(CategoryMerging.message(for: error).contains("was saved"))
+  }
+  try journey.reloadSnapshot()
+  let merged = try #require(ledger.categories.first { $0.id == ledger.home.id })
+  #expect(merged.isMergedAway && merged.parentID == ledger.food.id)
+}
+
 // MARK: - Transfers
 
 /// #273: a transfer that can't be saved says why, and nothing is written.
