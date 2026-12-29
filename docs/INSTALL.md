@@ -79,8 +79,11 @@ Ledgers live **inside the app's own storage**, not in a folder you pick:
 - **Don't move, rename or edit files in that folder by hand.** Use the app's **Backup** screen.
 - **Backup › Ledgers on this Mac** lists every ledger kept here with its size. Restoring, merging,
   resetting and importing each keep the ledger from before, so this is where to clear old ones:
-  **Move to Trash…** takes a ledger with everything kept beside it, and **Show in Finder** opens
-  its folder. The open ledger can't be moved; open another one first.
+  **Move to Trash…** takes a ledger with everything kept beside it, and the folder button shows it
+  in Finder. The open ledger can't be moved; open another one first. The same list is on the first
+  screen while no ledger is open, where the last ledger you used stays.
+- **The first opening after an update of the app takes longer.** It checks every record again, about
+  a minute for a ledger of 1 GB or more. The app says "Opening" until it is done.
 - An upgrade keeps a **recovery copy** of the ledger from before it. Once the upgraded ledger
   has opened again without trouble, **Delete recovery copy…** in the same list frees that space.
   The app asks before it upgrades, and earlier versions can't open an upgraded ledger. To go back

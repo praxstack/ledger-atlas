@@ -61,6 +61,8 @@ public struct LedgerAtlasRootView: View {
   @State private var openedWithoutUpgrade = false
   /// The ledger that couldn't be opened because its receipt key isn't on this Mac (#225).
   @State private var ledgerAwaitingKey: URL?
+  /// The ledger the app opens when it starts, for the list shown while none is open.
+  @State private var lastLedger: URL?
   @State private var lifecycleGeneration = 0
   @State private var lifecycleTask: Task<Void, Never>?
   /// An upgrade that was running when the app was locked. It goes on, and the next opening waits
@@ -375,14 +377,27 @@ public struct LedgerAtlasRootView: View {
     if case .workingOnFile = journey.backgroundWork { true } else { false }
   }
 
-  /// The app's ledger storage for the Backup screen's list, when the open ledger is in it.
+  /// The app's ledger storage, for the Backup screen's list when the open ledger is in it, and for
+  /// Welcome and "Ledger unavailable" while none is open.
   private var ledgerFiles: LedgerFilesAccess? {
-    guard selection == .backupRestore, !appLock.isLocked, let open = journey.ledgerURL,
-      let directory = try? LedgerLocations.ledgersDirectory(),
-      LedgerLocations.isInside(open, directory)
-    else { return nil }
+    guard !appLock.isLocked, SavedLedgers.shared.hasFiles else { return nil }
+    switch session.screen {
+    case .loading: return nil
+    case .loaded: guard selection == .backupRestore, journey.ledgerURL != nil else { return nil }
+    case .noLedger, .unavailable: break
+    }
+    guard let directory = try? LedgerLocations.ledgersDirectory() else { return nil }
+    if let open = journey.ledgerURL, !LedgerLocations.isInside(open, directory) { return nil }
     return LedgerFilesAccess(
-      directory: directory, openLedger: open, canRemoveRecoveryCopy: openedWithoutUpgrade)
+      directory: directory, openLedger: journey.ledgerURL, lastLedger: lastLedger,
+      canRemoveRecoveryCopy: openedWithoutUpgrade, open: openSavedLedger)
+  }
+
+  private func noteLastLedger() {
+    switch bookmarkStore.reopen(.canonicalLedger) {
+    case .resolved(let url), .stale(let url): lastLedger = url
+    case .missing, .corrupt: lastLedger = nil
+    }
   }
 
   private static var importTypes: [UTType] {
@@ -670,7 +685,7 @@ public struct LedgerAtlasRootView: View {
   /// Waits for the upgrade the lock left running, showing that it still is.
   private func finishUpgradeWhileLocked(generation: Int) async {
     guard let running = upgradeWhileLocked else { return }
-    session.beginOpening(upgrading: true)
+    session.beginOpening(nil, upgrading: true)
     await running.value
     guard lifecycleGeneration == generation else { return }
     upgradeWhileLocked = nil
@@ -680,7 +695,9 @@ public struct LedgerAtlasRootView: View {
   private func performLedgerSelection(
     _ operation: LedgerLifecycleOperation, url: URL?, removingCopyIfRefused: Bool = false
   ) {
-    guard !appLock.isLocked, url != nil else { return }
+    guard !appLock.isLocked, let url else { return }
+    // Asked again for the ledger already being opened: the opening under way is the answer.
+    if operation == .open, LedgerLocations.isSameFile(url, session.openingLedger) { return }
     lifecycleTask?.cancel()
     lifecycleGeneration &+= 1
     let generation = lifecycleGeneration
@@ -692,7 +709,7 @@ public struct LedgerAtlasRootView: View {
         scopeStarter: scopeStarter, scopeStopper: scopeStopper,
         confirmUpgrade: { Self.confirmUpgrade(of: $0, size: $1) },
         isCurrent: { !appLock.isLocked && lifecycleGeneration == generation })
-      if removingCopyIfRefused, let url, Self.shouldRemoveRefusedCopy(outcome) {
+      if removingCopyIfRefused, Self.shouldRemoveRefusedCopy(outcome) {
         LedgerLocations.removeLedgerFiles(at: url)
         SavedLedgers.shared.refresh(locked: appLock.isLocked)
       }
@@ -704,12 +721,13 @@ public struct LedgerAtlasRootView: View {
       lifecycleRetryOperation = outcome.retryOperation
       openedWithoutUpgrade = outcome.kind == .opened
       ledgerAwaitingKey = nil
+      noteLastLedger()
       if [.created, .opened, .upgraded].contains(outcome.kind) {
         selection = productSettings.startScreen
-      } else if outcome.needsRecoveryKey, let url {
+      } else if outcome.needsRecoveryKey {
         ledgerAwaitingKey = url
         await addRecoveryKey(removingCopyIfRefused: removingCopyIfRefused)
-      } else if outcome.failure == .recoveryImageExists, let url, clearOldRecoveryCopy(of: url) {
+      } else if outcome.failure == .recoveryImageExists, clearOldRecoveryCopy(of: url) {
         performLedgerSelection(.open, url: url)
       }
     }
@@ -896,6 +914,7 @@ public struct LedgerAtlasRootView: View {
       lifecycleRetryOperation = outcome.retryOperation
       openedWithoutUpgrade = outcome.kind == .opened
       ledgerAwaitingKey = nil
+      noteLastLedger()
       if outcome.needsRecoveryKey {
         switch bookmarkStore.reopen(.canonicalLedger) {
         case .resolved(let url), .stale(let url): ledgerAwaitingKey = url
@@ -1810,6 +1829,16 @@ public struct LedgerAtlasRootView: View {
     }
   }
 
+  /// Why a create or open failed, for the Mac's log. The app's own errors carry only names and
+  /// codes. Anything else can hold a path or a ledger's name, so only its type is written.
+  package static func lifecycleFailureReason(_ error: any Error) -> String {
+    switch error {
+    case let error as LedgerStoreLifecycle.Error: String(describing: error)
+    case let error as LedgerLifecycleFlowError: String(describing: error)
+    default: String(describing: type(of: error))
+    }
+  }
+
   private static func permissionDeniedMessage(for operation: LedgerLifecycleOperation) -> String {
     operation == .create
       ? "Ledger access was not granted to create the ledger. Choose Create Ledger to retry."
@@ -1884,6 +1913,8 @@ public struct LedgerAtlasRootView: View {
       confirmUpgrade: confirmUpgrade, isCurrent: isCurrent)
   }
 
+  /// Opens or makes a ledger and gives it to the journey and the session. While an earlier request
+  /// still has the same file, this one waits for it: the store would refuse it as busy.
   @MainActor
   package static func performLedgerLifecycle(
     _ operation: LedgerLifecycleOperation, at url: URL,
@@ -1895,6 +1926,37 @@ public struct LedgerAtlasRootView: View {
     snapshotReader: @escaping LedgerSnapshotReader = { try $0.readSnapshot() },
     confirmUpgrade: @MainActor (URL, UInt64) -> Bool = { _, _ in true },
     isCurrent: @escaping @MainActor () -> Bool = { true }
+  ) async -> LedgerLifecycleOutcome {
+    guard isCurrent() else {
+      return .init(kind: .cancelled, recoveryImageExists: false, message: nil)
+    }
+    // An open ledger stays until the new one's turn comes, so saying no to an upgrade keeps it. If
+    // the new one has to wait, or nothing is open, its name is shown from the start.
+    if journey.ledgerURL == nil || session.isBeingOpened(url) {
+      journey.closeLedger()
+      session.beginOpening(url)
+    }
+    let turn = await session.waitForTurn(toOpen: url)
+    // The earlier request's store is gone once its call has returned.
+    defer { session.endTurn(turn) }
+    return await runLedgerLifecycleInTurn(
+      operation, at: url, bookmarkStore: bookmarkStore, widgetPublisher: widgetPublisher,
+      journey: journey, session: session, scopeStarter: scopeStarter,
+      scopeStopper: scopeStopper, lifecycle: lifecycle, snapshotReader: snapshotReader,
+      confirmUpgrade: confirmUpgrade, isCurrent: isCurrent)
+  }
+
+  @MainActor
+  private static func runLedgerLifecycleInTurn(
+    _ operation: LedgerLifecycleOperation, at url: URL,
+    bookmarkStore: SecurityScopedBookmarkStore,
+    widgetPublisher: RedactedWidgetProjectionPublisher?, journey: LedgerJourney,
+    session: LedgerSession, scopeStarter: (URL) -> Bool,
+    scopeStopper: (URL) -> Void,
+    lifecycle: LedgerLifecycleRunner?,
+    snapshotReader: @escaping LedgerSnapshotReader,
+    confirmUpgrade: @MainActor (URL, UInt64) -> Bool,
+    isCurrent: @escaping @MainActor () -> Bool
   ) async -> LedgerLifecycleOutcome {
     guard isCurrent() else {
       return .init(kind: .cancelled, recoveryImageExists: false, message: nil)
@@ -1920,6 +1982,7 @@ public struct LedgerAtlasRootView: View {
       }
       // Asked before the open ledger closes, so saying no leaves everything as it was.
       guard confirmUpgrade(url, size) else {
+        if session.openingLedger == url { session.close() }
         if journey.ledgerURL == nil {
           publishWidget(.reopenRequired, publisher: widgetPublisher, journey: journey)
         }
@@ -1936,7 +1999,7 @@ public struct LedgerAtlasRootView: View {
       return .init(kind: .cancelled, recoveryImageExists: false, message: nil)
     }
     journey.closeLedger()
-    session.beginOpening(upgrading: upgrading)
+    session.beginOpening(url, upgrading: upgrading)
     var completedLifecycle: LedgerLifecycleCompletion?
     do {
       // Opening can upgrade or swap the ledger file, so Quit waits for it (#178).
@@ -2041,7 +2104,7 @@ public struct LedgerAtlasRootView: View {
           : lifecycleFailureMessage(operation, error)
       }
       lifecycleLog.error(
-        "\(operation == .create ? "create" : "open", privacy: .public) failed: \(String(describing: error), privacy: .private)")
+        "\(operation == .create ? "create" : "open", privacy: .public) failed: \(lifecycleFailureReason(error), privacy: .public)")
       publishWidget(
         permissionDenied ? .permissionDenied : .reopenRequired, publisher: widgetPublisher,
         journey: journey)
@@ -2167,7 +2230,9 @@ public struct LedgerAtlasRootView: View {
     if selection == .about {
       AboutSurface()
     } else if selection != .importReview, selection != .onboarding, session.screen == .loading {
-      OpeningLedgerView(upgrading: session.isUpgrading)
+      OpeningLedgerView(
+        name: session.openingLedger?.deletingPathExtension().lastPathComponent,
+        upgrading: session.isUpgrading)
     } else if selection != .importReview, selection != .onboarding,
       session.screen == .noLedger, lifecycleMessage != nil || journey.lastFailure != nil
     {
@@ -2190,8 +2255,7 @@ public struct LedgerAtlasRootView: View {
         importDisabled: journey.backgroundWork != nil,
         importBackup: chooseImportSource, createLedger: createLedger, openLedger: openLedger,
         trySampleData: openSampleLedger,
-        waitingScreen: selection == .overview ? nil : selection.sidebarTitle,
-        savedLedgers: SavedLedgers.shared.ledgers, openSavedLedger: openSavedLedger)
+        waitingScreen: selection == .overview ? nil : selection.sidebarTitle)
         // Back to the top for each screen picked, where the reason is.
         .id(selection)
     } else if selection == .onboarding {
