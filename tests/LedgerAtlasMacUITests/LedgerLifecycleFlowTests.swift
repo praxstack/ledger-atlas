@@ -314,6 +314,20 @@ import Testing
     #expect(session.screen == .noLedger && session.openingLedger == nil)
     #expect(!session.isBeingOpened(old))
 
+    // The app was locked while the question was open: "locked" stays on the widget.
+    let states = WidgetStates()
+    var isCurrent = true
+    let lockedMeanwhile = await LedgerAtlasRootView.performLedgerLifecycle(
+      .open, at: old, bookmarkStore: bookmarks,
+      widgetPublisher: .init(write: { states.append($0.state) }), journey: journey,
+      session: session, scopeStarter: { _ in true }, scopeStopper: { _ in },
+      confirmUpgrade: { _, _ in
+        isCurrent = false
+        return false
+      }, isCurrent: { isCurrent })
+    #expect(lockedMeanwhile.upgradeDeclined && states.values.isEmpty)
+    session.close()
+
     answer = true
     #expect(await open().value.kind == .upgraded)
     #expect(session.screen == .loaded && !session.isUpgrading)

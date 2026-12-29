@@ -65,6 +65,8 @@ public struct LedgerAtlasRootView: View {
   @State private var lastLedger: URL?
   @State private var lifecycleGeneration = 0
   @State private var lifecycleTask: Task<Void, Never>?
+  /// The ledger picked last, until its opening ends: also while the upgrade question is checked.
+  @State private var requestedLedger: URL?
   /// An upgrade that was running when the app was locked. It goes on, and the next opening waits
   /// for it: stopping it would throw minutes of work away.
   @State private var upgradeWhileLocked: Task<Void, Never>?
@@ -757,9 +759,15 @@ public struct LedgerAtlasRootView: View {
   ) {
     guard !appLock.isLocked, let url else { return }
     // Asked again for the ledger already being opened: the opening under way is the answer.
-    if operation == .open, LedgerLocations.isSameFile(url, session.openingLedger) { return }
+    if operation == .open,
+      LedgerLocations.isSameFile(url, session.openingLedger)
+        || LedgerLocations.isSameFile(url, requestedLedger)
+    {
+      return
+    }
     lifecycleTask?.cancel()
     lifecycleGeneration &+= 1
+    requestedLedger = operation == .open ? url : nil
     let generation = lifecycleGeneration
     lifecycleTask = Task {
       await finishUpgradeWhileLocked(generation: generation)
@@ -777,6 +785,7 @@ public struct LedgerAtlasRootView: View {
         recordSupersededPublication(outcome)
         return
       }
+      requestedLedger = nil
       lifecycleMessage = outcome.message
       lifecycleRetryOperation = outcome.retryOperation
       openedWithoutUpgrade = outcome.kind == .opened
@@ -957,6 +966,7 @@ public struct LedgerAtlasRootView: View {
     guard !appLock.isLocked else { return }
     lifecycleTask?.cancel()
     lifecycleGeneration &+= 1
+    requestedLedger = nil
     let generation = lifecycleGeneration
     lifecycleTask = Task {
       await finishUpgradeWhileLocked(generation: generation)
@@ -2042,9 +2052,12 @@ public struct LedgerAtlasRootView: View {
       }
       // Asked before the open ledger closes, so saying no leaves everything as it was.
       guard confirmUpgrade(url, size) else {
-        if session.openingLedger == url { session.close() }
-        if journey.ledgerURL == nil {
-          publishWidget(.reopenRequired, publisher: widgetPublisher, journey: journey)
+        // The app may have been locked while the question was open; the lock closed everything.
+        if isCurrent() {
+          if session.openingLedger == url { session.close() }
+          if journey.ledgerURL == nil {
+            publishWidget(.reopenRequired, publisher: widgetPublisher, journey: journey)
+          }
         }
         var declined = LedgerLifecycleOutcome(
           kind: .cancelled, recoveryImageExists: false,
@@ -2846,6 +2859,7 @@ public struct LedgerAtlasRootView: View {
     if session.isUpgrading { upgradeWhileLocked = lifecycleTask } else { lifecycleTask?.cancel() }
     lifecycleTask = nil
     lifecycleGeneration &+= 1
+    requestedLedger = nil
     session.close()
     journey.closeLedger()
     publishWidget(.locked)
