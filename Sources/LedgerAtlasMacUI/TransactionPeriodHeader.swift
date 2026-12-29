@@ -27,11 +27,17 @@ struct TransactionPeriodHeader: View {
 
   @Environment(\.ledgerFormatter) private var formatter
   @Environment(\.ledgerToday) private var today
-  @State private var pointedDay: Int?
+  @Environment(\.ledgerMonthStartDay) private var startDay
+  @State private var pointedDay: SourceLocalDate?
 
   private var month: LedgerBrowseMonth? {
     if case .month(let month) = period { return month }
     return nil
+  }
+
+  /// The month today is in.
+  private var current: LedgerBrowseMonth? {
+    today.map { LedgerBrowseMonth(containing: $0, startDay: startDay) }
   }
 
   private var unit: String? {
@@ -72,18 +78,18 @@ struct TransactionPeriodHeader: View {
           .accessibilityLabel(
             "Show whole month, not only \(formatter.date(selectedDay, style: .long))")
       }
-      if let today, let month, !month.contains(today) {
-        Button("This month") { showMonth(LedgerBrowseMonth(containing: today)) }
+      if let current, let month, month != current {
+        Button("This month") { showMonth(current) }
           .buttonStyle(LedgerSecondaryButtonStyle())
-          .help("Go to \(formatter.monthTitle(today))")
+          .help("Go to \(formatter.monthTitle(current))")
       }
     }
   }
 
   private var periodMenu: some View {
     Menu {
-      if let today {
-        Button("This month") { showMonth(LedgerBrowseMonth(containing: today)) }
+      if let current {
+        Button("This month") { showMonth(current) }
       }
       Button("All time", action: showAllTime)
       Divider()
@@ -200,6 +206,7 @@ struct TransactionPeriodHeader: View {
   /// Spending by day. Pressing a day shows only that day, as in Calendar, which is how the
   /// keyboard and VoiceOver reach single days.
   private func bars(_ month: LedgerBrowseMonth) -> some View {
+    let dates = month.dates
     let shares = TransactionPresentation.dailyShares(month, days: days, unitCode: unit)
     return VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
       GeometryReader { proxy in
@@ -207,7 +214,7 @@ struct TransactionPeriodHeader: View {
         HStack(alignment: .bottom, spacing: 0) {
           ForEach(Array(shares.enumerated()), id: \.offset) { index, share in
             UnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2)
-              .fill(colour(of: index + 1))
+              .fill(colour(of: dates[index]))
               .frame(width: max(2, slot - 3), height: max(2, proxy.size.height * share))
               .frame(width: slot)
           }
@@ -216,20 +223,19 @@ struct TransactionPeriodHeader: View {
         .contentShape(.rect)
         .onContinuousHover { phase in
           switch phase {
-          case .active(let point): pointedDay = Self.day(at: point.x, slot: slot, of: shares.count)
+          case .active(let point): pointedDay = Self.day(at: point.x, slot: slot, in: dates)
           case .ended: pointedDay = nil
           }
         }
         .onTapGesture { point in
-          guard let day = Self.day(at: point.x, slot: slot, of: shares.count),
-            let date = try? SourceLocalDate(year: month.year, month: month.month, day: day),
+          guard let date = Self.day(at: point.x, slot: slot, in: dates),
             days.contains(where: { $0.date == date })
           else { return }
           selectedDay = selectedDay == date ? nil : date
         }
       }
       .frame(height: isCompact ? 32 : 56)
-      Text(caption(month))
+      Text(caption)
         .font(LedgerTheme.Typeface.caption)
         .monospacedDigit()
         .foregroundStyle(LedgerTheme.inkSecondary)
@@ -240,23 +246,21 @@ struct TransactionPeriodHeader: View {
     .accessibilityHint("Calendar shows each day.")
   }
 
-  private func colour(of day: Int) -> Color {
-    if day == selectedDay?.day || (selectedDay == nil && day == pointedDay) {
+  private func colour(of day: SourceLocalDate) -> Color {
+    if day == selectedDay || (selectedDay == nil && day == pointedDay) {
       return LedgerTheme.accent
     }
     return LedgerTheme.inkSoft
   }
 
-  static func day(at x: CGFloat, slot: CGFloat, of count: Int) -> Int? {
+  static func day(at x: CGFloat, slot: CGFloat, in dates: [SourceLocalDate]) -> SourceLocalDate? {
     guard slot > 0, x >= 0 else { return nil }
-    let day = Int(x / slot) + 1
-    return day <= count ? day : nil
+    let index = Int(x / slot)
+    return index < dates.count ? dates[index] : nil
   }
 
-  private func caption(_ month: LedgerBrowseMonth) -> String {
-    guard let number = pointedDay ?? selectedDay?.day,
-      let date = try? SourceLocalDate(year: month.year, month: month.month, day: number)
-    else { return "Spending by day" }
+  private var caption: String {
+    guard let date = pointedDay ?? selectedDay else { return "Spending by day" }
     let money = days.first { $0.date == date }.map {
       LedgerBrowseList.describe($0.totals, formatter: formatter, omittingZero: true)
     }

@@ -355,6 +355,7 @@ public struct LedgerAtlasRootView: View {
     .environment(\.ledgerCategoryColours, LedgerCategoryColours(splits: journey.splitCategories))
     .environment(\.ledgerToday, balanceDay)
     .environment(\.ledgerFirstWeekday, productSettings.periodRule.firstWeekday)
+    .environment(\.ledgerMonthStartDay, productSettings.periodRule.monthStartDay)
     .environment(\.ledgerReduceMotion, effectiveReduceMotion)
     .environment(\.ledgerAttachReceipt, attachReceipt)
     .environment(\.ledgerFiles, ledgerFiles)

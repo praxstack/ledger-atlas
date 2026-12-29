@@ -6,6 +6,8 @@ extension EnvironmentValues {
   @Entry var ledgerToday: SourceLocalDate? = nil
   /// The first day of the week from Settings: 1 = Sunday … 7 = Saturday.
   @Entry var ledgerFirstWeekday: Int = 1
+  /// The day a month starts on from Settings, 1…31.
+  @Entry var ledgerMonthStartDay: Int = 1
 }
 
 /// Transactions' Calendar: a month of squares under their weekdays, each with the day's money. The

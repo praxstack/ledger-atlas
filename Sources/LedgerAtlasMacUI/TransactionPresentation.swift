@@ -93,13 +93,14 @@ struct TransactionPresentation: Equatable, Sendable {
     return uses.min { ($1.value, $0.key) < ($0.value, $1.key) }?.key
   }
 
-  /// "₹2,310.00 less than by this day in November". Nil when there is nothing to compare with or
+  /// "₹2,310.00 less than by this day in November". Without a `month` to name, "the month before". Nil when there is nothing to compare with or
   /// amounts are hidden, because the direction is part of the figure.
   static func comparison(
-    spending: ExactDecimal, before: ExactDecimal, unitCode: String, month: String,
+    spending: ExactDecimal, before: ExactDecimal, unitCode: String, month: String?,
     upToSameDay: Bool, formatter: LedgerDisplayFormatter
   ) -> String? {
     guard !formatter.hidesAmounts, before.isPositive else { return nil }
+    let month = month ?? "the month before"
     let place = upToSameDay ? "by this day in \(month)" : "in \(month)"
     let isMore = before < spending
     guard isMore || spending < before else { return "The same as \(place)" }
@@ -112,16 +113,15 @@ struct TransactionPresentation: Equatable, Sendable {
     return "\(text) \(isMore ? "more" : "less") than \(place)"
   }
 
-  /// Each day's spending in `unitCode` against the costliest day, from the first of the month to
+  /// Each day's spending in `unitCode` against the costliest day, from the month's first day to
   /// its last: 0 for a day without any.
   static func dailyShares(
     _ month: LedgerBrowseMonth, days: [LedgerBrowseDay], unitCode: String?
   ) -> [Double] {
-    var spent = [Double](
-      repeating: 0, count: LedgerSchedule.daysInMonth(year: month.year, month: month.month))
-    for day in days where month.contains(day.date) && spent.indices.contains(day.date.day - 1) {
-      let expense = day.totals.first { $0.unitCode == unitCode }?.expense
-      spent[day.date.day - 1] = max(0, expense.map(OverviewModel.double) ?? 0)
+    let byDate = Dictionary(days.map { ($0.date, $0) }, uniquingKeysWith: { first, _ in first })
+    let spent = month.dates.map { date in
+      let expense = byDate[date]?.totals.first { $0.unitCode == unitCode }?.expense
+      return max(0, expense.map(OverviewModel.double) ?? 0)
     }
     let largest = spent.max() ?? 0
     return largest > 0 ? spent.map { $0 / largest } : spent
