@@ -3,7 +3,7 @@ import Foundation
 /// What a ledger in the app's storage is, read from the name the app gave it. A ledger the person
 /// named, or renamed, has none.
 package enum LedgerFileOrigin: Equatable, Sendable {
-  /// The ledger as it was before an update from the phone. `day` sorts by date.
+  /// The ledger as it was before an update from the phone. `day` is 20261226 for 26 Dec 2026.
   case keptByUpdate(ledger: String, day: Int)
   case imported, restored, merged, reset, sample
 
@@ -42,10 +42,14 @@ package enum LedgerFileOrigin: Equatable, Sendable {
   private static func update(_ name: String) -> Self? {
     guard
       let match = name.wholeMatch(of: #/(.+) before ([0-9]{1,2}) ([A-Z][a-z]{2}) ([0-9]{4})/#),
-      let month = LedgerUpdate.months.firstIndex(of: String(match.3)),
+      let month = LedgerUpdate.months.firstIndex(of: String(match.3)).map({ $0 + 1 }),
       let day = Int(match.2), let year = Int(match.4)
     else { return nil }
-    return .keptByUpdate(ledger: String(match.1), day: (year * 100 + month) * 100 + day)
+    return .keptByUpdate(ledger: String(match.1), day: sortableDay(year: year, month: month, day: day))
+  }
+
+  static func sortableDay(year: Int, month: Int, day: Int) -> Int {
+    (year * 100 + month) * 100 + day
   }
 }
 
@@ -56,22 +60,30 @@ extension LedgerFile {
 }
 
 extension LedgerLocations {
-  /// The copies that updates of `ledger` kept, all but the newest. Nothing else is in it: a ledger
-  /// from before a restore, a reset or a merge has its own name, and may be the only way back.
-  package static func olderUpdateCopies(of ledger: URL, among files: [LedgerFile]) -> [LedgerFile] {
+  /// The copies earlier updates of `ledger` kept, the last changed first, for the offer after an
+  /// update. `kept` is the copy this update made and is never among them.
+  ///
+  /// Only the names tie a copy to its ledger, so what is doubtful is left out: a copy changed after
+  /// the day in its name, because someone has worked in it since, and every copy of a ledger with a
+  /// long name. A ledger that took over the name of one now gone still gets that one's copies, so
+  /// the question shows when each was last changed.
+  package static func olderUpdateCopies(
+    of ledger: URL, keeping kept: URL, among files: [LedgerFile], timeZone: TimeZone = .current
+  ) -> [LedgerFile] {
     let name = ledger.deletingPathExtension().lastPathComponent
-    // A copy keeps only the start of a long name, which another ledger can share. Its copies could
-    // then pass for this one's, so a long name gets no offer.
+    // A copy keeps only the start of a long name, which another ledger can share.
     guard name.count < LedgerUpdate.keptNameLength else { return [] }
-    let copies = files.compactMap { file -> (file: LedgerFile, day: Int)? in
-      guard file.isLedger == true, !isSameFile(file.url, ledger),
-        case .keptByUpdate(name, let day) = file.origin
-      else { return nil }
-      return (file, day)
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = timeZone
+    return files.filter { file in
+      guard file.isLedger == true, !isSameFile(file.url, ledger), !isSameFile(file.url, kept),
+        case .keptByUpdate(name, let day) = file.origin, let changed = file.changed
+      else { return false }
+      let date = calendar.dateComponents([.year, .month, .day], from: changed)
+      guard let year = date.year, let month = date.month, let dayOfMonth = date.day
+      else { return false }
+      return LedgerFileOrigin.sortableDay(year: year, month: month, day: dayOfMonth) <= day
     }
-    return copies.sorted {
-      ($1.day, $1.file.changed ?? .distantPast) < ($0.day, $0.file.changed ?? .distantPast)
-    }
-    .dropFirst().map(\.file)
+    .sorted { ($1.changed ?? .distantPast) < ($0.changed ?? .distantPast) }
   }
 }

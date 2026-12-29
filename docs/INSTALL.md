@@ -87,7 +87,8 @@ Ledgers live **inside the app's own storage**, not in a folder you pick:
   restore". It reads that from the name the app gave the file, so a ledger you named yourself has no
   such note. **Select Several…** moves more than one to the Trash at once.
 - **After an update from the phone** the app offers to move the copies from before earlier updates
-  to the Trash. It names them with their sizes, keeps the newest, and does nothing if you cancel.
+  to the Trash. It names each with its size and last change, and does nothing if you cancel. The copy it just made
+  stays, and a copy you have changed since is not offered.
 - **The first opening after an update of the app takes longer.** It checks every record again, about
   a minute for a ledger of 1 GB or more. The app says "Opening" until it is done.
 - An upgrade keeps a **recovery copy** of the ledger from before it. Once the upgraded ledger

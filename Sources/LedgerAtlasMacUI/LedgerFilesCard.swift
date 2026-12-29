@@ -72,7 +72,7 @@ struct LedgerFilesCard: View {
       }
       .padding(.horizontal, LedgerTheme.Space.m)
       .ledgerGroupBox()
-      if removable.count > 1 { selectionBar }
+      if isSelecting || removable.count > 1 { selectionBar }
       if failure != nil || status != nil {
         LedgerStatusLine(failure: failure, status: status)
       }
@@ -180,11 +180,15 @@ struct LedgerFilesCard: View {
       ledger.isLedger == false ? "Not a Ledger Atlas ledger" : nil,
       ledger.isLedger == nil ? "Couldn't be read" : nil,
       ByteCountFormatter.string(fromByteCount: ledger.bytes, countStyle: .file),
-      ledger.changed.map { "changed \($0.formatted(date: .abbreviated, time: .omitted))" },
+      changed(ledger),
       ledger.recoveryBytes.map {
         "includes a \(ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)) recovery copy from an upgrade"
       },
     ].compactMap { $0 }.joined(separator: " · ")
+  }
+
+  private static func changed(_ ledger: LedgerFile) -> String? {
+    ledger.changed.map { "changed \($0.formatted(date: .abbreviated, time: .omitted))" }
   }
 
   private func reload() async {
@@ -263,11 +267,12 @@ struct LedgerFilesCard: View {
     return "\(ledgers.count) \(ledgers.count == 1 ? "ledger" : "ledgers"), \(size)"
   }
 
-  /// One line for each ledger, with its size. A long list ends with how many more there are.
+  /// One line for each ledger, with its size and last change. A long list ends with how many more there are.
   static func names(_ ledgers: [LedgerFile]) -> String {
     let limit = 12
-    var lines = ledgers.prefix(limit).map {
-      "• \($0.name) (\(ByteCountFormatter.string(fromByteCount: $0.bytes, countStyle: .file)))"
+    var lines = ledgers.prefix(limit).map { ledger in
+      let size = ByteCountFormatter.string(fromByteCount: ledger.bytes, countStyle: .file)
+      return "• \(ledger.name) (\([size, changed(ledger)].compactMap { $0 }.joined(separator: ", ")))"
     }
     if ledgers.count > limit { lines.append("• and \(ledgers.count - limit) more") }
     return lines.joined(separator: "\n")
@@ -282,7 +287,7 @@ struct LedgerFilesCard: View {
   }
 
   static func olderCopiesExplanation(_ older: [LedgerFile]) -> String {
-    "The update worked. Each update keeps the ledger from before it. The newest copy stays, and these older ones can go:\n\n"
+    "The update worked. Each update keeps the ledger from before it. The copy it just made stays. These are from earlier updates, and nobody has changed them since the day in their name:\n\n"
       + names(older)
       + "\n\nYou can put them back from the Trash until you empty it. To decide later, use File > Manage Ledgers."
   }
