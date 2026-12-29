@@ -17,6 +17,13 @@ extension MountedRoot {
 
   fileprivate func shows(_ text: String) -> Bool { spoken().contains { $0.contains(text) } }
 
+  /// Whether the list is down to the day of a bar's button, "Thursday, November 12 · Out ₹240.00".
+  /// The button back to the whole month names the day that was chosen.
+  fileprivate func showsOnlyTheDay(of bar: String) -> Bool {
+    let title = bar.components(separatedBy: " · ")[0].components(separatedBy: ", ")
+    return title.count > 1 && shows("not only \(title[1]),")
+  }
+
   /// Waits for a sheet to open (or to close) after a click or a key.
   fileprivate func sheet(isOpen: Bool) async throws -> NSWindow? {
     for _ in 0..<30 where (window.attachedSheet != nil) != isOpen {
@@ -326,6 +333,7 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) asy
   #expect(pressInProcess(elements[0]), "\(day) can't be pressed")
   try await root.settle()
   #expect(listed() < rows, "pressing \(day) left \(listed()) of \(rows) rows")
+  #expect(root.showsOnlyTheDay(of: day), "pressing \(day) shows another day: \(root.spoken())")
   let again = try #require(inProcessElement(in: root.window, named: day))
   #expect(pressInProcess(again))
   try await root.settle()
@@ -342,6 +350,7 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) asy
     clicking at \(bar) in \(root.window.frame) left \(listed()) rows; the bar is \(frames[0]), \
     the list \(list.convert(list.visibleRect, to: nil)), under the pointer \(under ?? "nothing")
     """)
+  #expect(root.showsOnlyTheDay(of: day), "clicking \(day) shows another day: \(root.spoken())")
 }
 
 /// With months from the 15th the buttons go through the month's own days, over two calendar months.
@@ -371,6 +380,7 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) asy
   #expect(root.click(named: day))
   try await root.settle()
   #expect(list.numberOfRows < rows, "pressing \(day) left \(list.numberOfRows) of \(rows) rows")
+  #expect(root.showsOnlyTheDay(of: day), "pressing \(day) shows another day: \(root.spoken())")
 }
 
 /// A month is listed under its name and figures, the arrows and the row for a month in Months go to

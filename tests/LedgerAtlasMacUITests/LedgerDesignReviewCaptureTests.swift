@@ -206,6 +206,8 @@ import Testing
   try record(split, "26-split", note: "A payment split over Food and Entertainment, selected.")
 
   captureLog("review 27-month-from-15")
+  // Closed, or it takes the room of the bars this picture is about.
+  UserDefaults.standard.set(0, forKey: LedgerBrowseList.inspectorDefaultsKey)
   let fromThe15th = try await MountedRoot(
     showing: .ledger, size: captureSize, appWindow: true, readsInProcess: true,
     prepareLedger: PlansDemo.addCardAndBudget, columns: .detailOnly,
