@@ -326,13 +326,9 @@ public final class LedgerJourney {
   /// file (its SQLite header carries the ledger's application id) and anything far larger than
   /// a phone backup is answered without it.
   nonisolated package static func isMoneyManagerBackup(_ url: URL) -> Bool {
-    guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+    guard let handle = try? FileHandle(forReadingFrom: url), LedgerLocations.isLedger(url) != true
+    else { return false }
     defer { try? handle.close() }
-    guard let header = try? handle.read(upToCount: 100), header.count == 100 else { return false }
-    if header.starts(with: Data("SQLite format 3\0".utf8)) {
-      let applicationID = header[68..<72].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
-      if applicationID == UInt32(bitPattern: CanonicalLedgerSchema.applicationID) { return false }
-    }
     guard let size = try? handle.seekToEnd(), size <= maximumBackupBytes else { return false }
     return SourceClassifier().classify(url).status.admitsImportPreparation
   }
