@@ -63,6 +63,48 @@ private func temporaryDirectory() throws -> URL {
   #expect(reverted == [nil, nil, nil])
 }
 
+/// The suggested category goes on as a bulk change of one entry. Undo brings the suggestion back,
+/// and neither makes the entry the later of two that look alike.
+@MainActor
+@Test func filingUnderASuggestionAndUndoingItBringsTheSuggestionBack() async throws {
+  let directory = try temporaryDirectory()
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let (journey, food, _) = try bulkLedger(in: directory)
+  let accountID = try #require(journey.snapshot?.accounts.first?.id)
+  func add(_ amount: String, in category: LedgerCategory?, at time: Int64) throws -> String {
+    let before = Set(journey.snapshot?.transactions.map(\.id) ?? [])
+    _ = journey.saveNativeEntry(
+      amountLiteral: amount, kind: .expense, accountID: accountID, categoryID: category?.id,
+      note: "Chai", createdAt: UTCInstant(epochMilliseconds: time),
+      submissionID: UUID().uuidString, tags: .empty)
+    return try #require(journey.snapshot?.transactions.first { !before.contains($0.id) }).id
+  }
+  func hints() throws -> LedgerEntryHints {
+    let snapshot = try #require(journey.snapshot)
+    return LedgerEntryHints(
+      transactions: snapshot.transactions, history: snapshot.revisionHistory,
+      categories: snapshot.categories)
+  }
+  _ = try add("5", in: food, at: 4)
+  _ = try add("6", in: food, at: 5)
+  let first = try add("7", in: nil, at: 6)
+  let second = try add("7", in: nil, at: 7)
+  let start = try hints()
+  #expect(Set(start.categories.keys) == [first, second])
+  #expect(start.repeats == [second: first])
+
+  let suggested = try #require(start.categories[first]).categoryID
+  #expect(suggested == food.id)
+  let plan = try journey.planBulkEdit(.category(suggested), transactionIDs: [first])
+  try await journey.applyBulkEdit(plan, createdAt: UTCInstant(epochMilliseconds: 10))
+  let filed = try hints()
+  #expect(Set(filed.categories.keys) == [second])
+  #expect(filed.repeats == [second: first])
+
+  try await journey.revertLastBulkEdit(createdAt: UTCInstant(epochMilliseconds: 11))
+  #expect(try hints() == start)
+}
+
 @MainActor
 @Test func aBulkChangeForAClosedLedgerChangesNothingOnScreen() async throws {
   let directory = try temporaryDirectory()

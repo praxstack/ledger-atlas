@@ -8,6 +8,8 @@ extension LedgerReimport {
     public let summary: Summary
     /// What waits in To Review in the updated ledger.
     public let reviewQueue: LedgerReviewQueue
+    /// The look-alike entries the person said are two payments, by their IDs in it.
+    public let distinctEntries: LedgerDistinctEntries
   }
 
   /// Lays the Mac's work from `old` on `new`, a ledger freshly imported from a newer backup of
@@ -16,7 +18,7 @@ extension LedgerReimport {
   /// (`ImportBalanceReceipt.accountMarksApplied`).
   public static func carryForward(
     from old: LedgerStore, to new: LedgerStore, waitingForReview: LedgerReviewQueue = .init(),
-    oldHasPhoneMarks: Bool? = nil
+    distinctEntries: LedgerDistinctEntries = .init(), oldHasPhoneMarks: Bool? = nil
   ) throws -> Outcome {
     let before = try old.reimportSide()
     let plan = try plan(
@@ -24,7 +26,9 @@ extension LedgerReimport {
       waitingForReview: waitingForReview.waitingIDs(in: before.snapshot.transactions),
       oldHasPhoneMarks: oldHasPhoneMarks)
     try new.carryForward(plan.carried, receiptsFrom: old)
-    return Outcome(summary: plan.summary, reviewQueue: plan.reviewQueue)
+    return Outcome(
+      summary: plan.summary, reviewQueue: plan.reviewQueue,
+      distinctEntries: distinctEntries.moved(to: plan.transactionIDs))
   }
 }
 

@@ -41,13 +41,18 @@ package enum LedgerLocations {
     return stem.isEmpty ? "Ledger" : stem
   }
 
+  /// The lists the app keeps beside a ledger, which go wherever the ledger goes.
+  private static let sidecars = [
+    ImportBalanceReceipt.sidecarSuffix, LedgerReviewQueue.sidecarSuffix,
+    LedgerDistinctEntries.sidecarSuffix,
+  ]
+
   /// What the app and SQLite keep beside a ledger, by suffix. The recovery image of an upgrade
   /// and its state file are the ledger before that upgrade and belong with it.
   package static let companionSuffixes = [
     "-journal", "-journal.ledger-atlas-binding", "-wal", "-shm",
-    ImportBalanceReceipt.sidecarSuffix, LedgerReviewQueue.sidecarSuffix, ".v10-recovery",
-    ".upgrade-state",
-  ]
+    ".v10-recovery", ".upgrade-state",
+  ] + sidecars
 
   /// The first free `<stem>.sqlite`, `<stem> 2.sqlite`, … in `directory`. A name with anything
   /// left beside it from a ledger that is gone isn't free: a new ledger must not inherit it.
@@ -131,7 +136,6 @@ package enum LedgerLocations {
     }
     let directory = ledger.deletingLastPathComponent()
     let kept = availableURL(named: name, in: directory)
-    let sidecars = [ImportBalanceReceipt.sidecarSuffix, LedgerReviewQueue.sidecarSuffix]
     // Instant on APFS, where both files share their bytes. The copy gets its own name only once it
     // is complete, and a hidden one left by a crash goes with the next copy. The lists beside the
     // ledger are copied too, so the old ledger has its To Review list until the new one is there.
@@ -222,11 +226,7 @@ package enum LedgerLocations {
   /// Removes a ledger file in app storage and the files SQLite and the store keep beside it. Only
   /// those exact names, so a ledger whose name starts the same ("Home" and "Home 2") is never touched.
   package static func removeLedgerFiles(at url: URL) {
-    for suffix in [
-      "", "-journal", "-journal.ledger-atlas-binding", "-wal", "-shm",
-      ImportBalanceReceipt.sidecarSuffix,
-      LedgerReviewQueue.sidecarSuffix,
-    ] {
+    for suffix in ["", "-journal", "-journal.ledger-atlas-binding", "-wal", "-shm"] + sidecars {
       try? FileManager.default.removeItem(at: URL(fileURLWithPath: url.path + suffix))
     }
   }

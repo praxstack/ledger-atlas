@@ -19,6 +19,27 @@ struct LedgerTransactionInspector: View {
   var related: [LedgerBrowseEntry] = []
   /// Shows a related entry in the list.
   var show: ((String) -> Void)? = nil
+  var suggestion: Suggestion? = nil
+  var twin: Twin? = nil
+
+  /// A category for an entry without one, from the person's own entries.
+  struct Suggestion {
+    let category: String
+    /// How many entries with this name are filed there.
+    let count: Int
+    /// Nil while the ledger is read-only.
+    let accept: (() -> Void)?
+  }
+
+  /// Another entry that may be the same payment.
+  struct Twin {
+    let entry: LedgerBrowseEntry
+    let isListed: Bool
+    let keepBoth: (() -> Void)?
+    /// Deletes the entry on show, not the other. Nil while the ledger is read-only.
+    let delete: (() -> Void)?
+  }
+
   @Environment(\.ledgerFormatter) private var formatter
   @Environment(\.ledgerAttachReceipt) private var attachReceipt
 
@@ -87,6 +108,9 @@ struct LedgerTransactionInspector: View {
       }
       .accessibilityElement(children: .combine)
 
+      if let twin { repeatQuestion(twin) }
+      if let suggestion { categoryQuestion(suggestion) }
+
       VStack(spacing: 0) {
         row("Date", formatter.date(entry.occurredAt.date, style: .full))
         Divider().overlay(LedgerTheme.hairlineSoft)
@@ -138,6 +162,52 @@ struct LedgerTransactionInspector: View {
     }
   }
 
+  private func repeatQuestion(_ twin: Twin) -> some View {
+    question("Entered twice?", "The same amount, account and day as this entry:") {
+      relatedRow(twin.entry, opens: twin.isListed)
+        .ledgerGroupBox()
+      HStack(spacing: LedgerTheme.Space.s) {
+        if let keepBoth = twin.keepBoth {
+          Button("Keep Both", action: keepBoth)
+            .help("They are two payments. You won't be asked again.")
+        }
+        if let delete = twin.delete { Button("Delete This One", action: delete) }
+      }
+      .buttonStyle(LedgerSecondaryButtonStyle())
+    }
+  }
+
+  private func categoryQuestion(_ suggestion: Suggestion) -> some View {
+    question(
+      "\(suggestion.category)?",
+      "You filed \(suggestion.count) others with this name there."
+    ) {
+      if let accept = suggestion.accept {
+        Button("File under \(suggestion.category)", action: accept)
+          .buttonStyle(LedgerSecondaryButtonStyle())
+      }
+    }
+  }
+
+  /// Something the app noticed and only the person can answer.
+  private func question(
+    _ title: String, _ text: String, @ViewBuilder answers: () -> some View
+  ) -> some View {
+    VStack(alignment: .leading, spacing: LedgerTheme.Space.s) {
+      Text(title)
+        .font(LedgerTheme.Typeface.captionEmphasis)
+        .foregroundStyle(LedgerTheme.ink)
+        .accessibilityAddTraits(.isHeader)
+      Text(text)
+        .font(LedgerTheme.Typeface.caption)
+        .foregroundStyle(LedgerTheme.inkSecondary)
+      answers()
+    }
+    .padding(LedgerTheme.Space.m)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(LedgerTheme.accentSoft, in: .rect(cornerRadius: LedgerTheme.Radius.group))
+  }
+
   /// A purchase and its refunds, each a press away from the other.
   private func relatedEntries(_ entry: LedgerBrowseEntry) -> some View {
     VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
@@ -155,39 +225,51 @@ struct LedgerTransactionInspector: View {
     }
   }
 
-  private func relatedRow(_ other: LedgerBrowseEntry) -> some View {
+  /// - Parameter opens: false for an entry the list doesn't have, which can only be read.
+  @ViewBuilder private func relatedRow(_ other: LedgerBrowseEntry, opens: Bool = true) -> some View {
+    if opens {
+      Button {
+        show?(other.id)
+      } label: {
+        relatedLabel(other, opens: true)
+      }
+      .buttonStyle(.plain)
+      .ledgerHoverHighlight(radius: LedgerTheme.Radius.group)
+      .accessibilityHint("Shows it in the list.")
+    } else {
+      relatedLabel(other, opens: false)
+        .accessibilityElement(children: .combine)
+    }
+  }
+
+  private func relatedLabel(_ other: LedgerBrowseEntry, opens: Bool) -> some View {
     let signed = LedgerBrowseList.signedAmount(other)
     let name = TransactionPresentation(
       other, accountNames: accountNames, categoryNames: categoryNames, tagNames: tagNames,
       formatter: formatter
     ).name
-    return Button {
-      show?(other.id)
-    } label: {
-      HStack(spacing: LedgerTheme.Space.s) {
-        VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
-          Text(name)
-            .font(LedgerTheme.Typeface.secondary)
-            .foregroundStyle(LedgerTheme.ink)
-          Text(formatter.date(other.occurredAt.date))
-            .font(LedgerTheme.Typeface.caption)
-            .foregroundStyle(LedgerTheme.inkSecondary)
-        }
-        .lineLimit(1)
-        Spacer(minLength: LedgerTheme.Space.s)
-        MoneyText(signed.amount, size: .small, sign: signed.sign)
+    return HStack(spacing: LedgerTheme.Space.s) {
+      VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
+        Text(name)
+          .font(LedgerTheme.Typeface.secondary)
+          .foregroundStyle(LedgerTheme.ink)
+        Text(formatter.date(other.occurredAt.date))
+          .font(LedgerTheme.Typeface.caption)
+          .foregroundStyle(LedgerTheme.inkSecondary)
+      }
+      .lineLimit(1)
+      Spacer(minLength: LedgerTheme.Space.s)
+      MoneyText(signed.amount, size: .small, sign: signed.sign)
+      if opens {
         Image(systemName: "chevron.right")
           .font(LedgerTheme.Typeface.captionEmphasis)
           .foregroundStyle(LedgerTheme.inkTertiary)
           .accessibilityHidden(true)
       }
-      .padding(.horizontal, LedgerTheme.Space.m)
-      .padding(.vertical, LedgerTheme.Space.s)
-      .contentShape(.rect)
     }
-    .buttonStyle(.plain)
-    .ledgerHoverHighlight(radius: LedgerTheme.Radius.group)
-    .accessibilityHint("Shows it in the list.")
+    .padding(.horizontal, LedgerTheme.Space.m)
+    .padding(.vertical, LedgerTheme.Space.s)
+    .contentShape(.rect)
   }
 
   /// How a split payment divides over its categories: one bar, a stretch of colour per part. The
