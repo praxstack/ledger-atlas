@@ -262,6 +262,7 @@ struct CategoryBreadcrumbs: View {
 }
 
 struct CategoryTreeRow: View {
+  @Environment(\.ledgerCategoryColours) private var colours
   @Environment(\.ledgerFormatter) private var formatter
   let category: LedgerCategory
   let tree: CategoryTree
@@ -291,7 +292,7 @@ struct CategoryTreeRow: View {
 
   var body: some View {
     HStack(spacing: LedgerTheme.Space.m) {
-      LedgerIconTile(.symbol(Self.symbol(for: category)), swatch: LedgerTheme.swatch(for: category.name))
+      LedgerIconTile(.symbol(Self.symbol(for: category)), swatch: colours.swatch(for: category.name))
       VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
         Text(category.name)
           .font(LedgerTheme.Typeface.bodyEmphasis)
@@ -308,7 +309,7 @@ struct CategoryTreeRow: View {
             month.amount, size: .row, sign: month.isIncome ? .always : .never,
             tone: month.isIncome ? .automatic : .neutral)
           LedgerProgressTrack(
-            fraction: month.share, tint: LedgerTheme.paletteColor(for: category.name), height: 4)
+            fraction: month.share, tint: colours.color(for: category.name), height: 4)
             .frame(width: 72)
             .accessibilityHidden(true)
         }

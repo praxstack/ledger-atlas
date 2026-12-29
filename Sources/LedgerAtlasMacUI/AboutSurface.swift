@@ -82,9 +82,15 @@ struct LedgerMakerCredit: View {
 /// The About screen: who makes Ledger Atlas, how to get in touch, the version and the licence.
 /// It needs no ledger, so it shows in every state except locked.
 struct AboutSurface: View {
+  /// Why the ledger didn't open or upgrade, when that is why none is open.
+  var ledgerFailure: String?
+
   var body: some View {
     LedgerCardColumn(maxWidth: 640) {
       header
+      if let ledgerFailure {
+        LedgerStatusLine(failure: ledgerFailure).textSelection(.enabled)
+      }
       card("Contact", LedgerAbout.contact)
       card("This app", LedgerAbout.app)
       Text("Links open in your browser. © 2026 Prax.")

@@ -267,11 +267,11 @@ struct LedgerBrowserTests {
   @Test("calendar summarizes each day of a month")
   func calendarDays() throws {
     let browser = LedgerBrowser(transactions: try Self.sample())
-    let days = browser.calendar(year: 2026, month: 2)
+    let days = browser.calendar(.init(year: 2026, month: 2))
     #expect(days.map(\.date.day) == [3, 4])
     #expect(days.map(\.count) == [2, 2])
     #expect(days.first?.totals.first?.expense?.rawLiteral == "7")
-    #expect(browser.calendar(year: 2026, month: 3).isEmpty)
+    #expect(browser.calendar(.init(year: 2026, month: 3)).isEmpty)
   }
 
   @Test("the calendar's month limits its entries and totals, and is not an active filter")
@@ -280,11 +280,11 @@ struct LedgerBrowserTests {
     let february = LedgerBrowseFilter(month: .init(year: 2026, month: 2))
     #expect(!february.isActive)
     let shown = browser.page(mode: .calendar, filter: february, pageIndex: 0)
-    let days = browser.calendar(year: 2026, month: 2)
+    let days = browser.calendar(.init(year: 2026, month: 2))
     #expect(shown.matchCount == days.reduce(0) { $0 + $1.count })
     #expect(shown.entries.allSatisfy { $0.occurredAt.date.year == 2026 && $0.occurredAt.date.month == 2 })
     // The strip of days is the whole month whichever month or day is being looked at.
-    #expect(browser.calendar(year: 2026, month: 2, filter: .init(month: .init(year: 2025, month: 1))) == days)
+    #expect(browser.calendar(.init(year: 2026, month: 2), filter: .init(month: .init(year: 2025, month: 1))) == days)
     let empty = LedgerBrowseFilter(month: .init(year: 2026, month: 3))
     #expect(browser.page(mode: .calendar, filter: empty, pageIndex: 0).matchCount == 0)
     #expect(browser.totals(mode: .calendar, filter: empty).isEmpty)
@@ -381,7 +381,7 @@ struct LedgerBrowserTests {
     #expect(
       browser.matches(mode: .daily, filter: .init()).map { browser.entries[$0].id }
         == [later.id, paid.id])
-    let days = browser.calendar(year: 2026, month: 1)
+    let days = browser.calendar(.init(year: 2026, month: 1))
     #expect(days.map { spent($0.totals) } == ["127", "3"])
     // What a CSV file lists.
     #expect(browser.counted(mode: .daily, filter: .init()).count == 4)
@@ -441,7 +441,10 @@ struct LedgerBrowserTests {
         try Self.transaction(4, year: 2026, month: 2, day: 28, amount: "4"),
       ])
     func spent(_ month: LedgerBrowseMonth, _ day: Int?) -> String? {
-      browser.totalsOfMonth(before: month, throughDay: day).first?.expense?.rawLiteral
+      let today = day.flatMap {
+        try? SourceLocalDate(year: month.year, month: month.month, day: $0)
+      }
+      return browser.totalsOfMonth(before: month, through: today).first?.expense?.rawLiteral
     }
     let january = LedgerBrowseMonth(year: 2026, month: 1)
     #expect(spent(january, nil) == "15")
@@ -449,6 +452,68 @@ struct LedgerBrowserTests {
     // February is shorter: its last day stands for all of it.
     #expect(spent(.init(year: 2026, month: 3), 31) == "4")
     #expect(spent(.init(year: 2025, month: 12), nil) == nil)
+  }
+
+  @Test("a month can start on another day, and short months never lose or repeat one")
+  func monthsStartOnTheChosenDay() throws {
+    for startDay in [1, 15, 29, 30, 31] {
+      // Every day from January 2027 to February 2029, a leap year among them, is in one month.
+      var month = LedgerBrowseMonth(year: 2027, month: 1, startDay: startDay)
+      var last = try #require(month.moved(by: -1).dates.last)
+      while month < LedgerBrowseMonth(year: 2029, month: 2) {
+        for date in month.dates {
+          #expect(try date == LedgerSchedule.addingDays(1, to: last), "start day \(startDay)")
+          #expect(month.contains(date) && !month.moved(by: 1).contains(date))
+          last = date
+        }
+        month = month.moved(by: 1)
+      }
+    }
+    let late = LedgerBrowseMonth(year: 2027, month: 2, startDay: 31)
+    #expect(late.dates.first == (try SourceLocalDate(year: 2027, month: 2, day: 28)))
+    #expect(late.dates.last == (try SourceLocalDate(year: 2027, month: 3, day: 30)))
+    #expect(late.moved(by: -2) == LedgerBrowseMonth(year: 2026, month: 12, startDay: 31))
+  }
+
+  @Test("the list, Months and the calendar cover the same days of a month from the 15th")
+  func summarizesShiftedMonths() throws {
+    let browser = LedgerBrowser(
+      transactions: [
+        try Self.transaction(1, year: 2026, month: 1, day: 14, amount: "1"),
+        try Self.transaction(2, year: 2026, month: 1, day: 15, amount: "2"),
+        try Self.transaction(3, year: 2026, month: 2, day: 14, amount: "4"),
+        try Self.transaction(4, year: 2026, month: 2, day: 15, amount: "8"),
+      ])
+    let months = browser.months(startDay: 15)
+    #expect(months.map(\.month.month) == [2, 1, 12])
+    #expect(months.map { $0.totals.first?.expense?.rawLiteral } == ["8", "6", "1"])
+    for summary in months {
+      #expect(browser.totals(mode: .daily, filter: .init(month: summary.month)) == summary.totals)
+      #expect(browser.calendar(summary.month).reduce(0) { $0 + $1.count } == summary.count)
+    }
+    #expect(browser.calendar(months[1].month).map(\.date.day) == [15, 14])
+  }
+
+  @Test("a month from the 31st is compared with as much of the one before")
+  func comparesShiftedMonths() throws {
+    let browser = LedgerBrowser(
+      transactions: [
+        try Self.transaction(1, year: 2026, month: 1, day: 30, amount: "1"),
+        try Self.transaction(2, year: 2026, month: 1, day: 31, amount: "2"),
+        try Self.transaction(3, year: 2026, month: 2, day: 5, amount: "4"),
+        try Self.transaction(4, year: 2026, month: 2, day: 6, amount: "8"),
+      ])
+    let month = LedgerBrowseMonth(year: 2026, month: 2, startDay: 31)
+    func spent(_ month_: Int, _ day: Int) throws -> String? {
+      let today = try SourceLocalDate(year: 2026, month: month_, day: day)
+      #expect(month.contains(today))
+      return browser.totalsOfMonth(before: month, through: today).first?.expense?.rawLiteral
+    }
+    // Its first day is 28 February, and the month before began on 31 January.
+    #expect(try spent(2, 28) == "2")
+    #expect(try spent(3, 5) == "6")
+    #expect(try spent(3, 30) == "14")
+    #expect(browser.totalsOfMonth(before: month).first?.expense?.rawLiteral == "14")
   }
 
   @Test("notes, split payments and a set of entries can be filtered")

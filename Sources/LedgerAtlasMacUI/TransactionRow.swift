@@ -7,14 +7,15 @@ import SwiftUI
 /// columns on one line; without it the category and account go under the name.
 struct TransactionRow<Actions: View>: View {
   let symbol: String
-  let swatch: LedgerTheme.Swatch
+  /// The name the tile is coloured by.
+  let colourKey: String
   let name: String
   /// The category, or what stands in its place.
   var filing: String? = nil
   /// A category to file it under, in the category's place.
   var suggestion: TransactionSuggestion? = nil
-  /// The colour keys of a split payment's categories; the first five show.
-  var keys: [Color] = []
+  /// The categories of a split payment; the first five show, as colour keys.
+  var keys: [String] = []
   var account = ""
   var tags: [String] = []
   /// The one state the row shows in words, such as "Refund".
@@ -30,12 +31,14 @@ struct TransactionRow<Actions: View>: View {
   /// Quick actions, shown while the pointer is over the row.
   @ViewBuilder let actions: Actions
 
+  @Environment(\.ledgerCategoryColours) private var colours
+
   static var filingWidth: CGFloat { 150 }
   static var accountWidth: CGFloat { 140 }
 
   var body: some View {
     HStack(alignment: .center, spacing: LedgerTheme.Space.m) {
-      LedgerIconTile(.symbol(symbol), swatch: swatch)
+      LedgerIconTile(.symbol(symbol), swatch: colours.swatch(for: colourKey))
       VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
         nameLine
         if !isWide, suggestion != nil || !detail.isEmpty {
@@ -107,7 +110,9 @@ struct TransactionRow<Actions: View>: View {
   @ViewBuilder private var colourKeys: some View {
     if !keys.isEmpty {
       HStack(spacing: LedgerTheme.Space.xxs) {
-        ForEach(Array(keys.prefix(5).enumerated()), id: \.offset) { LedgerColorKey($0.element) }
+        ForEach(Array(keys.prefix(5).enumerated()), id: \.offset) {
+          LedgerColorKey(colours.color(for: $0.element))
+        }
       }
     }
   }
@@ -140,7 +145,7 @@ extension TransactionRow {
     let signed = LedgerBrowseList.signedAmount(entry)
     self.init(
       symbol: LedgerCategorySymbol.name(for: words.category, kind: entry.reportKind),
-      swatch: LedgerTheme.swatch(for: words.colourKey), name: words.name, filing: words.filing,
+      colourKey: words.colourKey, name: words.name, filing: words.filing,
       suggestion: suggestion, account: words.account, tags: words.tags,
       badge: looksRepeated
         ? "Twice?" : entry.isRefund && words.name != words.kind ? words.kind : nil, isUnseen: isUnseen,

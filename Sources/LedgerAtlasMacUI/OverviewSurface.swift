@@ -551,6 +551,7 @@ private struct CashFlowCard: View {
 // MARK: - Spending
 
 private struct SpendingCard: View {
+  @Environment(\.ledgerCategoryColours) private var colours
   let model: OverviewModel
   let monthPhrase: String
   var focus: FocusState<OverviewLink?>.Binding
@@ -574,7 +575,7 @@ private struct SpendingCard: View {
         HStack(spacing: LedgerTheme.Space.m) {
           LedgerIconTile(
             .symbol(LedgerCategorySymbol.name(for: line.name, kind: .expense)),
-            swatch: LedgerTheme.swatch(for: line.name))
+            swatch: colours.swatch(for: line.name))
           VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
             HStack(spacing: LedgerTheme.Space.s) {
               Text(line.name).font(LedgerTheme.Typeface.body).foregroundStyle(LedgerTheme.ink).lineLimit(1)
@@ -584,7 +585,7 @@ private struct SpendingCard: View {
               }
             }
             LedgerProgressTrack(
-              fraction: line.share, tint: LedgerTheme.paletteColor(for: line.name), height: 4)
+              fraction: line.share, tint: colours.color(for: line.name), height: 4)
           }
           Text(line.share.formatted(.percent.precision(.fractionLength(0))))
             .font(LedgerTheme.Typeface.caption)
@@ -602,6 +603,7 @@ private struct SpendingCard: View {
 // MARK: - Budgets
 
 private struct BudgetsCard: View {
+  @Environment(\.ledgerCategoryColours) private var colours
   let lines: [OverviewModel.BudgetLine]
   var focus: FocusState<OverviewLink?>.Binding
   let showAll: () -> Void
@@ -619,7 +621,7 @@ private struct BudgetsCard: View {
       if let lead = lines.first {
         HStack(spacing: LedgerTheme.Space.m) {
           LedgerProgressRing(
-            fraction: lead.fraction, tint: LedgerTheme.paletteColor(for: lead.name))
+            fraction: lead.fraction, tint: colours.color(for: lead.name))
           VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
             Text(lead.name).font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
               .lineLimit(1)
@@ -646,7 +648,7 @@ private struct BudgetsCard: View {
               .foregroundStyle(line.isOver ? LedgerTheme.negative : LedgerTheme.inkTertiary)
           }
           LedgerProgressTrack(
-            fraction: line.fraction, tint: LedgerTheme.paletteColor(for: line.name), height: 6)
+            fraction: line.fraction, tint: colours.color(for: line.name), height: 6)
         }
         .accessibilityElement(children: .combine)
       }
@@ -671,6 +673,7 @@ private struct BudgetsCard: View {
 // MARK: - Recent
 
 private struct RecentCard: View {
+  @Environment(\.ledgerCategoryColours) private var colours
   let lines: [OverviewModel.RecentLine]
   var focus: FocusState<OverviewLink?>.Binding
   let showAll: () -> Void
@@ -692,7 +695,7 @@ private struct RecentCard: View {
         HStack(spacing: LedgerTheme.Space.m) {
           LedgerIconTile(
             .symbol(LedgerCategorySymbol.name(for: line.category, kind: line.kind)),
-            swatch: LedgerTheme.swatch(for: line.category ?? line.title))
+            swatch: colours.swatch(for: line.category ?? line.title))
           VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
             Text(line.title).font(LedgerTheme.Typeface.body).foregroundStyle(LedgerTheme.ink).lineLimit(1)
             Text(line.detail).font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkTertiary)

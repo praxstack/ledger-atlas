@@ -13,6 +13,17 @@ struct LedgerUpdateTests {
   private static let newerBackup =
     "INSERT INTO INOUTCOME VALUES ('second', 'asset', 'currency', '1', 'category', '4.00', '2025-02-04', '1738633600000', 'lunch');"
 
+  /// After a trip another zone may fit every entry. An update still uses the ledger's own (#296).
+  @Test func anUpdateAfterATripIsNotAskedForAnotherTimeZone() async throws {
+    let home = try await Home()
+    defer { home.remove() }
+    await home.importBackup(
+      changes: Self.newerBackup
+        + "UPDATE INOUTCOME SET ZDATE='1738706400000', WDATE='2025-02-05' WHERE uid='second';")
+    #expect(home.journey.lastFailure == nil)
+    #expect(home.journey.pendingUpdate?.summary.newEntries == 1)
+  }
+
   @Test func anUpdateIsReviewedThenReplacesTheLedgerAndKeepsTheOldOne() async throws {
     let home = try await Home()
     defer { home.remove() }
@@ -32,7 +43,15 @@ struct LedgerUpdateTests {
     #expect(try home.revisions() == before)
 
     let session = LedgerSession()
-    #expect(await home.journey.approveInBackground(into: session))
+    let journey = home.journey
+    let updating = Task { await journey.approveInBackground(into: session) }
+    let deadline = Date().addingTimeInterval(10)
+    while journey.backgroundWork != .updating, Date() < deadline { await Task.yield() }
+    // While it runs, the page is about the update, not about a backup to approve (#318).
+    #expect(
+      ImportReviewWording.status(
+        of: journey.summary, imported: false, work: journey.backgroundWork) == .working(.updating))
+    #expect(await updating.value)
     #expect(home.journey.phase == .imported)
     #expect(home.journey.ledgerURL == home.ledger)
     #expect(home.journey.pendingUpdate == nil)

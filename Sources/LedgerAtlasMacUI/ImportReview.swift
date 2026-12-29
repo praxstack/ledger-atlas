@@ -864,7 +864,7 @@ struct ImportReviewSurface: View {
       if let update {
         LedgerUpdateReviewView(update: update)
       } else {
-        if balanceReceipt == nil { header }
+        if balanceReceipt == nil, backgroundWork?.writesApprovedImport != true { header }
         switch status {
         case .imported, .verdict: decisionCard
         case .working(let work): ImportProgressView(work: work, step: importStep).ledgerCard()

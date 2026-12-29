@@ -68,6 +68,114 @@ struct LedgerReimportTests {
     }
   }
 
+  /// Two entries made on trips: at 03:00 UTC it was still the day before in New York, and at
+  /// 20:00 UTC already the day after in Tokyo, but not in India (#296).
+  private static let travelled =
+    SyntheticV19Backup.expense("tx-west", amount: "3.10", note: "bagel")
+    + "UPDATE INOUTCOME SET ZDATE='1770087600000', WDATE='2026-02-02' WHERE uid='tx-west';"
+    + SyntheticV19Backup.expense("tx-east", amount: "4.20", note: "ramen")
+    + "UPDATE INOUTCOME SET ZDATE='1770140400000', WDATE='2026-02-04' WHERE uid='tx-east';"
+
+  @Test("a phone used in several time zones: every entry keeps its day, and an update changes none")
+  func aPhoneThatTravelled() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup(
+        "old", changes: Self.travelled, zone: "Asia/Kolkata", settled: true)
+      let snapshot = try old.readSnapshot()
+      let west = try phone.entry("tx-west", in: snapshot).draft.occurredAt
+      let east = try phone.entry("tx-east", in: snapshot).draft.occurredAt
+      #expect(west.localDay == (try SourceLocalDate(year: 2026, month: 2, day: 2)))
+      #expect(east.localDay == (try SourceLocalDate(year: 2026, month: 2, day: 4)))
+      #expect(west.instant.epochMilliseconds == 1_770_087_600_000)
+      #expect(east.instant.epochMilliseconds == 1_770_140_400_000)
+      let kolkata = try SourceTimeZone(ianaIdentifier: "Asia/Kolkata")
+      #expect(LedgerReimport.sourceTimeZone(of: snapshot) == kolkata)
+      #expect(
+        snapshot.transactions.count { $0.currentRevision.draft.occurredAt.timeZone != kolkata } == 2)
+      // A full check of the file, as after an update of the app.
+      #expect(try LedgerStoreLifecycle.open(at: phone.url("old")).disposition == .opened)
+
+      let again = try phone.importBackup(
+        "again", changes: Self.travelled, zone: "Asia/Kolkata", settled: true)
+      let outcome = try LedgerReimport.carryForward(from: old, to: again)
+      #expect(outcome.summary.newEntries == 0)
+      #expect(outcome.summary.changedOnPhone == 0)
+      #expect(outcome.summary.conflicts == 0)
+      let after = try again.readSnapshot()
+      #expect(phone.shown(after) == phone.shown(snapshot))
+      #expect(after.recurrenceRules.count == snapshot.recurrenceRules.count)
+    }
+  }
+
+  /// Every entry early in the Indian morning, when it is the day before in Europe.
+  private static let mornings =
+    "UPDATE INOUTCOME SET ZDATE='1767295800000', WDATE='2026-01-02';"
+
+  @Test("a zone that fits fewer entries than another is asked about, and can be kept")
+  func aZoneThatFitsFewer() throws {
+    try withPhone([Move(from: .android, to: .android)]) { phone in
+      #expect {
+        try phone.importBackup("old", changes: Self.mornings, zone: "Europe/Lisbon")
+      } throws: { error in
+        guard case MoneyManagerV19AdapterError.otherTimeZonesFitMore(let better) = error else {
+          return false
+        }
+        return better.fitting < better.fittingThose && better.fittingThose == better.entries
+          && !better.zones.isEmpty && !better.zones.contains("Europe/Lisbon")
+      }
+      let kept = try phone.importBackup(
+        "kept", changes: Self.mornings, zone: "Europe/Lisbon", settled: true
+      ).readSnapshot()
+      let lisbon = try SourceTimeZone(ianaIdentifier: "Europe/Lisbon")
+      let day = try SourceLocalDate(year: 2026, month: 1, day: 2)
+      let times = kept.transactions.map(\.currentRevision.draft.occurredAt)
+      #expect(times.allSatisfy { $0.localDay == day && $0.timeZone != lisbon })
+    }
+  }
+
+  @Test("a day no zone has stops the import, also when the zone is settled")
+  func aDayNoZoneHas() throws {
+    try withPhone([Move(from: .android, to: .android)]) { phone in
+      let nowhere =
+        Self.travelled + "UPDATE INOUTCOME SET WDATE='2026-02-09' WHERE uid='tx-west';"
+      for settled in [false, true] {
+        #expect(throws: MoneyManagerV19AdapterError.daysInNoTimeZone(1, of: 10)) {
+          try phone.importBackup(
+            "nowhere-\(settled)", changes: nowhere, zone: "Asia/Kolkata", settled: settled)
+        }
+      }
+    }
+  }
+
+  @Test("an update after a trip keeps the ledger's zone, although another one fits every entry")
+  func anUpdateAfterATrip() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old", zone: "Asia/Kolkata")
+      // 23:00 in Dubai on 3 February is 00:30 the next day in India.
+      let trip =
+        SyntheticV19Backup.expense("tx-trip", amount: "5.10", note: "taxi")
+        + "UPDATE INOUTCOME SET ZDATE='1770145200000', WDATE='2026-02-03' WHERE uid='tx-trip';"
+      #expect {
+        try phone.importBackup("first", changes: trip, zone: "Asia/Kolkata")
+      } throws: { error in
+        guard case MoneyManagerV19AdapterError.otherTimeZonesFitMore(let better) = error else {
+          return false
+        }
+        return better.fittingThose == better.entries
+      }
+      let new = try phone.importBackup("new", changes: trip, zone: "Asia/Kolkata", settled: true)
+      let outcome = try LedgerReimport.carryForward(from: old, to: new)
+      #expect(outcome.summary.newEntries == 1)
+      #expect(outcome.summary.changedOnPhone == 0)
+      let result = try new.readSnapshot()
+      let time = try phone.entry("tx-trip", in: result).draft.occurredAt
+      #expect(time.localDay == (try SourceLocalDate(year: 2026, month: 2, day: 3)))
+      #expect(time.instant.epochMilliseconds == 1_770_145_200_000)
+      let kolkata = try SourceTimeZone(ianaIdentifier: "Asia/Kolkata")
+      #expect(LedgerReimport.sourceTimeZone(of: result) == kolkata)
+    }
+  }
+
   @Test("the same backup again changes nothing and copies nothing twice")
   func sameBackupAgain() throws {
     try withPhone { phone in
@@ -511,6 +619,38 @@ struct LedgerReimportTests {
       let categories = try new.readSnapshot().categories
       let snacks = try #require(categories.first { $0.name == "Snacks" })
       #expect(categories.first { $0.id == snacks.parentID }?.name == "Food")
+    }
+  }
+
+  @Test("categories moved into a new group on the Mac keep their order there")
+  func movedCategoriesKeepTheirOrder() throws {
+    try withPhone { phone in
+      // First in the file, second on the phone.
+      let two = """
+        INSERT INTO ZCATEGORY (uid, NAME, TYPE, STATUS, pUid, C_IS_DEL, ORDERSEQ)
+          VALUES ('cat-p', 'Plants', 1, 0, '0', 0, 9), ('cat-q', 'Quilts', 1, 0, '0', 0, 8);
+        """
+      let old = try phone.importBackup("old", changes: two)
+      let app = LedgerApplication(store: old)
+      let group = try LedgerCategory(
+        id: StableLedgerID.category(origin: phone.origin, localKey: phone.key("group")),
+        name: "Home", kind: .expense, origin: phone.origin)
+      try app.createCategory(group)
+      let imported = try old.readSnapshot().categories
+      func move(_ name: String, to position: Int) throws {
+        let category = try #require(imported.first { $0.name == name })
+        try app.updateCategory(
+          LedgerCategory(
+            id: category.id, name: name, kind: category.kind, origin: category.origin,
+            parentID: group.id, displayOrder: position))
+      }
+      try move("Plants", to: 0)
+      try move("Quilts", to: 1)
+      let new = try phone.importBackup("new", changes: two)
+      _ = try LedgerReimport.carryForward(from: old, to: new)
+      let moved = try new.readSnapshot().categories.filter { $0.parentID == group.id }
+      #expect(
+        moved.sorted { $0.displayOrder < $1.displayOrder }.map(\.name) == ["Plants", "Quilts"])
     }
   }
 
@@ -1539,7 +1679,9 @@ private struct Phone {
     try CurrencyAmount(unitCode: "USD", amount: ExactDecimal(amount))
   }
 
-  func importBackup(_ name: String, changes: String? = nil) throws -> LedgerStore {
+  func importBackup(
+    _ name: String, changes: String? = nil, zone: String? = nil, settled: Bool = false
+  ) throws -> LedgerStore {
     let backup = directory.appendingPathComponent("\(name).mmbak")
     // The first backup comes from the first phone, every later one from the second.
     if name == "old" ? move.from == .iPhone : move.to == .iPhone {
@@ -1553,7 +1695,9 @@ private struct Phone {
         sourceURL: backup,
         stagingDatabaseURL: directory.appendingPathComponent("\(name)-stage.sqlite"),
         canonicalDatabaseURL: url(name),
-        sourceTimeZone: SourceTimeZone(fixedOffsetSeconds: 19_800)))
+        sourceTimeZone: zone.map { try SourceTimeZone(ianaIdentifier: $0) }
+          ?? SourceTimeZone(fixedOffsetSeconds: 19_800),
+        zoneIsSettled: settled))
     let handle = try #require(preparation.preparedHandle)
     _ = try workspace.commit(handle, approval: workspace.approve(handle))
     return try LedgerStore.openForMutation(at: url(name))

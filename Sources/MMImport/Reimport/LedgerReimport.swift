@@ -503,7 +503,11 @@ extension LedgerReimport {
         // Imports before this one listed categories by record, not in the phone's order.
         let byRecord = imported.sorted { $0.recordID < $1.recordID }.map(\.id)
         let byPhone = imported.sorted { ($0.position, $0.uid) < ($1.position, $1.uid) }.map(\.id)
-        if imported.count == siblings.count, current == byRecord || current == byPhone { continue }
+        // Categories moved into this list on the Mac can be in the phone's order by chance (#323).
+        if imported.count == siblings.count,
+          imported.allSatisfy({ $0.parentID == siblings[0].parentID }),
+          current == byRecord || current == byPhone
+        { continue }
         let mine = current.map(ids.category)
         guard let parent = categories[mine[0]].map(\.parentID) else { continue }
         let others = categories.values.filter {
@@ -542,9 +546,10 @@ extension LedgerReimport {
     /// The rules exactly as this side's import wrote them.
     private func phoneRules(_ side: LedgerReimportSide) -> [String: LedgerRecurrenceRule] {
       guard let profileID = side.source.profileID, let origin = try? LedgerOrigin.imported(),
-        let zone = side.snapshot.revisionHistory.first(where: {
-          $0.revision == 1 && $0.draft.sourceLiterals.contains { $0.field.hasPrefix("import.") }
-        })?.draft.occurredAt.timeZone
+        let zone = LedgerReimport.sourceTimeZone(of: side.snapshot)
+          ?? side.snapshot.revisionHistory.first(where: {
+            $0.revision == 1 && $0.draft.sourceLiterals.contains { $0.field.hasPrefix("import.") }
+          })?.draft.occurredAt.timeZone
       else { return [:] }
       var accountsByUID: [String: (id: String, currency: String)] = [:]
       let currencies = Dictionary(
