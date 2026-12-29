@@ -401,6 +401,19 @@ private final class AppLockTestFailure {
   var account: String?
 }
 
+@MainActor
+@Test func appLockUsesTheTestKeychainByDefault() throws {
+  try #require(LedgerKeychain.usesMemory)
+  #expect(LedgerKeychain.lockService == "tests.lock")
+  let storage = LedgerAppLock.Storage(choice: { .deviceKeychain })
+  let account = UUID().uuidString
+  try storage.writeKeychain(account, Data([1]))
+  try storage.writeKeychain(account, Data([2]))
+  #expect(try storage.readKeychain(account) == Data([2]))
+  try storage.writeKeychain(account, nil)
+  #expect(try storage.readKeychain(account) == nil)
+}
+
 /// App-lock storage with an in-memory Keychain and a scratch folder for files.
 @MainActor
 private final class FakeLockStorage {

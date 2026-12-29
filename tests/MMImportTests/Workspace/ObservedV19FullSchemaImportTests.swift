@@ -1,6 +1,7 @@
 import CSQLite
 import Foundation
 import LedgerCore
+import LedgerStore
 import Testing
 
 @testable import MMImport
@@ -12,6 +13,7 @@ import Testing
 struct ObservedV19FullSchemaImportTests {
   @Test("full v19 schema classifies as the observed profile and imports without blocking")
   func importsFullSchemaBackup() throws {
+    try #require(LedgerKeychain.usesMemory)
     try withDirectory { directory in
       let source = directory.appendingPathComponent("MM(synthetic).mmbak")
       try writeFullSchemaBackup(to: source)
@@ -36,6 +38,16 @@ struct ObservedV19FullSchemaImportTests {
       // out of expenses (8, -4) as a decreasing adjustment, and both legs of the grp-1
       // transfer. The orphan leg and the same-account pair stay preserved.
       #expect(result.status == .committed)
+      #if !DEBUG
+        if ProcessInfo.processInfo.environment["LEDGER_ATLAS_TEST_NO_ICLOUD"] == "1" {
+          let file = try #require(try LedgerReceiptTrust.recoveryKeyFile(for: canonical))
+          let saved = try LedgerReceiptTrust.recoveryKey(from: file, for: canonical)
+          let root = try #require(LedgerKeychain.testDirectory)
+          let key = try LedgerReceiptKeyFile.read(
+            account: saved.account, in: root.appendingPathComponent("Keys"))
+          #expect(key == saved.key)
+        }
+      #endif
       #expect(result.eventCount == 8)
       #expect(try SQLiteCanonicalCommitter().eventCount(at: canonical) == 8)
       #expect(try scalar(at: canonical, "SELECT count(*) FROM economic_event_transfer") == 1)
