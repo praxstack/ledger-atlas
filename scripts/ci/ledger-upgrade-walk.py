@@ -56,6 +56,20 @@ def say(text):
         log.write(f"{line}\n")
 
 
+def say_app_log():
+    """What the app wrote to the Mac's log: the reason a ledger didn't open, by its own name."""
+    shown = subprocess.run(
+        ["log", "show", "--last", "1h", "--style", "compact"]
+        + ["--predicate", 'subsystem == "com.praxstack.ledgeratlas"'],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    for line in shown.stdout.splitlines()[1:]:
+        say(f"app log: {line}")
+
+
 def osascript(*lines):
     command = ["osascript"]
     for line in lines:
@@ -712,6 +726,7 @@ def main():
         if LEDGERS.exists():
             for file in sorted(LEDGERS.iterdir()):
                 say(f"{file.stat().st_size:>10} {file.name}")
+        say_app_log()
     say(f"{name}: passed")
 
 
