@@ -70,14 +70,14 @@
     "text" : "b5c558a96f2ae267222e0083a9f344e2213ae86ac35c4f901dd688c1d2452b2f"
   },
   "08-statistics.total_balance-monthly.trend-dark.png" : {
-    "lines" : 188,
-    "looks" : "8ae2c662d2d08080",
-    "text" : "ad81d0c83e6c1be5d7c958cea0b36b8a1913c7fad73b99b61e15b866a726c6b1"
+    "lines" : 202,
+    "looks" : "8ae2c662c2d98080",
+    "text" : "dbe38e9643936957308f037036bc82febae3fc13cc73af0e3a1134d990fb7545"
   },
   "08-statistics.total_balance-monthly.trend-light.png" : {
-    "lines" : 188,
-    "looks" : "a21939bc20202182",
-    "text" : "ad81d0c83e6c1be5d7c958cea0b36b8a1913c7fad73b99b61e15b866a726c6b1"
+    "lines" : 202,
+    "looks" : "a21939bc3c202182",
+    "text" : "dbe38e9643936957308f037036bc82febae3fc13cc73af0e3a1134d990fb7545"
   },
   "09-accounts.overview-upper.cards.totals-dark.png" : {
     "lines" : 256,
@@ -241,13 +241,13 @@
   },
   "25-backup.hub-all_entries-dark.png" : {
     "lines" : 254,
-    "looks" : "8ae66660e1e4a0a0",
-    "text" : "55480aa12331a14f630e27d5d74586e1c4a9e8249eace1c914f03b072f1ba1fc"
+    "looks" : "8ae66660e1e6a0a0",
+    "text" : "7498b2c213a093dc0cc7776aed43cb7caa7f008172942223960a397574cb11a9"
   },
   "25-backup.hub-all_entries-light.png" : {
     "lines" : 254,
-    "looks" : "9230b8981e3056a6",
-    "text" : "55480aa12331a14f630e27d5d74586e1c4a9e8249eace1c914f03b072f1ba1fc"
+    "looks" : "9230b8981e305ea6",
+    "text" : "7498b2c213a093dc0cc7776aed43cb7caa7f008172942223960a397574cb11a9"
   },
   "key-balance-receipt-dark.png" : {
     "lines" : 111,

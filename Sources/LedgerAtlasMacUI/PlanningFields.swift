@@ -16,6 +16,12 @@ enum FormText {
     return trimmed.isEmpty ? nil : trimmed
   }
 
+  /// The place after the last one, for something new. A ledger from an edited package can already
+  /// use the largest number there is.
+  static func nextOrder(_ orders: [Int]) -> Int {
+    min(orders.max() ?? -1, Int.max - 1) + 1
+  }
+
   static let chooseAccount = "Choose an account."
   static let notSaved = "Not saved. Check the form and try again; everything you typed is still here."
 
@@ -239,7 +245,9 @@ struct BudgetFields: Equatable {
   var categoryID = ""
   var unit: String
   var amount = ""
-  var period: LedgerBudget.Period = .monthly
+  var cycle = BudgetCycle.month
+  /// How many days a period lasts, for a cycle of `.days`.
+  var dayCount = "10"
   var rollover = false
   private let today: SourceLocalDate
   private let rule: LedgerPeriodRule
@@ -247,19 +255,21 @@ struct BudgetFields: Equatable {
   private var pickedStart: SourceLocalDate?
 
   /// The first day the budget counts, which is also the day each period begins on. Until one is
-  /// picked it is the start of the month or year in progress: from today, a budget made on the
+  /// picked it is the start of the week, month or year in progress: from today, a budget made on the
   /// 26th would leave out everything already spent this month (#283).
   var start: SourceLocalDate {
-    get { pickedStart ?? Self.start(of: period, containing: today, rule: rule) }
+    get { pickedStart ?? Self.start(of: cycle, containing: today, rule: rule) }
     set { if newValue != start { pickedStart = newValue } }
   }
 
   static func start(
-    of period: LedgerBudget.Period, containing today: SourceLocalDate, rule: LedgerPeriodRule
+    of cycle: BudgetCycle, containing today: SourceLocalDate, rule: LedgerPeriodRule
   ) -> SourceLocalDate {
-    switch period {
-    case .monthly: rule.monthPeriod(containing: today).start
-    case .yearly: (try? SourceLocalDate(year: today.year, month: 1, day: 1)) ?? today
+    switch cycle {
+    case .week, .twoWeeks: rule.weekPeriod(containing: today).start
+    case .month: rule.monthPeriod(containing: today).start
+    case .year: (try? SourceLocalDate(year: today.year, month: 1, day: 1)) ?? today
+    case .days: today
     }
   }
 
@@ -274,7 +284,8 @@ struct BudgetFields: Equatable {
     categoryID = budget.categoryID
     unit = budget.amount.unitCode
     amount = hidesAmounts ? "" : budget.amount.amount.rawLiteral
-    period = budget.period
+    cycle = BudgetCycle(budget)
+    if let days = budget.cycleDays { dayCount = String(days) }
     rollover = budget.rollover
     today = budget.start
     rule = .init()
@@ -295,16 +306,67 @@ struct BudgetFields: Equatable {
       guard let typed = EntryAmount.value(amount) else { return .problem(EntryAmount.problem) }
       value = typed
     }
+    let days: Int?
+    switch cycle {
+    case .week: days = 7
+    case .twoWeeks: days = 14
+    case .month, .year: days = nil
+    case .days:
+      guard let typed = FormText.trimmed(dayCount).flatMap({ Int($0) }),
+        LedgerBudget.cycleDayRange.contains(typed)
+      else {
+        return .problem(
+          "Enter how many days each period lasts, from 1 to \(LedgerBudget.cycleDayRange.upperBound).")
+      }
+      days = typed
+    }
     guard let origin = try? existing?.origin ?? LedgerOrigin.macNative(),
       let id = try? existing?.id
         ?? StableLedgerID.budget(origin: origin, localKey: NativeKey.key("budget", submissionID)),
       let money = try? CurrencyAmount(unitCode: unit, amount: value),
       let budget = try? LedgerBudget(
         id: id, origin: origin, name: FormText.trimmed(name) ?? category.name,
-        categoryID: categoryID, amount: money, period: period, rollover: rollover,
-        start: start, lifecycle: existing?.lifecycle ?? .active)
+        categoryID: categoryID, amount: money, period: cycle == .year ? .yearly : .monthly,
+        cycleDays: days, rollover: rollover, start: start,
+        lifecycle: existing?.lifecycle ?? .active)
     else { return .problem(FormText.notSaved) }
     return .value(budget)
+  }
+}
+
+/// How often a budget starts again (#174).
+enum BudgetCycle: Hashable, CaseIterable {
+  case week, twoWeeks, month, year, days
+
+  init(_ budget: LedgerBudget) {
+    switch budget.cycleDays {
+    case 7: self = .week
+    case 14: self = .twoWeeks
+    case .some: self = .days
+    case nil: self = budget.period == .yearly ? .year : .month
+    }
+  }
+
+  var title: String {
+    switch self {
+    case .week: "Weekly"
+    case .twoWeeks: "Every 2 weeks"
+    case .month: "Monthly"
+    case .year: "Yearly"
+    case .days: "A number of days"
+    }
+  }
+
+  /// What the form says under the start date.
+  var startNote: String {
+    switch self {
+    case .week: "Counts spending from this day. Each week begins on the same weekday."
+    case .twoWeeks:
+      "Counts spending from this day. Each two weeks begin on the same weekday, such as payday."
+    case .month: "Counts spending from this day. Each month begins on the same day."
+    case .year: "Counts spending from this day. Each year begins on the same day."
+    case .days: "Counts spending from this day. The next period begins when the days are over."
+    }
   }
 }
 
@@ -312,7 +374,174 @@ extension LedgerBudget {
   func changing(lifecycle: LedgerLifecycleState) -> LedgerBudget? {
     try? LedgerBudget(
       id: id, origin: origin, name: name, categoryID: categoryID, amount: amount, period: period,
-      rollover: rollover, start: start, lifecycle: lifecycle)
+      cycleDays: cycleDays, rollover: rollover, start: start, lifecycle: lifecycle)
+  }
+
+  /// "Weekly", "Every 10 days".
+  var cycleLabel: String {
+    let cycle = BudgetCycle(self)
+    guard cycle == .days, let cycleDays else { return cycle.title }
+    return cycleDays == 1 ? "Daily" : "Every \(cycleDays) days"
+  }
+}
+
+// MARK: - Goals
+
+/// The goal form, as typed (#174). The same form makes a goal and changes one.
+struct GoalFields: Equatable {
+  private let submissionID = UUID().uuidString
+  var name = ""
+  var accountID: String
+  var amount = ""
+  var hasTarget = false
+  var target: SourceLocalDate
+
+  init(accountID: String, today: SourceLocalDate) {
+    self.accountID = accountID
+    target = (try? LedgerSchedule.addingDays(365, to: today)) ?? today
+  }
+
+  init(_ goal: LedgerGoal, today: SourceLocalDate, hidesAmounts: Bool) {
+    self.init(accountID: goal.accountID, today: today)
+    name = goal.name
+    amount = hidesAmounts ? "" : goal.amount.amount.rawLiteral
+    hasTarget = goal.target != nil
+    if let day = goal.target { target = day }
+  }
+
+  /// A new goal placed after the `goals` there are, or `existing` with what was typed.
+  func reading(
+    changing existing: LedgerGoal? = nil, goals: [LedgerGoal], accounts: [LedgerAccount],
+    hidesAmounts: Bool = false
+  ) -> FormReading<LedgerGoal> {
+    guard let name = FormText.trimmed(name) else { return .problem("Name what you are saving for.") }
+    guard let account = accounts.first(where: { $0.id == accountID }) else {
+      return .problem("Choose the account you save in.")
+    }
+    let value: ExactDecimal
+    if let existing, hidesAmounts, FormText.trimmed(amount) == nil {
+      value = existing.amount.amount
+    } else {
+      guard let typed = EntryAmount.value(amount) else { return .problem(EntryAmount.problem) }
+      value = typed
+    }
+    guard let origin = try? existing?.origin ?? LedgerOrigin.macNative(),
+      let id = try? existing?.id
+        ?? StableLedgerID.goal(origin: origin, localKey: NativeKey.key("goal", submissionID)),
+      let money = try? CurrencyAmount(unitCode: account.currencyUnit, amount: value),
+      let goal = try? LedgerGoal(
+        id: id, origin: origin, name: name, accountID: accountID, amount: money,
+        target: hasTarget ? target : nil,
+        displayOrder: existing?.displayOrder ?? FormText.nextOrder(goals.map(\.displayOrder)),
+        lifecycle: existing?.lifecycle ?? .active)
+    else { return .problem(FormText.notSaved) }
+    return .value(goal)
+  }
+}
+
+extension LedgerGoal {
+  func changing(lifecycle: LedgerLifecycleState? = nil, displayOrder: Int? = nil) -> LedgerGoal? {
+    try? LedgerGoal(
+      id: id, origin: origin, name: name, accountID: accountID, amount: amount, target: target,
+      displayOrder: displayOrder ?? self.displayOrder, lifecycle: lifecycle ?? self.lifecycle)
+  }
+
+  /// The open goals with one moved up or down, numbered again; only the ones whose place changed.
+  static func reordered(_ goals: [LedgerGoal], moving id: String, by offset: Int) -> [LedgerGoal] {
+    var ordered = goals.filter { $0.lifecycle == .active }.sorted(by: LedgerGoal.areInOrder)
+    guard let from = ordered.firstIndex(where: { $0.id == id }),
+      ordered.indices.contains(from + offset)
+    else { return [] }
+    ordered.insert(ordered.remove(at: from), at: from + offset)
+    return ordered.enumerated().compactMap { index, goal in
+      goal.displayOrder == index ? nil : goal.changing(displayOrder: index)
+    }
+  }
+}
+
+// MARK: - Card statements
+
+/// The statement form of a card (#174).
+struct CardStatementFields: Equatable {
+  var closingDay = 1
+  var dueDay = 20
+  /// Empty when no account is chosen.
+  var paymentAccountID = ""
+
+  init() {}
+
+  init(_ statement: LedgerAccountStatement) {
+    closingDay = statement.closingDay
+    dueDay = statement.dueDay
+    paymentAccountID = statement.paymentAccountID ?? ""
+  }
+
+  func reading(accountID: String) -> FormReading<LedgerAccountStatement> {
+    guard
+      let statement = try? LedgerAccountStatement(
+        accountID: accountID, closingDay: closingDay, dueDay: dueDay,
+        paymentAccountID: paymentAccountID.isEmpty ? nil : paymentAccountID)
+    else { return .problem(FormText.notSaved) }
+    return .value(statement)
+  }
+}
+
+extension TransferFields {
+  /// Paying a card: what its statement still asks for, or everything owed once that is paid,
+  /// from the account it is usually paid from.
+  static func payment(
+    of status: LedgerStatementStatus, from paymentAccountID: String?, accounts: [LedgerAccount],
+    day: SourceLocalDate, hidesAmounts: Bool
+  ) -> TransferFields {
+    var fields = TransferFields(day: day)
+    fields.destinationAccountID = status.accountID
+    let choices = EntryAccounts.choices(accounts).filter { $0.id != status.accountID }
+    let source =
+      choices.first { $0.id == paymentAccountID }
+      ?? accounts.first { $0.id == paymentAccountID && $0.lifecycle == .active }
+      ?? choices.first { $0.currencyUnit == status.unitCode && $0.accountClass == .asset }
+      ?? choices.first
+    fields.sourceAccountID = source?.id ?? ""
+    let owed = status.isPaid ? status.outstanding : status.payable
+    if !hidesAmounts, owed.isPositive {
+      if fields.needsConversion(accounts) {
+        fields.received = owed.description
+      } else {
+        fields.sent = owed.description
+      }
+    }
+    return fields
+  }
+}
+
+/// A card's statement in words.
+enum CardStatementText {
+  /// "Pay ₹12,000.00 by 5 Jan 2027", or that there is nothing to pay.
+  static func headline(_ status: LedgerStatementStatus, formatter: LedgerDisplayFormatter) -> String {
+    guard !status.isPaid,
+      let amount = try? CurrencyAmount(unitCode: status.unitCode, amount: status.payable)
+    else { return "Nothing to pay until the statement closes on \(formatter.date(status.closesNext))" }
+    let money = formatter.parts(amount, sign: .never).text
+    return status.isOverdue
+      ? "\(money) was due on \(formatter.date(status.dueOn))"
+      : "Pay \(money) by \(formatter.date(status.dueOn))"
+  }
+
+  /// "₹3,000.00 more is on the next statement": what is owed beyond what has to be paid now.
+  static func unbilled(_ status: LedgerStatementStatus, formatter: LedgerDisplayFormatter) -> String? {
+    guard status.unbilled.isPositive,
+      let amount = try? CurrencyAmount(unitCode: status.unitCode, amount: status.unbilled)
+    else { return nil }
+    let money = formatter.parts(amount, sign: .never).text
+    return "\(money)\(status.isPaid ? "" : " more") goes on the next statement"
+  }
+
+  /// Whether an account is offered statement days: a credit account, one that reads as a card,
+  /// or one that already has them.
+  static func isOffered(for account: LedgerAccount, statement: LedgerAccountStatement?) -> Bool {
+    account.lifecycle == .active
+      && (statement != nil || account.variant == .overdraft
+        || account.name.lowercased().contains("card"))
   }
 }
 

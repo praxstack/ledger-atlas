@@ -454,7 +454,7 @@ struct CategoryEditForm: View {
     let movedParent = parentID != category.parentID
     // A moved category goes to the end of its new siblings.
     let order = movedParent
-      ? (tree.children(of: parentID).filter { $0.id != category.id }.map(\.displayOrder).max() ?? -1) + 1
+      ? FormText.nextOrder(tree.children(of: parentID).filter { $0.id != category.id }.map(\.displayOrder))
       : category.displayOrder
     guard let revised = try? category.with(
       name: trimmedName, parentID: .some(parentID),
@@ -520,7 +520,7 @@ struct CategoryForm: View {
       let id = try? StableLedgerID.category(origin: origin, localKey: Self.generatedID()),
       let category = try? LedgerCategory(
         id: id, name: trimmedName, kind: kind, origin: origin, parentID: parentID,
-        displayOrder: (tree.children(of: parentID).map(\.displayOrder).max() ?? -1) + 1)
+        displayOrder: FormText.nextOrder(tree.children(of: parentID).map(\.displayOrder)))
     else { return }
     onSave(category)
     dismiss()

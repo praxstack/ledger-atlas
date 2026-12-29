@@ -16,7 +16,7 @@ public struct CanonicalSchemaObject: Equatable, Sendable {
 }
 
 public enum CanonicalLedgerSchema {
-  public static let version = 13
+  public static let version = 14
   public static let applicationID: Int32 = 0x4C_41_54_31
 
   /// Exact v10 schema objects. Keep this array byte-for-byte stable: lifecycle authentication
@@ -572,6 +572,158 @@ public enum CanonicalLedgerSchema {
     immutableDeleteTrigger("ledger_receipt_attachment"),
   ]
 
+  /// v14 holds card statement days, savings goals and budgets of any length (#174), lets a removed
+  /// receipt's bytes go (#120), and stores the evidence of an import in about two thirds of the
+  /// room (#125): the tables with a row per source field keep their rows in key order instead of
+  /// beside a second copy of the key, and lose the indexes their own checks made redundant.
+  private static let v14Objects: [CanonicalSchemaObject] = [
+    table(
+      "ledger_account_statement",
+      """
+      CREATE TABLE ledger_account_statement(
+        account_id TEXT PRIMARY KEY REFERENCES ledger_account(account_id),
+        closing_day INTEGER NOT NULL CHECK(closing_day BETWEEN 1 AND 31),
+        due_day INTEGER NOT NULL CHECK(due_day BETWEEN 1 AND 31),
+        payment_account_id TEXT REFERENCES ledger_account(account_id),
+        CHECK(payment_account_id IS NULL OR payment_account_id <> account_id)
+      ) STRICT, WITHOUT ROWID
+      """),
+    table(
+      "ledger_goal",
+      """
+      CREATE TABLE ledger_goal(
+        goal_id TEXT PRIMARY KEY CHECK(length(goal_id) = 64),
+        name TEXT NOT NULL,
+        account_id TEXT NOT NULL REFERENCES ledger_account(account_id),
+        amount_literal TEXT NOT NULL,
+        currency_unit TEXT NOT NULL,
+        target_year INTEGER,
+        target_month INTEGER,
+        target_day INTEGER,
+        display_order INTEGER NOT NULL CHECK(display_order >= 0),
+        origin_id TEXT NOT NULL REFERENCES ledger_origin(origin_id),
+        lifecycle TEXT NOT NULL CHECK(lifecycle IN ('active', 'tombstoned')),
+        CHECK((target_year IS NULL) = (target_month IS NULL) AND (target_year IS NULL) = (target_day IS NULL))
+      ) STRICT
+      """),
+    // Only budgets that aren't monthly or yearly have a row. Their own row keeps 'monthly',
+    // which its CHECK demands and nothing reads.
+    table(
+      "ledger_budget_cycle",
+      """
+      CREATE TABLE ledger_budget_cycle(
+        budget_id TEXT PRIMARY KEY REFERENCES ledger_budget(budget_id),
+        day_count INTEGER NOT NULL CHECK(day_count BETWEEN 1 AND 366)
+      ) STRICT, WITHOUT ROWID
+      """),
+    table(
+      "sidecar_reference",
+      """
+      CREATE TABLE sidecar_reference(
+        sidecar_id TEXT NOT NULL,
+        event_id TEXT NOT NULL REFERENCES economic_event(event_id),
+        provenance_id TEXT NOT NULL REFERENCES provenance_reference(provenance_id),
+        format_version INTEGER NOT NULL CHECK(format_version = 1),
+        declared_type TEXT,
+        storage_class TEXT NOT NULL CHECK(storage_class IN ('null', 'integer', 'real', 'blob', 'text')),
+        payload BLOB NOT NULL,
+        CHECK(declared_type IS NULL OR instr(declared_type, char(0)) = 0),
+        CHECK(provenance_id = sidecar_id),
+        PRIMARY KEY(sidecar_id, event_id),
+        UNIQUE(event_id, sidecar_id)
+      ) STRICT, WITHOUT ROWID
+      """),
+    // The row this points at has provenance_id = sidecar_id, so checking that here says the same
+    // as naming all three columns in the reference.
+    table(
+      "receipt_sidecar",
+      """
+      CREATE TABLE receipt_sidecar(
+        idempotency_key TEXT NOT NULL REFERENCES import_receipt(idempotency_key),
+        sidecar_id TEXT NOT NULL,
+        event_id TEXT NOT NULL,
+        provenance_id TEXT NOT NULL REFERENCES provenance_reference(provenance_id),
+        CHECK(provenance_id = sidecar_id),
+        PRIMARY KEY(idempotency_key, sidecar_id, event_id),
+        FOREIGN KEY(sidecar_id, event_id) REFERENCES sidecar_reference(sidecar_id, event_id)
+      ) STRICT, WITHOUT ROWID
+      """),
+    // Looked up by three different ids, which is smallest as a rowid table with an index on each.
+    table(
+      "receipt_preservation_payload",
+      """
+      CREATE TABLE receipt_preservation_payload(
+        payload_id TEXT PRIMARY KEY,
+        idempotency_key TEXT NOT NULL REFERENCES import_receipt(idempotency_key),
+        anchor_id TEXT NOT NULL,
+        source_subject_id TEXT NOT NULL,
+        provenance_id TEXT NOT NULL UNIQUE REFERENCES provenance_reference(provenance_id),
+        format_version INTEGER NOT NULL CHECK(format_version = 1),
+        declared_type TEXT,
+        storage_class TEXT NOT NULL CHECK(storage_class IN ('null', 'integer', 'real', 'blob', 'text')),
+        payload BLOB NOT NULL,
+        CHECK(declared_type IS NULL OR instr(declared_type, char(0)) = 0),
+        CHECK(provenance_id = source_subject_id),
+        FOREIGN KEY(idempotency_key, anchor_id) REFERENCES receipt_preservation_anchor(idempotency_key, anchor_id)
+      ) STRICT
+      """),
+    CanonicalSchemaObject(
+      type: "index", name: "receipt_preservation_payload_anchor",
+      tableName: "receipt_preservation_payload",
+      ddl:
+        "CREATE INDEX receipt_preservation_payload_anchor ON receipt_preservation_payload(anchor_id)"
+    ),
+    // The health check compares a field's anchor and subject with its payload's; the reference
+    // here only has to name the payload.
+    table(
+      "receipt_preservation_membership",
+      """
+      CREATE TABLE receipt_preservation_membership(
+        idempotency_key TEXT NOT NULL REFERENCES import_receipt(idempotency_key),
+        source_subject_id TEXT NOT NULL,
+        subject_kind TEXT NOT NULL CHECK(subject_kind IN ('table', 'record', 'field')),
+        anchor_id TEXT NOT NULL,
+        anchor_subject_id TEXT NOT NULL,
+        anchor_subject_kind TEXT NOT NULL CHECK(anchor_subject_kind IN ('table', 'record')),
+        payload_id TEXT REFERENCES receipt_preservation_payload(payload_id),
+        PRIMARY KEY(idempotency_key, source_subject_id),
+        FOREIGN KEY(idempotency_key, anchor_id, anchor_subject_id, anchor_subject_kind) REFERENCES receipt_preservation_anchor(idempotency_key, anchor_id, source_subject_id, subject_kind),
+        CHECK((subject_kind IN ('table', 'record') AND payload_id IS NULL AND source_subject_id = anchor_subject_id AND subject_kind = anchor_subject_kind) OR (subject_kind = 'field' AND payload_id IS NOT NULL AND source_subject_id != anchor_subject_id AND anchor_subject_kind = 'record'))
+      ) STRICT, WITHOUT ROWID
+      """),
+    // What a receipt is never changes once stored; its link and lifecycle do.
+    trigger(
+      "ledger_receipt_attachment_content_immutable", on: "ledger_receipt_attachment",
+      """
+      CREATE TRIGGER ledger_receipt_attachment_content_immutable
+      BEFORE UPDATE OF attachment_id, sha256, byte_count, media_type, origin_id, created_at_milliseconds ON ledger_receipt_attachment
+      BEGIN
+        SELECT RAISE(ABORT, 'immutable receipt content');
+      END
+      """),
+    // A removed receipt's bytes may go, and come back whole when the same file is added again.
+    trigger(
+      "ledger_receipt_attachment_bytes_guarded", on: "ledger_receipt_attachment",
+      """
+      CREATE TRIGGER ledger_receipt_attachment_bytes_guarded
+      BEFORE UPDATE OF bytes ON ledger_receipt_attachment
+      WHEN NOT ((NEW.lifecycle = 'tombstoned' AND length(NEW.bytes) = 0) OR (OLD.lifecycle = 'tombstoned' AND NEW.lifecycle = 'active' AND length(NEW.bytes) = NEW.byte_count))
+      BEGIN
+        SELECT RAISE(ABORT, 'immutable receipt content');
+      END
+      """),
+    trigger(
+      "ledger_receipt_attachment_tombstone_terminal", on: "ledger_receipt_attachment",
+      """
+      CREATE TRIGGER ledger_receipt_attachment_tombstone_terminal
+      BEFORE UPDATE ON ledger_receipt_attachment
+      WHEN OLD.lifecycle = 'tombstoned' AND NOT ((NEW.lifecycle = 'tombstoned' AND length(NEW.bytes) = 0 AND NEW.transaction_id IS OLD.transaction_id) OR (NEW.lifecycle = 'active' AND length(NEW.bytes) = NEW.byte_count))
+      BEGIN
+        SELECT RAISE(ABORT, 'tombstoned receipt');
+      END
+      """),
+  ]
+
   /// Exact v12 schema objects, frozen when v13 was added. Do not derive new objects into this.
   public static let legacyV12Objects = (legacyV11Objects + v12Objects).sorted {
     ($0.type, $0.name) < ($1.type, $1.name)
@@ -582,11 +734,20 @@ public enum CanonicalLedgerSchema {
     ($0.type, $0.name) < ($1.type, $1.name)
   }
 
-  public static let expectedObjects = (legacyV12Objects + v13Objects).sorted {
+  /// Exact v13 schema objects, frozen when v14 was added. Do not derive new objects into this.
+  public static let legacyV13Objects = (legacyV12Objects + v13Objects).sorted {
     ($0.type, $0.name) < ($1.type, $1.name)
   }
 
-  public static let creationStatements = expectedObjects.map(\.ddl)
+  /// v13 with the objects v14 gives a new shape replaced, and v14's own added.
+  public static let expectedObjects =
+    (legacyV13Objects.filter { old in !v14Objects.contains { $0.name == old.name } } + v14Objects)
+    .sorted { ($0.type, $0.name) < ($1.type, $1.name) }
+
+  /// Tables before the indexes and triggers on them.
+  public static let creationStatements =
+    expectedObjects.filter { $0.type == "table" }.map(\.ddl)
+    + expectedObjects.filter { $0.type != "table" }.map(\.ddl)
 
   /// Exact v8 import-era schema objects, retained for authenticated additive migration.
   public static let legacyV8Objects = legacyV10Objects.filter {
@@ -639,6 +800,37 @@ public enum CanonicalLedgerSchema {
     v13Objects.filter { $0.type == "table" }.map(\.ddl)
     + v13Objects.filter { $0.type != "table" }.map(\.ddl)
 
+  /// The evidence tables are rebuilt one parent and child at a time, so the copy never holds more
+  /// than two of them twice. The rows are the same: `checksumQueries` read them alike before and
+  /// after.
+  public static let v13ToV14MigrationStatements: [String] = {
+    let ddl = Dictionary(uniqueKeysWithValues: v14Objects.map { ($0.name, $0.ddl) })
+    func setAside(_ name: String) -> [String] {
+      ["CREATE TEMP TABLE \(name)_v13 AS SELECT * FROM main.\(name)", "DROP TABLE main.\(name)"]
+    }
+    func rebuild(_ name: String, inOrderOf key: String) -> [String] {
+      [
+        ddl[name]!, "INSERT INTO main.\(name) SELECT * FROM temp.\(name)_v13 ORDER BY \(key)",
+        "DROP TABLE temp.\(name)_v13",
+      ]
+    }
+    return setAside("receipt_sidecar") + setAside("sidecar_reference")
+      + rebuild("sidecar_reference", inOrderOf: "sidecar_id, event_id")
+      + rebuild("receipt_sidecar", inOrderOf: "idempotency_key, sidecar_id, event_id")
+      + setAside("receipt_preservation_membership") + setAside("receipt_preservation_payload")
+      + rebuild("receipt_preservation_payload", inOrderOf: "payload_id")
+      + rebuild("receipt_preservation_membership", inOrderOf: "idempotency_key, source_subject_id")
+      + [
+        ddl["receipt_preservation_payload_anchor"]!, ddl["ledger_account_statement"]!,
+        ddl["ledger_goal"]!, ddl["ledger_budget_cycle"]!,
+        "DROP TRIGGER main.ledger_receipt_attachment_content_immutable",
+        "DROP TRIGGER main.ledger_receipt_attachment_tombstone_terminal",
+        ddl["ledger_receipt_attachment_content_immutable"]!,
+        ddl["ledger_receipt_attachment_bytes_guarded"]!,
+        ddl["ledger_receipt_attachment_tombstone_terminal"]!,
+      ]
+  }()
+
   public static func additiveMigrationStatements(fromVersion: Int) -> [String]? {
     switch fromVersion {
     case 8: v8ToV9MigrationStatements
@@ -646,7 +838,8 @@ public enum CanonicalLedgerSchema {
     case 10: v10ToV11MigrationStatements
     case 11: v11ToV12MigrationStatements
     case 12: v12ToV13MigrationStatements
-    case 13: []
+    case 13: v13ToV14MigrationStatements
+    case 14: []
     default: nil
     }
   }
@@ -685,6 +878,15 @@ public enum CanonicalLedgerSchema {
     public let from: SchemaRelease
     public let to: SchemaRelease
     public let statements: [String]
+    /// The step leaves many empty pages, so the finished copy is worth packing.
+    public let freesPages: Bool
+
+    init(from: SchemaRelease, to: SchemaRelease, statements: [String], freesPages: Bool = false) {
+      self.from = from
+      self.to = to
+      self.statements = statements
+      self.freesPages = freesPages
+    }
   }
 
   public static let currentRelease = SchemaRelease(
@@ -735,6 +937,23 @@ public enum CanonicalLedgerSchema {
     authenticatesImportedEvents: true, checksumQueries: legacyV12ChecksumQueries,
     metaRows: v12MetaRows(version: 12, fingerprint: legacyV12Fingerprint))
 
+  /// Released v13 identity. A literal, not derived, so a later schema edit cannot move it.
+  public static let legacyV13Fingerprint =
+    "066b8b849e3f53158186b83b9340b1094080620c9ab7ff3944ff4578e3ba1fc0"
+
+  /// Released v13 checksum queries, frozen like its fingerprint.
+  public static let legacyV13ChecksumQueries =
+    legacyV12ChecksumQueries + [
+      // The image is covered by its sha256, which the health check verifies on open, so the
+      // checksum stays fast for large ledgers.
+      "SELECT attachment_id, transaction_id, sha256, byte_count, media_type, origin_id, created_at_milliseconds, lifecycle FROM ledger_receipt_attachment ORDER BY attachment_id"
+    ]
+
+  public static let legacyV13Release = SchemaRelease(
+    version: 13, fingerprint: legacyV13Fingerprint, objects: legacyV13Objects,
+    authenticatesImportedEvents: true, checksumQueries: legacyV13ChecksumQueries,
+    metaRows: v12MetaRows(version: 13, fingerprint: legacyV13Fingerprint))
+
   /// The upgrade chain the ledger lifecycle can apply, oldest first. Each step's `to` is the
   /// next step's `from`, and the last step ends at `currentRelease`.
   ///
@@ -752,7 +971,10 @@ public enum CanonicalLedgerSchema {
     LifecycleUpgradeStep(
       from: legacyV11Release, to: legacyV12Release, statements: v11ToV12MigrationStatements),
     LifecycleUpgradeStep(
-      from: legacyV12Release, to: currentRelease, statements: v12ToV13MigrationStatements),
+      from: legacyV12Release, to: legacyV13Release, statements: v12ToV13MigrationStatements),
+    LifecycleUpgradeStep(
+      from: legacyV13Release, to: currentRelease, statements: v13ToV14MigrationStatements,
+      freesPages: true),
   ]
 
   /// The released schema with this exact version and fingerprint that the lifecycle can upgrade,
@@ -817,9 +1039,11 @@ public enum CanonicalLedgerSchema {
 
   public static let checksumQueries =
     legacyV12ChecksumQueries + [
-      // The image is covered by its sha256, which the health check verifies on open, so the
-      // checksum stays fast for large ledgers.
-      "SELECT attachment_id, transaction_id, sha256, byte_count, media_type, origin_id, created_at_milliseconds, lifecycle FROM ledger_receipt_attachment ORDER BY attachment_id",
+      // As in v13, with the size of what is stored: zero once a removed receipt's bytes are gone.
+      "SELECT attachment_id, transaction_id, sha256, byte_count, media_type, origin_id, created_at_milliseconds, lifecycle, length(bytes) FROM ledger_receipt_attachment ORDER BY attachment_id",
+      "SELECT account_id, closing_day, due_day, payment_account_id FROM ledger_account_statement ORDER BY account_id",
+      "SELECT goal_id, name, account_id, amount_literal, currency_unit, target_year, target_month, target_day, display_order, origin_id, lifecycle FROM ledger_goal ORDER BY goal_id",
+      "SELECT budget_id, day_count FROM ledger_budget_cycle ORDER BY budget_id",
     ]
 
   public static func normalizedDDL(_ ddl: String) -> String {

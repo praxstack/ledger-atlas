@@ -49,9 +49,6 @@ public enum ReceiptAttachmentError: Error, Equatable, Sendable {
   case unreadableSource
   case unsupportedImage
   case ocrFailed
-  /// Portable packages can't carry receipts yet, so a ledger holding any can't be exported as
-  /// a package or merged. A SQLite backup keeps them.
-  case receiptsCannotTravelInPackages
   /// The expense was recorded but linking the receipt to it failed. Confirming again with the
   /// same form links it without recording a second expense.
   case expenseRecordedButNotLinked
@@ -93,6 +90,35 @@ public enum ReceiptFiles {
     }
     guard !data.isEmpty else { throw ReceiptAttachmentError.unsupportedImage }
     return data
+  }
+
+  /// A photo says where it was taken, and a receipt travels with every copy of the ledger, so
+  /// that is taken out first (#120). The picture itself isn't compressed again. Comes back
+  /// unchanged when it has no location or its format can't be rewritten; `hasLocation` tells.
+  static func withoutLocation(_ data: Data) -> Data {
+    guard hasLocation(data), let source = CGImageSourceCreateWithData(data as CFData, nil),
+      let type = CGImageSourceGetType(source)
+    else { return data }
+    let output = NSMutableData()
+    guard
+      let destination = CGImageDestinationCreateWithData(
+        output, type, CGImageSourceGetCount(source), nil),
+      CGImageDestinationCopyImageSource(
+        destination, source, [kCGImageMetadataShouldExcludeGPS: true] as CFDictionary, nil)
+    else { return data }
+    let stripped = output as Data
+    guard !stripped.isEmpty, stripped.count <= LedgerReceiptAttachment.maximumBytes,
+      !hasLocation(stripped)
+    else { return data }
+    return stripped
+  }
+
+  static func hasLocation(_ data: Data) -> Bool {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return false }
+    return (0..<CGImageSourceGetCount(source)).contains { index in
+      let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+      return properties?[kCGImagePropertyGPSDictionary] != nil
+    }
   }
 
   /// Recognizes text in a receipt image. PDFs and anything ImageIO cannot decode within the

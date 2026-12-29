@@ -5,9 +5,27 @@ import Testing
 
 @testable import MMImport
 
+/// Gives the evidence tables v14 rebuilt the shape every release before it gave them.
+private func restoreV13Evidence(_ database: OpaquePointer) throws {
+  let names = [
+    "receipt_sidecar", "sidecar_reference", "receipt_preservation_membership",
+    "receipt_preservation_payload",
+  ]
+  for name in names {
+    try executeTestSQL(database, "CREATE TEMP TABLE kept_\(name) AS SELECT * FROM main.\(name)")
+    try executeTestSQL(database, "DROP TABLE main.\(name)")
+  }
+  for name in names.reversed() {
+    let ddl = try #require(CanonicalLedgerSchema.legacyV13Objects.first { $0.name == name }?.ddl)
+    try executeTestSQL(database, ddl)
+    try executeTestSQL(database, "INSERT INTO main.\(name) SELECT * FROM temp.kept_\(name)")
+  }
+}
+
 /// Tables added after v11 (v13 first, then v12, children first), so tests can rebuild an
 /// older store shape. Dropping a table drops its triggers too.
 private let tablesAddedAfterV11 = [
+  "ledger_budget_cycle", "ledger_goal", "ledger_account_statement",
   "ledger_receipt_attachment",
   "ledger_revision_tag", "ledger_template_tag", "ledger_transaction_template", "ledger_memo",
   "ledger_tag", "economic_event_transfer",
@@ -52,6 +70,7 @@ struct AtomicCanonicalCommitTests {
         ] {
           try executeTestSQL(database, "DROP TRIGGER \(trigger)")
         }
+        try restoreV13Evidence(database)
         for table in tablesAddedAfterV11 + [
           "ledger_account_preferences", "ledger_account_group", "ledger_category_tree",
           "ledger_receipt_trust_anchor",
@@ -89,6 +108,7 @@ struct AtomicCanonicalCommitTests {
       let committer = SQLiteCanonicalCommitter()
       _ = try committer.commit(fixture.request)
       try withDatabase(fixture.request.canonicalDatabaseURL) { database in
+        try restoreV13Evidence(database)
         for table in tablesAddedAfterV11 + [
           "ledger_account_preferences", "ledger_account_group", "ledger_category_tree",
           "ledger_receipt_trust_anchor",
@@ -126,6 +146,7 @@ struct AtomicCanonicalCommitTests {
       let committer = SQLiteCanonicalCommitter()
       _ = try committer.commit(fixture.request)
       try withDatabase(fixture.request.canonicalDatabaseURL) { database in
+        try restoreV13Evidence(database)
         for table in tablesAddedAfterV11 {
           try executeTestSQL(database, "DROP TABLE \(table)")
         }

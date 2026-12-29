@@ -363,6 +363,11 @@ extension LedgerReimport {
       for entry in oldEntries where entry.key == nil || entry.history.count > 1 || isLinked(entry) {
         for revision in entry.history { used.formUnion(revision.draft.effects.map(\.accountID)) }
       }
+      used.formUnion(old.snapshot.goals.map(\.accountID))
+      for statement in old.snapshot.accountStatements {
+        used.insert(statement.accountID)
+        used.formUnion([statement.paymentAccountID].compactMap { $0 })
+      }
       // The same rules `carryRules` keeps when the phone no longer has them.
       let repeated = rulesOfMacEntries
       for rule in old.snapshot.recurrenceRules
@@ -1084,7 +1089,18 @@ extension LedgerReimport {
       plan.carried.budgets = try old.snapshot.budgets.map {
         try LedgerBudget(
           id: $0.id, origin: $0.origin, name: $0.name, categoryID: ids.category($0.categoryID),
-          amount: $0.amount, period: $0.period, rollover: $0.rollover, start: $0.start,
+          amount: $0.amount, period: $0.period, cycleDays: $0.cycleDays, rollover: $0.rollover, start: $0.start,
+          lifecycle: $0.lifecycle)
+      }
+      plan.carried.accountStatements = try old.snapshot.accountStatements.map {
+        try LedgerAccountStatement(
+          accountID: ids.account($0.accountID), closingDay: $0.closingDay, dueDay: $0.dueDay,
+          paymentAccountID: $0.paymentAccountID.map(ids.account))
+      }
+      plan.carried.goals = try old.snapshot.goals.map {
+        try LedgerGoal(
+          id: $0.id, origin: $0.origin, name: $0.name, accountID: ids.account($0.accountID),
+          amount: $0.amount, target: $0.target, displayOrder: $0.displayOrder,
           lifecycle: $0.lifecycle)
       }
       plan.carried.installmentPlans = try old.snapshot.installmentPlans.map {

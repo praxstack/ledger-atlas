@@ -24,11 +24,21 @@ private func withReceiptDirectory(_ body: (URL) throws -> Void) throws {
 
 /// A ledger exactly as schema v12 wrote it, built from the frozen v12 objects.
 private func writeV12Ledger(to url: URL) throws -> String {
+  try writeLedger(
+    to: url, version: 12, objects: CanonicalLedgerSchema.legacyV12Objects,
+    fingerprint: CanonicalLedgerSchema.legacyV12Fingerprint)
+}
+
+/// A ledger exactly as an earlier schema wrote it, with one account and the rows `adding` puts in.
+private func writeLedger(
+  to url: URL, version: Int, objects: [CanonicalSchemaObject], fingerprint: String,
+  adding rows: String = ""
+) throws -> String {
   var database: OpaquePointer?
   guard sqlite3_open(url.path, &database) == SQLITE_OK, let database else {
     throw ReceiptLifecycleTestError.sqlite
   }
-  for object in CanonicalLedgerSchema.legacyV12Objects {
+  for object in objects {
     guard sqlite3_exec(database, object.ddl, nil, nil, nil) == SQLITE_OK else {
       throw ReceiptLifecycleTestError.sqlite
     }
@@ -37,13 +47,14 @@ private func writeV12Ledger(to url: URL) throws -> String {
   let sql = """
     PRAGMA application_id=\(CanonicalLedgerSchema.applicationID);
     INSERT INTO ledger_meta(key, value) VALUES
-      ('schema_version', '12'),
+      ('schema_version', '\(version)'),
       ('ledger_identity', 'ledger-atlas-canonical'),
-      ('schema_fingerprint', '\(CanonicalLedgerSchema.legacyV12Fingerprint)');
+      ('schema_fingerprint', '\(fingerprint)');
     INSERT INTO ledger_origin(origin_id, label, provenance_id)
       VALUES ('\(origin.id)', 'synthetic', NULL);
     INSERT INTO ledger_account(account_id, name, currency_unit, origin_id, lifecycle)
       VALUES ('\(accountID)', 'Synthetic', 'INR', '\(origin.id)', 'active');
+    \(rows)
     """
   guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK,
     sqlite3_close(database) == SQLITE_OK,
@@ -103,6 +114,50 @@ private func expense(on accountID: String, _ app: LedgerApplication) throws -> S
   }
 }
 
+/// Up to v1.0.2 a removed receipt kept its file in the ledger (#120). The upgrade leaves it, and
+/// the person can erase it for good.
+@Test func receiptsRemovedByAnEarlierVersionCanBeErased() throws {
+  try withReceiptDirectory { directory in
+    let url = directory.appendingPathComponent("ledger.sqlite")
+    func row(_ data: Data, _ type: String, _ lifecycle: String) -> String {
+      let sha = LedgerReceiptAttachment.digest(data)
+      let id = LedgerReceiptAttachment.id(origin: origin, sha256: sha)
+      let hex = data.map { String(format: "%02x", $0) }.joined()
+      return """
+        INSERT INTO ledger_receipt_attachment(attachment_id, transaction_id, sha256, byte_count,
+          media_type, bytes, origin_id, created_at_milliseconds, lifecycle)
+          VALUES ('\(id)', NULL, '\(sha)', \(data.count), '\(type)', x'\(hex)', '\(origin.id)',
+            \(at.epochMilliseconds), '\(lifecycle)');
+        """
+    }
+    _ = try writeLedger(
+      to: url, version: 13, objects: CanonicalLedgerSchema.legacyV13Objects,
+      fingerprint: CanonicalLedgerSchema.legacyV13Fingerprint,
+      adding: row(png, "image/png", "tombstoned") + row(jpeg, "image/jpeg", "active"))
+    let store: LedgerStore
+    do {
+      let upgraded = try LedgerStoreLifecycle.open(at: url)
+      #expect(upgraded.disposition == .upgraded)
+      store = upgraded.store
+    }
+    let kept = try #require(try store.receiptAttachments().first { $0.lifecycle == .active })
+    let removed = try #require(try store.receiptAttachments().first { $0.lifecycle != .active })
+    var leftover = try store.removedReceiptsStillStored()
+    #expect(leftover.count == 1 && leftover.byteCount == png.count)
+    #expect(try Data(contentsOf: url).range(of: png) != nil)
+
+    try store.eraseRemovedReceipts()
+    leftover = try store.removedReceiptsStillStored()
+    #expect(leftover.count == 0 && leftover.byteCount == 0)
+    #expect(try Data(contentsOf: url).range(of: png) == nil)
+    #expect(try store.receiptBytes(kept.id) == jpeg)
+    #expect(try store.receiptAttachments().contains(removed))
+    // Nothing left to erase is not a change.
+    try store.eraseRemovedReceipts()
+    #expect(try LedgerStoreLifecycle.inspect(at: url) == .current)
+  }
+}
+
 @Test func backupAndTwoRestoresKeepReceiptsAndChecksumsIdentical() throws {
   try withReceiptDirectory { directory in
     let url = directory.appendingPathComponent("ledger.sqlite")
@@ -136,8 +191,8 @@ private func expense(on accountID: String, _ app: LedgerApplication) throws -> S
       #expect(receipts.first { $0.id == linked.id }?.transactionID == transactionID)
       #expect(receipts.first { $0.id == removed.id }?.lifecycle == .tombstoned)
       #expect(try store.receiptBytes(linked.id) == png)
-      // A removed receipt keeps its bytes in v1; delete-forever is a later feature.
-      #expect(try store.receiptBytes(removed.id) == jpeg)
+      // A removed photo is erased, so no copy can carry it (#120).
+      #expect(throws: LedgerStore.Error.receiptRemoved) { try store.receiptBytes(removed.id) }
     }
 
     // The restored ledger is a normal writable ledger.

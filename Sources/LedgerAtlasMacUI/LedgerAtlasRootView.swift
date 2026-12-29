@@ -65,6 +65,11 @@ public struct LedgerAtlasRootView: View {
   @State private var lastLedger: URL?
   @State private var lifecycleGeneration = 0
   @State private var lifecycleTask: Task<Void, Never>?
+  /// The ledger picked last, until its opening ends: also while the upgrade question is checked.
+  @State private var requestedLedger: URL?
+  /// An upgrade that was running when the app was locked. It goes on, and the next opening waits
+  /// for it: stopping it would throw minutes of work away.
+  @State private var upgradeWhileLocked: Task<Void, Never>?
   /// Starts as this Mac's zone, which is where a phone backup was usually made; the import
   /// screen shows it and it can be changed before the backup is read.
   @State private var sourceTimeZoneIdentifier = TimeZone.current.identifier
@@ -434,9 +439,21 @@ public struct LedgerAtlasRootView: View {
 
   /// Shows the import screen and its file panel.
   private func chooseImportSource() {
-    guard !appLock.isLocked, journey.backgroundWork == nil else { return }
+    guard !appLock.isLocked, journey.backgroundWork == nil, canImportNow() else { return }
     selection = .importReview
     isChoosingImportSource = true
+  }
+
+  /// A ledger that finishes opening replaces whatever is on screen, so an import started before
+  /// that would be thrown away.
+  private func canImportNow() -> Bool {
+    guard case .loading = session.state else { return true }
+    let alert = NSAlert()
+    alert.messageText = "A ledger is still opening"
+    alert.informativeText = LedgerUpgradeWording.importMustWait
+    alert.addButton(withTitle: "OK")
+    alert.runModal()
+    return false
   }
 
   /// Starts importing a Money Manager backup, from Import Backup or from Open Ledger when the
@@ -444,7 +461,7 @@ public struct LedgerAtlasRootView: View {
   ///
   /// With a ledger from an earlier backup open, it first asks whether this one updates it.
   private func importBackup(from url: URL, asNewLedger: Bool = false) {
-    guard !appLock.isLocked else { return }
+    guard !appLock.isLocked, canImportNow() else { return }
     var update: (ledger: URL, timeZone: SourceTimeZone)?
     if !asNewLedger, let ledger = journey.updatableLedger {
       switch Self.chooseImportTarget(ledger: ledger.ledger.deletingPathExtension().lastPathComponent)
@@ -627,7 +644,11 @@ public struct LedgerAtlasRootView: View {
       guard
         let isBackup = try? await journey.workOnFile(
           "Checking the file…", { LedgerJourney.isMoneyManagerBackup(picked) })
-      else { return }
+      else {
+        // Something else finished or was still running, such as a ledger that opened.
+        if !appLock.isLocked { journey.recordFailure(LedgerUpgradeWording.pickAgain(picked)) }
+        return
+      }
       if isBackup {
         if Self.confirmImportInsteadOfOpen(picked) {
           selection = .importReview
@@ -663,20 +684,38 @@ public struct LedgerAtlasRootView: View {
     "“\(name)” is a Money Manager backup, not a Ledger Atlas ledger. Import it to make a new ledger from it. You review everything before it is saved, and the backup itself is never changed."
   }
 
+  /// Waits for the upgrade the lock left running, showing that it still is.
+  private func finishUpgradeWhileLocked(generation: Int) async {
+    guard let running = upgradeWhileLocked else { return }
+    session.beginOpening(nil, upgrading: true)
+    await running.value
+    guard lifecycleGeneration == generation else { return }
+    upgradeWhileLocked = nil
+    session.close()
+  }
+
   private func performLedgerSelection(
     _ operation: LedgerLifecycleOperation, url: URL?, removingCopyIfRefused: Bool = false
   ) {
     guard !appLock.isLocked, let url else { return }
     // Asked again for the ledger already being opened: the opening under way is the answer.
-    if operation == .open, LedgerLocations.isSameFile(url, session.openingLedger) { return }
+    if operation == .open,
+      LedgerLocations.isSameFile(url, session.openingLedger)
+        || LedgerLocations.isSameFile(url, requestedLedger)
+    {
+      return
+    }
     lifecycleTask?.cancel()
     lifecycleGeneration &+= 1
+    requestedLedger = operation == .open ? url : nil
     let generation = lifecycleGeneration
     lifecycleTask = Task {
+      await finishUpgradeWhileLocked(generation: generation)
       let outcome = await Self.performLedgerSelection(
         operation, url: url, bookmarkStore: bookmarkStore,
         widgetPublisher: widgetProjectionPublisher, journey: journey, session: session,
         scopeStarter: scopeStarter, scopeStopper: scopeStopper,
+        confirmUpgrade: { Self.confirmUpgrade(of: $0, size: $1) },
         isCurrent: { !appLock.isLocked && lifecycleGeneration == generation })
       if removingCopyIfRefused, Self.shouldRemoveRefusedCopy(outcome) {
         LedgerLocations.removeLedgerFiles(at: url)
@@ -686,6 +725,7 @@ public struct LedgerAtlasRootView: View {
         recordSupersededPublication(outcome)
         return
       }
+      requestedLedger = nil
       lifecycleMessage = outcome.message
       lifecycleRetryOperation = outcome.retryOperation
       openedWithoutUpgrade = outcome.kind == .opened
@@ -857,20 +897,24 @@ public struct LedgerAtlasRootView: View {
   /// Open Ledger copies an outside file into app storage first. When the store says the copy is
   /// not a ledger it could ever open, the copy is only clutter, so it goes. The original stays.
   package static func shouldRemoveRefusedCopy(_ outcome: LedgerLifecycleOutcome) -> Bool {
-    outcome.kind == .failed
-      && [.invalidStore, .unsupportedStore].contains(outcome.failure)
+    outcome.upgradeDeclined
+      || outcome.kind == .failed
+        && [.invalidStore, .unsupportedStore].contains(outcome.failure)
   }
 
   private func startSavedLedgerReopen() {
     guard !appLock.isLocked else { return }
     lifecycleTask?.cancel()
     lifecycleGeneration &+= 1
+    requestedLedger = nil
     let generation = lifecycleGeneration
     lifecycleTask = Task {
+      await finishUpgradeWhileLocked(generation: generation)
       let outcome = await Self.reopenSavedLedger(
         bookmarkStore: bookmarkStore, widgetPublisher: widgetProjectionPublisher,
         journey: journey, session: session,
         scopeStarter: scopeStarter, scopeStopper: scopeStopper,
+        confirmUpgrade: { Self.confirmUpgrade(of: $0, size: $1) },
         isCurrent: { !appLock.isLocked && lifecycleGeneration == generation })
       guard lifecycleGeneration == generation else {
         recordSupersededPublication(outcome)
@@ -1605,7 +1649,7 @@ public struct LedgerAtlasRootView: View {
   }
 
   package static let resetExplanation =
-    "Erase transactions only keeps your accounts, categories, tags and templates, and removes transactions, budgets, recurring rules, installment plans, memos and receipts. Erase everything starts an empty ledger. Your current ledger file is kept, so you can reopen it from Open Ledger."
+    "Erase transactions only keeps your accounts, categories, tags and templates, and removes transactions, budgets, goals, recurring rules, installment plans, memos and receipts. Erase everything starts an empty ledger. Your current ledger file is kept, so you can reopen it from Open Ledger."
 
   package static func currentLedgerName(_ journey: LedgerJourney) -> String {
     journey.ledgerURL?.deletingPathExtension().lastPathComponent ?? "Ledger"
@@ -1781,9 +1825,11 @@ public struct LedgerAtlasRootView: View {
       return receiptKeyMismatchExplanation
     case .recoveryImageExists:
       return "A recovery copy from an earlier upgrade is in the way of this one. Nothing was changed. Choose Open Ledger and pick this ledger to clear the old copy."
-    case .insufficientSpace:
-      return "There isn't enough free space on this Mac to upgrade this ledger. For a short while the upgrade needs about three times the ledger's size. Free some space, then open it again. Nothing was changed."
-    case .storageFull:
+    case .insufficientSpace where operation == .open:
+      return "There isn't enough free space on this Mac to upgrade this ledger. For a short while the upgrade needs about four times the ledger's size, and 64 MB more. Free some space, then open it again. Nothing was changed."
+    case .upgradeNotAllowed:
+      return "This ledger needs an upgrade before it can open, and you hadn't been asked about it yet. It was not upgraded. Choose Open Ledger and pick it again."
+    case .storageFull, .insufficientSpace:
       return "The disk is full. Free some space on this Mac. \(retry)"
     case .ioFailure:
       return "The disk could not be read or written. Check that it is still connected. \(retry)"
@@ -1862,9 +1908,9 @@ public struct LedgerAtlasRootView: View {
     widgetPublisher: RedactedWidgetProjectionPublisher?, journey: LedgerJourney,
     session: LedgerSession, scopeStarter: (URL) -> Bool,
     scopeStopper: (URL) -> Void,
-    lifecycle: @escaping LedgerLifecycleRunner =
-      runLedgerLifecycle,
+    lifecycle: LedgerLifecycleRunner? = nil,
     snapshotReader: @escaping LedgerSnapshotReader = { try $0.readSnapshot() },
+    confirmUpgrade: @MainActor (URL, UInt64) -> Bool = { _, _ in true },
     isCurrent: @escaping @MainActor () -> Bool = { true }
   ) async -> LedgerLifecycleOutcome {
     guard let url else {
@@ -1874,7 +1920,7 @@ public struct LedgerAtlasRootView: View {
       operation, at: url, bookmarkStore: bookmarkStore, widgetPublisher: widgetPublisher,
       journey: journey, session: session, scopeStarter: scopeStarter,
       scopeStopper: scopeStopper, lifecycle: lifecycle, snapshotReader: snapshotReader,
-      isCurrent: isCurrent)
+      confirmUpgrade: confirmUpgrade, isCurrent: isCurrent)
   }
 
   /// Opens or makes a ledger and gives it to the journey and the session. While an earlier request
@@ -1886,16 +1932,20 @@ public struct LedgerAtlasRootView: View {
     widgetPublisher: RedactedWidgetProjectionPublisher?, journey: LedgerJourney,
     session: LedgerSession, scopeStarter: (URL) -> Bool,
     scopeStopper: (URL) -> Void,
-    lifecycle: @escaping LedgerLifecycleRunner =
-      runLedgerLifecycle,
+    lifecycle: LedgerLifecycleRunner? = nil,
     snapshotReader: @escaping LedgerSnapshotReader = { try $0.readSnapshot() },
+    confirmUpgrade: @MainActor (URL, UInt64) -> Bool = { _, _ in true },
     isCurrent: @escaping @MainActor () -> Bool = { true }
   ) async -> LedgerLifecycleOutcome {
     guard isCurrent() else {
       return .init(kind: .cancelled, recoveryImageExists: false, message: nil)
     }
-    journey.closeLedger()
-    session.beginOpening(url)
+    // An open ledger stays until the new one's turn comes, so saying no to an upgrade keeps it. If
+    // the new one has to wait, or nothing is open, its name is shown from the start.
+    if journey.ledgerURL == nil || session.isBeingOpened(url) {
+      journey.closeLedger()
+      session.beginOpening(url)
+    }
     let turn = await session.waitForTurn(toOpen: url)
     // The earlier request's store is gone once its call has returned.
     defer { session.endTurn(turn) }
@@ -1903,7 +1953,7 @@ public struct LedgerAtlasRootView: View {
       operation, at: url, bookmarkStore: bookmarkStore, widgetPublisher: widgetPublisher,
       journey: journey, session: session, scopeStarter: scopeStarter,
       scopeStopper: scopeStopper, lifecycle: lifecycle, snapshotReader: snapshotReader,
-      isCurrent: isCurrent)
+      confirmUpgrade: confirmUpgrade, isCurrent: isCurrent)
   }
 
   @MainActor
@@ -1913,10 +1963,10 @@ public struct LedgerAtlasRootView: View {
     widgetPublisher: RedactedWidgetProjectionPublisher?, journey: LedgerJourney,
     session: LedgerSession, scopeStarter: (URL) -> Bool,
     scopeStopper: (URL) -> Void,
-    lifecycle: @escaping LedgerLifecycleRunner =
-      runLedgerLifecycle,
-    snapshotReader: @escaping LedgerSnapshotReader = { try $0.readSnapshot() },
-    isCurrent: @escaping @MainActor () -> Bool = { true }
+    lifecycle: LedgerLifecycleRunner?,
+    snapshotReader: @escaping LedgerSnapshotReader,
+    confirmUpgrade: @MainActor (URL, UInt64) -> Bool,
+    isCurrent: @escaping @MainActor () -> Bool
   ) async -> LedgerLifecycleOutcome {
     guard isCurrent() else {
       return .init(kind: .cancelled, recoveryImageExists: false, message: nil)
@@ -1931,13 +1981,51 @@ public struct LedgerAtlasRootView: View {
         kind: .failed, recoveryImageExists: false, message: message, retryOperation: operation)
     }
     defer { scopeStopper(url) }
+    var upgrading = false
+    if operation == .open,
+      let size = await Task.detached(operation: {
+        LedgerStoreLifecycle.sizeIfUpgradeNeeded(at: url)
+      }).value
+    {
+      guard isCurrent() else {
+        return .init(kind: .cancelled, recoveryImageExists: false, message: nil)
+      }
+      // Asked before the open ledger closes, so saying no leaves everything as it was.
+      guard confirmUpgrade(url, size) else {
+        // The app may have been locked while the question was open; the lock closed everything.
+        if isCurrent() {
+          if session.openingLedger == url { session.close() }
+          if journey.ledgerURL == nil {
+            publishWidget(.reopenRequired, publisher: widgetPublisher, journey: journey)
+          }
+        }
+        var declined = LedgerLifecycleOutcome(
+          kind: .cancelled, recoveryImageExists: false,
+          message: LedgerUpgradeWording.declined(name: LedgerUpgradeWording.name(of: url)),
+          retryOperation: .open)
+        declined.upgradeDeclined = true
+        return declined
+      }
+      upgrading = true
+    }
+    guard isCurrent() else {
+      return .init(kind: .cancelled, recoveryImageExists: false, message: nil)
+    }
+    journey.closeLedger()
+    session.beginOpening(url, upgrading: upgrading)
     var completedLifecycle: LedgerLifecycleCompletion?
     do {
       // Opening can upgrade or swap the ledger file, so Quit waits for it (#178).
       let work = LedgerQuitGuard.shared.begin("Opening a ledger")
       defer { work.end() }
+      // Upgrades only what the person agreed to upgrade above.
+      let allowingUpgrade = upgrading
+      let run =
+        lifecycle ?? {
+          try await runLedgerLifecycle($0, at: $1, allowingUpgrade: allowingUpgrade)
+        }
       let lifecycleTask = Task.detached {
-        let result = try await lifecycle(operation, url)
+        let result = try await run(operation, url)
         return LedgerLifecyclePreparation(result, snapshotReader: snapshotReader)
       }
       let preparation = try await withTaskCancellationHandler {
@@ -2048,8 +2136,8 @@ public struct LedgerAtlasRootView: View {
     widgetPublisher: RedactedWidgetProjectionPublisher?, journey: LedgerJourney,
     session: LedgerSession, scopeStarter: (URL) -> Bool,
     scopeStopper: (URL) -> Void,
-    lifecycle: @escaping LedgerLifecycleRunner =
-      runLedgerLifecycle,
+    lifecycle: LedgerLifecycleRunner? = nil,
+    confirmUpgrade: @MainActor (URL, UInt64) -> Bool = { _, _ in true },
     isCurrent: @escaping @MainActor () -> Bool = { true }
   ) async -> LedgerLifecycleOutcome {
     guard isCurrent() else {
@@ -2064,7 +2152,8 @@ public struct LedgerAtlasRootView: View {
       return await performLedgerLifecycle(
         .open, at: url, bookmarkStore: bookmarkStore, widgetPublisher: widgetPublisher,
         journey: journey, session: session, scopeStarter: scopeStarter,
-        scopeStopper: scopeStopper, lifecycle: lifecycle, isCurrent: isCurrent)
+        scopeStopper: scopeStopper, lifecycle: lifecycle, confirmUpgrade: confirmUpgrade,
+        isCurrent: isCurrent)
     case .corrupt:
       session.close()
       journey.closeLedger()
@@ -2140,6 +2229,15 @@ public struct LedgerAtlasRootView: View {
     alert.runModal()
   }
 
+  private static func confirmUpgrade(of url: URL, size: UInt64) -> Bool {
+    let alert = NSAlert()
+    alert.messageText = LedgerUpgradeWording.title(name: LedgerUpgradeWording.name(of: url))
+    alert.informativeText = LedgerUpgradeWording.explanation(size: size)
+    alert.addButton(withTitle: "Upgrade Ledger")
+    alert.addButton(withTitle: "Not Now")
+    return alert.runModal() == .alertFirstButtonReturn
+  }
+
   private static func confirmUpdate(_ title: String, _ text: String) -> Bool {
     let alert = NSAlert()
     alert.alertStyle = .warning
@@ -2178,7 +2276,9 @@ public struct LedgerAtlasRootView: View {
     if selection == .about {
       AboutSurface()
     } else if selection != .importReview, selection != .onboarding, session.screen == .loading {
-      OpeningLedgerView(name: session.openingLedger?.deletingPathExtension().lastPathComponent)
+      OpeningLedgerView(
+        name: session.openingLedger?.deletingPathExtension().lastPathComponent,
+        upgrading: session.isUpgrading)
     } else if selection != .importReview, selection != .onboarding,
       session.screen == .noLedger, lifecycleMessage != nil || journey.lastFailure != nil
     {
@@ -2224,7 +2324,7 @@ public struct LedgerAtlasRootView: View {
         timeZoneLocked: journey.isSourceTimeZoneSelectionLocked || journey.backgroundWork != nil,
         backgroundWork: journey.backgroundWork, importStep: journey.importStep,
         canApprove: journey.phase == .reviewing,
-        chooseBackup: { isChoosingImportSource = true },
+        chooseBackup: chooseImportSource,
         approve: { Task { await approveReviewedImport() } },
         balanceReceipt: shownBalanceReceipt, saveReceipt: exportBalanceReceipt,
         continueTitle: justImported ? "Continue to \(productSettings.startScreen.sidebarTitle)" : nil,
@@ -2478,6 +2578,7 @@ public struct LedgerAtlasRootView: View {
           do { try journey.createAccountGroup(group) }
           catch { journey.recordFailure("Account group could not be created.", for: error) }
         },
+        cards: cardStatements,
         open: openLedger)
       .id(selection)
     } else if selection == .categories {
@@ -2608,6 +2709,9 @@ public struct LedgerAtlasRootView: View {
         beginEditing: { try? journey.performBeginEditing() },
         onCreate: { budget in journey.saveNew(budget) },
         onUpdate: { budget in journey.saveChanged(budget) },
+        goals: journey.snapshot?.goals ?? [],
+        onCreateGoal: { goal in journey.saveNew(goal) },
+        onUpdateGoals: { goals in journey.saveChanged(goals) },
         open: openLedger)
       .id(selection)
     } else if selection == .settings {
@@ -2723,8 +2827,10 @@ public struct LedgerAtlasRootView: View {
   }
 
   private func closeLockedLedger() {
-    lifecycleTask?.cancel()
+    if session.isUpgrading { upgradeWhileLocked = lifecycleTask } else { lifecycleTask?.cancel() }
+    lifecycleTask = nil
     lifecycleGeneration &+= 1
+    requestedLedger = nil
     session.close()
     journey.closeLedger()
     publishWidget(.locked)
@@ -2755,6 +2861,18 @@ public struct LedgerAtlasRootView: View {
     route(LedgerIntentRequest(kind: .addExpense, showsUpcoming: true))
   }
 
+  private var cardStatements: CardStatementActions {
+    CardStatementActions(
+      statements: journey.snapshot?.accountStatements ?? [],
+      categories: journey.snapshot?.categories ?? [], today: balanceDay,
+      save: { statement, accountID in journey.save(statement, for: accountID) },
+      pay: { payment in
+        journey.saveNew(
+          payment,
+          createdAt: UTCInstant(epochMilliseconds: UTCInstant.currentEpochMilliseconds()))
+      })
+  }
+
   /// What is due soon in the open ledger (#171), for the person's calendar day.
   /// Worked out once per snapshot and day, not on every render.
   private func upcoming() -> LedgerUpcoming? {
@@ -2763,7 +2881,13 @@ public struct LedgerAtlasRootView: View {
     return upcomingCache.value(for: UpcomingKey(generation: journey.snapshotGeneration, today: today)) {
       LedgerUpcoming(
         rules: snapshot.recurrenceRules, installmentPlans: snapshot.installmentPlans,
-        transactions: snapshot.transactions, today: today)
+        transactions: snapshot.transactions,
+        statements: snapshot.accountStatements.compactMap { statement in
+          guard let account = snapshot.accounts.first(where: { $0.id == statement.accountID })
+          else { return nil }
+          return try? statement.status(
+            on: today, account: account, transactions: snapshot.transactions)
+        }, today: today)
     }
   }
 

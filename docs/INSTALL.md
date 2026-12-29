@@ -94,6 +94,14 @@ Ledgers live **inside the app's own storage**, not in a folder you pick:
   a minute for a ledger of 1 GB or more. The app says "Opening" until it is done.
 - An upgrade keeps a **recovery copy** of the ledger from before it. Once the upgraded ledger
   has opened again without trouble, **Delete recovery copy…** in the same list frees that space.
+  The app asks before it upgrades, and earlier versions can't open an upgraded ledger. To go back
+  to an earlier version, choose **Show in Finder**, copy the file ending in `.v10-recovery` to
+  another folder, rename the copy so that it ends in `.sqlite`, and open it in that version. It
+  holds everything up to the upgrade.
+- An upgrade needs free space of up to four times the ledger's size, and 64 MB more, for a few
+  minutes. If it stops
+  halfway, your ledger is unchanged: open it again in the new version and the upgrade starts over. An
+  earlier version may refuse that ledger until then, so to go back, use the recovery copy as above.
 - Time Machine backs this folder up along with the rest of your home folder.
 
 ## Passcode and receipt keys

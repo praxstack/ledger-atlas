@@ -36,7 +36,8 @@ package enum CanonicalLedgerHealth {
   ///
   /// - `data_version` changes when any other connection commits to the file.
   /// - Row counts catch inserts and deletes on this connection, including a whole-table delete
-  ///   that SQLite's update hook does not report.
+  ///   that SQLite's update hook does not report, and every write to the tables without rowids,
+  ///   whose rows nothing ever updates.
   /// - Transaction revisions and source literals can't be updated or deleted (schema triggers),
   ///   so the count of marker literals changes if a write adds one.
   ///
@@ -193,7 +194,11 @@ package enum CanonicalLedgerHealth {
     for table in importOnlyTables {
       add(table)
       if present.contains(table) {
-        try addRows("SELECT rowid, * FROM main.\(table) ORDER BY rowid")
+        // In insertion order, or in key order for a table that keeps no other.
+        try addRows(
+          keepsRowIDs(table, in: database)
+            ? "SELECT rowid, * FROM main.\(table) ORDER BY rowid"
+            : "SELECT * FROM main.\(table) ORDER BY \(primaryKey(of: table, in: database))")
       }
     }
     try addRows("SELECT key, value FROM main.ledger_meta ORDER BY key")
@@ -210,6 +215,20 @@ package enum CanonicalLedgerHealth {
           .joined(separator: "\n").utf8) + digest
     let code = HMAC<SHA256>.authenticationCode(for: message, using: SymmetricKey(data: trustKey))
     return CanonicalReceiptDigest.hex(Data(code))
+  }
+
+  static func keepsRowIDs(_ table: String, in database: OpaquePointer) throws -> Bool {
+    try rows(database, "SELECT wr FROM pragma_table_list('\(table)') WHERE schema='main'") {
+      $0.int64(0)
+    }.first == 0
+  }
+
+  static func primaryKey(of table: String, in database: OpaquePointer) throws -> String {
+    let columns = try rows(
+      database, "SELECT name FROM pragma_table_info('\(table)') WHERE pk>0 ORDER BY pk"
+    ) { $0.text(0) }
+    guard !columns.isEmpty else { throw HealthError.invalid }
+    return columns.joined(separator: ", ")
   }
 
   /// Bump this whenever `validateImportGraph`, or anything it calls, changes what it accepts.
@@ -304,7 +323,8 @@ package enum CanonicalLedgerHealth {
     return (mark, try readSnapshot(database))
   }
 
-  /// Receipt attachments (schema v13). Absent before v13.
+  /// Receipt attachments (schema v13). Absent before v13. Since v14 a removed one may have no
+  /// bytes.
   private static func validateReceiptAttachments(_ database: OpaquePointer, verifyingImages: Bool)
     throws
   {
@@ -315,7 +335,7 @@ package enum CanonicalLedgerHealth {
         { _ in () })).isEmpty
     else { return }
     let invalidQueries = [
-      "SELECT 1 FROM ledger_receipt_attachment WHERE typeof(bytes)<>'blob' OR byte_count<>length(bytes) OR attachment_id GLOB '*[^0-9a-f]*' OR sha256 GLOB '*[^0-9a-f]*' OR transaction_id GLOB '*[^0-9a-f]*'",
+      "SELECT 1 FROM ledger_receipt_attachment WHERE typeof(bytes)<>'blob' OR (byte_count<>length(bytes) AND NOT (lifecycle='tombstoned' AND length(bytes)=0)) OR attachment_id GLOB '*[^0-9a-f]*' OR sha256 GLOB '*[^0-9a-f]*' OR transaction_id GLOB '*[^0-9a-f]*'",
       // A link may point at a deleted transaction, but never at nothing.
       "SELECT 1 FROM ledger_receipt_attachment r WHERE r.transaction_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ledger_transaction t WHERE t.transaction_id=r.transaction_id) AND NOT EXISTS (SELECT 1 FROM economic_event e WHERE e.event_id=r.transaction_id) AND NOT EXISTS (SELECT 1 FROM economic_event_transfer x WHERE x.transfer_id=r.transaction_id)",
       "SELECT 1 WHERE (SELECT coalesce(sum(length(bytes)),0) FROM ledger_receipt_attachment)>\(LedgerReceiptAttachment.maximumTotalBytes)",
@@ -328,7 +348,7 @@ package enum CanonicalLedgerHealth {
     // next is read, so memory stays at a single receipt. No values are spliced into the SQL.
     let checked = try rows(
       database,
-      "SELECT attachment_id, sha256, media_type, origin_id, bytes FROM ledger_receipt_attachment ORDER BY attachment_id"
+      "SELECT attachment_id, sha256, media_type, origin_id, bytes FROM ledger_receipt_attachment WHERE length(bytes)>0 ORDER BY attachment_id"
     ) { row -> Bool in
       // Check the column types before reading, so this never relies on the queries above.
       guard row.blobColumns([4]), row.textColumns([0, 1, 2, 3]) else { return false }
@@ -919,7 +939,7 @@ package enum CanonicalLedgerHealth {
       if !hasAnchor { continue }
       let missingPreservation = try rows(
         database,
-        "SELECT 1 FROM sidecar_reference s JOIN receipt_event r ON r.event_id=s.event_id LEFT JOIN event_source_binding b ON b.event_id=s.event_id AND b.provenance_id=s.provenance_id LEFT JOIN receipt_preservation_payload p ON p.idempotency_key=r.idempotency_key AND p.source_subject_id=s.provenance_id WHERE r.idempotency_key='\(receipt)' AND s.event_id IN (\(eventIDsBySource[sourceRecordID] ?? "''")) AND b.provenance_id IS NULL AND (p.payload_id IS NULL OR p.format_version<>s.format_version OR p.declared_type IS NOT s.declared_type OR p.storage_class<>s.storage_class OR p.payload<>s.payload) LIMIT 1",
+        "SELECT 1 FROM sidecar_reference s JOIN receipt_event r ON r.event_id=s.event_id LEFT JOIN event_source_binding b ON b.event_id=s.event_id AND b.provenance_id=s.provenance_id LEFT JOIN receipt_preservation_payload p ON p.provenance_id=s.provenance_id AND p.source_subject_id=s.provenance_id AND p.idempotency_key=r.idempotency_key WHERE r.idempotency_key='\(receipt)' AND s.event_id IN (\(eventIDsBySource[sourceRecordID] ?? "''")) AND b.provenance_id IS NULL AND (p.payload_id IS NULL OR p.format_version<>s.format_version OR p.declared_type IS NOT s.declared_type OR p.storage_class<>s.storage_class OR p.payload<>s.payload) LIMIT 1",
         { _ in true })
       // Starts from the record's anchor and looks sidecars up by key (sidecar_id equals
       // provenance_id by table CHECK); otherwise SQLite scans every payload for each record.
@@ -1241,7 +1261,7 @@ package enum CanonicalLedgerHealth {
     for binding in bindings {
       let sidecars = try rows(
         database,
-        "SELECT declared_type, storage_class, payload FROM sidecar_reference WHERE event_id=?1 AND provenance_id=?2",
+        "SELECT declared_type, storage_class, payload FROM sidecar_reference WHERE event_id=?1 AND sidecar_id=?2 AND provenance_id=?2",
         binding: [eventID, binding.provenance.deterministicID], { $0 })
       guard sidecars.count <= 1 else { throw HealthError.invalid }
       let payloads = try rows(

@@ -1408,7 +1408,7 @@ public final class LedgerJourney {
   nonisolated private static func writePackage(of store: LedgerStore, to destination: URL) throws
     -> Bool
   {
-    let exported = try mergeablePackage(of: store)
+    let exported = try LedgerApplication(store: store).exportPackage()
     let data = try LedgerPortablePackageFile.encode(
       manifest: exported.manifest, payload: exported.payload)
     do {
@@ -1420,8 +1420,8 @@ public final class LedgerJourney {
     return object?["importGraph"].map { !($0 is NSNull) } ?? false
   }
 
-  /// The Backup screen's portable-package row. An export that can't be made here (too large, has
-  /// receipts, or otherwise not representable) is a known limit with a 1:1 backup as the answer, so it
+  /// The Backup screen's portable-package row. An export that can't be made here (too large, or
+  /// otherwise not representable) is a known limit with a 1:1 backup as the answer, so it
   /// is never shown as a failed integrity check.
   private func backupExportRow() -> SurfaceRow {
     if isWritingInBackground {
@@ -1430,13 +1430,6 @@ public final class LedgerJourney {
     }
     func limit(_ detail: String) -> SurfaceRow {
       SurfaceRow(id: "manifest-limit", title: "Portable package", detail: detail)
-    }
-    do {
-      try refuseWhenReceiptsArePresent()
-    } catch ReceiptAttachmentError.receiptsCannotTravelInPackages {
-      return limit("Has receipts · use Save 1:1 backup")
-    } catch {
-      return limit("Not available · use Save 1:1 backup")
     }
     if let exportRow, exportRow.snapshotGeneration == snapshotGeneration { return exportRow.row }
     let row: SurfaceRow
@@ -1453,14 +1446,10 @@ public final class LedgerJourney {
   }
 
   package static func packageExportFailureMessage(for error: any Swift.Error) -> String {
-    if case ReceiptAttachmentError.receiptsCannotTravelInPackages = error {
-      return
-        "Portable packages can't carry receipts yet, so this ledger wasn't exported. Use Save 1:1 backup to keep a full copy with its receipts."
-    }
     switch error as? LedgerApplication.Error {
     case .packageTooLarge:
       return
-        "This ledger's imported Money Manager history is too large for a portable package. Use Save 1:1 backup instead; it keeps everything. Nothing was exported."
+        "This ledger is too large for a portable package: its imported Money Manager history or its receipts take up too much. Use Save 1:1 backup instead; it keeps everything. Nothing was exported."
     default:
       return "Portable package export failed."
     }
@@ -1657,9 +1646,6 @@ public final class LedgerJourney {
     -> (manifest: LedgerExportManifest, payload: Data)
   {
     if let store = try? LedgerStore.openReadOnly(at: source) {
-      guard try store.receiptAttachments().isEmpty else {
-        throw ReceiptAttachmentError.receiptsCannotTravelInPackages
-      }
       return try LedgerApplication(store: store).exportPackage()
     }
     let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
@@ -1678,18 +1664,9 @@ public final class LedgerJourney {
   public func previewMerge(
     _ incoming: (manifest: LedgerExportManifest, payload: Data)
   ) throws -> LedgerMergeSummary {
-    try refuseWhenReceiptsArePresent()
+    guard !isWritingInBackground else { throw LedgerApplication.Error.invalidCommand }
     return try LedgerApplication.mergedPackage(current: try exportPackage(), incoming: incoming)
       .summary
-  }
-
-  /// Receipts don't travel in portable packages yet, so a ledger holding any can't be
-  /// exported as a package or merged.
-  private func refuseWhenReceiptsArePresent() throws {
-    guard !isWritingInBackground else { throw LedgerApplication.Error.invalidCommand }
-    if let store = readableStore, try !store.receiptAttachments().isEmpty {
-      throw ReceiptAttachmentError.receiptsCannotTravelInPackages
-    }
   }
 
   /// Merges `incoming` into a copy of the open ledger at `destination` and switches to it.
@@ -1698,7 +1675,7 @@ public final class LedgerJourney {
   public func mergeIntoNewLedger(
     _ incoming: (manifest: LedgerExportManifest, payload: Data), at destination: URL
   ) throws -> LedgerMergeSummary {
-    try refuseWhenReceiptsArePresent()
+    guard !isWritingInBackground else { throw LedgerApplication.Error.invalidCommand }
     let merged = try LedgerApplication.mergedPackage(
       current: try exportPackage(), incoming: incoming)
     let before = transactionIDs
@@ -1741,9 +1718,9 @@ public final class LedgerJourney {
       return
         "The backup and the open ledger edited \(revisions) of the same transactions in different ways, so nothing was merged. Restore the backup as a separate ledger instead."
     }
-    if case ReceiptAttachmentError.receiptsCannotTravelInPackages = error {
+    if case LedgerApplication.Error.packageTooLarge = error {
       return
-        "One of these ledgers holds receipts, which can be restored but not merged for now. Restore the backup as a separate ledger instead. Nothing was changed."
+        "One of these ledgers is too large to merge. Restore the backup as a separate ledger instead. Nothing was changed."
     }
     if case LedgerMergeError.importedHistory = error {
       return
@@ -1914,7 +1891,7 @@ public final class LedgerJourney {
     guard application != nil, let store = mutableStore else {
       throw LedgerApplication.Error.invalidCommand
     }
-    let data = try ReceiptFiles.read(source)
+    let data = ReceiptFiles.withoutLocation(try ReceiptFiles.read(source))
     let origin = try LedgerOrigin.macNative()
     if let transactionID {
       let id = LedgerReceiptAttachment.id(
@@ -1924,6 +1901,7 @@ public final class LedgerJourney {
         throw ReceiptAttachmentError.linkedToAnotherTransaction(other)
       }
     }
+    exportRow = nil
     return try store.addReceipt(
       data, origin: origin, linkedTo: transactionID, createdAt: createdAt)
   }
@@ -1936,13 +1914,26 @@ public final class LedgerJourney {
     try store.linkReceipt(receiptID, to: transactionID)
   }
 
-  /// Removes a receipt from the app. Its bytes stay in the ledger, so older backups and this
-  /// ledger's history still match; deleting forever is not part of v1.
+  /// Removes a receipt and erases its bytes from the ledger.
   public func removeReceipt(_ receiptID: String) throws {
     guard application != nil, let store = mutableStore else {
       throw LedgerApplication.Error.invalidCommand
     }
+    exportRow = nil
     try store.tombstoneReceipt(receiptID)
+  }
+
+  /// Receipts removed by an earlier version of the app, whose files are still in the ledger (#120).
+  func removedReceiptsStillStored() throws -> (count: Int, byteCount: Int) {
+    try readableStore?.removedReceiptsStillStored() ?? (0, 0)
+  }
+
+  func eraseRemovedReceipts() throws {
+    guard application != nil, let store = mutableStore else {
+      throw LedgerApplication.Error.invalidCommand
+    }
+    exportRow = nil
+    try store.eraseRemovedReceipts()
   }
 
   /// The only path from a receipt to ledger data. The person reviews the amount, account and
@@ -2171,6 +2162,30 @@ public final class LedgerJourney {
   public func updateBudget(_ budget: LedgerBudget) throws {
     guard let application else { throw LedgerApplication.Error.invalidCommand }
     try application.updateBudget(budget)
+    try showSaved(application)
+  }
+
+  public func createGoal(_ goal: LedgerGoal) throws {
+    guard let application else { throw LedgerApplication.Error.invalidCommand }
+    try application.createGoal(goal)
+    try showSaved(application)
+  }
+
+  public func updateGoals(_ goals: [LedgerGoal]) throws {
+    guard let application else { throw LedgerApplication.Error.invalidCommand }
+    try application.updateGoals(goals)
+    try showSaved(application)
+  }
+
+  public func saveAccountStatement(_ statement: LedgerAccountStatement) throws {
+    guard let application else { throw LedgerApplication.Error.invalidCommand }
+    try application.saveAccountStatement(statement)
+    try showSaved(application)
+  }
+
+  public func removeAccountStatement(accountID: String) throws {
+    guard let application else { throw LedgerApplication.Error.invalidCommand }
+    try application.removeAccountStatement(accountID: accountID)
     try showSaved(application)
   }
 
@@ -2558,7 +2573,7 @@ extension LedgerJourney {
     return try await workOnFile("Comparing the ledgers…") {
       let incoming = try Self.incomingPackage(from: source)
       let merged = try LedgerApplication.mergedPackage(
-        current: try Self.mergeablePackage(of: open.store), incoming: incoming)
+        current: try LedgerApplication(store: open.store).exportPackage(), incoming: incoming)
       return MergePreview(
         manifest: incoming.manifest, payload: incoming.payload, summary: merged.summary)
     }
@@ -2579,7 +2594,7 @@ extension LedgerJourney {
     let before = transactionIDs
     let built = try await workOnFile("Merging the backup…") {
       let merged = try LedgerApplication.mergedPackage(
-        current: try Self.mergeablePackage(of: open.store),
+        current: try LedgerApplication(store: open.store).exportPackage(),
         incoming: (preview.manifest, preview.payload))
       return try Self.buildLedger(from: (merged.manifest, merged.payload), at: destination)
     }
@@ -2649,16 +2664,6 @@ extension LedgerJourney {
       .workingOnFile(title), "Importing a file",
       write: { try $0.applyXLSXImport(plan, createdAt: createdAt) },
       written: { self.sendAddedEntriesToReview(since: before) })
-  }
-
-  /// The ledger as a package, unless it holds receipts, which can't travel in one yet.
-  nonisolated private static func mergeablePackage(of store: LedgerStore) throws
-    -> (manifest: LedgerExportManifest, payload: Data)
-  {
-    guard try store.receiptAttachments().isEmpty else {
-      throw ReceiptAttachmentError.receiptsCannotTravelInPackages
-    }
-    return try LedgerApplication(store: store).exportPackage()
   }
 }
 
