@@ -137,11 +137,16 @@ public struct SQLiteCanonicalCommitter: Sendable {
   private func commit(
     _ request: CanonicalCommitRequest, expecting destination: CanonicalDestinationExpectation?
   ) throws -> CanonicalCommitResult {
-    let prepared = try prepareCommit(request)
-    defer { prepared.snapshot.close() }
-    let plan = prepared.plan
-    let report = prepared.report
-    guard report.blockingCount == 0 else { throw CanonicalCommitError.unsafeMapping }
+    var prepared = try prepareCommit(request)
+    let snapshot = prepared.snapshot
+    defer { snapshot.close() }
+    guard prepared.report.blockingCount == 0 else { throw CanonicalCommitError.unsafeMapping }
+    // A real backup has hundreds of thousands of fields, so each large part goes as soon as it has
+    // been used (#204).
+    let reportHash = prepared.report.reportHash
+    var plan = prepared.plan
+    prepared.report = ReconciliationReport(entries: [])
+    prepared.plan = .init()
 
     let eventSetHash: String
     do {
@@ -159,7 +164,7 @@ public struct SQLiteCanonicalCommitter: Sendable {
     }
 
     testingBeforeCanonicalOpen?()
-    try prepared.snapshot.validatePathIdentity()
+    try snapshot.validatePathIdentity()
     // A pre-existing destination is evidence, not a blank canvas. Authenticate it through
     // the read-only descriptor we pinned before SQLite is ever allowed to open the pathname
     // read-write. In particular, opening a foreign SQLite file read-write can create or alter
@@ -253,7 +258,7 @@ public struct SQLiteCanonicalCommitter: Sendable {
         let canonicalChecksum = try checksum(database)
         if schemaMigrated {
           testingBeforeCommit?()
-          try prepared.snapshot.validatePathIdentity()
+          try snapshot.validatePathIdentity()
           try validateOpenCanonicalIdentity(
             database, path: request.canonicalDatabaseURL, pinned: opened.pinnedIdentity,
             creationDescriptor: opened.creationDescriptor)
@@ -266,7 +271,7 @@ public struct SQLiteCanonicalCommitter: Sendable {
           status: .unchanged,
           eventCount: request.events.count,
           canonicalChecksum: canonicalChecksum,
-          reconciliationHash: report.reportHash,
+          reconciliationHash: reportHash,
           proofs: proofs)
       }
 
@@ -328,6 +333,7 @@ public struct SQLiteCanonicalCommitter: Sendable {
       do {
         let importedCategoryIDs = try materializeMoneyManagerV19Entities(
           graph: prepared.graph, request: request, database: database)
+        prepared.graph = StagingGraph()
         try LedgerStore.materializeImportedEvents(
           on: database, categoryIDsByTransactionID: importedCategoryIDs)
         try LedgerStore.applyImportedAccountSettings(on: database)
@@ -335,6 +341,7 @@ public struct SQLiteCanonicalCommitter: Sendable {
         throw CanonicalCommitError.canonicalWriteFailed
       }
       try insertObservedV19Commitments(request: request, plan: plan, into: database)
+      plan = .init()
       guard
         try canonicalEventSetHash(
           database, receipt: request.expectedManifest.stagingID) == eventSetHash
@@ -363,7 +370,7 @@ public struct SQLiteCanonicalCommitter: Sendable {
       testingBeforeCommit?()
       // The staging descriptor is held for the whole commit. Revalidate after all writes and
       // immediately before COMMIT so a same-inode source mutation cannot be certified.
-      try prepared.snapshot.validatePathIdentity()
+      try snapshot.validatePathIdentity()
       try validateOpenCanonicalIdentity(
         database, path: request.canonicalDatabaseURL, pinned: opened.pinnedIdentity,
         creationDescriptor: opened.creationDescriptor)
@@ -378,7 +385,7 @@ public struct SQLiteCanonicalCommitter: Sendable {
         status: .committed,
         eventCount: request.events.count,
         canonicalChecksum: committedChecksum,
-        reconciliationHash: report.reportHash,
+        reconciliationHash: reportHash,
         proofs: proofs)
     } catch {
       // A full or failing disk is something the person can act on (#190). SQLite's last code
@@ -542,7 +549,7 @@ public struct SQLiteCanonicalCommitter: Sendable {
       if request.isObservedV19AdapterAuthorized {
         try MoneyManagerV19ObservedGraph.validate(request, graph: graph)
       }
-      let plan = try trustedPlan(for: request, graph: graph)
+      var plan = try trustedPlan(for: request, graph: graph)
       let report: ReconciliationReport
       do {
         report = try StagingReconciler().reconcile(
@@ -554,6 +561,7 @@ public struct SQLiteCanonicalCommitter: Sendable {
         throw CanonicalCommitError.unauthenticatedStaging
       }
       try snapshot.validatePathIdentity()
+      plan.decisions = []
       return PreparedCommit(snapshot: snapshot, graph: graph, plan: plan, report: report)
     } catch {
       snapshot.close()
@@ -865,6 +873,13 @@ public struct SQLiteCanonicalCommitter: Sendable {
     else { throw CanonicalCommitError.unauthenticatedStaging }
 
     var graph = StagingGraph()
+    // Text that repeats, such as the ID of a row in each of its fields, is kept once.
+    var repeated: [String: String] = [:]
+    func shared(_ value: String) -> String {
+      if let kept = repeated[value] { return kept }
+      repeated[value] = value
+      return value
+    }
     try readRows(
       database,
       sql: "SELECT table_id, table_name FROM staged_table ORDER BY table_id"
@@ -872,7 +887,7 @@ public struct SQLiteCanonicalCommitter: Sendable {
       guard let id = columnText(statement, 0), let name = columnText(statement, 1) else {
         throw CanonicalCommitError.unauthenticatedStaging
       }
-      graph.tables[id] = StagedTableTarget(name: name)
+      graph.tables[shared(id)] = StagedTableTarget(name: name)
     }
     try readRows(
       database,
@@ -881,7 +896,8 @@ public struct SQLiteCanonicalCommitter: Sendable {
       guard let id = columnText(statement, 0), let tableID = columnText(statement, 1),
         let recordKey = columnText(statement, 2)
       else { throw CanonicalCommitError.unauthenticatedStaging }
-      graph.records[id] = StagedRecordTarget(tableID: tableID, recordKey: recordKey)
+      graph.records[shared(id)] = StagedRecordTarget(
+        tableID: shared(tableID), recordKey: recordKey)
     }
     try readRows(
       database,
@@ -895,11 +911,12 @@ public struct SQLiteCanonicalCommitter: Sendable {
         sqlite3_column_type(statement, 7) == SQLITE_INTEGER
       else { throw CanonicalCommitError.unauthenticatedStaging }
       graph.fields[id] = StagedFieldTarget(
-        recordID: recordID, ordinal: Int(sqlite3_column_int64(statement, 2)),
-        columnName: columnName, declaredType: columnOptionalText(statement, 4),
+        recordID: shared(recordID), ordinal: Int(sqlite3_column_int64(statement, 2)),
+        columnName: shared(columnName),
+        declaredType: columnOptionalText(statement, 4).map(shared),
         storageClass: storageClass, payload: payload,
         sidecarVersion: Int(sqlite3_column_int64(statement, 7)),
-        containerMember: columnOptionalText(statement, 8))
+        containerMember: columnOptionalText(statement, 8).map(shared))
     }
     guard
       graph.tables.allSatisfy({ tableID, table in
@@ -3352,10 +3369,11 @@ struct StagedFieldTarget {
 }
 
 private struct TrustedCommitPlan {
-  let decisions: [ReconciliationDecision]
-  let sidecarsByEvent: [String: [CanonicalPersistedSidecar]]
-  let receiptOwnedAnchors: [CanonicalReceiptOwnedAnchor]
-  let receiptOwnedPayloads: [CanonicalReceiptOwnedPayload]
+  /// Only for the reconciliation, which is done before anything is written.
+  var decisions: [ReconciliationDecision] = []
+  var sidecarsByEvent: [String: [CanonicalPersistedSidecar]] = [:]
+  var receiptOwnedAnchors: [CanonicalReceiptOwnedAnchor] = []
+  var receiptOwnedPayloads: [CanonicalReceiptOwnedPayload] = []
 }
 
 private final class CanonicalReadSnapshot {
@@ -3506,9 +3524,9 @@ private final class StagingSnapshot: @unchecked Sendable {
 
 private struct PreparedCommit {
   let snapshot: StagingSnapshot
-  let graph: StagingGraph
-  let plan: TrustedCommitPlan
-  let report: ReconciliationReport
+  var graph: StagingGraph
+  var plan: TrustedCommitPlan
+  var report: ReconciliationReport
 }
 
 private struct ImportedCategoryRow {
