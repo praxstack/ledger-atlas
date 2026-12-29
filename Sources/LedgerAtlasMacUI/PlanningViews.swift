@@ -1211,10 +1211,11 @@ private struct BudgetDaysCard: View {
     return "Stay under \(formatter.parts(share, sign: .never).text) a day to finish on budget"
   }
 
-  /// The first day, every fifth, and the last when it does not crowd the one before.
+  /// The first day, every fifth, and the last when it does not crowd the one before. In a week,
+  /// every day.
   private var axisDays: [String] {
     days.map(\.number).filter {
-      $0 == 1 || ($0 % 5 == 0 && days.count - $0 > 1) || $0 == days.count
+      days.count <= 7 || $0 == 1 || ($0 % 5 == 0 && days.count - $0 > 1) || $0 == days.count
     }.map(String.init)
   }
 
