@@ -203,8 +203,8 @@ struct TransactionPeriodHeader: View {
 
   // MARK: Bars
 
-  /// Spending by day. Pressing a day shows only that day. VoiceOver reads each day with entries;
-  /// the keyboard reaches single days in Calendar.
+  /// Spending by day. Pressing a day with entries shows only that day, and pressing it again shows
+  /// the whole month.
   private func bars(_ month: LedgerBrowseMonth) -> some View {
     let dates = month.dates
     let shares = TransactionPresentation.dailyShares(month, days: days, unitCode: unit)
@@ -224,12 +224,6 @@ struct TransactionPeriodHeader: View {
           case .ended: pointedDay = nil
           }
         }
-        .onTapGesture { point in
-          guard let date = Self.day(at: point.x, slot: slot, in: dates),
-            days.contains(where: { $0.date == date })
-          else { return }
-          pick(date)
-        }
       }
       .frame(height: isCompact ? 32 : 56)
       Text(caption)
@@ -243,27 +237,31 @@ struct TransactionPeriodHeader: View {
     .accessibilityLabel("Spending by day")
   }
 
-  /// One day's bar, over the whole height the bars have. A day with entries is a button for
-  /// VoiceOver; the mouse is read by all bars together, so the gaps between them count too.
+  /// One day's bar, over the whole height the bars have, so there are no gaps to miss. A day with
+  /// entries is a button.
+  @ViewBuilder
   private func bar(_ date: SourceLocalDate, share: Double, slot: CGFloat, height: CGFloat)
     -> some View
   {
-    let day = days.first { $0.date == date }
-    let isSelected = selectedDay == date
-    return UnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2)
+    let shape = UnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2)
       .fill(colour(of: date))
       .frame(width: max(2, slot - 3), height: max(2, height * share))
       .frame(width: slot, height: height, alignment: .bottom)
-      .accessibilityElement()
-      .accessibilityLabel(day.map(spoken) ?? "")
+      .contentShape(.rect)
+    if let day = days.first(where: { $0.date == date }) {
+      let isSelected = selectedDay == date
+      Button {
+        selectedDay = isSelected ? nil : date
+      } label: {
+        shape
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(spoken(day))
       .accessibilityHint(isSelected ? "Shows the whole month." : "Shows only this day.")
-      .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-      .accessibilityAction { pick(date) }
-      .accessibilityHidden(day == nil)
-  }
-
-  private func pick(_ date: SourceLocalDate) {
-    selectedDay = selectedDay == date ? nil : date
+      .accessibilityAddTraits(isSelected ? .isSelected : [])
+    } else {
+      shape.accessibilityHidden(true)
+    }
   }
 
   /// The day and what was spent on it, as the line under the bars says it.

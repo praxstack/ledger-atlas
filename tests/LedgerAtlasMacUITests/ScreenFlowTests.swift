@@ -335,7 +335,13 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) asy
   let bar = NSPoint(x: frames[0].midX, y: frames[0].midY)
   #expect(sendClick(at: root.window.convertPoint(fromScreen: bar), in: root.window))
   try await root.settle()
-  #expect(listed() < rows, "clicking at \(bar) in \(root.window.frame) left \(listed()) rows")
+  let under = root.window.contentView?.superview?.hitTest(bar).map { "\(type(of: $0))" }
+  #expect(
+    listed() < rows,
+    """
+    clicking at \(bar) in \(root.window.frame) left \(listed()) rows; the bar is \(frames[0]), \
+    the list \(list.convert(list.visibleRect, to: nil)), under the pointer \(under ?? "nothing")
+    """)
 }
 
 /// With months from the 15th the buttons go through the month's own days, over two calendar months.
