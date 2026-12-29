@@ -171,16 +171,24 @@ struct ImportProgressView: View {
 /// the app, checks every record and can take a minute or more; later opens take seconds.
 struct OpeningLedgerView: View {
   var name: String?
+  var upgrading = false
   @State private var started = Date()
+
+  private var title: String {
+    "\(upgrading ? "Upgrading" : "Opening") \(name.map { "“\($0)”" } ?? "ledger")…"
+  }
 
   var body: some View {
     TimelineView(.periodic(from: .now, by: 1)) { context in
       let seconds = context.date.timeIntervalSince(started)
       VStack(spacing: 8) {
-        ProgressView(name.map { "Opening “\($0)”…" } ?? "Opening ledger…")
-        if seconds >= 3 {
+        ProgressView(title)
+        if upgrading || seconds >= 3 {
           Text(
-            "Checking every record (\(LedgerElapsedTime.text(since: started, now: context.date))). The first open of a large ledger, and the first after an app update, can take a minute or more. Later opens are quick."
+            upgrading
+              ? LedgerUpgradeWording.working(
+                time: LedgerElapsedTime.text(since: started, now: context.date))
+              : "Checking every record (\(LedgerElapsedTime.text(since: started, now: context.date))). The first open of a large ledger, and the first after an app update, can take a minute or more. Later opens are quick."
           )
           .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
           .multilineTextAlignment(.center)
@@ -189,7 +197,7 @@ struct OpeningLedgerView: View {
       }
     }
     .accessibilityElement(children: .combine)
-    .accessibilityLabel("Opening ledger")
+    .accessibilityLabel(upgrading ? "Upgrading ledger" : "Opening ledger")
   }
 }
 

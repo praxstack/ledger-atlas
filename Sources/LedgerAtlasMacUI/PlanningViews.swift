@@ -642,7 +642,13 @@ struct BudgetsView: View {
   /// Saves a new budget, or says why it can't be saved.
   let onCreate: (LedgerBudget) -> String?
   let onUpdate: (LedgerBudget) -> String?
+  var goals: [LedgerGoal] = []
+  var onCreateGoal: (LedgerGoal) -> String? = { _ in FormText.notSaved }
+  /// Saves one goal, or every goal whose place in the order changed.
+  var onUpdateGoals: ([LedgerGoal]) -> String? = { _ in FormText.notSaved }
   let open: () -> Void
+  @State private var goalForm: GoalFormRequest?
+  @State private var opensGoalFormWhenEditing = false
   @State private var form: FormRequest?
   @State private var problem: String?
   /// A form was asked for while read-only: `formWhenEditing` opens once editing has begun.
@@ -680,7 +686,7 @@ struct BudgetsView: View {
       categories: categories, today: today)
     let nextBudget = suggestion(unit: summary?.available.unitCode ?? mainUnit)
     VStack(alignment: .leading, spacing: 0) {
-      if budgets.isEmpty {
+      if budgets.isEmpty, goals.isEmpty {
         PlanningEmptyView(
           title: "No budgets yet",
           message: "Set what a category may cost each month, and see how much is left as you spend.",
@@ -694,6 +700,13 @@ struct BudgetsView: View {
             .frame(maxWidth: 560)
             .frame(maxWidth: .infinity)
             .padding(LedgerTheme.Space.xl)
+        }
+        if canSave {
+          GoalStartRow(add: startGoal)
+            .ledgerCard(padding: LedgerTheme.Space.l)
+            .frame(maxWidth: 560)
+            .frame(maxWidth: .infinity)
+            .padding([.horizontal, .bottom], LedgerTheme.Space.xl)
         }
       } else {
         // What is left across every budget is the screen's one hero figure, straight on the
@@ -725,21 +738,32 @@ struct BudgetsView: View {
             BudgetSuggestionRow(suggestion: nextBudget) { start(nextBudget) }
               .modifier(LedgerCardRow())
           }
+          if goals.isEmpty {
+            if canSave { GoalStartRow(add: startGoal).modifier(LedgerCardRow()) }
+          } else {
+            GoalRows(
+              goals: goals, accounts: accounts, transactions: transactions, today: today,
+              isEditing: isEditing, edit: { goalForm = GoalFormRequest(goal: $0) },
+              update: { problem = onUpdateGoals($0) })
+          }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
       }
-      if state.isLoaded, problem ?? lastFailure != nil || (isEditing && !budgets.isEmpty) {
+      if state.isLoaded, problem ?? lastFailure != nil || (isEditing && hasContent) {
         LedgerActionBar {
-          if isEditing, !budgets.isEmpty {
+          if isEditing, hasContent {
             Button("New budget") { start() }.buttonStyle(LedgerPrimaryButtonStyle())
+            Button("New goal", action: startGoal)
+              .buttonStyle(LedgerSecondaryButtonStyle())
+              .disabled(!canSave)
           }
           LedgerStatusLine(failure: problem ?? lastFailure)
         }
       }
     }
     .ledgerEditToolbar(
-      "budgets", isShown: !isEditing && state.isLoaded && !budgets.isEmpty, begin: beginEditing)
+      "budgets", isShown: !isEditing && state.isLoaded && hasContent, begin: beginEditing)
     .ledgerCanvas()
     .navigationTitle("Budgets")
     .sheet(item: $form) { request in
@@ -750,6 +774,27 @@ struct BudgetsView: View {
         onSave: { request.budget == nil ? onCreate($0) : onUpdate($0) })
     }
     .ledgerOpensForm($opensFormWhenEditing, isEditing: isEditing) { form = formWhenEditing }
+    .modifier(
+      GoalFormSheet(
+        request: $goalForm, opensWhenEditing: $opensGoalFormWhenEditing, isEditing: isEditing,
+        goals: goals, accounts: accounts, today: today ?? EntryDateField.today(),
+        hidesAmounts: formatter.hidesAmounts, onCreate: onCreateGoal,
+        onUpdate: { onUpdateGoals([$0]) }))
+  }
+
+  private var hasContent: Bool { !budgets.isEmpty || !goals.isEmpty }
+  /// A goal needs an open account to save in.
+  private var canSave: Bool {
+    state.isLoaded && accounts.contains { $0.lifecycle == .active }
+  }
+
+  private func startGoal() {
+    if isEditing {
+      goalForm = GoalFormRequest()
+    } else {
+      opensGoalFormWhenEditing = true
+      beginEditing()
+    }
   }
 
   /// The currency most open accounts use, for a suggestion before there is any budget.
@@ -788,6 +833,14 @@ struct BudgetsView: View {
     let available = Double(status.available.description) ?? 0
     let spent = Double(status.spent.description) ?? 0
     return available > 0 ? spent / available : (spent > 0 ? 2 : 0)
+  }
+
+  /// "77%"; nil when the budget allows nothing, where a share means nothing.
+  static func percent(_ status: LedgerBudgetStatus) -> String? {
+    guard status.available.isPositive else { return nil }
+    // A tiny limit can make the share of spending, or of a refund, larger than any whole number
+    // the app can hold.
+    return "\(Int(min(max(fraction(status) * 100, -999_999), 999_999).rounded()))%"
   }
 
   /// "Spent ₹4,200.00 of ₹6,000.00 · ₹1,800.00 left · ends 30 Nov 2026", in the display style.
@@ -831,6 +884,15 @@ struct BudgetsView: View {
     let periodLength: Int?
     /// Running budgets in other currencies, which are listed but never added in.
     let otherCurrencies: Int
+    /// Budgets over their limit while the headline says that money is left. Nil when the headline
+    /// is over too, or when no budget is.
+    let overLimit: Int?
+
+    var overLimitLine: String? {
+      overLimit.map {
+        "\($0) \($0 == 1 ? "budget below is over its limit" : "budgets below are over their limits")"
+      }
+    }
 
     /// How much of the period has passed, 0...1.
     var elapsed: Double? {
@@ -839,9 +901,22 @@ struct BudgetsView: View {
     }
   }
 
+  private static func isCounted(
+    _ lhs: (budget: LedgerBudget, status: LedgerBudgetStatus),
+    before rhs: (budget: LedgerBudget, status: LedgerBudgetStatus)
+  ) -> Bool {
+    let days = (lhs.status.periodLength, rhs.status.periodLength)
+    if days.0 != days.1 { return days.0 > days.1 }
+    let limits = (lhs.status.available, rhs.status.available)
+    return limits.0 != limits.1 ? limits.0 < limits.1 : lhs.budget.id < rhs.budget.id
+  }
+
   /// The totals for the currency most budgets use; amounts in different currencies are never
   /// added together. Nil when no budget is running today. A budget on a subcategory of another
-  /// budget's category is part of that budget, so it is listed but not added in again.
+  /// budget's category is part of that budget, so it is listed but not added in again. Of
+  /// several budgets on one category, such as one a week and one a month, only the one with the
+  /// longest period is added, because they all count the same spending. Between two as long, the
+  /// smaller limit counts.
   static func summary(
     of standing: [(budget: LedgerBudget, status: LedgerBudgetStatus)],
     categories: [LedgerCategory], today: SourceLocalDate?
@@ -852,7 +927,11 @@ struct BudgetsView: View {
     else { return nil }
     let watched = lead.value.map { $0.budget.watchedCategoryIDs(in: categories) }
     let counted = lead.value.filter { item in
-      !zip(lead.value, watched).contains { other, ids in
+      guard
+        lead.value.filter({ $0.budget.categoryID == item.budget.categoryID })
+          .max(by: { isCounted($1, before: $0) })?.budget.id == item.budget.id
+      else { return false }
+      return !zip(lead.value, watched).contains { other, ids in
         other.budget.categoryID != item.budget.categoryID && ids.contains(item.budget.categoryID)
       }
     }
@@ -876,6 +955,7 @@ struct BudgetsView: View {
       let availableAmount = try? CurrencyAmount(unitCode: lead.key, amount: available)
     else { return nil }
 
+    let over = standing.count { $0.status.isOverBudget }
     let limit = Double(available.description) ?? 0
     let segments = counted.map { item in
       Summary.Segment(
@@ -900,7 +980,8 @@ struct BudgetsView: View {
       segments: segments, categoryIDs: watched.reduce(into: []) { $0.formUnion($1) },
       period: onePeriod ? (first.status.periodStart, first.status.periodEnd) : nil,
       day: day, periodLength: length,
-      otherCurrencies: standing.count - lead.value.count)
+      otherCurrencies: standing.count - lead.value.count,
+      overLimit: isOver || over == 0 ? nil : over)
   }
 
   /// Whole days from `start` to `end` (negative when `end` is earlier).
@@ -961,6 +1042,11 @@ private struct BudgetsHero: View {
         }
       }
       BudgetPaceBar(segments: summary.segments, elapsed: summary.elapsed)
+      if let overLimit = summary.overLimitLine {
+        Text(overLimit)
+          .font(LedgerTheme.Typeface.captionEmphasis)
+          .foregroundStyle(LedgerTheme.negative)
+      }
       if summary.otherCurrencies > 0 {
         Text("Budgets in other currencies are listed below and are not added in.")
           .font(LedgerTheme.Typeface.caption)
@@ -1207,7 +1293,7 @@ private struct BudgetRow: View {
           .strikethrough(budget.lifecycle == .tombstoned)
           .lineLimit(1)
         Text(
-          [entry.category, budget.period.rawValue.capitalized, budget.rollover ? "Rolls over" : nil]
+          [entry.category, budget.cycleLabel, budget.rollover ? "Rolls over" : nil]
             .compactMap { $0 }.joined(separator: " · ")
         )
         .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkTertiary)
@@ -1232,7 +1318,7 @@ private struct BudgetRow: View {
         ZStack {
           LedgerProgressRing(
             fraction: BudgetsView.fraction(status), tint: LedgerTheme.paletteColor(for: budget.name))
-          if let percent = Self.percent(status) {
+          if let percent = BudgetsView.percent(status) {
             Text(percent)
               .font(LedgerTheme.Typeface.captionEmphasis)
               .foregroundStyle(LedgerTheme.ink)
@@ -1275,12 +1361,6 @@ private struct BudgetRow: View {
       today.flatMap { BudgetsView.dailyAllowance(status, today: $0, unit: unit, formatter: formatter) }
       ?? "Ends \(formatter.date(status.periodEnd))"
     return "\(money(status.spent)) of \(money(status.available)) · \(pace)"
-  }
-
-  /// "77%"; nil when the budget allows nothing, where a share means nothing.
-  static func percent(_ status: LedgerBudgetStatus) -> String? {
-    guard status.available.isPositive else { return nil }
-    return "\(Int((BudgetsView.fraction(status) * 100).rounded()))%"
   }
 }
 
@@ -1344,15 +1424,15 @@ private struct BudgetForm: View {
           ForEach(units, id: \.self) { Text($0).tag($0) }
         }
       }
-      Picker("Period", selection: $fields.period) {
-        ForEach(LedgerBudget.Period.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+      Picker("Period", selection: $fields.cycle) {
+        ForEach(BudgetCycle.allCases, id: \.self) { Text($0.title).tag($0) }
+      }
+      if fields.cycle == .days {
+        TextField("Days in each period", text: $fields.dayCount)
       }
       Toggle("Roll unused amount forward", isOn: $fields.rollover)
       EntryDateField("Starts", day: $fields.start)
-      LedgerFormNote(
-        fields.period == .monthly
-          ? "Counts spending from this day. Each month begins on the same day."
-          : "Counts spending from this day. Each year begins on the same day.")
+      LedgerFormNote(fields.cycle.startNote)
       if budget != nil, fields.rollover {
         LedgerFormNote("What rolls over is worked out again, from the start and with this limit.")
       }

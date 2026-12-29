@@ -586,6 +586,54 @@ struct LedgerReimportTests {
     }
   }
 
+  @Test("statement days, goals and weekly budgets made on the Mac stay")
+  func macPlansStay() throws {
+    try withPhone { phone in
+      let old = try phone.importBackup("old")
+      let application = LedgerApplication(store: old)
+      let snapshot = try old.readSnapshot()
+      let account = try #require(snapshot.accounts.first { $0.name == "Wallet" })
+      let category = try #require(snapshot.categories.first { $0.kind == .expense })
+      let start = try SourceLocalDate(year: 2025, month: 2, day: 3)
+      let statement = try LedgerAccountStatement(accountID: account.id, closingDay: 5, dueDay: 25)
+      try application.saveAccountStatement(statement)
+      let amount = try CurrencyAmount(unitCode: account.currencyUnit, amount: ExactDecimal("70"))
+      let goal = try LedgerGoal(
+        id: StableLedgerID.goal(origin: phone.origin, localKey: String(repeating: "d", count: 64)),
+        origin: phone.origin, name: "Trip", accountID: account.id, amount: amount, target: start)
+      try application.createGoal(goal)
+      let budget = try LedgerBudget(
+        id: StableLedgerID.budget(
+          origin: phone.origin, localKey: String(repeating: "e", count: 64)),
+        origin: phone.origin, name: "Food", categoryID: category.id, amount: amount,
+        period: .monthly, cycleDays: 7, rollover: false, start: start)
+      try application.createBudget(budget)
+      let new = try phone.importBackup(
+        "new", changes: SyntheticV19Backup.expense("tx-new", amount: "3.10"))
+      _ = try LedgerReimport.carryForward(from: old, to: new)
+      let result = try new.readSnapshot()
+      // The other kind of phone gives accounts and categories other ids, so the plans follow them.
+      let accountNow = try #require(result.accounts.first { $0.name == account.name })
+      let categoryNow = try #require(
+        result.categories.first { $0.name == category.name && $0.kind == .expense })
+      #expect(
+        try result.accountStatements
+          == [LedgerAccountStatement(accountID: accountNow.id, closingDay: 5, dueDay: 25)])
+      #expect(
+        try result.goals == [
+          LedgerGoal(
+            id: goal.id, origin: goal.origin, name: "Trip", accountID: accountNow.id,
+            amount: amount, target: start)
+        ])
+      #expect(
+        try result.budgets == [
+          LedgerBudget(
+            id: budget.id, origin: budget.origin, name: "Food", categoryID: categoryNow.id,
+            amount: amount, period: .monthly, cycleDays: 7, rollover: false, start: start)
+        ])
+    }
+  }
+
   @Test("an account moved on the Mac into a group the phone deletes keeps that group")
   func accountMovedIntoAGroupThePhoneDeletes() throws {
     try withPhone { phone in
@@ -1026,11 +1074,13 @@ struct LedgerReimportTests {
     }
   }
 
-  @Test("a category merged on the Mac stays merged when the phone goes on using it")
-  func mergedCategory() throws {
+  @Test("a category merged on the Mac stays merged when the phone goes on using it", arguments: [
+    "same format", "upgraded in between",
+  ])
+  func mergedCategory(ledger: String) throws {
     try withPhone { phone in
-      let old = try phone.importBackup("old")
-      let app = LedgerApplication(store: old)
+      var old = try phone.importBackup("old")
+      var app = LedgerApplication(store: old)
       let before = try old.readSnapshot()
       let bought = try phone.entry("tx-expense", in: before)
       let snacks = try #require(bought.draft.categoryID)
@@ -1044,6 +1094,11 @@ struct LedgerReimportTests {
       // Snacks goes into its own parent, and that one into a category made here.
       try app.mergeCategory(snacks, into: food.id, createdAt: at)
       try app.mergeCategory(food.id, into: treats.id, createdAt: at)
+      if ledger == "upgraded in between" {
+        old = try LedgerV13.upgradedAgain(phone.url("old"))
+        app = LedgerApplication(store: old)
+        #expect(try app.snapshot().categories.filter(\.isMergedAway).count == 2)
+      }
 
       let useAgain = """
         UPDATE INOUTCOME SET ctgUid=(SELECT ctgUid FROM INOUTCOME WHERE uid='tx-expense')

@@ -1,7 +1,7 @@
 import Foundation
 
-/// What is due soon (#171): dates recurrence rules produce and installment payments already in
-/// the ledger, for the next days, grouped by day. Read-only: nothing here writes, marks paid or
+/// What is due soon (#171): dates recurrence rules produce, installment payments already in the
+/// ledger and card statements to pay, for the next days, grouped by day. Read-only: nothing here writes, marks paid or
 /// changes how occurrences are generated.
 public struct LedgerUpcoming: Equatable, Sendable {
   public static let defaultDays = 30
@@ -11,6 +11,8 @@ public struct LedgerUpcoming: Equatable, Sendable {
     case recurrence(ruleID: String)
     /// One payment of an installment plan, already recorded as a dated entry.
     case installment(planID: String, transactionID: String)
+    /// What a card's last statement still asks for. Paying it is a transfer.
+    case statement(accountID: String)
   }
 
   public struct Item: Equatable, Sendable, Identifiable {
@@ -20,7 +22,8 @@ public struct LedgerUpcoming: Equatable, Sendable {
     public let accountID: String
     public let categoryID: String?
     public let source: Source
-    /// A rule's date before today that has not been entered yet.
+    /// A rule's date before today that has not been entered yet, or a statement not paid by its
+    /// due day.
     public let isOverdue: Bool
 
     public var id: String {
@@ -28,6 +31,7 @@ public struct LedgerUpcoming: Equatable, Sendable {
       switch source {
       case .recurrence(let ruleID): return "recurrence:\(ruleID):\(day)"
       case .installment(_, let transactionID): return "installment:\(transactionID)"
+      case .statement(let accountID): return "statement:\(accountID):\(day)"
       }
     }
   }
@@ -44,7 +48,8 @@ public struct LedgerUpcoming: Equatable, Sendable {
   public let daysAhead: Int
   /// Overdue days first (oldest first), then today and the days ahead.
   public let days: [Day]
-  /// Income and expense of every listed item, per currency.
+  /// Income and expense of every listed item, per currency. Card statements are left out: what
+  /// they ask for was already spent.
   public let totals: [LedgerBrowseTotal]
   /// Overdue dates older than the look-back window, left out of `days`.
   public let olderOverdueCount: Int
@@ -59,8 +64,8 @@ public struct LedgerUpcoming: Equatable, Sendable {
   ///   - lookBackDays: how far back an overdue rule date is still listed.
   public init(
     rules: [LedgerRecurrenceRule], installmentPlans: [LedgerInstallmentPlan],
-    transactions: [LedgerTransactionSnapshot], today: SourceLocalDate,
-    days: Int = defaultDays, lookBackDays: Int = defaultDays
+    transactions: [LedgerTransactionSnapshot], statements: [LedgerStatementStatus] = [],
+    today: SourceLocalDate, days: Int = defaultDays, lookBackDays: Int = defaultDays
   ) {
     let ahead = max(1, days)
     let end = (try? LedgerSchedule.addingDays(ahead - 1, to: today)) ?? today
@@ -113,6 +118,16 @@ public struct LedgerUpcoming: Equatable, Sendable {
             source: .installment(planID: plan.id, transactionID: transaction.id),
             isOverdue: false))
       }
+    }
+    // One still unpaid from last month is never more than a month old, so it is always listed.
+    for status in statements where !status.isPaid && status.dueOn <= end {
+      guard let amount = try? CurrencyAmount(unitCode: status.unitCode, amount: status.payable)
+      else { continue }
+      items.append(
+        Item(
+          date: status.dueOn, kind: .transfer, amount: amount, accountID: status.accountID,
+          categoryID: nil, source: .statement(accountID: status.accountID),
+          isOverdue: status.isOverdue))
     }
 
     items.sort { lhs, rhs in lhs.date != rhs.date ? lhs.date < rhs.date : lhs.id < rhs.id }
@@ -169,7 +184,7 @@ public struct LedgerUpcoming: Equatable, Sendable {
   private static func totals(_ items: [Item]) -> [LedgerBrowseTotal] {
     var sums: [String: (income: ExactDecimal?, expense: ExactDecimal?)] = [:]
     let zero = try! ExactDecimal("0")
-    for item in items {
+    for item in items where item.kind != .transfer {
       var sum = sums[item.amount.unitCode] ?? (zero, zero)
       // A sum past the exact-decimal limits becomes nil and is shown as unavailable.
       if item.kind == .income {

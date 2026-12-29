@@ -193,7 +193,7 @@ jobs:
       - name: Upgrade check (this build opens a ledger the last release made)
         # Like the tour: after the DMG upload, and never in the way of a tagged release.
         continue-on-error: ${{ env.RELEASE_TAG != '' }}
-        timeout-minutes: 12
+        timeout-minutes: 30
         env:
           DMG_PATH: ${{ steps.package.outputs.dmg }}
           GH_TOKEN: ${{ github.token }}

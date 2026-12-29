@@ -933,31 +933,57 @@ import Testing
   }
 }
 
-@Test func lifecycleRestartFailsClosedAndPreservesUnboundLifecycleTemporaries() throws {
+/// A Mac that loses power, or an app that is killed, leaves whatever it was still writing.
+@Test("an upgrade killed while it was copying starts over", arguments: [1.0, 0.4, 0.0])
+func lifecycleRestartClearsWhatAKilledUpgradeWasWriting(written: Double) throws {
   try withLifecycleDirectory { directory in
     let url = directory.appendingPathComponent("ledger.sqlite")
     _ = try writeV10Ledger(to: url)
     let original = try Data(contentsOf: url)
-    let migrationOracle = directory.appendingPathComponent("migration-oracle.sqlite")
-    try original.write(to: migrationOracle)
-    #expect(chmod(migrationOracle.path, mode_t(S_IRUSR | S_IWUSR)) == 0)
-    _ = try LedgerStoreLifecycle.open(at: migrationOracle)
-    let migrated = try Data(contentsOf: migrationOracle)
-    // Equivalent to a process ending between durable temporary writes and publication.
-    let recoveryTemporary = directory.appendingPathComponent(
-      lifecycleTemporaryPrefix(url, "recovery") + "crashed.tmp")
-    let upgradeTemporary = directory.appendingPathComponent(
-      lifecycleTemporaryPrefix(url, "upgrade") + "crashed.tmp")
-    try original.write(to: recoveryTemporary)
-    try migrated.write(to: upgradeTemporary)
-    #expect(chmod(recoveryTemporary.path, mode_t(S_IRUSR | S_IWUSR)) == 0)
-    #expect(chmod(upgradeTemporary.path, mode_t(S_IRUSR | S_IWUSR)) == 0)
-
-    #expect(throws: LedgerStoreLifecycle.Error.pathChanged) {
-      try LedgerStoreLifecycle.open(at: url)
+    let leftovers = ["recovery", "upgrade", "migration-state"].map {
+      directory.appendingPathComponent(lifecycleTemporaryPrefix(url, $0) + "killed.tmp")
     }
-    #expect(try Data(contentsOf: recoveryTemporary) == original)
-    #expect(try Data(contentsOf: upgradeTemporary) == migrated)
+    for leftover in leftovers {
+      try original.prefix(Int(Double(original.count) * written)).write(to: leftover)
+      #expect(chmod(leftover.path, mode_t(S_IRUSR | S_IWUSR)) == 0)
+    }
+    // Another ledger's file is not this upgrade's to remove.
+    let other = directory.appendingPathComponent(
+      lifecycleTemporaryPrefix(directory.appendingPathComponent("other.sqlite"), "upgrade")
+        + "killed.tmp")
+    try original.write(to: other)
+
+    #expect(try LedgerStoreLifecycle.open(at: url).disposition == .upgraded)
+    // An empty one holds nothing and may stay.
+    for leftover in leftovers {
+      #expect((try? Data(contentsOf: leftover))?.isEmpty ?? true)
+      #expect(written == 0 || !FileManager.default.fileExists(atPath: leftover.path))
+    }
+    #expect(try Data(contentsOf: other) == original)
+    #expect(try Data(contentsOf: LedgerStoreLifecycle.recoveryImageURL(for: url)) == original)
+  }
+}
+
+/// Cancelling at that moment (closing the window, or a disk error) removed the new ledger while
+/// its record stayed.
+@Test func lifecycleRestartForgetsARecordWhoseReplacementIsGone() throws {
+  try withLifecycleDirectory { directory in
+    let url = directory.appendingPathComponent("ledger.sqlite")
+    _ = try writeV10Ledger(to: url)
+    let original = try Data(contentsOf: url)
+    #expect(throws: LedgerStoreLifecycle.Error.self) {
+      try LedgerStoreLifecycle.open(at: url) { phase in
+        if phase == .afterUpgradeStatePublished { throw LifecycleTestError.injected }
+      }
+    }
+    let replacement = try #require(
+      FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        .first { $0.lastPathComponent.hasPrefix(lifecycleTemporaryPrefix(url, "upgrade")) })
+    try FileManager.default.removeItem(at: replacement)
+    #expect(try Data(contentsOf: url) == original)
+
+    #expect(try LedgerStoreLifecycle.open(at: url).disposition == .upgraded)
+    #expect(try Data(contentsOf: LedgerStoreLifecycle.recoveryImageURL(for: url)) == original)
   }
 }
 
@@ -1490,24 +1516,6 @@ import Testing
   }
 }
 
-@Test func lifecycleDoesNotScavengeAnUnauthenticatedNamespacedTemporary() throws {
-  try withLifecycleDirectory { directory in
-    let url = directory.appendingPathComponent("ledger.sqlite")
-    _ = try writeV10Ledger(to: url)
-    let original = try Data(contentsOf: url)
-    let temporary = directory.appendingPathComponent(
-      lifecycleTemporaryPrefix(url, "recovery") + "sentinel.tmp")
-    let sentinel = Data("unrelated-sentinel".utf8)
-    try sentinel.write(to: temporary)
-    #expect(chmod(temporary.path, mode_t(S_IRUSR | S_IWUSR)) == 0)
-    #expect(throws: LedgerStoreLifecycle.Error.pathChanged) {
-      try LedgerStoreLifecycle.open(at: url)
-    }
-    #expect(try Data(contentsOf: url) == original)
-    #expect(try Data(contentsOf: temporary) == sentinel)
-  }
-}
-
 @Test func lifecycleRejectsUnsafeNamespacedTemporaryInsteadOfTreatingItAsAbsent() throws {
   enum Artifact { case mode, symlink }
   for artifact in [Artifact.mode, .symlink] {
@@ -1617,34 +1625,6 @@ import Testing
     #expect(try Data(contentsOf: recovery) == original)
     #expect(try Data(contentsOf: replacement) == replacementBytes)
     #expect(try Data(contentsOf: state) == forgedState)
-  }
-}
-
-@Test func lifecycleRestartPreservesNonemptyUnboundMigrationStateTemporary() throws {
-  try withLifecycleDirectory { directory in
-    let url = directory.appendingPathComponent("ledger.sqlite")
-    _ = try writeV10Ledger(to: url)
-    let original = try Data(contentsOf: url)
-    let nonempty = directory.appendingPathComponent(
-      lifecycleTemporaryPrefix(url, "migration-state") + "sentinel.tmp")
-    let empty = directory.appendingPathComponent(
-      lifecycleTemporaryPrefix(url, "migration-state") + "empty.tmp")
-    let sentinel = Data("unbound migration-state sentinel".utf8)
-    try sentinel.write(to: nonempty)
-    try Data().write(to: empty)
-    #expect(chmod(nonempty.path, mode_t(S_IRUSR | S_IWUSR)) == 0)
-    #expect(chmod(empty.path, mode_t(S_IRUSR | S_IWUSR)) == 0)
-
-    #expect(throws: LedgerStoreLifecycle.Error.pathChanged) {
-      try LedgerStoreLifecycle.open(at: url)
-    }
-    #expect(try Data(contentsOf: url) == original)
-    #expect(try Data(contentsOf: nonempty) == sentinel)
-    #expect(try Data(contentsOf: empty).isEmpty)
-
-    try Data().write(to: nonempty)
-    #expect(try LedgerStoreLifecycle.open(at: url).disposition == .upgraded)
-    #expect(try Data(contentsOf: empty).isEmpty)
   }
 }
 
@@ -2316,13 +2296,19 @@ private func simulateSaveCutOffByACrash(at url: URL) throws -> Int {
       ledgerBytes: UInt64.max / 2, copies: 3, availableBytes: UInt64.max)
   }
   // The ledger's volume holds the replacement, the recovery image unless it exists, and the
-  // scratch migration only when the temporary folder is on the same volume.
+  // scratch migration, written twice, only when the temporary folder is on the same volume.
   #expect(
     LedgerStoreLifecycle.migrationCopiesOnLedgerVolume(
-      recoveryExists: false, scratchSharesVolume: true) == 3)
+      recoveryExists: false, scratchSharesVolume: true) == 4)
   #expect(
     LedgerStoreLifecycle.migrationCopiesOnLedgerVolume(
-      recoveryExists: true, scratchSharesVolume: true) == 2)
+      recoveryExists: true, scratchSharesVolume: true) == 3)
+  // What the person is told is what is asked for, the spare 64 MiB included.
+  let told = LedgerStoreLifecycle.upgradeSpace(ledgerBytes: gib)
+  #expect(told == 4 * gib + 64 * 1_024 * 1_024)
+  try LedgerStoreLifecycle.requireMigrationSpace(ledgerBytes: gib, copies: 4, availableBytes: told)
+  #expect(LedgerStoreLifecycle.writeFailure(ENOSPC) == .insufficientSpace)
+  #expect(LedgerStoreLifecycle.writeFailure(EIO) == .publicationFailed)
   #expect(
     LedgerStoreLifecycle.migrationCopiesOnLedgerVolume(
       recoveryExists: false, scratchSharesVolume: false) == 2)

@@ -154,14 +154,21 @@ struct NativeTransferForm: View {
   @State private var submissionID = UUID().uuidString
   @State private var fields: TransferFields
   @State private var problem: String?
+  private let title: String
 
   init(
-    accounts: [LedgerAccount], categories: [LedgerCategory], intent: LedgerIntentRequest? = nil,
+    title: String = "New transfer", accounts: [LedgerAccount], categories: [LedgerCategory],
+    intent: LedgerIntentRequest? = nil, prefilled: TransferFields? = nil,
     onSave: @escaping (NativeTransferEntry) -> String?
   ) {
+    self.title = title
     self.accounts = accounts
     self.categories = categories
     self.onSave = onSave
+    if let prefilled {
+      _fields = State(initialValue: prefilled)
+      return
+    }
     var fields = TransferFields(day: EntryDateField.today())
     let choices = Self.choices(accounts)
     fields.sourceAccountID = choices.first?.id ?? ""
@@ -196,7 +203,7 @@ struct NativeTransferForm: View {
         .padding(LedgerTheme.Space.xl)
         .frame(width: 480)
       } else {
-        LedgerFormSheet("New transfer", width: 480, problem: problem, save: save) {
+        LedgerFormSheet(title, width: 480, problem: problem, save: save) {
           EntryAccountPicker(
             title: "From account", accounts: choices, selection: $fields.sourceAccountID)
           EntryAccountPicker(

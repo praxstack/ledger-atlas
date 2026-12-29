@@ -1,3 +1,5 @@
+import CSQLite
+import Darwin
 import Foundation
 import LedgerCore
 import Testing
@@ -562,5 +564,107 @@ struct LedgerCategoryMergeTests {
     // A subcategory goes into its own parent.
     try f.app.mergeCategory(child.id, into: f.snacks.id, createdAt: at(41))
     refused(f.food, child, .targetUnavailable)
+  }
+}
+
+@Suite("Upgrading a ledger that was tidied in v1.2.0")
+struct TidiedLedgerUpgradeTests {
+  /// The same rows in a ledger file of format 13, as v1.2.0 keeps them.
+  private func writeV13Copy(of source: URL, to url: URL) throws {
+    var database: OpaquePointer?
+    try #require(sqlite3_open(url.path, &database) == SQLITE_OK)
+    defer { sqlite3_close(database) }
+    func run(_ sql: String) throws {
+      let status = sqlite3_exec(database, sql, nil, nil, nil)
+      try #require(
+        status == SQLITE_OK, Comment(rawValue: String(cString: sqlite3_errmsg(database))))
+    }
+    try run("PRAGMA application_id=\(CanonicalLedgerSchema.applicationID)")
+    try run("ATTACH '\(source.path)' AS new")
+    let objects = CanonicalLedgerSchema.legacyV13Objects
+    // The triggers and indexes come last, because they would refuse rows added one table at a time.
+    for table in objects where table.type == "table" {
+      try run(table.ddl)
+      try run("INSERT INTO main.\(table.name) SELECT * FROM new.\(table.name)")
+    }
+    for object in objects where object.type != "table" { try run(object.ddl) }
+    try run(
+      """
+      UPDATE main.ledger_meta SET value='13' WHERE key='schema_version';
+      UPDATE main.ledger_meta SET value='\(CanonicalLedgerSchema.legacyV13Fingerprint)'
+        WHERE key='schema_fingerprint';
+      DETACH new;
+      """)
+    try #require(chmod(url.path, mode_t(S_IRUSR | S_IWUSR)) == 0)
+  }
+
+  @Test("splits and merged categories come through unchanged and can still be undone and restored")
+  func upgrade() throws {
+    let f = try Tidy()
+    defer { f.done() }
+    let kept = try f.spend(20, "100", f.snacks)
+    try f.split(kept, [("60", f.home), ("40", f.snacks)])
+    let undone = try f.spend(21, "50", f.food)
+    let whole = try f.app.snapshot()
+    try f.split(undone, [("30", f.home), ("20", f.food)], purchase: 91, seed: 200)
+    try f.app.undo(
+      #require(try LedgerEntryChange.between(whole, f.app.snapshot())), createdAt: at(20))
+    let deleted = try f.spend(22, "7", f.snacks)
+    _ = try f.app.tombstoneTransaction(
+      transactionID: deleted.transactionID, expectedCurrentRevisionID: deleted.id,
+      createdAt: at(21))
+    try f.app.mergeCategory(f.snacks.id, into: f.food.id, createdAt: at(22))
+    let later = try f.spend(23, "80", f.food)
+    let unsplit = try f.app.snapshot()
+    try f.split(later, [("50", f.home), ("30", f.food)], purchase: 92, seed: 300)
+    let before = try f.app.snapshot()
+    let change = try #require(try LedgerEntryChange.between(unsplit, before))
+    let purchases = try f.app.splitPurchases()
+    let spent = try f.spent()
+
+    let url = f.directory.appendingPathComponent("v13.sqlite")
+    try writeV13Copy(of: f.directory.appendingPathComponent("ledger.sqlite"), to: url)
+    #expect(try LedgerStoreLifecycle.inspect(at: url) == .upgradeRequired)
+    let opened = try LedgerStoreLifecycle.open(at: url)
+    #expect(opened.disposition == .upgraded)
+    let app = LedgerApplication(store: opened.store)
+    func snapshot(_ id: String) throws -> LedgerTransactionSnapshot {
+      try #require(try app.snapshot().transactions.first { $0.id == id })
+    }
+
+    let after = try app.snapshot()
+    #expect(after.transactions == before.transactions)
+    #expect(after.categories == before.categories)
+    #expect(try app.splitPurchases() == purchases)
+    #expect(purchases.count == 2)
+    #expect(try app.report(unitCode: "INR").rows.first { $0.id == "expense" }?.amountLiteral == spent)
+
+    // A package of it brings the same ledger back, and its merged category stays merged.
+    let package = try app.exportPackage()
+    let copy = LedgerApplication(
+      store: try LedgerStoreLifecycle.create(
+        at: f.directory.appendingPathComponent("copy.sqlite")
+      ).store)
+    try copy.importPackage(manifest: package.manifest, payload: package.payload)
+    #expect(try copy.checksum() == app.checksum())
+    #expect(try copy.snapshot().transactions == after.transactions)
+    #expect(try copy.snapshot().categories.filter(\.isMergedAway).map(\.id) == [f.snacks.id])
+    try copy.reopenTransactions([deleted.transactionID], createdAt: at(31))
+    #expect(
+      try copy.snapshot().transactions.first { $0.id == deleted.transactionID }?.currentRevision
+        .draft.categoryID == f.food.id)
+
+    // A split made before the upgrade can be undone after it.
+    try app.undo(change, createdAt: at(30))
+    #expect(try app.splitPurchases().count == 1)
+    #expect(
+      try snapshot(later.transactionID).currentRevision.draft.effects
+        == unsplit.transactions.first { $0.id == later.transactionID }?.currentRevision.draft
+        .effects)
+    // An entry of the merged category comes back where the rest went.
+    try app.reopenTransactions([deleted.transactionID], createdAt: at(31))
+    let restored = try snapshot(deleted.transactionID).currentRevision
+    #expect(restored.lifecycle == .active && restored.draft.categoryID == f.food.id)
+    #expect(try LedgerStoreLifecycle.inspect(at: url) == .current)
   }
 }

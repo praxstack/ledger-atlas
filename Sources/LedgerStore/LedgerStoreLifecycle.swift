@@ -59,6 +59,9 @@ public enum LedgerStoreLifecycle {
     case receiptKeyMismatch
     /// The disk hasn't room for the files an upgrade writes. Nothing was changed (#180).
     case insufficientSpace
+    /// The ledger was made by an earlier version, and the caller didn't allow an upgrade. Nothing
+    /// was upgraded.
+    case upgradeNotAllowed
     /// The disk filled up while the ledger was being opened.
     case storageFull
     /// Reading or writing the disk failed. The code is SQLite's extended result code.
@@ -123,6 +126,34 @@ public enum LedgerStoreLifecycle {
     return result
   }
 
+  /// The size in bytes of a ledger that `open` would upgrade, or nil when it wouldn't or the file
+  /// can't be read. Only the file's own version is looked at, so this is quick for a ledger of
+  /// any size. The files beside it are not judged: `open` repairs a leftover journal and then
+  /// upgrades, so that ledger counts too. It is for telling the person beforehand; `open` makes
+  /// every check, and `allowingUpgrade` holds it to the answer.
+  public static func sizeIfUpgradeNeeded(at url: URL) -> UInt64? {
+    let descriptor = Darwin.open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+    guard descriptor >= 0 else { return nil }
+    defer { Darwin.close(descriptor) }
+    guard let value = try? identity(of: descriptor), safeFile(value),
+      let database = try? openReadOnlyDatabase(descriptor)
+    else { return nil }
+    defer { sqlite3_close(database) }
+    guard let release = legacyRelease(of: database),
+      CanonicalLedgerSchema.lifecycleUpgradePath(from: release) != nil
+    else { return nil }
+    return UInt64(max(value.st_size, 0))
+  }
+
+  /// The free space an upgrade of a ledger this size asks for at most: the recovery copy, the
+  /// finished replacement, and the scratch copy that is packed and compared with it before the
+  /// swap. Packing writes the scratch copy out twice.
+  public static func upgradeSpace(ledgerBytes: UInt64) -> UInt64 {
+    ledgerBytes.multipliedReportingOverflow(
+      by: migrationCopiesOnLedgerVolume(recoveryExists: false, scratchSharesVolume: true)
+    ).partialValue &+ migrationSpaceMargin
+  }
+
   public static func create(at url: URL) throws -> Result {
     try create(at: url, testing: nil)
   }
@@ -132,17 +163,20 @@ public enum LedgerStoreLifecycle {
     { throw Error.interrupted }
   }
 
-  public static func open(at url: URL) throws -> Result {
-    try open(at: url, testing: nil)
+  /// With `allowingUpgrade` false, a ledger that needs one is refused with `upgradeNotAllowed`,
+  /// so nobody's ledger is upgraded without being asked, whatever `sizeIfUpgradeNeeded` saw.
+  public static func open(at url: URL, allowingUpgrade: Bool = true) throws -> Result {
+    try open(at: url, testing: nil, allowingUpgrade: allowingUpgrade)
   }
 
   /// `verifiedFiles` lets a test use its own stamps instead of the process-wide ones.
   package static func open(
-    at url: URL, testing hook: TestHook?,
+    at url: URL, testing hook: TestHook?, allowingUpgrade: Bool = true,
     verifiedFiles: CanonicalLedgerHealth.VerifiedImportGraphs = CanonicalLedgerHealth.verifiedFiles
   ) throws -> Result {
     do {
-      return try openImpl(at: url, hook: hook, verifiedFiles: verifiedFiles)
+      return try openImpl(
+        at: url, hook: hook, allowingUpgrade: allowingUpgrade, verifiedFiles: verifiedFiles)
     } catch let error as Error { throw error } catch { throw Error.interrupted }
   }
 
@@ -305,7 +339,8 @@ public enum LedgerStoreLifecycle {
   }
 
   private static func openImpl(
-    at url: URL, hook: TestHook?, verifiedFiles: CanonicalLedgerHealth.VerifiedImportGraphs
+    at url: URL, hook: TestHook?, allowingUpgrade: Bool,
+    verifiedFiles: CanonicalLedgerHealth.VerifiedImportGraphs
   ) throws -> Result {
     let destination = try Destination(url)
     defer { Darwin.close(destination.parentDescriptor) }
@@ -340,6 +375,11 @@ public enum LedgerStoreLifecycle {
     // the store keeps. Checking it here as well doubled the time to open a large ledger.
     switch try inspect(source, trustKey: trustKey, checkingCurrent: false) {
     case .current:
+      // Finishing an interrupted upgrade checks the receipts, so a missing key is said as such
+      // and not as a damaged ledger.
+      if allowsUpgradeTransitionCompanions {
+        try requireReceiptKey(trustKey, for: source.descriptor)
+      }
       let recovered = try reconcilePublishedUpgrade(source, at: url, lease: lease, hook: hook)
       try lease.requireBound(destination)
       try requirePath(url, matches: source.identity)
@@ -368,10 +408,23 @@ public enum LedgerStoreLifecycle {
         store: store, disposition: .opened, recoveryImageURL: recovered?.url,
         createdIdentity: nil, rolledBackInterruptedSave: repair == .rolledBackInterruptedSave)
     case .upgradeRequired:
+      guard allowingUpgrade else { throw Error.upgradeNotAllowed }
       try invoke(hook, .afterSourceAuthenticated)
       try requirePath(url, matches: source.identity)
-      try requireSourceCompanionsStillSafe(source, at: url)
       try requireLegacyMigrationSupported(source.descriptor)
+      try requireReceiptKey(trustKey, for: source.descriptor)
+      // Before the journal is checked: right after the swap it still names the older ledger, which
+      // finishing that upgrade puts right.
+      if allowsUpgradeTransitionCompanions, try isPublishedReplacement(source, at: url) {
+        // An earlier version of the app put this ledger in place and was stopped before it had
+        // tidied up. Do that first, then open it again: only this upgrade is left then.
+        _ = try reconcilePublishedUpgrade(
+          source, at: url, lease: lease, hook: hook, madeByThisVersion: false)
+        lease.release()
+        return try openImpl(
+          at: url, hook: hook, allowingUpgrade: allowingUpgrade, verifiedFiles: verifiedFiles)
+      }
+      try requireSourceCompanionsStillSafe(source, at: url)
       try clearUnpublishedUpgradeState(source, at: url, lease: lease, hook: hook)
       var upgraded = try upgrade(source, at: url, lease: lease, hook: hook)
       upgraded.rolledBackInterruptedSave = repair == .rolledBackInterruptedSave
@@ -386,8 +439,9 @@ public enum LedgerStoreLifecycle {
     defer { Darwin.close(destination.parentDescriptor) }
     let recoveryURL = recoveryImageURL(for: url)
     let recoveryLeaf = recoveryURL.lastPathComponent
-    // The recovery image, the scratch migration and the replacement: three copies at most. An
-    // upgrade resumed after its recovery image was published reuses that image (it is
+    // The recovery image, the replacement and the scratch migration, which packing writes twice:
+    // four copies at most, just before the swap, when the scratch is made again to check the
+    // replacement. An upgrade resumed after its recovery image was published reuses that image (it is
     // validated below). The scratch copy counts here only when the temporary folder is on the
     // ledger's volume; otherwise its own volume is checked when it is made. Scratch copies a
     // killed upgrade left behind go first, so their space counts.
@@ -1046,8 +1100,24 @@ public enum LedgerStoreLifecycle {
     return try encoder.encode(state)
   }
 
+  /// Whether the active upgrade record says that this file is the finished ledger it put in place.
+  private static func isPublishedReplacement(_ file: PinnedFile, at url: URL) throws -> Bool {
+    let destination = try Destination(url)
+    defer { Darwin.close(destination.parentDescriptor) }
+    let stateURL = upgradeStateURL(for: url)
+    let (state, record) = try openUpgradeState(
+      at: stateURL, leaf: stateURL.lastPathComponent,
+      parentDescriptor: destination.parentDescriptor, namespace: destination.namespace)
+    Darwin.close(state.descriptor)
+    return UInt64(file.identity.st_dev) == record.replacementDevice
+      && UInt64(file.identity.st_ino) == record.replacementInode
+  }
+
+  /// `madeByThisVersion` is false for a ledger an earlier version upgraded to its own format.
+  /// That can't be made again here to compare, so the digest in the record vouches for it.
   private static func reconcilePublishedUpgrade(
-    _ current: PinnedFile, at url: URL, lease: LifecycleLease, hook: TestHook?
+    _ current: PinnedFile, at url: URL, lease: LifecycleLease, hook: TestHook?,
+    madeByThisVersion: Bool = true
   ) throws -> ReconciledRecovery? {
     let stateURL = upgradeStateURL(for: url)
     let stateLeaf = stateURL.lastPathComponent
@@ -1089,9 +1159,11 @@ public enum LedgerStoreLifecycle {
       record, destination: destination, recovery: recovery)
     defer { Darwin.close(displaced.descriptor) }
     try requirePinnedFileStillSafe(current, parentDescriptor: destination.parentDescriptor)
-    let expected = try migratedImage(from: recovery.descriptor, at: url)
-    guard try expected.digest() == current.contentDigest else {
-      throw Error.pathChanged
+    if madeByThisVersion {
+      let expected = try migratedImage(from: recovery.descriptor, at: url)
+      guard try expected.digest() == current.contentDigest else {
+        throw Error.pathChanged
+      }
     }
     try reconcilePublishedUpgradeCompanions(
       current: current, displaced: displaced, at: url, destination: destination, lease: lease)
@@ -1220,6 +1292,16 @@ public enum LedgerStoreLifecycle {
     guard try digest(source.descriptor) == record.recoveryDigest,
       try digest(recovery.descriptor) == record.recoveryDigest
     else { throw Error.pathChanged }
+    // An upgrade cancelled right after it wrote its record removes its unfinished ledger, and the
+    // record is all that is left. The ledger and its copy were checked above.
+    guard entryExists(record.replacementLeaf, in: destination.parentDescriptor) else {
+      try requireStateBound(state, destination: destination)
+      try requireSourceCompanionsStillSafe(source, at: url)
+      try removeUpgradeState(state, destination: destination, lease: lease)
+      try lease.requireBound(destination)
+      try scavengeOrphanedTemporaries(in: destination, authenticatingAgainst: source)
+      return
+    }
     let replacement = try openPinnedLeaf(
       record.replacementLeaf, parentDescriptor: destination.parentDescriptor, writable: true)
     defer { Darwin.close(replacement.descriptor) }
@@ -1245,11 +1327,13 @@ public enum LedgerStoreLifecycle {
       try scavengeOrphanedTemporaries(in: destination, authenticatingAgainst: source)
       return
     }
-    guard
+    // An earlier version of the app leaves a ledger in its own, now older, format.
+    let madeByThisVersion =
       try inspect(
-        replacement, trustKey: try LedgerReceiptTrust.key(for: url, create: false)) == .current,
-      try digest(replacement.descriptor) == record.currentDigest
-    else { throw Error.pathChanged }
+        replacement, trustKey: try LedgerReceiptTrust.key(for: url, create: false)) == .current
+    guard try digest(replacement.descriptor) == record.currentDigest else {
+      throw Error.pathChanged
+    }
     try requirePath(url, matches: source.identity)
     try requirePinnedFileStillSafe(
       recovery, leaf: recoveryURL.lastPathComponent,
@@ -1257,9 +1341,11 @@ public enum LedgerStoreLifecycle {
     try requirePinnedFileStillSafe(
       replacement, leaf: record.replacementLeaf,
       parentDescriptor: destination.parentDescriptor)
-    let expected = try migratedImage(from: source.descriptor, at: url)
-    guard try expected.digest() == replacement.contentDigest else {
-      throw Error.pathChanged
+    if madeByThisVersion {
+      let expected = try migratedImage(from: source.descriptor, at: url)
+      guard try expected.digest() == replacement.contentDigest else {
+        throw Error.pathChanged
+      }
     }
     try requirePath(url, matches: source.identity)
     try requirePinnedFileStillSafe(
@@ -1568,9 +1654,9 @@ public enum LedgerStoreLifecycle {
         }),
         leaf.hasSuffix(".tmp")
       else { continue }
-      // A namespaced temporary has no authenticated owner once its lifecycle state is
-      // absent/inactive.  Even a byte-identical file could belong to another operation.
-      // Inspect only; nonempty bytes are never truncated or otherwise repurposed here.
+      // What a killed upgrade was still writing. Nothing was put in place of the ledger (there is
+      // no active record), the ledger has just passed its check, and the lease shows that no
+      // other upgrade of it is running, so these bytes are only an unfinished copy of it.
       let temporary = try openPinnedLeaf(
         leaf, parentDescriptor: destination.parentDescriptor)
       defer { Darwin.close(temporary.descriptor) }
@@ -1579,7 +1665,11 @@ public enum LedgerStoreLifecycle {
         temporary.descriptor, expectedIdentity: temporary.identity,
         expectedDigest: temporary.contentDigest, leaf: leaf,
         parentDescriptor: destination.parentDescriptor)
-      if value.st_size > 0 { throw Error.pathChanged }
+      if value.st_size > 0 {
+        try requirePinnedFileBinding(
+          temporary, leaf: leaf, parentDescriptor: destination.parentDescriptor)
+        guard unlinkat(destination.parentDescriptor, leaf, 0) == 0 else { throw Error.pathChanged }
+      }
     }
   }
 
@@ -1625,7 +1715,8 @@ public enum LedgerStoreLifecycle {
     let database = try openReadOnlyDatabase(source.descriptor)
     defer { sqlite3_close(database) }
     do {
-      return try inspect(database, trustKey: trustKey, checkingCurrent: checkingCurrent)
+      return try inspect(
+        database, of: source.descriptor, trustKey: trustKey, checkingCurrent: checkingCurrent)
     } catch let error as Error where error == .invalidStore {
       // The checks only see a query that returned nothing, so a locked file or a failing disk
       // would read as a damaged ledger without SQLite's own code.
@@ -1634,7 +1725,7 @@ public enum LedgerStoreLifecycle {
   }
 
   private static func inspect(
-    _ database: OpaquePointer, trustKey: Data?, checkingCurrent: Bool
+    _ database: OpaquePointer, of descriptor: Int32, trustKey: Data?, checkingCurrent: Bool
   ) throws -> Inspection {
     let version = scalarText(database, "SELECT value FROM ledger_meta WHERE key='schema_version'")
     let fingerprint = scalarText(
@@ -1643,7 +1734,9 @@ public enum LedgerStoreLifecycle {
       fingerprint == CanonicalLedgerSchema.fingerprint
     {
       if checkingCurrent {
-        try validateDatabase(database, as: .current, trustKey: trustKey)
+        try checkingContentsOnce(of: descriptor, as: .current, trustKey: trustKey) {
+          try validateDatabase(database, as: .current, trustKey: trustKey)
+        }
       } else {
         try validateHeader(database, as: CanonicalLedgerSchema.currentRelease)
       }
@@ -1657,7 +1750,9 @@ public enum LedgerStoreLifecycle {
     {
       // Validate only the cheap legacy metadata here. The migration itself runs on disk and
       // checks for room when it starts (#180).
-      try validateDatabase(database, as: .legacy)
+      try checkingContentsOnce(of: descriptor, as: .legacy, trustKey: nil) {
+        try validateDatabase(database, as: .legacy)
+      }
       return .upgradeRequired
     }
     if scalarInt(database, "PRAGMA application_id") == Int(CanonicalLedgerSchema.applicationID),
@@ -1675,9 +1770,29 @@ public enum LedgerStoreLifecycle {
 
   private static func validate(_ descriptor: Int32, as schema: Schema, trustKey: Data? = nil) throws
   {
-    let database = try openReadOnlyDatabase(descriptor)
-    defer { sqlite3_close(database) }
-    try validateDatabase(database, as: schema, trustKey: trustKey)
+    try checkingContentsOnce(of: descriptor, as: schema, trustKey: trustKey) {
+      let database = try openReadOnlyDatabase(descriptor)
+      defer { sqlite3_close(database) }
+      try validateDatabase(database, as: schema, trustKey: trustKey)
+    }
+  }
+
+  /// Contents that already passed the full check, as the schema, the key and the SHA-256 of every
+  /// byte. An upgrade reads the same ledger many times to prove that nothing changed, and a check
+  /// of a large one takes most of a minute. The check reads nothing but the bytes and the key, so
+  /// the same bytes pass it again. Kept in memory only, and only passes are kept.
+  private static let checkedContents = CanonicalLedgerHealth.VerifiedImportGraphs(defaults: nil)
+
+  /// Runs `check` unless these exact bytes passed it before in this run of the app. The bytes are
+  /// digested again afterwards, so a file that changed during its check is never remembered.
+  private static func checkingContentsOnce(
+    of descriptor: Int32, as schema: Schema, trustKey: Data?, _ check: () throws -> Void
+  ) throws {
+    let key = trustKey.map { CanonicalReceiptDigest.hex(SHA256.hash(data: $0)) } ?? "no key"
+    let stamp = "\(schema)/\(key)/\(try digest(descriptor))"
+    if checkedContents.contains(stamp) { return }
+    try check()
+    if stamp == "\(schema)/\(key)/\(try digest(descriptor))" { checkedContents.insert(stamp) }
   }
 
   private static func validateDatabase(
@@ -1759,11 +1874,12 @@ public enum LedgerStoreLifecycle {
   /// many files the size of the ledger the step writes.
   /// Ledger-sized copies an upgrade writes to the ledger's own volume: the replacement, the
   /// recovery image unless it already exists, and the scratch migration when the temporary
-  /// folder shares the volume.
+  /// folder shares the volume. The scratch counts twice, for the packing at its end: every
+  /// upgrade to this version passes through a step that packs.
   package static func migrationCopiesOnLedgerVolume(
     recoveryExists: Bool, scratchSharesVolume: Bool
   ) -> UInt64 {
-    1 + (recoveryExists ? 0 : 1) + (scratchSharesVolume ? 1 : 0)
+    1 + (recoveryExists ? 0 : 1) + (scratchSharesVolume ? 2 : 0)
   }
 
   /// Whether the folder at `path` is on the volume of the file open at `descriptor`. When
@@ -1889,10 +2005,12 @@ public enum LedgerStoreLifecycle {
 
   /// Builds the migrated ledger from the legacy ledger open at `descriptor`. The same input
   /// always gives the same bytes, which the upgrade's restart checks rely on.
-  private static func migratedImage(from descriptor: Int32, at _: URL) throws -> MigratedImage {
+  private static func migratedImage(from descriptor: Int32, at url: URL) throws -> MigratedImage {
     let source = try openReadOnlyDatabase(descriptor)
     defer { sqlite3_close(source) }
-    try validateDatabase(source, as: .legacy)
+    try checkingContentsOnce(of: descriptor, as: .legacy, trustKey: nil) {
+      try validateDatabase(source, as: .legacy)
+    }
     guard let release = legacyRelease(of: source),
       let path = CanonicalLedgerSchema.lifecycleUpgradePath(from: release)
     else { throw Error.unsupportedStore }
@@ -1923,7 +2041,9 @@ public enum LedgerStoreLifecycle {
       }
     }
     guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw Error.invalidStore }
-    try requireMigrationSpace(of: descriptor, copies: 1, onVolumeOf: lock)
+    // Packing the finished copy writes it out once more.
+    let packs = path.contains(where: \.freesPages)
+    try requireMigrationSpace(of: descriptor, copies: packs ? 2 : 1, onVolumeOf: lock)
 
     var destination: OpaquePointer?
     guard
@@ -1973,7 +2093,10 @@ public enum LedgerStoreLifecycle {
         _ = execute(destination, "ROLLBACK")
         throw full ? Error.insufficientSpace : error
       }
-      try validateDatabase(destination, as: .current)
+      if packs, !execute(destination, "VACUUM") {
+        throw sqlite3_errcode(destination) == SQLITE_FULL
+          ? Error.insufficientSpace : Error.invalidStore
+      }
     }
 
     let image = Darwin.open(scratch, O_RDWR | O_CLOEXEC | O_NOFOLLOW)
@@ -1983,6 +2106,15 @@ public enum LedgerStoreLifecycle {
     else {
       Darwin.close(image)
       throw Error.invalidStore
+    }
+    do {
+      // The key an imported ledger's receipts were signed with is what proves them; without it the
+      // finished copy of a sound ledger would be refused.
+      try validate(
+        image, as: .current, trustKey: try LedgerReceiptTrust.key(for: url, create: false))
+    } catch {
+      Darwin.close(image)
+      throw error
     }
     built = true
     return MigratedImage(descriptor: image, directory: directory, path: scratch, lock: lock)
@@ -2035,7 +2167,17 @@ public enum LedgerStoreLifecycle {
         else { throw Error.invalidStore }
       }
       guard execute(destination, "COMMIT") else { throw Error.invalidStore }
-      return try serialized(destination)
+      guard path.contains(where: \.freesPages) else { return try serialized(destination) }
+      // Packing in memory clears the commit counts that `matchInMemoryHeader` copies from the
+      // source. No build packed in memory, so there is nothing to agree with there.
+      guard execute(destination, "VACUUM") else { throw Error.invalidStore }
+      var image = try serialized(destination)
+      var original = [UInt8](repeating: 0, count: 100)
+      guard pread(descriptor, &original, 100, 0) == 100, image.count >= 100 else {
+        throw Error.invalidStore
+      }
+      for range in [24..<28, 92..<100] { image.replaceSubrange(range, with: original[range]) }
+      return image
     }
   #endif
 
@@ -2060,6 +2202,19 @@ public enum LedgerStoreLifecycle {
     defer { sqlite3_close(database) }
     guard let release = legacyRelease(of: database) else { throw Error.invalidStore }
     try requireMigrationSupported(database, from: release)
+  }
+
+  /// The upgraded ledger is only published once its receipts verify, so a key that is missing or
+  /// belongs to another ledger is said now, before a large ledger is copied and migrated.
+  private static func requireReceiptKey(_ key: Data?, for descriptor: Int32) throws {
+    let database = try openReadOnlyDatabase(descriptor)
+    defer { sqlite3_close(database) }
+    switch LedgerReceiptTrust.fit(of: key, on: database) {
+    case .missing: throw Error.receiptKeyMissing
+    case .wrong: throw Error.receiptKeyMismatch
+    // A release from before signatures has none to read.
+    case .notNeeded, .right, nil: break
+    }
   }
 
   /// A release without receipt trust anchors has no external authenticator for the semantic
@@ -2473,7 +2628,9 @@ public enum LedgerStoreLifecycle {
   }
 
   private static func invoke(_ hook: TestHook?, _ phase: TestPhase) throws {
-    do { try hook?(phase) } catch { throw Error.interrupted }
+    do { try hook?(phase) } catch let error as Error { throw error } catch {
+      throw Error.interrupted
+    }
   }
 
   private static func requireNoCompanions(at url: URL) throws {
@@ -2737,6 +2894,8 @@ public enum LedgerStoreLifecycle {
       return try operation()
     } catch let error as Error {
       if case .publicationCompleted = error { throw error }
+      // The ledger is still as it was, and only this reason says what to do about it.
+      if phase == .recoveryPublished, error == .insufficientSpace { throw error }
       throw Error.publicationCompleted(
         phase: phase, recoveryImageExists: recoveryImageExists())
     } catch {
@@ -2804,7 +2963,7 @@ public enum LedgerStoreLifecycle {
       while offset < bytes.count {
         let count = Darwin.write(
           temporary.descriptor, base.advanced(by: offset), bytes.count - offset)
-        guard count > 0 else { throw Error.publicationFailed }
+        guard count > 0 else { throw writeFailure(errno) }
         offset += count
         temporary.recordAuthoredBytes(count)
       }
@@ -2814,6 +2973,11 @@ public enum LedgerStoreLifecycle {
     }
     try afterFsync?()
     try temporary.recordAuthoredState()
+  }
+
+  /// A disk that filled up while a copy was written is said as such.
+  package static func writeFailure(_ code: Int32) -> Error {
+    code == ENOSPC || code == EDQUOT ? .insufficientSpace : .publicationFailed
   }
 
   private static func copy(_ source: Int32, to temporary: TemporaryFile) throws {
@@ -2839,15 +3003,14 @@ public enum LedgerStoreLifecycle {
           Darwin.write(
             temporary.descriptor, $0.baseAddress!.advanced(by: written), count - written)
         }
-        guard result > 0 else { throw Error.publicationFailed }
+        guard result > 0 else { throw writeFailure(errno) }
         written += result
         temporary.recordAuthoredBytes(result)
       }
       offset += off_t(count)
     }
-    guard fsync(temporary.descriptor) == 0,
-      safeFile(try identity(of: temporary.descriptor))
-    else {
+    guard fsync(temporary.descriptor) == 0 else { throw writeFailure(errno) }
+    guard safeFile(try identity(of: temporary.descriptor)) else {
       throw Error.publicationFailed
     }
     try temporary.recordAuthoredState()

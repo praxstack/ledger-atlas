@@ -483,6 +483,37 @@ package enum LedgerReceiptTrust {
     return hex(Array(signature))
   }
 
+  /// What `key` is to a ledger's import receipts.
+  package enum KeyFit: Equatable { case notNeeded, missing, wrong, right }
+
+  /// Reads the receipts' signatures and nothing else, so it also answers for a ledger saved by an
+  /// earlier version, whose tables the full checks don't know, and answers at once however large
+  /// the ledger is. Nil when the signatures can't be read.
+  package static func fit(of key: Data?, on database: OpaquePointer) -> KeyFit? {
+    var statement: OpaquePointer?
+    defer { sqlite3_finalize(statement) }
+    guard
+      sqlite3_prepare_v2(
+        database,
+        "SELECT a.algorithm, a.signature, a.idempotency_key, r.reconciliation_hash FROM ledger_receipt_trust_anchor a JOIN import_receipt r ON r.idempotency_key=a.idempotency_key",
+        -1, &statement, nil) == SQLITE_OK
+    else { return nil }
+    var fit = KeyFit.notNeeded
+    while true {
+      let step = sqlite3_step(statement)
+      if step == SQLITE_DONE { return fit }
+      guard step == SQLITE_ROW else { return nil }
+      let row = (0..<4).map { column in
+        sqlite3_column_text(statement, Int32(column)).map { String(cString: $0) } ?? ""
+      }
+      guard let key else { return .missing }
+      guard row[0] == algorithm,
+        verifies(key: key, signature: row[1], receiptID: row[2], integrityHash: row[3])
+      else { return .wrong }
+      fit = .right
+    }
+  }
+
   package static func verifies(
     key: Data, signature: String, receiptID: String, integrityHash: String
   ) -> Bool {

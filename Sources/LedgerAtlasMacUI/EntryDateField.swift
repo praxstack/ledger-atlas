@@ -23,7 +23,7 @@ struct EntryDateField: View {
       displayedComponents: .date)
   }
 
-  static func today() -> SourceLocalDate { LedgerPeriodRule.today(in: .current) }
+  nonisolated static func today() -> SourceLocalDate { LedgerPeriodRule.today(in: .current) }
 
   /// Noon, so a day whose midnight the clocks skip still shows as itself.
   static func pickerDate(for day: SourceLocalDate, in timeZone: TimeZone = .current) -> Date {

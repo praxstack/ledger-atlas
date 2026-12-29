@@ -1,7 +1,10 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import LedgerCore
 import LedgerStore
 import Testing
+import UniformTypeIdentifiers
 
 @testable import LedgerAtlasMacUI
 
@@ -210,39 +213,75 @@ private func withDirectory(
 }
 
 @MainActor
-@Test func ledgersWithReceiptsRefusePackagesAndMergesWithAClearReason() async throws {
+@Test func receiptsTravelInPackagesAndMerges() async throws {
   try await withDirectory { directory in
-    let ledgerURL = directory.appendingPathComponent("ledger.sqlite")
-    let journey = try await editableLedger(at: ledgerURL)
+    let journey = try await editableLedger(at: directory.appendingPathComponent("ledger.sqlite"))
     let image = directory.appendingPathComponent("picked.png")
     try png.write(to: image)
-    _ = try journey.addReceipt(from: image, createdAt: UTCInstant(epochMilliseconds: 1))
+    let receipt = try journey.addReceipt(from: image, createdAt: UTCInstant(epochMilliseconds: 1))
+    #expect(try #require(journey.rows(for: .backupRestore).last).detail == "Ready to export")
 
     let package = directory.appendingPathComponent("out.ledgerpackage")
-    #expect(throws: ReceiptAttachmentError.receiptsCannotTravelInPackages) {
-      try journey.exportPortablePackage(to: package)
-    }
-    #expect(!FileManager.default.fileExists(atPath: package.path))
-    // Backup & Restore shows this as a portable-package limit, not a failed integrity check.
-    let exportRow = try #require(journey.rows(for: .backupRestore).last)
-    #expect(exportRow.id == "manifest-limit")
-    #expect(exportRow.detail == "Has receipts · use Save 1:1 backup")
-    #expect(
-      LedgerJourney.packageExportFailureMessage(
-        for: ReceiptAttachmentError.receiptsCannotTravelInPackages
-      ).contains("can't carry receipts"))
-
-    // A backup holding receipts can't be read in as a merge source either.
-    let backup = directory.appendingPathComponent("backup.sqlite")
-    try journey.backupCanonicalLedger(to: backup)
-    #expect(throws: ReceiptAttachmentError.receiptsCannotTravelInPackages) {
-      _ = try LedgerJourney.incomingPackage(from: backup)
-    }
-    #expect(
-      LedgerJourney.mergeFailureMessage(for: ReceiptAttachmentError.receiptsCannotTravelInPackages)
-        .contains("holds receipts"))
+    try journey.exportPortablePackage(to: package)
+    let restored = directory.appendingPathComponent("restored.sqlite")
+    let incoming = try LedgerJourney.incomingPackage(from: package)
+    let other = try await editableLedger(at: directory.appendingPathComponent("other.sqlite"))
+    _ = try other.mergeIntoNewLedger(incoming, at: restored)
+    #expect(try other.receiptAttachments().map(\.id) == [receipt.id])
+    #expect(try other.receiptBytes(receipt.id) == png)
     #expect(LedgerAtlasRootView.resetExplanation.contains("receipts"))
+    #expect(
+      LedgerJourney.packageExportFailureMessage(for: LedgerApplication.Error.packageTooLarge)
+        .contains("receipts"))
   }
+}
+
+/// Where a photo was taken is taken out before it is kept (#120); the picture stays the same.
+@Test func aPhotoLosesItsLocationAndKeepsItsPicture() throws {
+  let photo = try photo(.jpeg, at: (28.61, 77.20))
+  #expect(ReceiptFiles.hasLocation(photo))
+  let kept = ReceiptFiles.withoutLocation(photo)
+  #expect(!ReceiptFiles.hasLocation(kept))
+  #expect(try pixels(of: kept) == pixels(of: photo))
+  // A file with no location is kept byte for byte.
+  #expect(ReceiptFiles.withoutLocation(kept) == kept)
+  #expect(ReceiptFiles.withoutLocation(png) == png)
+}
+
+/// The app says so when a kind of file can't be changed, so an unchanged file must still show
+/// its location.
+@Test func aPhotoThatCannotBeChangedIsKeptWhole() throws {
+  let photo = try photo(.heic, at: (28.61, 77.20))
+  let kept = ReceiptFiles.withoutLocation(photo)
+  #expect(kept == photo || !ReceiptFiles.hasLocation(kept))
+}
+
+private func photo(_ type: UTType, at place: (latitude: Double, longitude: Double)) throws -> Data {
+  let context = try #require(
+    CGContext(
+      data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+  context.setFillColor(red: 0.2, green: 0.5, blue: 0.8, alpha: 1)
+  context.fill(CGRect(x: 0, y: 0, width: 9, height: 16))
+  let output = NSMutableData()
+  let destination = try #require(
+    CGImageDestinationCreateWithData(output, type.identifier as CFString, 1, nil))
+  let location: [CFString: Any] = [
+    kCGImagePropertyGPSLatitude: place.latitude, kCGImagePropertyGPSLatitudeRef: "N",
+    kCGImagePropertyGPSLongitude: place.longitude, kCGImagePropertyGPSLongitudeRef: "E",
+  ]
+  CGImageDestinationAddImage(
+    destination, try #require(context.makeImage()),
+    [kCGImagePropertyGPSDictionary: location] as CFDictionary)
+  try #require(CGImageDestinationFinalize(destination))
+  return output as Data
+}
+
+private func pixels(of data: Data) throws -> Data {
+  let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+  let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+  return try #require(image.dataProvider?.data) as Data
 }
 
 @Test func linkSearchReturnsAtMostTwentyMatchesAndNothingForAnEmptySearch() {

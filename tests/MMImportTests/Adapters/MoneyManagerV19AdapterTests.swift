@@ -485,7 +485,8 @@ struct MoneyManagerV19AdapterTests {
 
   @Test("oversized persisted payloads fail before canonical state can advance")
   func oversizedPersistedPayloadsFailBoundedly() throws {
-    for (index, table) in ["sidecar_reference", "receipt_preservation_payload"].enumerated() {
+    let tables = [("sidecar_reference", "sidecar_id"), ("receipt_preservation_payload", "payload_id")]
+    for (index, (table, key)) in tables.enumerated() {
       let staged = try makeAuthenticatedStage(artifactIdentifier: 30 + index)
       let unrelatedStage = try makeAuthenticatedStage(
         artifactIdentifier: 40 + index, transactionUID: "synthetic-oversize-unrelated-\(index)")
@@ -510,7 +511,7 @@ struct MoneyManagerV19AdapterTests {
         // SQLite's zero-blob stores the requested logical size without constructing a Swift Data.
         try executeAdapterTestSQL(
           database,
-          "UPDATE \(table) SET payload=zeroblob(\(CanonicalCommitDigest.maximumSidecarBytes + 1)) WHERE rowid=(SELECT rowid FROM \(table) LIMIT 1)"
+          "UPDATE \(table) SET payload=zeroblob(\(CanonicalCommitDigest.maximumSidecarBytes + 1)) WHERE \(key)=(SELECT \(key) FROM \(table) LIMIT 1)"
         )
       }
       let countsBefore = try canonicalTableCounts(canonical)

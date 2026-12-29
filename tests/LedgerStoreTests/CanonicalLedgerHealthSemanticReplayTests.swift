@@ -279,6 +279,243 @@ func wrongStoredKeyIsReplacedOnlyWhenTheRecoveryKeyOpensTheLedger() throws {
   }
 }
 
+// Every ledger from the version before is upgraded on first open, and the upgrade needs its key.
+@Test("a ledger from the version before says its key is missing or wrong before it is upgraded")
+func olderLedgerKeyIsCheckedBeforeTheUpgrade() throws {
+  let fixture = try V19Fixture(
+    artifactSHA256: CanonicalReceiptDigest.sha256(Data(UUID().uuidString.utf8)))
+  try withPersistedV19Ledger(version: 13, fixture: fixture) { url, _ in
+    let file = try #require(try LedgerReceiptTrust.recoveryKeyFile(for: url))
+    let saved = try LedgerReceiptTrust.recoveryKey(from: file, for: url)
+    defer { try? LedgerReceiptTrust.removeKeyForTesting(account: saved.account) }
+    let before = try Data(contentsOf: url)
+    func nothingWasWritten() throws -> Bool {
+      try Data(contentsOf: url) == before
+        && !FileManager.default.fileExists(
+          atPath: LedgerStoreLifecycle.recoveryImageURL(for: url).path)
+    }
+
+    try LedgerReceiptTrust.removeKeyForTesting(account: saved.account)
+    #expect(throws: LedgerStoreLifecycle.Error.receiptKeyMissing) {
+      _ = try LedgerStoreLifecycle.open(at: url)
+    }
+    #expect(try nothingWasWritten())
+
+    var wrong = saved.key
+    wrong[0] ^= 0x01
+    let forged = Data(
+      ([LedgerReceiptTrust.recoveryKeyHeader, saved.account, CanonicalReceiptDigest.hex(wrong), ""]
+        .joined(separator: "\n")).utf8)
+    #expect(throws: LedgerStore.Error.incompatibleCanonicalStore) {
+      try LedgerStore.installRecoveryKey(forged, for: url)
+    }
+    try LedgerReceiptTrust.installRecoveryKey(wrong, account: saved.account)
+    #expect(throws: LedgerStoreLifecycle.Error.receiptKeyMismatch) {
+      _ = try LedgerStoreLifecycle.open(at: url)
+    }
+    #expect(try nothingWasWritten())
+
+    // The recovery key saved for it brings it back, before and through the upgrade.
+    #expect(throws: LedgerReceiptTrustError.storedKeyIsWrong) {
+      try LedgerStore.installRecoveryKey(file, for: url)
+    }
+    try LedgerStore.installRecoveryKey(file, for: url, replacing: true)
+    #expect(try LedgerStoreLifecycle.open(at: url).disposition == .upgraded)
+  }
+}
+
+// The format of the release before, with imported history: what a person updating the app has.
+@Test("an upgrade stopped at any step leaves the ledger or its copy untouched, and opens next time")
+func anUpgradeStoppedHalfwayLosesNothing() throws {
+  let fixture = try V19Fixture(
+    artifactSHA256: CanonicalReceiptDigest.sha256(Data(UUID().uuidString.utf8)))
+  for phase in LedgerStoreLifecycle.TestPhase.upgradePhases {
+    try withPersistedV19Ledger(version: 13, fixture: fixture) { url, _ in
+      let before = try Data(contentsOf: url)
+      let copy = LedgerStoreLifecycle.recoveryImageURL(for: url)
+      #expect(LedgerStoreLifecycle.sizeIfUpgradeNeeded(at: url) == UInt64(before.count))
+      #expect(throws: LedgerStoreLifecycle.Error.self, "phase: \(phase)") {
+        _ = try LedgerStoreLifecycle.open(at: url) { reached in
+          if reached == phase { throw CancellationError() }
+        }
+      }
+      // The ledger is as it was, or it is the finished new one with the copy beside it.
+      if try Data(contentsOf: url) != before {
+        #expect(try LedgerStoreLifecycle.inspect(at: url) == .current, "phase: \(phase)")
+        #expect(try Data(contentsOf: copy) == before, "phase: \(phase)")
+      }
+      if FileManager.default.fileExists(atPath: copy.path) {
+        #expect(try Data(contentsOf: copy) == before, "phase: \(phase)")
+      }
+
+      let opened = try LedgerStoreLifecycle.open(at: url)
+      #expect(try !opened.store.readSnapshot().transactions.isEmpty, "phase: \(phase)")
+      #expect(try Data(contentsOf: copy) == before, "phase: \(phase)")
+      #expect(LedgerStoreLifecycle.sizeIfUpgradeNeeded(at: url) == nil)
+    }
+  }
+}
+
+/// Two files made by an earlier version, as it leaves them when it is stopped.
+private func writeEarlierUpgradeRecord(
+  ledger url: URL, replacementLeaf: String, replacement: URL, displaced: URL
+) throws {
+  func node(_ url: URL) throws -> (UInt64, UInt64) {
+    var value = stat()
+    guard lstat(url.path, &value) == 0 else { throw ReplayError.sqlite }
+    return (UInt64(value.st_dev), UInt64(value.st_ino))
+  }
+  let new = try node(replacement)
+  let old = try node(displaced)
+  let record: [String: Any] = [
+    "replacementLeaf": replacementLeaf,
+    "currentDigest": CanonicalReceiptDigest.sha256(try Data(contentsOf: replacement)),
+    "recoveryDigest": CanonicalReceiptDigest.sha256(try Data(contentsOf: displaced)),
+    "replacementDevice": new.0, "replacementInode": new.1,
+    "displacedDevice": old.0, "displacedInode": old.1,
+  ]
+  let state = URL(fileURLWithPath: url.path + ".upgrade-state")
+  try JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]).write(to: state)
+  guard chmod(state.path, 0o600) == 0 else { throw ReplayError.sqlite }
+}
+
+/// What every save leaves beside a ledger: an empty journal and a file that says which ledger it
+/// belongs to. Right after a swap that is still the older ledger, which has another name by then.
+private func writeInactiveJournal(beside url: URL, naming database: URL) throws {
+  let journal = URL(fileURLWithPath: url.path + "-journal")
+  let binding = URL(fileURLWithPath: journal.path + ".ledger-atlas-binding")
+  try Data().write(to: journal)
+  guard chmod(journal.path, 0o600) == 0 else { throw ReplayError.sqlite }
+  var lines = ["ledger-atlas-journal-v3"]
+  for file in [database, journal] {
+    var value = stat()
+    guard lstat(file.path, &value) == 0 else { throw ReplayError.sqlite }
+    lines.append("\(UInt64(bitPattern: Int64(value.st_dev)))")
+    lines.append("\(value.st_ino)")
+    lines.append("\(value.st_birthtimespec.tv_sec)")
+    lines.append("\(value.st_birthtimespec.tv_nsec)")
+  }
+  try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: binding)
+  guard chmod(binding.path, 0o600) == 0 else { throw ReplayError.sqlite }
+}
+
+@Test("an upgrade that an earlier version left unfinished is finished, then upgraded", arguments: [
+  "before the swap", "after the swap", "after the swap of an edited ledger",
+])
+func anUpgradeLeftByAnEarlierVersionIsFinished(stopped: String) throws {
+  let swapped = stopped != "before the swap"
+  let fixture = try V19Fixture(
+    artifactSHA256: CanonicalReceiptDigest.sha256(Data(UUID().uuidString.utf8)))
+  try withPersistedV19Ledger(version: 10, fixture: fixture) { old, _ in
+    try withPersistedV19Ledger(version: 13, fixture: fixture) { url, _ in
+      let files = FileManager.default
+      let finished = try Data(contentsOf: url)
+      // Format 10 with imported entries can't be upgraded here, so before the swap the older
+      // ledger is one that can: what matters is that the unfinished one isn't in today's format.
+      let before = swapped ? try Data(contentsOf: old) : finished
+      let name = CanonicalReceiptDigest.sha256(Data(url.lastPathComponent.utf8))
+      let leaf = ".ledger-atlas-\(name)-upgrade-earlier.tmp"
+      let temporary = url.deletingLastPathComponent().appendingPathComponent(leaf)
+      let copy = LedgerStoreLifecycle.recoveryImageURL(for: url)
+      for suffix in ["-journal", "-journal.ledger-atlas-binding"] {
+        try? files.removeItem(atPath: url.path + suffix)
+      }
+      if !swapped { try files.moveItem(at: url, to: temporary) }
+      for target in [copy, swapped ? temporary : url] {
+        try before.write(to: target)
+        guard chmod(target.path, 0o600) == 0 else { throw ReplayError.sqlite }
+      }
+      try writeEarlierUpgradeRecord(
+        ledger: url, replacementLeaf: leaf, replacement: swapped ? url : temporary,
+        displaced: swapped ? temporary : url)
+      if stopped == "after the swap of an edited ledger" {
+        try writeInactiveJournal(beside: url, naming: temporary)
+      }
+
+      if swapped {
+        // The copy from the earlier upgrade is the person's to clear, as for any later upgrade.
+        #expect(throws: LedgerStoreLifecycle.Error.recoveryImageExists) {
+          _ = try LedgerStoreLifecycle.open(at: url)
+        }
+        #expect(try Data(contentsOf: copy) == before)
+        #expect(try Data(contentsOf: url) == finished)
+        try files.removeItem(at: copy)
+      }
+      #expect(try LedgerStoreLifecycle.open(at: url).disposition == .upgraded)
+      #expect(try Data(contentsOf: copy) == (swapped ? finished : before))
+    }
+  }
+}
+
+@Test("finishing an interrupted upgrade without the receipt key asks for the key")
+func anInterruptedUpgradeWithoutItsKeySaysSo() throws {
+  let fixture = try V19Fixture(
+    artifactSHA256: CanonicalReceiptDigest.sha256(Data(UUID().uuidString.utf8)))
+  try withPersistedV19Ledger(version: 13, fixture: fixture) { url, _ in
+    let file = try #require(try LedgerReceiptTrust.recoveryKeyFile(for: url))
+    let saved = try LedgerReceiptTrust.recoveryKey(from: file, for: url)
+    defer { try? LedgerReceiptTrust.removeKeyForTesting(account: saved.account) }
+    #expect(throws: LedgerStoreLifecycle.Error.self) {
+      _ = try LedgerStoreLifecycle.open(at: url) {
+        if $0 == .afterSwapBeforeValidation { throw CancellationError() }
+      }
+    }
+    try LedgerReceiptTrust.removeKeyForTesting(account: saved.account)
+    #expect(throws: LedgerStoreLifecycle.Error.receiptKeyMissing) {
+      _ = try LedgerStoreLifecycle.open(at: url)
+    }
+    try LedgerStore.installRecoveryKey(file, for: url)
+    #expect(try LedgerStoreLifecycle.open(at: url).disposition == .opened)
+  }
+}
+
+@Test("a ledger with a leftover journal is asked about too, and never upgraded without a yes")
+func aLeftoverJournalDoesNotHideTheUpgrade() throws {
+  let fixture = try V19Fixture(
+    artifactSHA256: CanonicalReceiptDigest.sha256(Data(UUID().uuidString.utf8)))
+  // An empty journal alone, or with another file's binding: a Time Machine restore leaves both.
+  for binding in [nil, "ledger-atlas-journal-v1:1:2:3:4"] {
+    try withPersistedV19Ledger(version: 13, fixture: fixture) { url, _ in
+      let journal = url.path + "-journal"
+      let mark = journal + ".ledger-atlas-binding"
+      for path in [journal, mark] { try? FileManager.default.removeItem(atPath: path) }
+      try Data().write(to: URL(fileURLWithPath: journal))
+      try binding.map { try Data($0.utf8).write(to: URL(fileURLWithPath: mark)) }
+      for path in [journal, mark] where FileManager.default.fileExists(atPath: path) {
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+      }
+      let before = try Data(contentsOf: url)
+      #expect(LedgerStoreLifecycle.sizeIfUpgradeNeeded(at: url) == UInt64(before.count))
+      #expect(throws: LedgerStoreLifecycle.Error.upgradeNotAllowed) {
+        _ = try LedgerStoreLifecycle.open(at: url, allowingUpgrade: false)
+      }
+      #expect(try Data(contentsOf: url) == before)
+      let copy = LedgerStoreLifecycle.recoveryImageURL(for: url)
+      #expect(!FileManager.default.fileExists(atPath: copy.path))
+      #expect(try LedgerStoreLifecycle.open(at: url).disposition == .upgraded)
+      #expect(try LedgerStoreLifecycle.open(at: url, allowingUpgrade: false).disposition == .opened)
+    }
+  }
+}
+
+@Test("a full disk just before the swap says so, and leaves the ledger as it was")
+func aFullDiskLateInTheUpgradeSaysSo() throws {
+  let fixture = try V19Fixture(
+    artifactSHA256: CanonicalReceiptDigest.sha256(Data(UUID().uuidString.utf8)))
+  try withPersistedV19Ledger(version: 13, fixture: fixture) { url, _ in
+    let before = try Data(contentsOf: url)
+    #expect(throws: LedgerStoreLifecycle.Error.insufficientSpace) {
+      _ = try LedgerStoreLifecycle.open(at: url) { reached in
+        if reached == .afterReplacementMigrated {
+          throw LedgerStoreLifecycle.Error.insufficientSpace
+        }
+      }
+    }
+    #expect(try Data(contentsOf: url) == before)
+    #expect(try LedgerStoreLifecycle.open(at: url).disposition == .upgraded)
+  }
+}
+
 @Test("a replaced receipt key file is swapped whole and the old key is kept readable")
 func replacedReceiptKeyFileKeepsTheOldKey() throws {
   let directory = FileManager.default.temporaryDirectory
@@ -687,7 +924,7 @@ func snapshotReloadsPreservedSourceAfterAnotherConnectionWrites() throws {
     try withSQLite(url) { database in
       try execute(
         database,
-        "UPDATE sidecar_reference SET payload=X'2A2A' WHERE rowid=(SELECT min(rowid) FROM sidecar_reference);"
+        "UPDATE sidecar_reference SET payload=X'2A2A' WHERE sidecar_id=(SELECT min(sidecar_id) FROM sidecar_reference);"
       )
     }
     let after = try store.readSnapshot().preservedSource
@@ -1591,7 +1828,7 @@ private func withPersistedV19Ledger(
   version: Int, includeCommitment: Bool = true, fixture given: V19Fixture? = nil,
   _ body: (URL, V19Fixture) throws -> Void
 ) throws {
-  guard version == 10 || version == CanonicalLedgerSchema.version else { throw ReplayError.sqlite }
+  guard [10, 13, CanonicalLedgerSchema.version].contains(version) else { throw ReplayError.sqlite }
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -1602,13 +1839,16 @@ private func withPersistedV19Ledger(
     #expect(try LedgerStoreLifecycle.inspect(at: url) == .upgradeRequired)
   } else {
     guard includeCommitment else { throw ReplayError.sqlite }
-    try materializeCurrentV19Fixture(at: url, fixture: fixture)
-    #expect(try LedgerStoreLifecycle.inspect(at: url) == .current)
+    try materializeCurrentV19Fixture(at: url, fixture: fixture, version: version)
+    #expect(
+      try LedgerStoreLifecycle.inspect(at: url) == (version == 13 ? .upgradeRequired : .current))
   }
   try body(url, fixture)
 }
 
-private func materializeCurrentV19Fixture(at url: URL, fixture: V19Fixture) throws {
+private func materializeCurrentV19Fixture(
+  at url: URL, fixture: V19Fixture, version: Int = CanonicalLedgerSchema.version
+) throws {
   guard
     let trustKey = try LedgerReceiptTrust.key(
       for: url, create: true, stableIdentity: fixture.receiptID)
@@ -1624,6 +1864,7 @@ private func materializeCurrentV19Fixture(at url: URL, fixture: V19Fixture) thro
     for statement in CanonicalLedgerSchema.v10ToV11MigrationStatements
       + CanonicalLedgerSchema.v11ToV12MigrationStatements
       + CanonicalLedgerSchema.v12ToV13MigrationStatements
+      + (version == 13 ? [] : CanonicalLedgerSchema.v13ToV14MigrationStatements)
     {
       try execute(database, statement)
     }
@@ -1635,8 +1876,8 @@ private func materializeCurrentV19Fixture(at url: URL, fixture: V19Fixture) thro
         '\(MoneyManagerV19Semantics.sourceSubjectSetField)', \(quote(sourceSubjectSet)), NULL);
       INSERT INTO ledger_transaction_source_literal VALUES (\(quote(revisionID)), 5,
         '\(MoneyManagerV19Semantics.sourceTimeZoneField)', 'fixed:0', NULL);
-      UPDATE ledger_meta SET value='\(CanonicalLedgerSchema.version)' WHERE key='schema_version';
-      UPDATE ledger_meta SET value='\(CanonicalLedgerSchema.fingerprint)' WHERE key='schema_fingerprint';
+      UPDATE ledger_meta SET value='\(version)' WHERE key='schema_version';
+      UPDATE ledger_meta SET value='\(version == 13 ? CanonicalLedgerSchema.legacyV13Fingerprint : CanonicalLedgerSchema.fingerprint)' WHERE key='schema_fingerprint';
       """)
     let integrity = try fixture.reconciliationHash()
     let signature = LedgerReceiptTrust.signature(
