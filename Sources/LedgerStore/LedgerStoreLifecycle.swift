@@ -164,6 +164,35 @@ public enum LedgerStoreLifecycle {
     ).partialValue &+ migrationSpaceMargin
   }
 
+  /// How much more free space the volume of `directory` needs before a ledger this size can be
+  /// copied there and the copy upgraded. Nil when there is enough, or macOS doesn't say.
+  package static func missingSpace(
+    toCopyAndUpgrade ledgerBytes: UInt64, in directory: URL
+  ) -> UInt64? {
+    let descriptor = Darwin.open(directory.path, O_RDONLY | O_CLOEXEC)
+    guard descriptor >= 0 else { return nil }
+    defer { Darwin.close(descriptor) }
+    var volume = statfs()
+    guard fstatfs(descriptor, &volume) == 0 else { return nil }
+    return missingSpace(
+      toCopyAndUpgrade: ledgerBytes,
+      availableBytes: UInt64(volume.f_bavail) &* UInt64(volume.f_bsize))
+  }
+
+  package static func missingSpace(
+    toCopyAndUpgrade ledgerBytes: UInt64, availableBytes: UInt64
+  ) -> UInt64? {
+    let needed = copyAndUpgradeSpace(ledgerBytes: ledgerBytes)
+    return needed > availableBytes ? needed - availableBytes : nil
+  }
+
+  /// `upgradeSpace` and the copy that is upgraded.
+  package static func copyAndUpgradeSpace(ledgerBytes: UInt64) -> UInt64 {
+    let (needed, overflow) = upgradeSpace(ledgerBytes: ledgerBytes)
+      .addingReportingOverflow(ledgerBytes)
+    return overflow ? .max : needed
+  }
+
   public static func create(at url: URL) throws -> Result {
     try create(at: url, testing: nil)
   }

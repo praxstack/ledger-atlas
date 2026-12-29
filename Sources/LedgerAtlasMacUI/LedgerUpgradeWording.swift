@@ -25,13 +25,18 @@ package enum LedgerUpgradeWording {
 
   /// Said when a backup from an earlier version is restored: the copy, then its upgrade.
   package static func olderBackup(size: UInt64) -> String {
-    let needed = LedgerStoreLifecycle.upgradeSpace(ledgerBytes: size)
-      .addingReportingOverflow(size)
     let bytes = ByteCountFormatter.string(
-      fromByteCount: Int64(clamping: needed.overflow ? .max : needed.partialValue),
+      fromByteCount: Int64(clamping: LedgerStoreLifecycle.copyAndUpgradeSpace(ledgerBytes: size)),
       countStyle: .file)
     return
       "This backup was saved by an earlier version of Ledger Atlas. A copy of it is upgraded to this version's format, and the original backup stays unchanged. That needs up to \(bytes) of free space, and a large ledger can take a few minutes."
+  }
+
+  package static func noRoomToRestore(missing: UInt64) -> String {
+    let bytes = ByteCountFormatter.string(
+      fromByteCount: Int64(clamping: missing), countStyle: .file)
+    return
+      "There isn't enough free space on this Mac to restore this backup. Free \(bytes) more, then restore it again. Nothing was changed."
   }
 
   package static let importMustWait =

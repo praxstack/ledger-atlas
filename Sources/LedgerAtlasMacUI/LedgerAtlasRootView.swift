@@ -1481,7 +1481,24 @@ public struct LedgerAtlasRootView: View {
     }
   }
 
-  private func restoreBackup(from source: URL) async {
+  private func restoreBackup(from picked: URL) async {
+    let name = picked.deletingPathExtension().lastPathComponent + " restored"
+    let backup: LedgerLocations.ReadableBackup?
+    do {
+      backup = try await journey.workOnFile("Checking the backup…") {
+        try LedgerLocations.readableBackup(picked)
+      }
+    } catch is LedgerLocations.UnfinishedSave {
+      journey.recordFailure(LedgerUpgradeWording.unfinishedSave(picked))
+      return
+    } catch {
+      journey.recordFailure("The backup could not be read. The original is unchanged.")
+      return
+    }
+    // Locked or closed meanwhile.
+    guard let backup else { return }
+    defer { backup.discard() }
+    let source = backup.url
     var contents: LedgerJourney.BackupContents?
     do {
       do {
@@ -1500,7 +1517,7 @@ public struct LedgerAtlasRootView: View {
         journey.recordFailure(Self.backupPreviewFailureMessage(for: LedgerStore.Error.schemaMismatch))
         return
       }
-      await restoreOlderBackup(from: source, size: size)
+      await restoreOlderBackup(from: source, size: size, name: name)
       return
     } catch {
       journey.recordFailure(Self.backupPreviewFailureMessage(for: error))
@@ -1521,8 +1538,7 @@ public struct LedgerAtlasRootView: View {
       journey.recordFailure("Ledger Atlas could not prepare its ledger storage.")
       return
     }
-    let destination = LedgerLocations.availableURL(
-      named: source.deletingPathExtension().lastPathComponent + " restored", in: directory)
+    let destination = LedgerLocations.availableURL(named: name, in: directory)
     do {
       guard try await journey.restoreBackupInBackground(from: source, to: destination) else {
         return
@@ -1537,7 +1553,7 @@ public struct LedgerAtlasRootView: View {
   /// A backup from an earlier version is copied into app storage, and the copy is upgraded as it
   /// opens, the way Open Ledger does it. The question here covers that upgrade, so it isn't asked
   /// again.
-  private func restoreOlderBackup(from source: URL, size: UInt64) async {
+  private func restoreOlderBackup(from source: URL, size: UInt64, name: String) async {
     switch chooseRestoreMode(
       title: "Restore this backup?", contents: LedgerUpgradeWording.olderBackup(size: size))
     {
@@ -1551,11 +1567,14 @@ public struct LedgerAtlasRootView: View {
       journey.recordFailure("Ledger Atlas could not prepare its ledger storage.")
       return
     }
+    // Checked before the copy, so the open ledger stays open when there is no room.
+    if let missing = LedgerStoreLifecycle.missingSpace(toCopyAndUpgrade: size, in: directory) {
+      journey.recordFailure(LedgerUpgradeWording.noRoomToRestore(missing: missing))
+      return
+    }
     do {
       let copy = try await journey.workOnFile("Copying the backup…") {
-        try LedgerLocations.importCopy(
-          of: source, into: directory,
-          named: source.deletingPathExtension().lastPathComponent + " restored")
+        try LedgerLocations.importCopy(of: source, into: directory, named: name)
       }
       // Locked or closed meanwhile: the copy stays in app storage, where Open Ledger finds it.
       guard let copy else { return }

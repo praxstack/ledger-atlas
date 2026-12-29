@@ -98,7 +98,7 @@ private func writeV13Copy(of source: URL, to url: URL, importedHistory: Bool = f
   let leftovers = { () -> [String] in
     try FileManager.default.contentsOfDirectory(
       atPath: FileManager.default.temporaryDirectory.path
-    ).filter { $0.hasPrefix("ledger-atlas-older-backup-") }
+    ).filter { $0.hasPrefix("ledger-atlas-backup-copy-") }
   }
   let before = try leftovers()
   let preview = try #require(try await journey.previewMergeInBackground(from: older))
@@ -126,4 +126,81 @@ private func writeV13Copy(of source: URL, to url: URL, importedHistory: Bool = f
   } catch {
     #expect(LedgerJourney.mergeFailureMessage(for: error).contains("imported Money Manager history"))
   }
+}
+
+/// A backup on an exFAT disk shows 700, and one from a cloud drive often has 644. The store takes
+/// neither, so it reads a private copy, and the picked file keeps its permissions.
+@MainActor
+@Test(arguments: [mode_t(0o600), 0o644, 0o700], [false, true])
+func aBackupWithOtherPermissionsIsRead(mode: mode_t, older: Bool) async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let current = directory.appendingPathComponent("current.sqlite")
+  _ = try LedgerStoreLifecycle.create(at: current)
+  let picked = directory.appendingPathComponent("My backup.sqlite")
+  if older {
+    try writeV13Copy(of: current, to: picked)
+  } else {
+    try LedgerStore.openReadOnly(at: current).backupCanonicalDatabase(to: picked)
+  }
+  let bytes = try Data(contentsOf: picked)
+  #expect(chmod(picked.path, mode) == 0)
+
+  let backup = try LedgerLocations.readableBackup(picked)
+  #expect((backup.url == picked) == (mode == 0o600))
+  if older {
+    #expect(LedgerStoreLifecycle.sizeIfUpgradeNeeded(at: backup.url) != nil)
+  } else {
+    let contents = try #require(
+      try await LedgerJourney().checkBackupInBackground(backup.url))
+    #expect(contents.transactions == 0)
+  }
+  _ = try LedgerJourney.incomingPackage(from: backup.url)
+  backup.discard()
+  #expect(FileManager.default.fileExists(atPath: backup.url.path) == (mode == 0o600))
+  #expect(try Data(contentsOf: picked) == bytes)
+  var value = stat()
+  #expect(lstat(picked.path, &value) == 0 && value.st_mode & 0o777 == mode)
+}
+
+@Test func aBackupCopyLeftByACrashGoesADayLater() throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let first = try LedgerLocations.makePrivateBackupFolder(in: directory)
+  let second = try LedgerLocations.makePrivateBackupFolder(in: directory)
+  #expect(FileManager.default.fileExists(atPath: first.path))
+  _ = try LedgerLocations.makePrivateBackupFolder(
+    in: directory, now: Date(timeIntervalSinceNow: 90_000))
+  #expect(!FileManager.default.fileExists(atPath: first.path))
+  #expect(!FileManager.default.fileExists(atPath: second.path))
+}
+
+/// The room is checked before anything is copied, and the words say what to do.
+@MainActor
+@Test func anOlderBackupWithoutRoomSaysSo() {
+  let size: UInt64 = 900_000_000
+  let needed = LedgerStoreLifecycle.copyAndUpgradeSpace(ledgerBytes: size)
+  #expect(needed == LedgerStoreLifecycle.upgradeSpace(ledgerBytes: size) + size)
+  #expect(
+    LedgerStoreLifecycle.missingSpace(toCopyAndUpgrade: size, availableBytes: needed) == nil)
+  #expect(
+    LedgerStoreLifecycle.missingSpace(toCopyAndUpgrade: size, availableBytes: needed - 5) == 5)
+  #expect(
+    LedgerStoreLifecycle.missingSpace(
+      toCopyAndUpgrade: .max / 2, in: FileManager.default.temporaryDirectory) != nil)
+  #expect(
+    LedgerUpgradeWording.noRoomToRestore(missing: 2_000_000_000).contains("Nothing was changed"))
+
+  let merge = LedgerJourney.mergeFailureMessage
+  for error: any Error in [
+    LedgerStoreLifecycle.Error.insufficientSpace, LedgerStoreLifecycle.Error.storageFull,
+    CocoaError(.fileWriteOutOfSpace),
+  ] {
+    #expect(merge(error).contains("enough free space"))
+  }
+  #expect(merge(LedgerLocations.UnfinishedSave()).contains("never finished"))
+  #expect(merge(LedgerStoreLifecycle.Error.invalidStore).contains("may be damaged"))
+  #expect(merge(LedgerStoreLifecycle.Error.ioFailure(code: 1)).contains("still connected"))
 }
