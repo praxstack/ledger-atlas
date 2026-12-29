@@ -222,7 +222,7 @@ extension SQLiteCanonicalCommitter {
 
   /// Writes the repeating rules `importedRecurrences` can express exactly. Every other rule
   /// stays byte-preserved in the receipt; it never blocks the import.
-  func materializeMoneyManagerV19Recurrences(
+  private func materializeMoneyManagerV19Recurrences(
     graph: StagingGraph, request: CanonicalCommitRequest, origin: LedgerOrigin,
     accountsByUID: [String: (id: String, currency: String)],
     categoriesByUID: [String: ImportedCategoryRow], currenciesByUID: [String: String],
@@ -358,7 +358,7 @@ extension SQLiteCanonicalCommitter {
     }
   }
 
-  func importedOriginMatches(_ origin: LedgerOrigin, database: OpaquePointer) throws -> Bool {
+  private func importedOriginMatches(_ origin: LedgerOrigin, database: OpaquePointer) throws -> Bool {
     var statement: OpaquePointer?
     guard sqlite3_prepare_v2(
       database,
@@ -372,7 +372,7 @@ extension SQLiteCanonicalCommitter {
       && columnOptionalText(statement, 1) == origin.provenanceID
   }
 
-  func insertImportedAccount(
+  private func insertImportedAccount(
     id: String, name: String, currency: String, origin: LedgerOrigin, database: OpaquePointer
   ) throws {
     guard try countRows(
@@ -391,7 +391,7 @@ extension SQLiteCanonicalCommitter {
       ])
   }
 
-  func accountMatches(
+  private func accountMatches(
     id: String, name: String, currency: String, origin: LedgerOrigin, database: OpaquePointer
   ) throws -> Bool {
     var statement: OpaquePointer?
@@ -408,7 +408,7 @@ extension SQLiteCanonicalCommitter {
       && columnText(statement, 3) == LedgerLifecycleState.active.rawValue
   }
 
-  func insertImportedCategory(
+  private func insertImportedCategory(
     id: String, name: String, kind: LedgerCategoryKind, parentID: String?, displayOrder: Int,
     origin: LedgerOrigin, database: OpaquePointer
   ) throws {
@@ -434,7 +434,7 @@ extension SQLiteCanonicalCommitter {
     else { throw CanonicalCommitError.unsafeMapping }
   }
 
-  func categoryMatches(
+  private func categoryMatches(
     id: String, name: String, kind: LedgerCategoryKind, parentID: String?, displayOrder: Int,
     origin: LedgerOrigin, database: OpaquePointer
   ) throws -> Bool {

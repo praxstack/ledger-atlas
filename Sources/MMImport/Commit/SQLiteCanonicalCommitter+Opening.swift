@@ -184,13 +184,13 @@ extension SQLiteCanonicalCommitter {
     return snapshot
   }
 
-  func validatePinnedFile(_ value: stat) throws {
+  private func validatePinnedFile(_ value: stat) throws {
     guard (value.st_mode & S_IFMT) == S_IFREG, value.st_uid == getuid(), value.st_nlink == 1,
       (value.st_mode & mode_t(0o777)) == mode_t(S_IRUSR | S_IWUSR)
     else { throw CanonicalCommitError.incompatibleCanonicalStore }
   }
 
-  func sameFile(_ left: stat, _ right: stat) -> Bool {
+  private func sameFile(_ left: stat, _ right: stat) -> Bool {
     left.st_dev == right.st_dev && left.st_ino == right.st_ino
   }
 
@@ -225,7 +225,7 @@ extension SQLiteCanonicalCommitter {
     }
   }
 
-  func validateCanonicalJournalMode(_ database: OpaquePointer) throws {
+  private func validateCanonicalJournalMode(_ database: OpaquePointer) throws {
     var statement: OpaquePointer?
     guard sqlite3_prepare_v2(database, "PRAGMA journal_mode", -1, &statement, nil) == SQLITE_OK,
       let statement
@@ -334,7 +334,7 @@ extension SQLiteCanonicalCommitter {
     else { throw CanonicalCommitError.incompatibleCanonicalStore }
   }
 
-  func validateSchemaIdentity(_ database: OpaquePointer, allowingLegacyV8: Bool = false)
+  private func validateSchemaIdentity(_ database: OpaquePointer, allowingLegacyV8: Bool = false)
     throws
   {
     let expectedTables = CanonicalLedgerSchema.expectedObjects

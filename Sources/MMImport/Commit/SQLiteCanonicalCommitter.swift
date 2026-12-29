@@ -1,4 +1,5 @@
 import CSQLite
+import CryptoKit
 import Darwin
 import Foundation
 import LedgerCore
@@ -497,7 +498,7 @@ public struct SQLiteCanonicalCommitter: Sendable {
 
   /// Every transfer leg is in exactly one pair, each pair joins one debit and one credit on
   /// different accounts, and the pair id is derived from its two legs.
-  func validateTransferPairs(_ request: CanonicalCommitRequest) throws {
+  private func validateTransferPairs(_ request: CanonicalCommitRequest) throws {
     let eventsByID = Dictionary(uniqueKeysWithValues: request.events.map { ($0.eventID, $0) })
     let pairedIDs = request.transferPairs.flatMap { [$0.debitEventID, $0.creditEventID] }
     let transferLegCount = request.events.filter {
@@ -520,7 +521,7 @@ public struct SQLiteCanonicalCommitter: Sendable {
     else { throw CanonicalCommitError.unsafeMapping }
   }
 
-  func insertTransferPair(_ pair: CanonicalTransferPair, into database: OpaquePointer)
+  private func insertTransferPair(_ pair: CanonicalTransferPair, into database: OpaquePointer)
     throws
   {
     try run(
@@ -540,7 +541,7 @@ public struct SQLiteCanonicalCommitter: Sendable {
     return ids
   }
 
-  func prepareCommit(_ request: CanonicalCommitRequest) throws -> PreparedCommit {
+  private func prepareCommit(_ request: CanonicalCommitRequest) throws -> PreparedCommit {
     try validate(request)
     let snapshot = try StagingSnapshot.open(request.stagingDatabaseURL)
     do {

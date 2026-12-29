@@ -1,5 +1,6 @@
 import CSQLite
 import CryptoKit
+import Darwin
 import Foundation
 import LedgerCore
 import LedgerStore
@@ -159,7 +160,7 @@ extension SQLiteCanonicalCommitter {
     return true
   }
 
-  func allReceiptsAreHealthy(_ database: OpaquePointer) throws -> Bool {
+  private func allReceiptsAreHealthy(_ database: OpaquePointer) throws -> Bool {
     do {
       return try allReceiptsAreHealthyUnchecked(database)
     } catch CanonicalCommitError.canonicalReadFailed {
@@ -167,7 +168,7 @@ extension SQLiteCanonicalCommitter {
     }
   }
 
-  func allReceiptsAreHealthyUnchecked(_ database: OpaquePointer) throws -> Bool {
+  private func allReceiptsAreHealthyUnchecked(_ database: OpaquePointer) throws -> Bool {
     var statement: OpaquePointer?
     let sql =
       "SELECT idempotency_key, event_set_hash, reconciliation_hash, event_count FROM import_receipt ORDER BY idempotency_key"
@@ -242,7 +243,7 @@ extension SQLiteCanonicalCommitter {
       generation: generation)
   }
 
-  func persistedV19ReceiptGeneration(
+  private func persistedV19ReceiptGeneration(
     _ database: OpaquePointer, receipt: String
   ) throws -> MoneyManagerV19Vocabulary.ReceiptGeneration {
     // Ledgers older than v12 have no transfer table and no paired legs.
@@ -267,7 +268,7 @@ extension SQLiteCanonicalCommitter {
     return current || !legacy ? .current : .legacy
   }
 
-  func canonicalPreservationSetHash(
+  private func canonicalPreservationSetHash(
     _ database: OpaquePointer, receipt: String
   ) throws -> String {
     let preservation = try readReceiptOwnedPreservation(database, receipt: receipt)
@@ -380,7 +381,7 @@ extension SQLiteCanonicalCommitter {
     }
   }
 
-  func appendEventSetBindings(
+  private func appendEventSetBindings(
     _ database: OpaquePointer, eventID: String, into components: inout [String]
   ) throws {
     var statement: OpaquePointer?
@@ -403,7 +404,7 @@ extension SQLiteCanonicalCommitter {
     }
   }
 
-  func appendEventSetSidecars(
+  private func appendEventSetSidecars(
     _ database: OpaquePointer, eventID: String, into components: inout [String]
   ) throws {
     var statement: OpaquePointer?

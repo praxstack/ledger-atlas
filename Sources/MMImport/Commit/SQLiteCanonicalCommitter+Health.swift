@@ -1,4 +1,6 @@
 import CSQLite
+import CryptoKit
+import Darwin
 import Foundation
 import LedgerCore
 import LedgerStore
@@ -80,7 +82,7 @@ extension SQLiteCanonicalCommitter {
     }
   }
 
-  func isPlausiblePersistedIANAIdentifier(_ identifier: String) -> Bool {
+  private func isPlausiblePersistedIANAIdentifier(_ identifier: String) -> Bool {
     let bytes = Array(identifier.utf8)
     guard !bytes.isEmpty, bytes.count <= 255, !identifier.contains("\0") else { return false }
     return bytes.allSatisfy { byte in
@@ -218,7 +220,7 @@ extension SQLiteCanonicalCommitter {
   }
 
   /// The persisted pairs that touch this receipt's events are exactly the requested pairs.
-  func transferPairsMatch(_ request: CanonicalCommitRequest, database: OpaquePointer)
+  private func transferPairsMatch(_ request: CanonicalCommitRequest, database: OpaquePointer)
     throws -> Bool
   {
     let receipt = request.expectedManifest.stagingID
@@ -244,7 +246,7 @@ extension SQLiteCanonicalCommitter {
     return persisted == expected
   }
 
-  func eventMatches(_ event: CanonicalEconomicEvent, database: OpaquePointer) throws -> Bool
+  private func eventMatches(_ event: CanonicalEconomicEvent, database: OpaquePointer) throws -> Bool
   {
     var statement: OpaquePointer?
     let sql = """
@@ -334,7 +336,7 @@ extension SQLiteCanonicalCommitter {
     return count > 0
   }
 
-  func bindingMatches(
+  private func bindingMatches(
     _ binding: CanonicalEventSourceBinding, eventID: String, database: OpaquePointer
   ) throws -> Bool {
     var statement: OpaquePointer?

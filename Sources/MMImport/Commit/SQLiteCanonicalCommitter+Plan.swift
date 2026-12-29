@@ -1,4 +1,5 @@
 import CSQLite
+import CryptoKit
 import Foundation
 import LedgerCore
 import LedgerStore
@@ -382,7 +383,7 @@ extension SQLiteCanonicalCommitter {
     return graph
   }
 
-  func stagedField(
+  private func stagedField(
     _ field: StagedFieldTarget, matches binding: CanonicalEventSourceBinding,
     event: CanonicalEconomicEvent, manifest: StagingManifest,
     record: StagedRecordTarget, table: StagedTableTarget,
