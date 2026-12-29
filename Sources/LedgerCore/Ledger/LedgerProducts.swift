@@ -8,6 +8,8 @@ public enum LedgerCommandError: Error, Equatable, Sendable {
   /// A catch-up would create more occurrences than `LedgerSchedule.maximumOccurrences`.
   case recurrenceRangeTooLong
   case invalidBudget
+  case invalidStatement
+  case invalidGoal
   case invalidSearch
   case invalidExport
   case ledgerUnchanged
@@ -286,17 +288,23 @@ public struct LedgerBudget: Equatable, Sendable {
   public let categoryID: String
   public let amount: CurrencyAmount
   public let period: Period
+  /// The length of each period in days, 7 for a weekly budget. Nil for a monthly or yearly one;
+  /// when set, `period` is `.monthly` and says nothing.
+  public let cycleDays: Int?
   public let rollover: Bool
   public let start: SourceLocalDate
   public let lifecycle: LedgerLifecycleState
 
+  public static let cycleDayRange = 1...366
+
   public init(
     id: String, origin: LedgerOrigin, name: String, categoryID: String, amount: CurrencyAmount,
-    period: Period, rollover: Bool, start: SourceLocalDate,
+    period: Period, cycleDays: Int? = nil, rollover: Bool, start: SourceLocalDate,
     lifecycle: LedgerLifecycleState = .active
   ) throws {
     guard CanonicalIdentifier.isValid(id), CanonicalIdentifier.isValid(categoryID),
-      !name.isEmpty, name.utf8.count <= 256
+      !name.isEmpty, name.utf8.count <= 256,
+      cycleDays.map({ Self.cycleDayRange.contains($0) && period == .monthly }) ?? true
     else { throw LedgerCommandError.invalidBudget }
     self.id = id
     self.origin = origin
@@ -304,6 +312,7 @@ public struct LedgerBudget: Equatable, Sendable {
     self.categoryID = categoryID
     self.amount = amount
     self.period = period
+    self.cycleDays = cycleDays
     self.rollover = rollover
     self.start = start
     self.lifecycle = lifecycle
@@ -453,10 +462,14 @@ public struct LedgerProjection: Equatable, Sendable {
 }
 
 public enum LedgerPortablePackageFormat {
-  /// v4 adds origin and literal provenance and, for ledgers with import history, the verbatim
-  /// import graph. A package without import history differs from v3 only in the new keys.
-  public static let version = 4
+  /// v5 adds card statements, goals, budgets of any length and receipts with their bytes.
+  public static let version = 5
   public static let fingerprint =
+    "257304e38342bdd371fff4193a7be6b57594d1944f967cfe0299fdb2ca8d2130"
+  /// v4: origin and literal provenance and, for ledgers with import history, the verbatim import
+  /// graph. A package without import history differs from v3 only in the new keys. Still decodes.
+  public static let legacyV4Version = 4
+  public static let legacyV4Fingerprint =
     "44284656b3a3b633cca50859f06695912f6cc6e735cb89bd9dbae99b70732665"
   /// v3: tags, transaction templates, memos and revision tag links. Still decodes.
   public static let legacyV3Version = 3
@@ -617,6 +630,18 @@ public struct LedgerImportGraph: Equatable, Sendable {
   }
 }
 
+/// A receipt with its file, as a package carries it.
+public struct LedgerPackagedReceipt: Equatable, Sendable {
+  public let attachment: LedgerReceiptAttachment
+  /// Nil once a removed receipt's bytes are gone.
+  public let bytes: Data?
+
+  public init(attachment: LedgerReceiptAttachment, bytes: Data?) {
+    self.attachment = attachment
+    self.bytes = bytes
+  }
+}
+
 public struct LedgerCanonicalPackage: Equatable, Sendable {
   public let formatVersion: Int
   public let formatFingerprint: String
@@ -627,6 +652,9 @@ public struct LedgerCanonicalPackage: Equatable, Sendable {
   public let links: [LedgerTransactionLink]
   public let recurrenceRules: [LedgerRecurrenceRule]
   public let budgets: [LedgerBudget]
+  public let accountStatements: [LedgerAccountStatement]
+  public let goals: [LedgerGoal]
+  public let receipts: [LedgerPackagedReceipt]
   public let installmentPlans: [LedgerInstallmentPlan]
   public let preservedSource: [LedgerPreservedSourceRecord]
   public let tags: [LedgerTag]
@@ -648,9 +676,14 @@ public struct LedgerCanonicalPackage: Equatable, Sendable {
     budgets: [LedgerBudget], installmentPlans: [LedgerInstallmentPlan],
     preservedSource: [LedgerPreservedSourceRecord] = [], tags: [LedgerTag] = [],
     transactionTemplates: [LedgerTransactionTemplate] = [], memos: [LedgerMemo] = [],
-    revisionTags: [String: LedgerTagLinks] = [:], importGraph: LedgerImportGraph? = nil
+    revisionTags: [String: LedgerTagLinks] = [:], importGraph: LedgerImportGraph? = nil,
+    accountStatements: [LedgerAccountStatement] = [], goals: [LedgerGoal] = [],
+    receipts: [LedgerPackagedReceipt] = []
   ) {
+    self.receipts = receipts
     self.importGraph = importGraph
+    self.accountStatements = accountStatements
+    self.goals = goals
     self.formatVersion = formatVersion
     self.formatFingerprint = formatFingerprint
     self.accounts = accounts
@@ -727,6 +760,10 @@ public protocol LedgerClient {
   ) throws -> [LedgerTransactionRevision]
   func createBudget(_ budget: LedgerBudget) throws
   func updateBudget(_ budget: LedgerBudget) throws
+  func saveAccountStatement(_ statement: LedgerAccountStatement) throws
+  func removeAccountStatement(accountID: String) throws
+  func createGoal(_ goal: LedgerGoal) throws
+  func updateGoal(_ goal: LedgerGoal) throws
   func updateInstallmentPlan(_ plan: LedgerInstallmentPlan) throws
   func search(_ query: LedgerSearchQuery) throws -> [LedgerTransactionSnapshot]
   func report(unitCode: String) throws -> LedgerReport

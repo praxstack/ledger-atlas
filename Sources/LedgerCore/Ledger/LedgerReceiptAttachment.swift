@@ -74,6 +74,13 @@ public struct LedgerReceiptAttachment: Equatable, Sendable {
     return digest(Data(text.utf8))
   }
 
+  /// Whether these are the bytes this receipt was made from. A ledger holding any others doesn't
+  /// open, so a package is checked before anything of it is saved.
+  public func matches(_ bytes: Data) -> Bool {
+    bytes.count == byteCount && Self.digest(bytes) == sha256
+      && MediaType(sniffing: bytes) == mediaType && Self.id(origin: origin, sha256: sha256) == id
+  }
+
   public static func digest(_ data: Data) -> String {
     CanonicalReceiptDigest.hex(SHA256.hash(data: data))
   }

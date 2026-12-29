@@ -65,7 +65,7 @@ private func expense(_ app: LedgerApplication) throws -> LedgerTransactionRevisi
   #expect(LedgerReceiptAttachment.MediaType(sniffing: Data()) == nil)
 }
 
-@Test func receiptsAreStoredExactlyLinkedAndRemovedWithoutLosingBytes() throws {
+@Test func receiptsAreStoredExactlyLinkedAndErasedWhenRemoved() throws {
   let (store, _) = try memoryStore()
   let app = LedgerApplication(store: store)
   let transaction = try expense(app)
@@ -91,13 +91,78 @@ private func expense(_ app: LedgerApplication) throws -> LedgerTransactionRevisi
 
   try store.tombstoneReceipt(receipt.id)
   #expect(try store.receiptAttachments().first?.lifecycle == .tombstoned)
-  #expect(try store.receiptBytes(receipt.id) == png)  // kept so a restore stays exact
+  // #120: removing a photo erases it; the row stays, so the ledger still knows it was there.
+  #expect(throws: LedgerStore.Error.receiptRemoved) { try store.receiptBytes(receipt.id) }
   #expect(throws: LedgerStore.Error.receiptRemoved) {
     try store.linkReceipt(receipt.id, to: transaction.transactionID)
   }
-  #expect(throws: LedgerStore.Error.receiptRemoved) {
-    try store.addReceipt(png, origin: origin, createdAt: at)
+
+  // Adding the same file again brings it back, linked where it is added now.
+  let back = try store.addReceipt(
+    png, origin: origin, linkedTo: transaction.transactionID, createdAt: at)
+  #expect(back.id == receipt.id)
+  #expect(back.lifecycle == .active)
+  #expect(back.transactionID == transaction.transactionID)
+  #expect(try store.receiptBytes(receipt.id) == png)
+  #expect(try store.receiptAttachments().count == 1)
+}
+
+/// #120: a removed photo must not stay readable in the file, or in a copy made afterwards.
+@Test func aRemovedReceiptLeavesNoBytesInTheFile() throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let url = directory.appendingPathComponent("ledger.sqlite")
+  let store = try LedgerStoreLifecycle.create(at: url).store
+  let marker = Data("synthetic-photo-marker-7d1f".utf8)
+  // Big enough to spill onto pages of its own.
+  var photo = png
+  for _ in 0..<2_000 { photo.append(marker) }
+  let receipt = try store.addReceipt(photo, origin: origin, createdAt: at)
+  #expect(try Data(contentsOf: url).range(of: marker) != nil)
+  try store.tombstoneReceipt(receipt.id)
+  for file in try FileManager.default.contentsOfDirectory(
+    at: directory, includingPropertiesForKeys: nil)
+  { #expect(try Data(contentsOf: file).range(of: marker) == nil) }
+  let copy = directory.appendingPathComponent("copy.sqlite")
+  try store.backupCanonicalDatabase(to: copy)
+  #expect(try Data(contentsOf: copy).range(of: marker) == nil)
+  #expect(try LedgerStore.openReadOnly(at: copy).receiptAttachments().map(\.id) == [receipt.id])
+}
+
+/// Moving a receipt frees the pages of its image, so they have to be overwritten then too.
+@Test func aReceiptUnlinkedAndThenRemovedLeavesNoBytesInTheFile() throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let url = directory.appendingPathComponent("ledger.sqlite")
+  let marker = Data("synthetic-photo-marker-9c4e".utf8)
+  // A photo gives up a page only when the entry it names was all that needed that page, so there
+  // are a few lengths around that point.
+  var receiptIDs: [String] = []
+  do {
+    let store = try LedgerStoreLifecycle.create(at: url).store
+    let transaction = try expense(LedgerApplication(store: store))
+    for length in stride(from: 7_800, to: 8_100, by: 48) {
+      var photo = png
+      while photo.count < length { photo.append(marker) }
+      receiptIDs.append(
+        try store.addReceipt(
+          photo.prefix(length), origin: origin, linkedTo: transaction.transactionID, createdAt: at
+        ).id)
+    }
   }
+  // Opened again, as a ledger is when somebody comes back to remove a photo.
+  let store = try LedgerStoreLifecycle.open(at: url).store
+  func freePages() throws -> [UInt8] { Array(try Data(contentsOf: url)[36..<40]) }
+  let before = try freePages()
+  for id in receiptIDs { try store.linkReceipt(id, to: nil) }
+  // Otherwise these lengths no longer free a page and the test shows nothing.
+  try #require(try freePages() != before)
+  for id in receiptIDs { try store.tombstoneReceipt(id) }
+  for file in try FileManager.default.contentsOfDirectory(
+    at: directory, includingPropertiesForKeys: nil)
+  { #expect(try Data(contentsOf: file).range(of: marker) == nil) }
 }
 
 @Test func receiptsRefuseUnknownMediaMissingTargetsAndOversizeImages() throws {
@@ -148,7 +213,7 @@ private func expense(_ app: LedgerApplication) throws -> LedgerTransactionRevisi
   #expect(
     sqlite3_exec(
       database,
-      "DROP TRIGGER ledger_receipt_attachment_content_immutable; UPDATE ledger_receipt_attachment SET bytes=x'\(hex)'",
+      "DROP TRIGGER ledger_receipt_attachment_bytes_guarded; UPDATE ledger_receipt_attachment SET bytes=x'\(hex)'",
       nil, nil, nil) == SQLITE_OK)
   #expect(!CanonicalLedgerHealth.isHealthy(database))
 }
@@ -163,18 +228,103 @@ private func expense(_ app: LedgerApplication) throws -> LedgerTransactionRevisi
   #expect(try store.semanticChecksum() != added)
 }
 
-@Test func portablePackageRefusesALedgerWithReceiptsUntilItCanCarryThem() throws {
+/// #120: a package carries the photos, and says which were removed without carrying those.
+@Test func aPortablePackageCarriesReceipts() throws {
   let (store, _) = try memoryStore()
   let app = LedgerApplication(store: store)
   let transaction = try expense(app)
-  _ = try app.exportPackage()  // exportable before any receipt
-
-  let receipt = try store.addReceipt(
+  let kept = try store.addReceipt(
     png, origin: origin, linkedTo: transaction.transactionID, createdAt: at)
-  #expect(throws: LedgerApplication.Error.invalidCommand) { try app.exportPackage() }
-  // Removing the receipt keeps its bytes, so the package still refuses.
-  try store.tombstoneReceipt(receipt.id)
-  #expect(throws: LedgerApplication.Error.invalidCommand) { try app.exportPackage() }
+  let removed = try store.addReceipt(jpeg, origin: origin, createdAt: at)
+  try store.tombstoneReceipt(removed.id)
+
+  let package = try app.exportPackage()
+  let (copy, database) = try memoryStore()
+  try LedgerApplication(store: copy).importPackage(
+    manifest: package.manifest, payload: package.payload)
+  #expect(try copy.receiptAttachments() == store.receiptAttachments())
+  #expect(try copy.receiptBytes(kept.id) == png)
+  #expect(throws: LedgerStore.Error.receiptRemoved) { try copy.receiptBytes(removed.id) }
+  #expect(try copy.semanticChecksum() == store.semanticChecksum())
+  #expect(CanonicalLedgerHealth.isHealthy(database))
+}
+
+/// The reader stopped at strings of 1 MiB, so a package with an ordinary photo was made but
+/// could not be read.
+@Test func aPackageWithALargePhotoCanBeImportedAgain() throws {
+  let (store, _) = try memoryStore()
+  let app = LedgerApplication(store: store)
+  _ = try expense(app)
+  // 0xFF bytes become slashes in base64, which JSON writes as two characters each.
+  let photo = jpeg + Data(repeating: 0xFF, count: 3 * 1_024 * 1_024)
+  let receipt = try store.addReceipt(photo, origin: origin, createdAt: at)
+  let package = try app.exportPackage()
+  let (copy, _) = try memoryStore()
+  try LedgerApplication(store: copy).importPackage(
+    manifest: package.manifest, payload: package.payload)
+  #expect(try copy.receiptBytes(receipt.id) == photo)
+}
+
+/// The kind of a removed image can't be checked until the image is added again.
+@Test func aRemovedReceiptThatLiesAboutItsKindNeverSpoilsTheLedger() throws {
+  let (store, _) = try memoryStore()
+  let app = LedgerApplication(store: store)
+  _ = try expense(app)
+  try store.tombstoneReceipt(store.addReceipt(png, origin: origin, createdAt: at).id)
+  let package = try app.exportPackage()
+  let text = String(decoding: package.payload, as: UTF8.self)
+  let payload = Data(
+    text.replacingOccurrences(of: "image\\/png", with: "image\\/jpeg")
+      .replacingOccurrences(of: "image/png", with: "image/jpeg").utf8)
+  #expect(payload != package.payload)
+  let (copy, database) = try memoryStore()
+  try LedgerApplication(store: copy).importPackage(
+    manifest: LedgerExportManifest(
+      formatVersion: package.manifest.formatVersion,
+      formatFingerprint: package.manifest.formatFingerprint,
+      payloadSHA256: LedgerReceiptAttachment.digest(payload), createdAtMilliseconds: 0),
+    payload: payload)
+  #expect(throws: LedgerStore.Error.unsupportedReceipt) {
+    try copy.addReceipt(png, origin: origin, createdAt: at)
+  }
+  #expect(CanonicalLedgerHealth.isHealthy(database))
+}
+
+/// The import used to accept it, and the ledger then never opened again.
+@Test func aPackageWithAReceiptThatIsNotWhatItSaysIsRefused() throws {
+  let (store, _) = try memoryStore()
+  let app = LedgerApplication(store: store)
+  _ = try expense(app)
+  _ = try store.addReceipt(png, origin: origin, createdAt: at)
+  let package = try app.exportPackage()
+  func importing(_ change: (inout [String: Any]) -> Void) throws {
+    var object = try #require(
+      JSONSerialization.jsonObject(with: package.payload) as? [String: Any])
+    var receipts = try #require(object["receipts"] as? [[String: Any]])
+    change(&receipts[0])
+    object["receipts"] = receipts
+    let payload = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    let (copy, _) = try memoryStore()
+    let before = try copy.semanticChecksum()
+    defer { #expect((try? copy.semanticChecksum() == before) == true) }
+    try LedgerApplication(store: copy).importPackage(
+      manifest: LedgerExportManifest(
+        formatVersion: package.manifest.formatVersion,
+        formatFingerprint: package.manifest.formatFingerprint,
+        payloadSHA256: LedgerReceiptAttachment.digest(payload), createdAtMilliseconds: 0),
+      payload: payload)
+  }
+  var other = png
+  other[other.count - 1] ^= 1
+  #expect(throws: LedgerApplication.Error.invalidCommand) {
+    try importing { $0["bytes"] = other.base64EncodedString() }
+  }
+  #expect(throws: LedgerApplication.Error.invalidCommand) {
+    try importing { $0["mediaType"] = "image/jpeg" }
+  }
+  #expect(throws: LedgerApplication.Error.invalidCommand) {
+    try importing { $0["bytes"] = NSNull() }
+  }
 }
 
 @Test func addingTheSameImageWithANewLinkRelinksIt() throws {

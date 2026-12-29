@@ -22,6 +22,8 @@ struct AccountsView: View {
   let saveGroup: (LedgerAccountGroup) -> Void
   let createAccount: (LedgerAccount, OpeningBalance?) -> Void
   let createGroup: (LedgerAccountGroup) -> Void
+  /// Card statement days and what they can do (#174).
+  var cards = CardStatementActions()
   let open: () -> Void
   @State private var showingAccountForm = false
   @State private var showingGroupForm = false
@@ -31,6 +33,7 @@ struct AccountsView: View {
   @State private var opensFormWhenEditing = false
   @State private var settingBalance: AccountWithBalance?
   @State private var closing: AccountWithBalance?
+  @State private var cardSheet: CardStatementSheet?
 
   /// An account and what it holds today, for the forms that need both.
   struct AccountWithBalance: Identifiable {
@@ -126,6 +129,7 @@ struct AccountsView: View {
       AccountBalanceSheets(
         settingBalance: $settingBalance, closing: $closing, setBalance: setBalance,
         saveAccount: saveAccount))
+    .modifier(CardStatementSheets(sheet: $cardSheet, accounts: accounts, cards: cards))
     .sheet(isPresented: $showingGroupForm) {
       AccountGroupForm(onSave: { group in
         createGroup(group)
@@ -204,8 +208,19 @@ struct AccountsView: View {
         { settingBalance = AccountWithBalance(account: account, balance: balance) }
       },
       close: { close(account, balance: balance) },
+      card: cardLine(account),
       moveUp: position > 0 ? { move(account, in: members, by: -1) } : nil,
       moveDown: position < members.count - 1 ? { move(account, in: members, by: 1) } : nil)
+  }
+
+  private func cardLine(_ account: LedgerAccount) -> CardStatementLine? {
+    let statement = cards.statements.first { $0.accountID == account.id }
+    guard CardStatementText.isOffered(for: account, statement: statement) else { return nil }
+    let status = try? statement?.status(on: today, account: account, transactions: transactions)
+    return CardStatementLine(
+      status: status, hasStatement: statement != nil,
+      edit: { cardSheet = .days(account, statement) },
+      pay: status.map { status in { cardSheet = .payment(account, statement, status) } })
   }
 
   /// Closing takes an account out of net worth, so one that still holds or owes money asks
@@ -390,6 +405,7 @@ struct AccountRow: View {
   /// Nil when the balance isn't known, so there is nothing to correct.
   var setBalance: (() -> Void)? = nil
   let close: () -> Void
+  var card: CardStatementLine? = nil
   var moveUp: (() -> Void)? = nil
   var moveDown: (() -> Void)? = nil
 
@@ -406,6 +422,11 @@ struct AccountRow: View {
         Text(Self.detail(for: account))
           .font(LedgerTheme.Typeface.caption)
           .foregroundStyle(LedgerTheme.inkTertiary)
+        if let status = card?.status {
+          Text(cardText(status))
+            .font(LedgerTheme.Typeface.caption)
+            .foregroundStyle(status.isOverdue ? LedgerTheme.negative : LedgerTheme.inkSecondary)
+        }
       }
       Spacer()
       if account.hidden { LedgerBadge("Hidden", systemImage: "eye.slash") }
@@ -420,6 +441,10 @@ struct AccountRow: View {
         Button("Edit account") { edit(account) }
         if account.lifecycle == .active, let setBalance {
           Button("Set balance…", action: setBalance)
+        }
+        if let card {
+          if let pay = card.pay { Button("Record card payment…", action: pay) }
+          Button(card.hasStatement ? "Edit statement days…" : "Set statement days…", action: card.edit)
         }
         if let moveUp { Button("Move up", action: moveUp) }
         if let moveDown { Button("Move down", action: moveDown) }
@@ -443,10 +468,19 @@ struct AccountRow: View {
     .accessibilityLabel(accessibilityText)
   }
 
+  /// "Pay ₹12,000.00 by 5 Jan 2027 · ₹3,000.00 more goes on the next statement".
+  private func cardText(_ status: LedgerStatementStatus) -> String {
+    [
+      CardStatementText.headline(status, formatter: formatter),
+      CardStatementText.unbilled(status, formatter: formatter),
+    ].compactMap { $0 }.joined(separator: " · ")
+  }
+
   private var accessibilityText: String {
     var parts = [account.name, Self.kindLabel(account.variant)]
     if account.lifecycle != .active { parts.append("closed") }
     if let balance { parts.insert("balance \(AccountAmountText.amount(balance, formatter))", at: 1) }
+    if let status = card?.status { parts.append(cardText(status)) }
     if account.hidden { parts.append("hidden") }
     if !account.includeInTotals { parts.append("excluded from totals") }
     return parts.joined(separator: ", ")

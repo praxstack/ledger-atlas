@@ -15,6 +15,8 @@ package struct LedgerCarryForward: Sendable {
   package var links: [LedgerTransactionLink] = []
   package var recurrenceRules: [LedgerRecurrenceRule] = []
   package var budgets: [LedgerBudget] = []
+  package var accountStatements: [LedgerAccountStatement] = []
+  package var goals: [LedgerGoal] = []
   package var installmentPlans: [LedgerInstallmentPlan] = []
   package var tags: [LedgerTag] = []
   package var transactionTemplates: [LedgerTransactionTemplate] = []
@@ -115,26 +117,17 @@ extension LedgerStore {
       }
       for rule in carried.recurrenceRules { try Self.writeRecurrence(rule, on: database) }
       for budget in carried.budgets { try Self.writeBudget(budget, on: database) }
+      for statement in carried.accountStatements {
+        try Self.writeAccountStatement(statement, on: database)
+      }
+      for goal in carried.goals { try Self.writeGoal(goal, on: database) }
       for plan in carried.installmentPlans { try Self.writeInstallment(plan, on: database) }
       try Self.writeImportedAnnotations(
         tags: carried.tags, revisionTags: carried.revisionTags,
         templates: carried.transactionTemplates, memos: carried.memos, on: database)
       for receipt in carried.receipts {
-        try Self.ensureOrigin(receipt.origin, on: database)
-        let bytes = try old.receiptBytes(receipt.id)
-        try Self.run(
-          """
-          INSERT INTO main.ledger_receipt_attachment(
-            attachment_id, transaction_id, sha256, byte_count, media_type, bytes, origin_id,
-            created_at_milliseconds, lifecycle
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-          """,
-          values: [
-            .text(receipt.id), .optionalText(receipt.transactionID), .text(receipt.sha256),
-            .int(receipt.byteCount), .text(receipt.mediaType.rawValue), .blob(bytes),
-            .text(receipt.origin.id), .int64(receipt.createdAt.epochMilliseconds),
-            .text(receipt.lifecycle.rawValue),
-          ], on: database)
+        try Self.insertReceipt(
+          receipt, bytes: try old.storedReceiptBytes(receipt.id), on: database)
       }
       return try Self.placeholderResult(origin: .macNative())
     }

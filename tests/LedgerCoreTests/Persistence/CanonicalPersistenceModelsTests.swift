@@ -50,7 +50,7 @@ struct CanonicalPersistenceModelsTests {
     }
   }
 
-  @Test("lifecycle upgrade chain is contiguous, additive, and ends at the current schema")
+  @Test("lifecycle upgrade chain is contiguous, drops nothing, and ends at the current schema")
   func lifecycleUpgradeChain() throws {
     let steps = CanonicalLedgerSchema.lifecycleUpgradeSteps
     #expect(!steps.isEmpty)
@@ -60,9 +60,23 @@ struct CanonicalPersistenceModelsTests {
       #expect(step.to.version > step.from.version)
       #expect(
         CanonicalLedgerSchema.schemaFingerprint(for: step.from.objects) == step.from.fingerprint)
-      // Additive only: every earlier object survives unchanged into the next release.
-      #expect(step.from.objects.allSatisfy { step.to.objects.contains($0) })
-      #expect(step.statements.count == step.to.objects.count - step.from.objects.count)
+      let kept = Dictionary(uniqueKeysWithValues: step.to.objects.map { ($0.name, $0) })
+      let reshaped = step.from.objects.filter { kept[$0.name] != $0 }.map(\.name)
+      if step.to.version < 14 {
+        // Additive only: every earlier object survives unchanged into the next release.
+        #expect(reshaped.isEmpty)
+        #expect(step.statements.count == step.to.objects.count - step.from.objects.count)
+      } else {
+        // v14 stores four evidence tables in a smaller shape and lets a removed receipt's bytes
+        // go. It touches nothing else, and nothing disappears.
+        #expect(
+          reshaped.sorted() == [
+            "ledger_receipt_attachment_content_immutable",
+            "ledger_receipt_attachment_tombstone_terminal", "receipt_preservation_membership",
+            "receipt_preservation_payload", "receipt_sidecar", "sidecar_reference",
+          ])
+        #expect(step.from.objects.allSatisfy { kept[$0.name]?.type == $0.type })
+      }
       let path = try #require(CanonicalLedgerSchema.lifecycleUpgradePath(from: step.from))
       #expect(path.last?.to == CanonicalLedgerSchema.currentRelease)
     }
@@ -70,17 +84,22 @@ struct CanonicalPersistenceModelsTests {
       CanonicalLedgerSchema.lifecycleLegacyRelease(
         version: 10, fingerprint: CanonicalLedgerSchema.legacyV10Fingerprint))
     #expect(v10 == CanonicalLedgerSchema.legacyV10Release)
-    #expect(CanonicalLedgerSchema.lifecycleUpgradePath(from: v10)?.count == 3)
+    #expect(CanonicalLedgerSchema.lifecycleUpgradePath(from: v10)?.count == 4)
     let v11 = try #require(
       CanonicalLedgerSchema.lifecycleLegacyRelease(
         version: 11, fingerprint: CanonicalLedgerSchema.legacyV11Fingerprint))
     #expect(v11 == CanonicalLedgerSchema.legacyV11Release)
-    #expect(CanonicalLedgerSchema.lifecycleUpgradePath(from: v11)?.count == 2)
+    #expect(CanonicalLedgerSchema.lifecycleUpgradePath(from: v11)?.count == 3)
     let v12 = try #require(
       CanonicalLedgerSchema.lifecycleLegacyRelease(
         version: 12, fingerprint: CanonicalLedgerSchema.legacyV12Fingerprint))
     #expect(v12 == CanonicalLedgerSchema.legacyV12Release)
-    #expect(CanonicalLedgerSchema.lifecycleUpgradePath(from: v12)?.count == 1)
+    #expect(CanonicalLedgerSchema.lifecycleUpgradePath(from: v12)?.count == 2)
+    let v13 = try #require(
+      CanonicalLedgerSchema.lifecycleLegacyRelease(
+        version: 13, fingerprint: CanonicalLedgerSchema.legacyV13Fingerprint))
+    #expect(v13 == CanonicalLedgerSchema.legacyV13Release)
+    #expect(CanonicalLedgerSchema.lifecycleUpgradePath(from: v13)?.count == 1)
     #expect(
       CanonicalLedgerSchema.lifecycleLegacyRelease(
         version: 10, fingerprint: CanonicalLedgerSchema.legacyV8Fingerprint) == nil)
@@ -100,7 +119,7 @@ struct CanonicalPersistenceModelsTests {
       CanonicalLedgerSchema.legacyV8Fingerprint
         == "f5526a4621eeb0e780851c3b50444d0c387f48ea953f1c1860da3204c8db91dc")
     #expect(CanonicalLedgerSchema.legacyV8Fingerprint != CanonicalLedgerSchema.fingerprint)
-    #expect(CanonicalLedgerSchema.version == 13)
+    #expect(CanonicalLedgerSchema.version == 14)
     #expect(
       CanonicalLedgerSchema.legacyV10Fingerprint
         == "aca9d078dd357cd64a6fe209e04fb7e3ac724525cf15b8c313e0b8177d2b6926")
@@ -122,8 +141,15 @@ struct CanonicalPersistenceModelsTests {
       CanonicalLedgerSchema.schemaFingerprint(for: CanonicalLedgerSchema.legacyV12Objects)
         == CanonicalLedgerSchema.legacyV12Fingerprint)
     #expect(CanonicalLedgerSchema.legacyV12Objects.count == 43)
-    #expect(CanonicalLedgerSchema.expectedObjects.count == 47)
-    #expect(Set(CanonicalLedgerSchema.expectedObjects.map(\.name)).count == 47)
+    #expect(
+      CanonicalLedgerSchema.legacyV13Fingerprint
+        == "066b8b849e3f53158186b83b9340b1094080620c9ab7ff3944ff4578e3ba1fc0")
+    #expect(
+      CanonicalLedgerSchema.schemaFingerprint(for: CanonicalLedgerSchema.legacyV13Objects)
+        == CanonicalLedgerSchema.legacyV13Fingerprint)
+    #expect(CanonicalLedgerSchema.legacyV13Objects.count == 47)
+    #expect(CanonicalLedgerSchema.expectedObjects.count == 52)
+    #expect(Set(CanonicalLedgerSchema.expectedObjects.map(\.name)).count == 52)
     #expect(
       Set(CanonicalLedgerSchema.expectedObjects.map(\.name)).isSuperset(of: [
         "receipt_preservation_anchor", "receipt_preservation_payload",
@@ -168,7 +194,10 @@ struct CanonicalPersistenceModelsTests {
     #expect(
       CanonicalLedgerSchema.additiveMigrationStatements(fromVersion: 12)
         == CanonicalLedgerSchema.v12ToV13MigrationStatements)
-    #expect(CanonicalLedgerSchema.additiveMigrationStatements(fromVersion: 13) == [])
+    #expect(
+      CanonicalLedgerSchema.additiveMigrationStatements(fromVersion: 13)
+        == CanonicalLedgerSchema.v13ToV14MigrationStatements)
+    #expect(CanonicalLedgerSchema.additiveMigrationStatements(fromVersion: 14) == [])
     #expect(CanonicalLedgerSchema.additiveMigrationStatements(fromVersion: 7) == nil)
     #expect(migration.allSatisfy { $0.localizedCaseInsensitiveContains("CREATE") })
     #expect(migration.allSatisfy { !$0.localizedCaseInsensitiveContains("ALTER TABLE") })
@@ -189,7 +218,7 @@ struct CanonicalPersistenceModelsTests {
     let objects = Dictionary(
       uniqueKeysWithValues: CanonicalLedgerSchema.expectedObjects.map { ($0.name, $0.ddl) })
     #expect(CanonicalLedgerSchema.legacyV11Objects.allSatisfy {
-      CanonicalLedgerSchema.expectedObjects.contains($0)
+      CanonicalLedgerSchema.legacyV13Objects.contains($0)
     })
     let migration = CanonicalLedgerSchema.v11ToV12MigrationStatements
     #expect(migration.allSatisfy { $0.hasPrefix("CREATE") })

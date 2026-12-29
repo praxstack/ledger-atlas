@@ -55,6 +55,9 @@ struct ImportedLedgerPackageFixtureTests {
       #expect(snapshot.tags.count == (object["tags"] as? [Any])?.count)
       #expect(snapshot.transactionTemplates.count == (object["transactionTemplates"] as? [Any])?.count)
       #expect(snapshot.memos.count == (object["memos"] as? [Any])?.count)
+      #expect(snapshot.goals.count == (object["goals"] as? [Any])?.count ?? 0)
+      #expect(snapshot.accountStatements.count == (object["accountStatements"] as? [Any])?.count ?? 0)
+      #expect(try restored.receiptAttachments().count == (object["receipts"] as? [Any])?.count ?? 0)
       let reexported = try LedgerApplication(store: restored).exportPackage()
       if version == CanonicalLedgerSchema.version {
         #expect(try restored.semanticChecksum() == graph["canonicalChecksum"] as? String)
@@ -141,7 +144,8 @@ struct ImportedLedgerPackageFixtureTests {
       try #require(try LedgerReceiptTrust.installKeyForTesting(fixtureKey, identity: identity))
       #expect(try workspace.commit(handle, approval: workspace.approve(handle)).status == .committed)
 
-      // Product rows every schema's writers must keep restoring: a tag, a template, a memo.
+      // Product rows every schema's writers must keep restoring: a tag, a template, a memo, and
+      // since v14 a card statement, a goal, a weekly budget, a receipt and a removed one.
       let store = try LedgerStore.openForMutation(at: canonical)
       let application = LedgerApplication(store: store)
       let origin = try LedgerOrigin(id: String(repeating: "1", count: 64), label: "local")
@@ -162,6 +166,28 @@ struct ImportedLedgerPackageFixtureTests {
           id: StableLedgerID.memo(origin: origin, localKey: String(repeating: "c", count: 64)),
           body: "Fixture memo", date: SourceLocalDate(year: 2025, month: 2, day: 3),
           origin: origin))
+      try application.saveAccountStatement(
+        LedgerAccountStatement(accountID: account.id, closingDay: 5, dueDay: 25))
+      try application.createGoal(
+        try LedgerGoal(
+          id: StableLedgerID.goal(origin: origin, localKey: String(repeating: "d", count: 64)),
+          origin: origin, name: "Fixture goal", accountID: account.id,
+          amount: CurrencyAmount(unitCode: account.currencyUnit, amount: ExactDecimal("500")),
+          target: SourceLocalDate(year: 2026, month: 6, day: 1)))
+      let category = try #require(
+        try store.readSnapshot().categories.first { $0.kind == .expense })
+      try application.createBudget(
+        try LedgerBudget(
+          id: StableLedgerID.budget(origin: origin, localKey: String(repeating: "e", count: 64)),
+          origin: origin, name: "Fixture budget", categoryID: category.id,
+          amount: CurrencyAmount(unitCode: account.currencyUnit, amount: ExactDecimal("70")),
+          period: .monthly, cycleDays: 7, rollover: false,
+          start: SourceLocalDate(year: 2025, month: 2, day: 3)))
+      let photo = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+      let at = UTCInstant(epochMilliseconds: 1_738_540_800_000)
+      _ = try store.addReceipt(photo + Data("kept".utf8), origin: origin, createdAt: at)
+      let removed = try store.addReceipt(photo + Data("removed".utf8), origin: origin, createdAt: at)
+      try store.tombstoneReceipt(removed.id)
       let exported = try application.exportPackage()
       try FileManager.default.createDirectory(
         at: fixtureURL(CanonicalLedgerSchema.version).deletingLastPathComponent(),
@@ -179,10 +205,12 @@ private func fixtureURL(_ version: Int) -> URL {
     .appendingPathComponent("Fixtures/imported-ledger-v\(version).json")
 }
 
+/// Each fixture keeps the package format it was written in.
 private func manifest(for payload: Data) -> LedgerExportManifest {
-  LedgerExportManifest(
-    formatVersion: LedgerPortablePackageFormat.version,
-    formatFingerprint: LedgerPortablePackageFormat.fingerprint,
+  let object = try? JSONSerialization.jsonObject(with: payload) as? [String: Any]
+  return LedgerExportManifest(
+    formatVersion: object?["formatVersion"] as? Int ?? 0,
+    formatFingerprint: object?["formatFingerprint"] as? String ?? "",
     payloadSHA256: SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined(),
     createdAtMilliseconds: 0)
 }

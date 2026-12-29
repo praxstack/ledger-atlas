@@ -202,6 +202,11 @@ import Testing
     let destination = directory.appendingPathComponent("legacy.sqlite")
     let accountID = try writeV10Ledger(to: destination)
     let legacyBytes = try Data(contentsOf: destination)
+    // What the person answered about the ledger's entries stays with it.
+    let waiting = LedgerReviewQueue(revisionByTransaction: ["an entry": "its revision"])
+    try waiting.write(besideLedgerAt: destination)
+    let twoPayments = LedgerDistinctEntries(pairs: ["one other"])
+    try twoPayments.write(besideLedgerAt: destination)
     let (bookmarks, defaults, suite) = try makeBookmarkStore()
     defer { defaults.removePersistentDomain(forName: suite) }
     let states = WidgetStates()
@@ -219,9 +224,130 @@ import Testing
     #expect(journey.snapshot?.accounts.map(\.id) == [accountID])
     #expect(
       try Data(contentsOf: LedgerStoreLifecycle.recoveryImageURL(for: destination)) == legacyBytes)
+    #expect(LedgerReviewQueue.read(besideLedgerAt: destination) == waiting)
+    #expect(LedgerDistinctEntries.read(besideLedgerAt: destination) == twoPayments)
     #expect(bookmarks.reopen(.canonicalLedger) == .resolved(destination))
     #expect(states.values == [.ready])
   }
+}
+
+/// An upgrade can't be taken back by an older version, so it is said before anything is written.
+@MainActor
+@Test func anUpgradeIsAskedForBeforeAnythingChanges() async throws {
+  try await withFlowDirectory { directory in
+    let old = directory.appendingPathComponent("legacy.sqlite")
+    _ = try writeV10Ledger(to: old)
+    let before = try Data(contentsOf: old)
+    let current = directory.appendingPathComponent("current.sqlite")
+    let created = try LedgerStoreLifecycle.create(at: current)
+    let (bookmarks, defaults, suite) = try makeBookmarkStore()
+    defer { defaults.removePersistentDomain(forName: suite) }
+    try bookmarks.save(current)
+    let journey = LedgerJourney()
+    let session = LedgerSession(testingScopeStarter: { _ in true })
+    let snapshot = try journey.openValidatedLedger(created.store, at: current)
+    #expect(session.openValidated(current, snapshot: snapshot))
+    var asked: [UInt64] = []
+    let copy = LedgerStoreLifecycle.recoveryImageURL(for: old)
+
+    @MainActor func open(_ url: URL, answer: Bool) async -> LedgerLifecycleOutcome {
+      await LedgerAtlasRootView.performLedgerLifecycle(
+        .open, at: url, bookmarkStore: bookmarks, widgetPublisher: .init(write: { _ in }),
+        journey: journey, session: session, scopeStarter: { _ in true }, scopeStopper: { _ in },
+        confirmUpgrade: { askedURL, size in
+          #expect(askedURL == old)
+          #expect((try? Data(contentsOf: old)) == before)
+          #expect(!FileManager.default.fileExists(atPath: copy.path))
+          asked.append(size)
+          return answer
+        })
+    }
+
+    let declined = await open(old, answer: false)
+    #expect(declined.kind == .cancelled && declined.upgradeDeclined)
+    #expect(declined.message == LedgerUpgradeWording.declined(name: "legacy"))
+    #expect(LedgerAtlasRootView.shouldRemoveRefusedCopy(declined))
+    #expect(asked == [UInt64(before.count)])
+    #expect(try Data(contentsOf: old) == before)
+    #expect(!FileManager.default.fileExists(atPath: copy.path))
+    // The ledger that was open stays open.
+    #expect(journey.ledgerURL == current && session.screen == .loaded)
+    #expect(bookmarks.reopen(.canonicalLedger) == .resolved(current))
+
+    #expect(await open(old, answer: true).kind == .upgraded)
+    #expect(asked.count == 2)
+    #expect(try Data(contentsOf: copy) == before)
+    // A ledger already in this version's format opens without a question.
+    #expect(await open(old, answer: false).kind == .opened)
+    #expect(asked.count == 2)
+    #expect(session.screen == .loaded && !session.isUpgrading)
+  }
+}
+
+/// An old ledger another request still has is asked about once that request is done with it.
+@MainActor
+@Test func anUpgradeWaitsForItsTurnBeforeItIsAskedFor() async throws {
+  try await withFlowDirectory { directory in
+    let old = directory.appendingPathComponent("legacy.sqlite")
+    _ = try writeV10Ledger(to: old)
+    let (bookmarks, defaults, suite) = try makeBookmarkStore()
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let journey = LedgerJourney()
+    let session = LedgerSession(testingScopeStarter: { _ in true })
+    let turn = await session.waitForTurn(toOpen: old)
+    var asked = 0
+    var answer = false
+
+    @MainActor func open() -> Task<LedgerLifecycleOutcome, Never> {
+      Task { @MainActor in
+        await LedgerAtlasRootView.performLedgerLifecycle(
+          .open, at: old, bookmarkStore: bookmarks, widgetPublisher: nil, journey: journey,
+          session: session, scopeStarter: { _ in true }, scopeStopper: { _ in },
+          confirmUpgrade: { _, _ in
+            asked += 1
+            return answer
+          })
+      }
+    }
+
+    let waiting = open()
+    try? await Task.sleep(for: .milliseconds(50))
+    #expect(asked == 0)
+    #expect(session.screen == .loading && session.openingLedger == old)
+    session.endTurn(turn)
+    #expect(await waiting.value.upgradeDeclined)
+    #expect(asked == 1)
+    // Saying no ends the wait on screen and gives the turn back.
+    #expect(session.screen == .noLedger && session.openingLedger == nil)
+    #expect(!session.isBeingOpened(old))
+
+    // The app was locked while the question was open: "locked" stays on the widget.
+    let states = WidgetStates()
+    var isCurrent = true
+    let lockedMeanwhile = await LedgerAtlasRootView.performLedgerLifecycle(
+      .open, at: old, bookmarkStore: bookmarks,
+      widgetPublisher: .init(write: { states.append($0.state) }), journey: journey,
+      session: session, scopeStarter: { _ in true }, scopeStopper: { _ in },
+      confirmUpgrade: { _, _ in
+        isCurrent = false
+        return false
+      }, isCurrent: { isCurrent })
+    #expect(lockedMeanwhile.upgradeDeclined && states.values.isEmpty)
+    session.close()
+
+    answer = true
+    #expect(await open().value.kind == .upgraded)
+    #expect(session.screen == .loaded && !session.isUpgrading)
+    #expect(!session.isBeingOpened(old))
+  }
+}
+
+@Test func theUpgradeQuestionNamesTheCopyAndWhatOlderVersionsLose() {
+  let words = LedgerUpgradeWording.explanation(size: 1_000_000_000)
+  #expect(words.contains("untouched copy"))
+  #expect(words.contains("Earlier versions of Ledger Atlas can't open the ledger"))
+  #expect(words.contains("4.07 GB"))
+  #expect(LedgerUpgradeWording.title(name: "Home") == "“Home” needs an upgrade")
 }
 
 @MainActor
@@ -1347,6 +1473,10 @@ private enum FlowTestError: Error { case sqlite, injected }
     .open, LedgerStoreLifecycle.Error.insufficientSpace)
   #expect(message.hasPrefix("There isn't enough free space on this Mac to upgrade this ledger."))
   #expect(message.hasSuffix("Nothing was changed."))
+  // Making a new ledger has nothing to upgrade.
+  #expect(
+    LedgerAtlasRootView.lifecycleFailureMessage(
+      .create, LedgerStoreLifecycle.Error.insufficientSpace).hasPrefix("The disk is full."))
   #expect(
     !LedgerAtlasRootView.shouldRemoveRefusedCopy(
       .init(
