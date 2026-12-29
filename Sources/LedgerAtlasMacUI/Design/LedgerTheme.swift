@@ -185,9 +185,11 @@ public enum LedgerTheme {
   public static var categoryPalette: [Color] { palette.map(\.color) }
 
   /// A stable palette swatch for any name, so a category keeps its colour everywhere.
-  public static func swatch(for key: String) -> Swatch {
-    palette[Int(stableHash(key) % UInt64(palette.count))]
-  }
+  /// Categories go through `ledgerCategoryColours`, which keeps those of one split apart.
+  public static func swatch(for key: String) -> Swatch { palette[slot(for: key)] }
+
+  /// The palette index a name has on its own.
+  static func slot(for key: String) -> Int { Int(stableHash(key) % UInt64(palette.count)) }
 
   public static func paletteColor(for key: String) -> Color { swatch(for: key).color }
 
@@ -371,4 +373,22 @@ public enum LedgerTheme {
       srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
       blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
   }
+}
+
+extension LedgerCategoryColours {
+  init(splits: Set<Set<String>>) {
+    self.init(splits: splits, count: LedgerTheme.palette.count, slot: LedgerTheme.slot(for:))
+  }
+
+  /// The colour of a category, or of any other name shown in its place.
+  func swatch(for name: String) -> LedgerTheme.Swatch {
+    LedgerTheme.palette[moved[name] ?? LedgerTheme.slot(for: name)]
+  }
+
+  func color(for name: String) -> Color { swatch(for: name).color }
+}
+
+extension EnvironmentValues {
+  /// The open ledger's category colours, set by the root view.
+  @Entry var ledgerCategoryColours = LedgerCategoryColours()
 }

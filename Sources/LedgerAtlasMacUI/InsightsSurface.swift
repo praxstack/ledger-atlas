@@ -7,6 +7,7 @@ import SwiftUI
 /// all-time table. Every chart has a table next to it with the same numbers, so nothing is
 /// shown only as a picture.
 struct InsightsSurface: View {
+  @Environment(\.ledgerCategoryColours) private var colours
   let rows: [LedgerJourney.SurfaceRow]
   let table: String
   let emptyMessage: String
@@ -272,7 +273,7 @@ struct InsightsSurface: View {
     let topLevel = row.depth == 0
     // A subcategory takes its parent's colour so the bars and the rows read as one family.
     let key = topLevel ? row.name : (rows.first { $0.id == row.parentID }?.name ?? row.name)
-    let tint = LedgerTheme.paletteColor(for: key)
+    let tint = colours.color(for: key)
     let share = largest > 0 ? Self.double(row.totalAmount) / largest : 0
     return VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
       HStack(spacing: LedgerTheme.Space.s) {
@@ -533,6 +534,7 @@ struct InsightsSurface: View {
 
 /// The entries behind one category figure: the same transactions the total was added from.
 struct InsightsDrillDown: View {
+  @Environment(\.ledgerCategoryColours) private var colours
   let category: LedgerCategoryStatistic
   let report: InsightsReport
   let snapshot: LedgerStore.LedgerReadSnapshot
@@ -550,7 +552,7 @@ struct InsightsDrillDown: View {
     }
     VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
       HStack(spacing: LedgerTheme.Space.s) {
-        LedgerColorKey(LedgerTheme.paletteColor(for: category.name))
+        LedgerColorKey(colours.color(for: category.name))
         Text(category.name).font(LedgerTheme.Typeface.screenTitle).foregroundStyle(LedgerTheme.ink)
       }
       Text("\(ledgerCount(entries.count, "entry", "entries")) in \(report.title(formatter))")
