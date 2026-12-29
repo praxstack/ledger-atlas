@@ -305,7 +305,7 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) asy
   defer { root.close() }
   func days() -> [String] {
     inProcessAccessibilityTree(of: root.window)
-      .filter { $0.role == "AXButton" && $0.spokenName.contains("day, October ") }
+      .filter { $0.role == "AXButton" && $0.spokenName.contains("day") }
       .map(\.spokenName).filter { $0.contains(" · ") }
   }
   let all = days()
