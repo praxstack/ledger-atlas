@@ -295,6 +295,61 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) asy
   #expect(!root.shows("Show whole month"))
 }
 
+/// VoiceOver finds each day with entries among the bars, where its bar is, and pressing one lists
+/// only that day.
+@MainActor
+@Test func eachDaysBarIsAButtonThatShowsTheDay() async throws {
+  let root = try await MountedRoot(
+    showing: .ledger, size: NSSize(width: 1_400, height: 900), appWindow: true,
+    readsInProcess: true)
+  defer { root.close() }
+  func days() -> [String] {
+    inProcessAccessibilityTree(of: root.window)
+      .filter { $0.role == "AXButton" && $0.spokenName.contains("day, October ") }
+      .map(\.spokenName).filter { $0.contains(" · ") }
+  }
+  let all = days()
+  let day = try #require(all.last, "no day among the bars: \(root.spoken())")
+  #expect(all.count > 1 && Set(all).count == all.count, "\(all)")
+  let list = try #require(mainTable(in: root.window))
+  let rows = list.numberOfRows
+  #expect(root.click(named: day))
+  try await root.settle()
+  #expect(list.numberOfRows < rows, "pressing \(day) left \(list.numberOfRows) of \(rows) rows")
+  #expect(root.click(named: day))
+  try await root.settle()
+  #expect(list.numberOfRows == rows, "pressing \(day) again left \(list.numberOfRows) rows")
+}
+
+/// With months from the 15th the buttons go through the month's own days, over two calendar months.
+@MainActor
+@Test func theBarsButtonsFollowTheDayAMonthStarts() async throws {
+  let root = try await MountedRoot(
+    showing: .ledger, size: NSSize(width: 1_400, height: 900), appWindow: true,
+    readsInProcess: true, prepareLedger: PlansDemo.addCardAndBudget,
+    settings: .init(periodStartDay: 15, startScreen: .ledger))
+  defer { root.close() }
+  #expect(root.click(named: "Previous month"))
+  try await root.settle()
+  // 15 October to 14 November, in that order; the ledger has entries on both sides.
+  let days = inProcessAccessibilityTree(of: root.window)
+    .filter { $0.role == "AXButton" && $0.spokenName.contains(" · ") }
+    .map(\.spokenName).filter { $0.contains("day, October ") || $0.contains("day, November ") }
+  let october = days.filter { $0.contains("day, October ") }
+  let november = days.filter { $0.contains("day, November ") }
+  #expect(!october.isEmpty && !november.isEmpty, "\(days) in \(root.spoken())")
+  #expect(days == october + november, "\(days)")
+  #expect(Set(days).count == days.count, "\(days)")
+  #expect(!days.contains { $0.contains("October 3 ") || $0.contains("November 18 ") }, "\(days)")
+
+  let list = try #require(mainTable(in: root.window))
+  let rows = list.numberOfRows
+  let day = try #require(november.last)
+  #expect(root.click(named: day))
+  try await root.settle()
+  #expect(list.numberOfRows < rows, "pressing \(day) left \(list.numberOfRows) of \(rows) rows")
+}
+
 /// A month is listed under its name and figures, the arrows and the row for a month in Months go to
 /// another one, and the months the arrows pass stay as they are.
 @MainActor
