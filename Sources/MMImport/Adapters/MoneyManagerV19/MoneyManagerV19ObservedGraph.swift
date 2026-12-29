@@ -205,7 +205,14 @@ enum MoneyManagerV19ObservedGraph {
           }) == event.occurredAt,
           observedDay(wdate) == event.occurredAt.localDay
         else { throw CanonicalCommitError.unsafeMapping }
-        if let commonZone {
+        if let chosen = request.observedV19SourceTimeZone {
+          // The chosen zone, or for an entry the phone made in another one, exactly the offset
+          // that keeps the phone's day.
+          guard let instant = Int64(zdate), let day = observedDay(wdate),
+            MoneyManagerV19Vocabulary.temporal(
+              zdateEpochMilliseconds: instant, on: day, in: chosen) == event.occurredAt
+          else { throw CanonicalCommitError.unsafeMapping }
+        } else if let commonZone {
           guard commonZone == event.occurredAt.timeZone else {
             throw CanonicalCommitError.unsafeMapping
           }

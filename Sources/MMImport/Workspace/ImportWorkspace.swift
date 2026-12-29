@@ -33,15 +33,18 @@ public struct ImportWorkspace: Sendable {
     public let stagingDatabaseURL: URL
     public let canonicalDatabaseURL: URL
     public let sourceTimeZone: SourceTimeZone
+    /// The zone isn't questioned: a ledger already uses it, or the person kept it when asked.
+    public let zoneIsSettled: Bool
 
     public init(
       sourceURL: URL, stagingDatabaseURL: URL, canonicalDatabaseURL: URL,
-      sourceTimeZone: SourceTimeZone
+      sourceTimeZone: SourceTimeZone, zoneIsSettled: Bool = false
     ) {
       self.sourceURL = sourceURL
       self.stagingDatabaseURL = stagingDatabaseURL
       self.canonicalDatabaseURL = canonicalDatabaseURL
       self.sourceTimeZone = sourceTimeZone
+      self.zoneIsSettled = zoneIsSettled
     }
   }
 
@@ -115,7 +118,7 @@ public struct ImportWorkspace: Sendable {
       canonicalDatabaseURL: request.canonicalDatabaseURL,
       stagingDatabaseURL: request.stagingDatabaseURL,
       expectedManifest: staging.manifest, expectedContentDigest: staging.stagingDigest,
-      sourceTimeZone: request.sourceTimeZone)
+      sourceTimeZone: request.sourceTimeZone, zoneIsSettled: request.zoneIsSettled)
     let reconciliation = try SQLiteCanonicalCommitter().prepare(commitRequest)
     guard reconciliation.blockingCount == 0 else {
       return .init(

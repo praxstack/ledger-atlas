@@ -234,8 +234,22 @@ package enum LedgerLocations {
   /// A copy being made of a picked ledger has a hidden name until it is complete (#196).
   package static let copyInProgressPrefix = ".copying-"
 
+  /// A picked ledger whose last save was cut off, or is still being written: some of its pages are
+  /// from before that save and some from after.
+  package struct UnfinishedSave: Error, Equatable {}
+
+  /// Throws if SQLite left what it needs to undo a half-made save beside `source`. The App Sandbox
+  /// lets the app see that file's size but not read it, so the save can't be undone in a copy, and
+  /// a copy without it can open with entries missing from an index (#311). An empty journal is what
+  /// every finished save leaves. Where macOS hides even the size, the ledger is copied as before.
+  private static func requireFinishedSave(_ source: URL) throws {
+    var journal = stat()
+    guard lstat(source.path + "-journal", &journal) == 0, journal.st_size > 0 else { return }
+    throw UnfinishedSave()
+  }
+
   /// Copies a ledger the person picked into app storage and returns the copy. The original is
-  /// only read. The caller opens (and if needed upgrades) the copy through the normal lifecycle,
+  /// only read. A ledger with a half-made save is refused with `UnfinishedSave`. The caller opens (and if needed upgrades) the copy through the normal lifecycle,
   /// which validates it.
   ///
   /// The copy gets its own name only once it is complete. One cut short by a full disk or an
@@ -248,7 +262,10 @@ package enum LedgerLocations {
     let copy = directory.appendingPathComponent(
       "\(copyInProgressPrefix)\(UUID().uuidString).sqlite", isDirectory: false)
     do {
+      try requireFinishedSave(source)
       try FileManager.default.copyItem(at: source, to: copy)
+      // Another app may have started a save while the file was being copied.
+      try requireFinishedSave(source)
       try FileManager.default.setAttributes(
         [.posixPermissions: NSNumber(value: 0o600)], ofItemAtPath: copy.path)
       return try publishImport(

@@ -2090,8 +2090,7 @@ public struct SQLiteCanonicalCommitter: Sendable {
         ),
         (
           MoneyManagerV19Vocabulary.sourceTimeZoneField,
-          MoneyManagerV19Vocabulary.sourceTimeZoneLiteral(
-            request.observedV19SourceTimeZone ?? event.occurredAt.timeZone)
+          MoneyManagerV19Vocabulary.sourceTimeZoneLiteral(event.occurredAt.timeZone)
         ),
       ]
       for (offset, commitment) in commitments.enumerated() {

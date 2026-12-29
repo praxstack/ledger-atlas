@@ -7,6 +7,7 @@ import SwiftUI
 /// entries. Read-only; every amount goes through the display formatter, so Hide amounts
 /// masks it.
 struct InsightsRecapView: View {
+  @Environment(\.ledgerCategoryColours) private var colours
   let snapshot: LedgerStore.LedgerReadSnapshot
   var settings = LedgerProductSettings()
   /// Fixed in captures, so the list of finished periods doesn't depend on the day they run.
@@ -200,7 +201,7 @@ struct InsightsRecapView: View {
         HStack(spacing: LedgerTheme.Space.m) {
           LedgerIconTile(
             .symbol(LedgerCategorySymbol.name(for: share.name, kind: .expense)),
-            swatch: LedgerTheme.swatch(for: share.name))
+            swatch: colours.swatch(for: share.name))
           VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
             Text(share.name)
               .font(LedgerTheme.Typeface.body)
@@ -242,7 +243,7 @@ struct InsightsRecapView: View {
         HStack(spacing: LedgerTheme.Space.m) {
           LedgerIconTile(
             .symbol(LedgerCategorySymbol.name(for: category, kind: .expense)),
-            swatch: LedgerTheme.swatch(for: category ?? expense.note ?? "Expense"))
+            swatch: colours.swatch(for: category ?? expense.note ?? "Expense"))
           VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
             Text(category ?? expense.note ?? "Expense")
             .font(LedgerTheme.Typeface.body)

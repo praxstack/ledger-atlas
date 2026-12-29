@@ -352,8 +352,10 @@ public struct LedgerAtlasRootView: View {
       LedgerAppearance.apply(productSettings.appearance)
     }
     .environment(\.ledgerFormatter, LedgerDisplayFormatter(settings: productSettings))
+    .environment(\.ledgerCategoryColours, LedgerCategoryColours(splits: journey.splitCategories))
     .environment(\.ledgerToday, balanceDay)
     .environment(\.ledgerFirstWeekday, productSettings.periodRule.firstWeekday)
+    .environment(\.ledgerMonthStartDay, productSettings.periodRule.monthStartDay)
     .environment(\.ledgerReduceMotion, effectiveReduceMotion)
     .environment(\.ledgerAttachReceipt, attachReceipt)
     .environment(\.ledgerFiles, ledgerFiles)
@@ -514,11 +516,54 @@ public struct LedgerAtlasRootView: View {
     handedOff = true
     Task {
       defer { url.stopAccessingSecurityScopedResource() }
+      let entries = await Task.detached { ImportMemory.entryCount(of: url) }.value ?? 0
+      if let bytes = ImportMemory.bytesNeeded(entries: entries),
+        !Self.confirmLargeImport(entries: entries, bytes: bytes)
+      {
+        try? FileManager.default.removeItem(at: directory)
+        return
+      }
+      // The app may have been locked, or an import started, while the question was open.
+      guard !appLock.isLocked else {
+        try? FileManager.default.removeItem(at: directory)
+        return
+      }
       await journey.selectSourceInBackground(
         url, stagingDatabaseURL: directory.appendingPathComponent("stage.sqlite"),
         canonicalDatabaseURL: canonical, sourceTimeZone: sourceTimeZone, updating: updating)
+      if let better = journey.betterTimeZones, let zone = sourceTimeZone.ianaIdentifier,
+        !appLock.isLocked, Self.confirmKeepingTimeZone(zone, better: better),
+        !appLock.isLocked
+      {
+        await journey.selectSourceInBackground(
+          url, stagingDatabaseURL: directory.appendingPathComponent("stage-kept-zone.sqlite"),
+          canonicalDatabaseURL: canonical, sourceTimeZone: sourceTimeZone, keepingTimeZone: true)
+      }
       explainStoppedUpdate(backup: url)
     }
+  }
+
+  private static func confirmLargeImport(entries: Int, bytes: UInt64) -> Bool {
+    let alert = NSAlert()
+    alert.messageText = "Import a very large backup?"
+    alert.informativeText = ImportReviewWording.largeImport(
+      entries: entries, bytes: bytes, physicalMemory: ProcessInfo.processInfo.physicalMemory)
+    alert.addButton(withTitle: "Import Anyway")
+    alert.addButton(withTitle: "Cancel")
+    return alert.runModal() == .alertFirstButtonReturn
+  }
+
+  /// True to import with `zone` anyway. Otherwise the message on the import screen says which time
+  /// zones fit more, next to where one is chosen.
+  private static func confirmKeepingTimeZone(
+    _ zone: String, better: MoneyManagerV19AdapterError.BetterTimeZones
+  ) -> Bool {
+    let alert = NSAlert()
+    alert.messageText = "Was the phone mostly in \(zone)?"
+    alert.informativeText = ImportReviewWording.keepTimeZoneQuestion(zone, better: better)
+    alert.addButton(withTitle: "Choose Another Time Zone")
+    alert.addButton(withTitle: "Keep \(zone)")
+    return alert.runModal() == .alertSecondButtonReturn
   }
 
   private enum ImportTarget { case update, newLedger, cancel }
@@ -646,7 +691,7 @@ public struct LedgerAtlasRootView: View {
           "Checking the file…", { LedgerJourney.isMoneyManagerBackup(picked) })
       else {
         // Something else finished or was still running, such as a ledger that opened.
-        if !appLock.isLocked { journey.recordFailure(LedgerUpgradeWording.pickAgain(picked)) }
+        reportNotOpened(LedgerUpgradeWording.pickAgain(picked))
         return
       }
       if isBackup {
@@ -664,11 +709,28 @@ public struct LedgerAtlasRootView: View {
         guard let copy else { return }
         // A copy that turns out not to be a ledger is removed again.
         performLedgerSelection(.open, url: copy, removingCopyIfRefused: true)
+      } catch is LedgerLocations.UnfinishedSave {
+        reportNotOpened(LedgerUpgradeWording.unfinishedSave(picked))
       } catch {
-        journey.recordFailure(
+        reportNotOpened(
           "The ledger could not be copied into Ledger Atlas. The original is unchanged.")
       }
     }
+  }
+
+  /// Says why a picked file was not opened. With a ledger open, the screen shown may have no place
+  /// for it (Overview has none), so an alert says it (#312). Nothing is said on the lock screen.
+  private func reportNotOpened(_ message: String) {
+    guard !appLock.isLocked else { return }
+    guard session.screen == .loaded else {
+      journey.recordFailure(message)
+      return
+    }
+    let alert = NSAlert()
+    alert.messageText = "The file was not opened"
+    alert.informativeText = message
+    alert.addButton(withTitle: "OK")
+    alert.runModal()
   }
 
   private static func confirmImportInsteadOfOpen(_ url: URL) -> Bool {
@@ -2268,12 +2330,18 @@ public struct LedgerAtlasRootView: View {
     }
   }
 
+  /// Why no ledger is open, for the screens that show themselves whatever the ledger's state is.
+  private var ledgerFailure: String? {
+    guard session.screen == .noLedger || session.screen == .unavailable else { return nil }
+    return lifecycleMessage ?? journey.lastFailure
+  }
+
   @ViewBuilder
   private var destinationPreview: some View {
     // About is the app's own page: it shows whatever state the ledger is in.
     if selection == .about {
-      AboutSurface()
-    } else if selection != .importReview, selection != .onboarding, session.screen == .loading {
+      AboutSurface(ledgerFailure: ledgerFailure)
+    } else if selection != .importReview, session.screen == .loading {
       OpeningLedgerView(
         name: session.openingLedger?.deletingPathExtension().lastPathComponent,
         upgrading: session.isUpgrading)
@@ -2311,6 +2379,7 @@ public struct LedgerAtlasRootView: View {
           hasEntries: journey.snapshot?.transactions.isEmpty == false,
           hasBudget: journey.snapshot?.budgets.isEmpty == false,
           hasPasscode: appLock.hasPasscode),
+        ledgerFailure: ledgerFailure,
         importDisabled: journey.backgroundWork != nil,
         importBackup: chooseImportSource,
         show: { selection = $0 })

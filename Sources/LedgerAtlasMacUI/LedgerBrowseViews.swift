@@ -86,6 +86,7 @@ struct LedgerBrowseList: View {
 
   @Environment(\.ledgerFormatter) private var formatter
   @Environment(\.ledgerToday) private var today
+  @Environment(\.ledgerMonthStartDay) private var monthStartDay
   @Environment(\.ledgerWindowWidth) private var windowWidth
   /// The inspector as the person last left it, kept across visits and launches: -1 until they
   /// touch it, then 0 hidden or 1 shown. Until then the first settled layout picks a default by
@@ -266,6 +267,7 @@ struct LedgerBrowseList: View {
       .onChange(of: selectedSplitID) { _, _ in refreshSelection() }
       .onChange(of: showsLater) { _, _ in refresh() }
       .onChange(of: today) { _, _ in refresh() }
+      .onChange(of: monthStartDay) { _, _ in restartMonth() }
       .onChange(of: waitingIDs) { _, waiting in
         if filter.onlyIDs != nil { filter.onlyIDs = waiting.isEmpty ? nil : waiting }
       }
@@ -396,7 +398,7 @@ struct LedgerBrowseList: View {
     let names = LedgerCSVExport.Names(
       accounts: accountNames, categories: categories, tags: tagNames)
     return LedgerViewCSV(
-      periodName: filter.month.map { String(format: "%04d-%02d", $0.year, $0.month) } ?? "all-time",
+      periodName: filter.month.map(LedgerViewCSV.periodName) ?? "all-time",
       message: LedgerViewCSV.message(
         period: filter.month.map(formatter.monthTitle), isFiltered: filter.isActive,
         // With one day picked the file holds that day alone.
@@ -475,11 +477,12 @@ struct LedgerBrowseList: View {
       days: calendarDays, months: months, totals: totals)
     guard let before, let unit,
       let spending = totals.first(where: { $0.unitCode == unit })?.expense,
-      let earlier = before.totals.first(where: { $0.unitCode == unit })?.expense,
-      let first = try? SourceLocalDate(year: before.month.year, month: before.month.month, day: 1)
+      let earlier = before.totals.first(where: { $0.unitCode == unit })?.expense
     else { return nil }
+    // A month that starts on another day than the 1st has no name of its own.
+    let name = before.month.startDay == 1 ? before.month.dates.first.map(formatter.monthName) : nil
     return TransactionPresentation.comparison(
-      spending: spending, before: earlier, unitCode: unit, month: formatter.monthName(first),
+      spending: spending, before: earlier, unitCode: unit, month: name,
       upToSameDay: before.upToSameDay, formatter: formatter)
   }
 
@@ -504,6 +507,14 @@ struct LedgerBrowseList: View {
         month: month, days: calendarDays, selectedDay: $filter.day, emptyDays: emptyDays,
         addEntry: addEntry)
     }
+  }
+
+  /// The setting "Month starts on day" changed.
+  private func restartMonth() {
+    month = month.map {
+      LedgerMonthGrid.month($0, startingOn: monthStartDay, picked: filter.day, today: today)
+    }
+    refresh()
   }
 
   private func showMonth(_ month: LedgerBrowseMonth) {
@@ -1212,11 +1223,11 @@ struct LedgerBrowseList: View {
     if month == nil {
       month = LedgerMonthGrid.openingMonth(
         newestFirst: browser.entries.lazy.map(\.occurredAt.date),
-        today: today ?? EntryDateField.today())
+        today: today ?? EntryDateField.today(), startDay: monthStartDay)
     }
     // What the person just saved shows, also when it is the first entry of its month.
     if let added, !coversAllTime, month?.contains(added) == false {
-      month = LedgerBrowseMonth(containing: added)
+      month = LedgerBrowseMonth(containing: added, startDay: monthStartDay)
       filter.day = nil
       selectedIDs = []
       selectedSplitID = nil
@@ -1257,7 +1268,7 @@ struct LedgerBrowseList: View {
     if following, !coversAllTime, let date = selectedDate, let month,
       !month.contains(date) || (filter.day != nil && filter.day != date)
     {
-      self.month = LedgerBrowseMonth(containing: date)
+      self.month = LedgerBrowseMonth(containing: date, startDay: monthStartDay)
       filter.day = nil
     }
     var matches = browser.matches(mode: .daily, filter: query)
@@ -1299,7 +1310,7 @@ struct LedgerBrowseList: View {
     totals = browser.totals(mode: .daily, filter: shown)
     var everyMonth = filter
     everyMonth.through = hidesLater && coversAllTime ? today : nil
-    months = browser.months(filter: everyMonth)
+    months = browser.months(startDay: monthStartDay, filter: everyMonth)
     refreshSelection()
     refreshPage()
     refreshMonth()
@@ -1370,7 +1381,7 @@ struct LedgerBrowseList: View {
     }
     var shown = shownQuery
     shown.day = nil
-    calendarDays = browser.calendar(year: month.year, month: month.month, filter: shown)
+    calendarDays = browser.calendar(month, filter: shown)
     before = monthBefore(month)
     guard view == .calendar else {
       emptyDays = []
@@ -1394,13 +1405,13 @@ struct LedgerBrowseList: View {
       let previous = LedgerMonthGrid.month(month, movedBy: -1)
     else { return nil }
     let isRunning = month.contains(today)
-    guard isRunning || month < LedgerBrowseMonth(containing: today),
+    guard isRunning || month < LedgerBrowseMonth(containing: today, startDay: monthStartDay),
       // Entries dated ahead are in this month's figures, so the same days wouldn't be compared.
       !isRunning || laterCount == 0 || hidesLater
     else { return nil }
     return MonthBefore(
       totals: browser.totalsOfMonth(
-        before: month, throughDay: isRunning ? today.day : nil, filter: filter),
+        before: month, through: isRunning ? today : nil, filter: filter),
       month: previous, upToSameDay: isRunning)
   }
 

@@ -338,6 +338,35 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) asy
   #expect(listed() < rows, "clicking at \(bar) in \(root.window.frame) left \(listed()) rows")
 }
 
+/// With months from the 15th the buttons go through the month's own days, over two calendar months.
+@MainActor
+@Test func theBarsButtonsFollowTheDayAMonthStarts() async throws {
+  let root = try await MountedRoot(
+    showing: .ledger, size: NSSize(width: 1_400, height: 900), appWindow: true,
+    readsInProcess: true, prepareLedger: PlansDemo.addCardAndBudget,
+    settings: .init(periodStartDay: 15, startScreen: .ledger))
+  defer { root.close() }
+  #expect(root.click(named: "Previous month"))
+  try await root.settle()
+  // 15 October to 14 November, in that order; the ledger has entries on both sides.
+  let days = inProcessAccessibilityTree(of: root.window)
+    .filter { $0.role == "AXButton" && $0.spokenName.contains(" · ") }
+    .map(\.spokenName).filter { $0.contains("day, October ") || $0.contains("day, November ") }
+  let october = days.filter { $0.contains("day, October ") }
+  let november = days.filter { $0.contains("day, November ") }
+  #expect(!october.isEmpty && !november.isEmpty, "\(days) in \(root.spoken())")
+  #expect(days == october + november, "\(days)")
+  #expect(Set(days).count == days.count, "\(days)")
+  #expect(!days.contains { $0.contains("October 3 ") || $0.contains("November 18 ") }, "\(days)")
+
+  let list = try #require(mainTable(in: root.window))
+  let rows = list.numberOfRows
+  let day = try #require(november.last)
+  #expect(root.click(named: day))
+  try await root.settle()
+  #expect(list.numberOfRows < rows, "pressing \(day) left \(list.numberOfRows) of \(rows) rows")
+}
+
 /// A month is listed under its name and figures, the arrows and the row for a month in Months go to
 /// another one, and the months the arrows pass stay as they are.
 @MainActor
@@ -439,6 +468,35 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) asy
   #expect(intro(true, true).hasPrefix("Your history is here."))
   #expect(intro(true, false).hasPrefix("Your ledger is ready."))
   #expect(intro(false, false).hasPrefix("Start by bringing over"))
+}
+
+/// Get Started and About show themselves whatever the ledger's state is, so they have to say why
+/// it didn't open (#312). With a ledger open they say nothing.
+@MainActor
+@Test(arguments: [AppDestination.onboarding, .about])
+func aLedgerThatDidNotOpenIsExplainedHereToo(destination: AppDestination) async throws {
+  @MainActor func explained(_ root: MountedRoot) -> Bool {
+    root.accessibilityElements().contains {
+      "\($0.spokenName) \($0.value)".contains("This file is not a Ledger Atlas ledger")
+    }
+  }
+  let damaged = try await MountedRoot(
+    showing: destination, readsInProcess: true,
+    prepareLedger: { ledger in
+      let folder = ledger.deletingLastPathComponent()
+      for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) {
+        try FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+      }
+      try Data("not a ledger".utf8).write(to: ledger)
+      try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: ledger.path)
+    })
+  defer { damaged.close() }
+  for _ in 0..<20 where !explained(damaged) { try await damaged.settle() }
+  #expect(explained(damaged))
+
+  let opened = try await MountedRoot(showing: destination, readsInProcess: true)
+  defer { opened.close() }
+  #expect(!explained(opened))
 }
 
 // MARK: - Receipts

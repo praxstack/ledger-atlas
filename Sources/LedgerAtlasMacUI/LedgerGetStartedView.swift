@@ -11,6 +11,8 @@ struct LedgerGetStartedView: View {
   let historyImported: Bool
   /// What the open ledger already has, so a finished step says so instead of asking again.
   var progress = Progress()
+  /// Why the ledger didn't open or upgrade, when that is why none is open.
+  var ledgerFailure: String?
   let importDisabled: Bool
   let importBackup: () -> Void
   let show: (AppDestination) -> Void
@@ -99,6 +101,9 @@ struct LedgerGetStartedView: View {
       .foregroundStyle(LedgerTheme.inkSecondary)
       .fixedSize(horizontal: false, vertical: true)
       .ledgerReadableWidth()
+      if let ledgerFailure {
+        LedgerStatusLine(failure: ledgerFailure).textSelection(.enabled).ledgerReadableWidth()
+      }
     }
   }
 

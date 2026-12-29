@@ -160,3 +160,92 @@ private func expense(note: String?, category: String? = food) throws -> LedgerTr
   #expect(TransactionPresentation.barWidths(uneven, in: 0, gap: 2).allSatisfy { $0 == 0 })
   #expect(TransactionPresentation.barWidths([0, 0], in: 102, gap: 2) == [50, 50])
 }
+
+/// Transactions shows a month for the same days, and under the same name, as Insights (#330).
+@Test func aMonthCoversTheSameDaysAsInInsights() throws {
+  for startDay in [1, 15, 31] {
+    let rule = LedgerPeriodRule(monthStartDay: startDay)
+    var day = try SourceLocalDate(year: 2027, month: 1, day: 1)
+    // Through February of a leap year.
+    while day.year < 2028 || day.month < 4 {
+      let month = LedgerBrowseMonth(containing: day, startDay: startDay)
+      let period = rule.monthPeriod(containing: day)
+      #expect(month.dates.first == period.start)
+      #expect(try month.dates.last == LedgerSchedule.addingDays(-1, to: period.end))
+      #expect(month.contains(day))
+      let insights = try InsightsReport.period(.month, containing: day, rule: rule)
+      #expect(
+        shown.monthTitle(month) == InsightsReport.title(of: insights, kind: .month, shown),
+        "\(day) with months from day \(startDay)")
+      day = try LedgerSchedule.addingDays(1, to: day)
+    }
+  }
+}
+
+@Test func aMonthFromThe15thHasItsBarsSquaresAndNames() throws {
+  func date(_ year: Int, _ month: Int, _ day: Int) throws -> SourceLocalDate {
+    try SourceLocalDate(year: year, month: month, day: day)
+  }
+  let month = LedgerBrowseMonth(year: 2026, month: 11, startDay: 15)
+  let days = [
+    LedgerBrowseDay(
+      date: try date(2026, 11, 15), count: 1,
+      totals: [.init(unitCode: "INR", income: nil, expense: try ExactDecimal("50"))]),
+    LedgerBrowseDay(
+      date: try date(2026, 12, 14), count: 1,
+      totals: [.init(unitCode: "INR", income: nil, expense: try ExactDecimal("200"))]),
+  ]
+  let shares = TransactionPresentation.dailyShares(month, days: days, unitCode: "INR")
+  #expect(shares.count == 30 && shares.first == 0.25 && shares.last == 1)
+  #expect(
+    TransactionPeriodHeader.day(at: 165, slot: 10, in: month.dates) == (try date(2026, 12, 1)))
+  #expect(TransactionPeriodHeader.day(at: 300, slot: 10, in: month.dates) == nil)
+
+  // 15 November 2026 is a Sunday.
+  let grid = try #require(LedgerMonthGrid(month, firstWeekday: 1))
+  #expect(grid.cells.count == 35)
+  #expect(grid.cells.first?.day == (try date(2026, 11, 15)))
+  #expect(grid.cells.compactMap(\.day) == month.dates)
+  #expect(
+    LedgerMonthGrid.emptyDays(
+      in: month, entriesOn: [try date(2026, 11, 28), try date(2026, 11, 30)],
+      today: try date(2026, 12, 3)) == [
+        try date(2026, 11, 29), try date(2026, 12, 1), try date(2026, 12, 2),
+      ])
+  #expect(
+    LedgerMonthGrid.openingMonth(
+      newestFirst: [try date(2026, 12, 10)], today: try date(2026, 12, 12), startDay: 15) == month)
+
+  #expect(LedgerViewCSV.periodName(month) == "2026-11-15-to-2026-12-14")
+  #expect(LedgerViewCSV.periodName(.init(year: 2026, month: 11)) == "2026-11")
+  let text = TransactionPresentation.comparison(
+    spending: try ExactDecimal("50"), before: try ExactDecimal("200"), unitCode: "INR",
+    month: nil, upToSameDay: true, formatter: shown)
+  #expect(text?.hasSuffix("less than by this day in the month before") == true)
+}
+
+@Test func anotherStartDayKeepsTheMonthLookedAt() throws {
+  func date(_ year: Int, _ month: Int, _ day: Int) throws -> SourceLocalDate {
+    try SourceLocalDate(year: year, month: month, day: day)
+  }
+  let today = try date(2026, 12, 3)
+  let march = LedgerBrowseMonth(year: 2026, month: 3)
+  #expect(
+    LedgerMonthGrid.month(march, startingOn: 5, picked: nil, today: today)
+      == .init(year: 2026, month: 3, startDay: 5))
+  // One day at a time, as the stepper in Settings goes.
+  var stepped = march
+  for day in 2...31 {
+    stepped = LedgerMonthGrid.month(stepped, startingOn: day, picked: nil, today: today)
+  }
+  #expect(stepped == .init(year: 2026, month: 3, startDay: 31))
+
+  // Today and a picked day stay on show.
+  let december = LedgerBrowseMonth(year: 2026, month: 12)
+  #expect(
+    LedgerMonthGrid.month(december, startingOn: 15, picked: nil, today: today)
+      == .init(year: 2026, month: 11, startDay: 15))
+  #expect(
+    LedgerMonthGrid.month(march, startingOn: 15, picked: try date(2026, 3, 2), today: today)
+      == .init(year: 2026, month: 2, startDay: 15))
+}

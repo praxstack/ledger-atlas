@@ -54,9 +54,9 @@ struct SplitPurchaseRow: View {
     ].compactMap { $0 }.joined(separator: ", ")
 
     TransactionRow(
-      symbol: Self.symbol, swatch: LedgerTheme.swatch(for: Self.kindName), name: title,
+      symbol: Self.symbol, colourKey: Self.kindName, name: title,
       filing: ledgerCount(names.count, "category", "categories"),
-      keys: names.map(LedgerTheme.paletteColor(for:)),
+      keys: names,
       account: accountNames[purchase.accountID] ?? "", tags: tags.map { "#\($0)" }, isUnseen: isUnseen,
       amount: total, sign: .always, isWide: isWide
     ) {
@@ -80,6 +80,7 @@ struct SplitPurchaseRow: View {
 
 /// One line of a split purchase: what it was for and its part of the amount.
 struct SplitLineRow: View {
+  @Environment(\.ledgerCategoryColours) private var colours
   let line: LedgerSplitLine
   let categoryNames: [String: String]
   /// The category goes under the description, as in the narrow inspector, not beside it.
@@ -91,7 +92,7 @@ struct SplitLineRow: View {
     let title = line.description.map(formatter.figure) ?? category
     let detail = line.description == nil ? nil : category
     HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.s) {
-      LedgerColorKey(LedgerTheme.paletteColor(for: category))
+      LedgerColorKey(colours.color(for: category))
       let words =
         isStacked
         ? AnyLayout(VStackLayout(alignment: .leading, spacing: LedgerTheme.Space.xxs))

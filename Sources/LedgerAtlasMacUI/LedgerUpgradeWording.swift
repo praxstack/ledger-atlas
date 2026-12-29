@@ -31,6 +31,11 @@ package enum LedgerUpgradeWording {
     "“\(url.lastPathComponent)” was not opened, because Ledger Atlas was busy with something else. Choose Open Ledger to pick it again."
   }
 
+  /// A picked ledger that was in the middle of a save when its app or Mac stopped.
+  package static func unfinishedSave(_ url: URL) -> String {
+    "“\(url.lastPathComponent)” was not opened, because the last save to it never finished. Open it in Ledger Atlas on the Mac where it was last used, which undoes that save, then copy it from there again. Nothing was changed."
+  }
+
   package static func declined(name: String) -> String {
     "“\(name)” was not upgraded, so it wasn't opened. Nothing was changed. Open it again when you want to upgrade it."
   }

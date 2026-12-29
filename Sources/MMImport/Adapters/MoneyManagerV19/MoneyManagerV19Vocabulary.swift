@@ -155,6 +155,36 @@ extension MoneyManagerV19Semantics {
     return try? SourceLocalDate(year: civil.year, month: civil.month, day: civil.day)
   }
 
+  /// The time of an entry the phone shows on `day`. In the zone the phone was in that is the
+  /// instant seen in `zone`. An entry made while the phone was in another zone keeps its instant
+  /// and the phone's day: it gets the UTC offset nearest to `zone`'s that lands on that day, in
+  /// quarter hours as real offsets are (#296). The backup doesn't say which zone it was, so no
+  /// zone is named. Nil when no place on Earth had that day at that instant.
+  static func temporal(
+    zdateEpochMilliseconds milliseconds: Int64, on day: SourceLocalDate, in zone: SourceTimeZone
+  ) -> SourceTemporal? {
+    guard let seen = temporal(zdateEpochMilliseconds: milliseconds, in: zone) else { return nil }
+    if seen.localDateTime.date == day { return seen }
+    let quarter = 15 * 60
+    let direction = seen.localDateTime.date < day ? 1 : -1
+    // The first quarter hour past the chosen zone's own offset, in that direction.
+    let start = seen.resolvedOffsetSeconds
+    var offset =
+      direction > 0
+      ? Int((Double(start) / Double(quarter)).rounded(.down)) * quarter + quarter
+      : Int((Double(start) / Double(quarter)).rounded(.up)) * quarter - quarter
+    while (-12 * 3_600...14 * 3_600).contains(offset) {
+      if let fixed = try? SourceTimeZone(fixedOffsetSeconds: offset),
+        let moved = temporal(zdateEpochMilliseconds: milliseconds, in: fixed),
+        moved.localDateTime.date == day
+      {
+        return moved
+      }
+      offset += direction * quarter
+    }
+    return nil
+  }
+
   /// A preserved transaction row that should have become a ledger event. The import still
   /// proceeds (the row is kept as a sidecar), but the result cannot be called lossless, and the
   /// review counts the row as unresolved. A same-account transfer and an amount of 0 are excluded on
