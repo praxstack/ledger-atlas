@@ -372,9 +372,11 @@ struct LedgerSplitEntryTests {
       transactions: try f.app.snapshot().transactions,
       countingWithoutRows: Set(lines.map(\.transactionID)))
     let purchase = try #require(try f.app.splitPurchases().first)
-    let matches = browser.splitPurchaseIDs(mode: .daily, filter: .init(categoryID: f.home.id))
-    #expect(matches == [purchase.id])
-    #expect(browser.splitPurchaseIDs(mode: .daily, filter: .init()) == [purchase.id])
+    func found(_ filter: LedgerBrowseFilter) -> [String?] {
+      browser.page(mode: .daily, filter: filter, pageIndex: 0).entries.map(\.splitPurchaseID)
+    }
+    #expect(found(.init(categoryID: f.home.id)) == [purchase.id])
+    #expect(found(.init()) == [purchase.id])
   }
 
   @Test("redo closes the right line of an older split with equal amounts")
