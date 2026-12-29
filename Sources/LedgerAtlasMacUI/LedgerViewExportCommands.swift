@@ -6,10 +6,21 @@ import UniformTypeIdentifiers
 /// The rows the ledger view shows right now, ready to save as CSV (#170). The ledger view
 /// publishes it while it is in front; File > Export > CSV saves it.
 struct LedgerViewCSV: Sendable {
-  /// "daily", "calendar", …, for the suggested file name.
-  let modeName: String
-  /// Builds the file from the view's current mode and filter.
+  /// "2026-12" or "all-time", for the suggested file name.
+  let periodName: String
+  /// Which entries the file holds, for the save window.
+  let message: String
+  /// Builds the file from the view's current period and filter.
   let data: @Sendable () -> Data
+
+  /// - Parameters:
+  ///   - period: "December 2026", or nil for all time.
+  ///   - hidesLater: The list leaves out entries dated after today, which the file has.
+  static func message(period: String?, isFiltered: Bool, hidesLater: Bool) -> String {
+    let entries = period.map { "The entries of \($0)" } ?? "The entries of all time"
+    return entries + (isFiltered ? " that match this view's filters." : ".")
+      + (hidesLater ? " Entries dated after today are included, although the list hides them." : "")
+  }
 }
 
 extension FocusedValues {
@@ -51,8 +62,8 @@ public struct LedgerViewExportCommands: Commands {
     panel.title = "Export CSV"
     panel.prompt = "Export"
     panel.allowedContentTypes = [csvType]
-    panel.nameFieldStringValue = "ledger-atlas-\(csv.modeName).csv"
-    panel.message = "The rows this view shows, with its filters, in the same order."
+    panel.nameFieldStringValue = "ledger-atlas-\(csv.periodName).csv"
+    panel.message = csv.message
     guard panel.runModal() == .OK, let url = panel.url else { return }
     do {
       try SavedFile.write(csv.data(), to: url, replacing: true)

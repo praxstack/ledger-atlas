@@ -1,22 +1,12 @@
 import Foundation
 
-/// The five ways the ledger can be browsed.
+/// How entries are grouped into sections. `note` groups by day and lists only entries with a note.
 public enum LedgerBrowseMode: String, CaseIterable, Sendable {
   case daily, calendar, monthly, total, note
-
-  public var title: String {
-    switch self {
-    case .daily: "Daily"
-    case .calendar: "Calendar"
-    case .monthly: "Monthly"
-    case .total: "Total"
-    case .note: "Note"
-    }
-  }
 }
 
-/// One calendar month, for the Calendar view.
-public struct LedgerBrowseMonth: Equatable, Hashable, Sendable {
+/// One calendar month, the period Transactions shows.
+public struct LedgerBrowseMonth: Equatable, Hashable, Comparable, Sendable {
   public let year: Int
   public let month: Int
 
@@ -30,6 +20,10 @@ public struct LedgerBrowseMonth: Equatable, Hashable, Sendable {
   }
 
   public func contains(_ date: SourceLocalDate) -> Bool { date.year == year && date.month == month }
+
+  public static func < (lhs: Self, rhs: Self) -> Bool {
+    (lhs.year, lhs.month) < (rhs.year, rhs.month)
+  }
 }
 
 /// Narrows the ledger. Empty fields mean "no limit".
@@ -41,14 +35,20 @@ public struct LedgerBrowseFilter: Equatable, Sendable {
   public var includesClosed: Bool
   /// A calendar day picked by the person; only that day's entries match.
   public var day: SourceLocalDate?
-  /// The month the Calendar view shows; only its entries match. It is where the person is
-  /// looking, not a filter they set, so it does not count as active.
+  /// The month on show; only its entries match. It is where the person is looking, not a filter
+  /// they set, so it does not count as active.
   public var month: LedgerBrowseMonth?
   /// Only entries whose current revision carries this tag match.
   public var tagID: String?
   /// The last day shown, for leaving out what is dated after today. It isn't a filter the person
   /// picked, so it doesn't count in `isActive`.
   public var through: SourceLocalDate?
+  /// Only entries that carry a note match.
+  public var withNote = false
+  /// Only split payments match.
+  public var splitsOnly = false
+  /// Only these entries match, such as the ones waiting for a look.
+  public var onlyIDs: Set<String>?
 
   public init(
     text: String = "", accountID: String? = nil, categoryID: String? = nil,
@@ -71,7 +71,7 @@ public struct LedgerBrowseFilter: Equatable, Sendable {
   public var isActive: Bool {
     !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || accountID != nil
       || categoryID != nil || !kinds.isEmpty || !includesClosed || day != nil
-      || tagID != nil
+      || tagID != nil || withNote || splitsOnly || onlyIDs != nil
   }
 }
 
@@ -134,6 +134,8 @@ public struct LedgerBrowseSection: Identifiable, Equatable, Sendable {
   public let id: String
   /// The rows, in order. A split purchase is one of them, as its first matching line.
   public let entries: [LedgerBrowseEntry]
+  /// How many rows the section has in all, including ones on other pages.
+  public let rowCount: Int
   /// Totals for every matching entry in this section, including ones on other pages.
   public let totals: [LedgerBrowseTotal]
 }
@@ -267,7 +269,9 @@ public struct LedgerBrowser: Sendable {
     var result: [Int] = []
     result.reserveCapacity(entries.count)
     for (index, entry) in entries.enumerated() {
-      if mode == .note, entry.note == nil { continue }
+      if mode == .note || filter.withNote, entry.note == nil { continue }
+      if filter.splitsOnly, entry.isRow { continue }
+      if let onlyIDs = filter.onlyIDs, !onlyIDs.contains(entry.id) { continue }
       if !filter.includesClosed, entry.lifecycle == .tombstoned { continue }
       if !filter.kinds.isEmpty, !filter.kinds.contains(entry.reportKind) { continue }
       if let accountID = filter.accountID, !entry.accountIDs.contains(accountID) { continue }
@@ -336,7 +340,7 @@ public struct LedgerBrowser: Sendable {
         sections.append(
           .init(
             id: Self.sectionKey(firstVisible, mode: mode), entries: visible,
-            totals: totals.totals))
+            rowCount: group.count, totals: totals.totals))
       }
     }
     return LedgerBrowsePage(
@@ -394,6 +398,16 @@ public struct LedgerBrowser: Sendable {
       return nil
     }
     return offset / max(1, pageSize)
+  }
+
+  /// The page that shows the last of `ids`, or nil when none of them matches.
+  public func pageIndex(
+    ofLastOf ids: Set<String>, mode: LedgerBrowseMode, filter: LedgerBrowseFilter = .init(),
+    pageSize: Int = defaultPageSize
+  ) -> Int? {
+    guard !ids.isEmpty else { return nil }
+    return rows(of: counted(mode: mode, filter: filter))
+      .lastIndex { entries[$0].isRow && ids.contains(entries[$0].id) }.map { $0 / max(1, pageSize) }
   }
 
   /// The page that shows a split purchase, or nil when no line of it matches.
@@ -469,7 +483,7 @@ public struct LedgerBrowser: Sendable {
   }
 }
 
-private struct TotalsAccumulator {
+struct TotalsAccumulator {
   private var income: [String: ExactDecimal?] = [:]
   private var expense: [String: ExactDecimal?] = [:]
 

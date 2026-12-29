@@ -78,6 +78,35 @@ func everyControlOnEveryScreenHasAVoiceOverLabel(_ destination: AppDestination) 
   }
 }
 
+/// A selected Transactions row keeps its own inks on the soft selection fill, so each of them has
+/// to be readable there too, also while the pointer is over the row.
+@MainActor
+@Test func everyInkIsReadableOnASelectedTransaction() throws {
+  for (name, color) in LedgerTheme.textTokens {
+    for (normal, high) in themeAppearancePairs {
+      for (appearance, minimum) in [(normal, 4.5), (high, 7.0)] {
+        for isHovered in [false, true] {
+          var background = composite(
+            try resolvedThemeColor(LedgerTheme.selectionFill, appearance), strength: 1,
+            over: try resolvedThemeColor(LedgerTheme.canvas, appearance))
+          if LedgerHoverReader<EmptyView>.drawsFill(isHovered: isHovered, isSelected: true) {
+            background = composite(
+              try resolvedThemeColor(LedgerTheme.hoverFill, appearance), strength: 1,
+              over: background)
+          }
+          let ratio = contrastRatio(try resolvedThemeColor(color, appearance), over: background)
+          #expect(
+            ratio >= minimum,
+            """
+            \(name) on a selected row\(isHovered ? " under the pointer" : "") in \
+            \(appearance.rawValue) is \(ratio):1, needs \(minimum):1
+            """)
+        }
+      }
+    }
+  }
+}
+
 /// Text stays readable over the backdrop's colour field: every text colour reaches 4.5:1 at
 /// every point of the field, glows overlapping included. The field is nothing under Increase
 /// Contrast (`themeColoursHaveIncreaseContrastValues` covers the tokens), so the 7:1 check on

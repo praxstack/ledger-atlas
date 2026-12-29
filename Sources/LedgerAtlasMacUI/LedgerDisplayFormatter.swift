@@ -190,6 +190,19 @@ public struct LedgerDisplayFormatter: Sendable {
     return symbols.indices.contains(weekday - 1) ? symbols[weekday - 1] : ""
   }
 
+  public func monthTitle(_ month: LedgerBrowseMonth) -> String {
+    (try? SourceLocalDate(year: month.year, month: month.month, day: 1)).map(monthTitle)
+      ?? "\(month.month)/\(month.year)"
+  }
+
+  /// "Today, Monday 28 December" for a day heading; the year only when it isn't this one.
+  public func dayTitle(_ date: SourceLocalDate, today: SourceLocalDate?) -> String {
+    let day = templated(today?.year == date.year ? "EEEEdMMMM" : "EEEEdMMMMyyyy", date)
+    guard let today else { return day }
+    if date == today { return "Today, \(day)" }
+    return date == (try? LedgerSchedule.addingDays(-1, to: today)) ? "Yesterday, \(day)" : day
+  }
+
   private func templated(_ template: String, _ date: SourceLocalDate) -> String {
     let formatter = DateFormatter()
     formatter.locale = locale

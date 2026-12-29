@@ -53,31 +53,37 @@ extension View {
           .padding(.horizontal, -LedgerTheme.Space.l)
           .padding(.vertical, -LedgerTheme.Space.xs)
       }
+      .background { PinnedHeadingWatch().accessibilityHidden(true) }
   }
 }
 
 /// Hands its content whether the pointer is over it, and draws the hover fill behind it: for a
-/// selectable row that shows quick actions while hovered.
+/// selectable row that shows quick actions while hovered. A selected row keeps its own fill alone:
+/// with both, its inks fall below 4.5:1.
 struct LedgerHoverReader<Content: View>: View {
   let radius: CGFloat
   /// How far the fill reaches past the content's edges (a row inside list insets).
   let outset: CGFloat
+  let isSelected: Bool
   let content: (Bool) -> Content
   @State private var isHovered = false
 
   init(
-    radius: CGFloat = LedgerTheme.Radius.row, outset: CGFloat = 0,
+    radius: CGFloat = LedgerTheme.Radius.row, outset: CGFloat = 0, isSelected: Bool = false,
     @ViewBuilder content: @escaping (Bool) -> Content
   ) {
     self.radius = radius
     self.outset = outset
+    self.isSelected = isSelected
     self.content = content
   }
+
+  static func drawsFill(isHovered: Bool, isSelected: Bool) -> Bool { isHovered && !isSelected }
 
   var body: some View {
     content(isHovered)
       .background {
-        if isHovered {
+        if Self.drawsFill(isHovered: isHovered, isSelected: isSelected) {
           RoundedRectangle(cornerRadius: radius)
             .fill(LedgerTheme.hoverFill)
             .padding(-outset)

@@ -32,6 +32,8 @@ struct LedgerSummaryFigure: View {
       Text(label)
         .font(LedgerTheme.Typeface.caption)
         .foregroundStyle(LedgerTheme.inkSecondary)
+        .lineLimit(1)
+        .fixedSize()
       figure
     }
   }
