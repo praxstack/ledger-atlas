@@ -186,6 +186,11 @@ struct SavedLedgersTests {
     try write(
       "Home before 5 Oct 2026.sqlite" + LedgerReviewQueue.sidecarSuffix, in: directory,
       changed: date(2026, 10, 6))
+    // Pressing Keep Both does the same with a list of its own.
+    try write("Home before 5 Sep 2026.sqlite", in: directory, changed: date(2026, 9, 5))
+    try write(
+      "Home before 5 Sep 2026.sqlite" + LedgerDistinctEntries.sidecarSuffix, in: directory,
+      changed: date(2026, 9, 6))
     #expect(
       older(of: "Home", keeping: "Home before 28 Dec 2026", in: directory).map(\.name)
         == ["Home before 1 Nov 2026"])
