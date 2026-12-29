@@ -483,6 +483,7 @@ def scenario_stops(old, new):
     wait_for("Upgrade Ledger")
     filler = fill_disk(leaving=size * 2)
     try:
+        check("the disk is nearly full", shutil.disk_usage(HOME).free < size * 3)
         press("Upgrade Ledger")
         screen = wait_for("Ledger unavailable", seconds=300)
         picture("too-little-space")
@@ -497,7 +498,7 @@ def scenario_stops(old, new):
         check("it names the missing space", "space" in screen)
         check("a full disk leaves the ledger as it was", digest(own) == own_was)
     finally:
-        filler.unlink()
+        shutil.rmtree(filler)
     leave()
 
     recovery, state = Path(f"{own}.v10-recovery"), Path(f"{own}.upgrade-state")
@@ -568,19 +569,26 @@ def stop_when(moment, reached, own, own_was):
 
 
 def fill_disk(leaving):
-    """Takes the disk's free space but `leaving` bytes, without writing them (F_PREALLOCATE)."""
-    path = HOME / "upgrade-walk/filler"
-    with open(path, "wb") as file:
-        for _ in range(50):
-            free = shutil.disk_usage(HOME).free
-            take = min(free - leaving, 20 << 30)
-            if take < 1 << 20:
-                break
+    """Takes the disk's free space but `leaving` bytes, without writing them (F_PREALLOCATE). The
+    space macOS calls free isn't always there in one piece, so it asks for less when refused."""
+    filler = HOME / "upgrade-walk/filler"
+    filler.mkdir()
+    take = 16 << 30
+    for number in range(400):
+        free = shutil.disk_usage(HOME).free
+        take = min(take, free - leaving)
+        if take < 32 << 20:
+            break
+        with open(filler / str(number), "wb") as file:
             # fstore_t: F_ALLOCATEALL, F_PEOFPOSMODE, offset, length, bytes allocated.
             store = struct.pack("@Iiqqq", 4, 3, 0, take, 0)
-            fcntl.fcntl(file.fileno(), 42, store)
+            try:
+                fcntl.fcntl(file.fileno(), 42, store)
+                file.truncate(take)
+            except OSError:
+                take //= 2
     say(f"free space is now {shutil.disk_usage(HOME).free} bytes")
-    return path
+    return filler
 
 
 def go_settings():
