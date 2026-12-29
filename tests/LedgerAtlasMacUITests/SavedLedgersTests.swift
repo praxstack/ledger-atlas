@@ -224,6 +224,41 @@ struct SavedLedgersTests {
   }
 
   @MainActor
+  @Test("A file kept beside a moved ledger that can't follow it is named")
+  func leftBehind() throws {
+    let directory = try folder()
+    try write("Old.sqlite", in: directory, changed: 1_000)
+    let sidecar = directory.appendingPathComponent("Old.sqlite" + LedgerReviewQueue.sidecarSuffix)
+    try Data("{}".utf8).write(to: sidecar)
+    let result = LedgerFilesCard.moveToTrash(
+      LedgerLocations.ledgers(in: directory), in: directory, keeping: nil
+    ) {
+      if $0.pathExtension == "json" { throw CocoaError(.fileWriteNoPermission) }
+      try FileManager.default.removeItem(at: $0)
+    }
+    #expect(result.status == "“Old” is in the Trash.")
+    #expect(result.failure?.contains("Old.sqlite.to-review.json") == true)
+  }
+
+  @MainActor
+  @Test("The question names every ledger, in a list of its own when there are many")
+  func longList() throws {
+    let directory = try folder()
+    for index in 1...13 { try write("Old \(index).sqlite", in: directory, changed: Double(index)) }
+    let ledgers = LedgerLocations.ledgers(in: directory)
+    let twelve = Array(ledgers.prefix(12))
+    #expect(LedgerFilesCard.longList(twelve) == nil)
+    #expect(
+      twelve.allSatisfy {
+        LedgerFilesCard.trashExplanation(of: twelve, among: ledgers).contains("• \($0.name) (")
+      })
+    let list = try #require(LedgerFilesCard.longList(ledgers))
+    #expect(ledgers.allSatisfy { list.contains("• \($0.name) (") })
+    #expect(
+      LedgerFilesCard.trashExplanation(of: ledgers, among: ledgers).contains("All 13 are in the list below."))
+  }
+
+  @MainActor
   @Test("With no ledger open, the one the app opens next is the one that stays")
   func keptLedger() throws {
     let directory = try folder()

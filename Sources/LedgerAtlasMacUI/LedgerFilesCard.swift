@@ -212,7 +212,7 @@ struct LedgerFilesCard: View {
     guard
       Self.confirm(
         "Move \(chosen.count) ledgers to the Trash?",
-        Self.trashExplanation(of: chosen, among: ledgers))
+        Self.trashExplanation(of: chosen, among: ledgers), listing: chosen)
     else { return }
     show(Self.moveToTrash(chosen, in: access.directory, keeping: access.keptLedger))
   }
@@ -232,6 +232,7 @@ struct LedgerFilesCard: View {
     // An import, restore or open may be using any of these files.
     if LedgerQuitGuard.shared.runningWork > 0 { return (nil, busyMessage) }
     var moved: [LedgerFile] = []
+    var leftBehind: [URL] = []
     defer {
       // The File menu lists the same ledgers.
       if !moved.isEmpty { SavedLedgers.shared.refresh(locked: false, directory: directory) }
@@ -243,18 +244,22 @@ struct LedgerFilesCard: View {
       default: "\(moved.count) ledgers are in the Trash."
       }
     }
+    func leftovers() -> String? {
+      leftBehind.isEmpty
+        ? nil
+        : "These files kept beside a moved ledger could not follow it: \(leftBehind.map(\.lastPathComponent).joined(separator: ", ")). Press the folder button to see them in Finder, and move them from there."
+    }
     for ledger in chosen {
       do {
-        try LedgerLocations.moveToTrash(ledger.url, in: directory, openLedger: kept, trash: trash)
+        leftBehind += try LedgerLocations.moveToTrash(ledger.url, in: directory, openLedger: kept, trash: trash)
         moved.append(ledger)
       } catch {
-        return (
-          status(),
+        let refused =
           "“\(ledger.name)” could not be moved to the Trash. Press the folder button to see it in Finder, and move it from there."
-        )
+        return (status(), [refused, leftovers()].compactMap { $0 }.joined(separator: " "))
       }
     }
-    return (status(), nil)
+    return (status(), leftovers())
   }
 
   private static let busyMessage =
@@ -267,15 +272,24 @@ struct LedgerFilesCard: View {
     return "\(ledgers.count) \(ledgers.count == 1 ? "ledger" : "ledgers"), \(size)"
   }
 
-  /// One line for each ledger, with its size and last change. A long list ends with how many more there are.
-  static func names(_ ledgers: [LedgerFile]) -> String {
-    let limit = 12
-    var lines = ledgers.prefix(limit).map { ledger in
+  /// More names than this go in a list that scrolls, so the buttons stay on the screen.
+  private static let namesInText = 12
+
+  private static func names(_ ledgers: [LedgerFile]) -> String {
+    ledgers.count > namesInText ? "All \(ledgers.count) are in the list below." : lines(ledgers)
+  }
+
+  /// What the scrolling list of a question about `ledgers` says; nil when the text names them all.
+  static func longList(_ ledgers: [LedgerFile]) -> String? {
+    ledgers.count > namesInText ? lines(ledgers) : nil
+  }
+
+  /// One line for each ledger, with its size and last change.
+  private static func lines(_ ledgers: [LedgerFile]) -> String {
+    ledgers.map { ledger in
       let size = ByteCountFormatter.string(fromByteCount: ledger.bytes, countStyle: .file)
       return "• \(ledger.name) (\([size, changed(ledger)].compactMap { $0 }.joined(separator: ", ")))"
-    }
-    if ledgers.count > limit { lines.append("• and \(ledgers.count - limit) more") }
-    return lines.joined(separator: "\n")
+    }.joined(separator: "\n")
   }
 
   static func trashExplanation(of chosen: [LedgerFile], among ledgers: [LedgerFile]) -> String {
@@ -329,11 +343,24 @@ struct LedgerFilesCard: View {
     Task { await reload() }
   }
 
-  static func confirm(_ title: String, _ explanation: String) -> Bool {
+  static func confirm(
+    _ title: String, _ explanation: String, listing ledgers: [LedgerFile] = []
+  ) -> Bool {
     let alert = NSAlert()
     alert.alertStyle = .warning
     alert.messageText = title
     alert.informativeText = explanation
+    if let list = longList(ledgers) {
+      let scroll = NSTextView.scrollableTextView()
+      scroll.frame = NSRect(x: 0, y: 0, width: 360, height: 200)
+      if let text = scroll.documentView as? NSTextView {
+        text.string = list
+        text.isEditable = false
+        text.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        text.setAccessibilityLabel("Ledgers to move to the Trash")
+      }
+      alert.accessoryView = scroll
+    }
     // Cancel comes first, so Return never deletes anything (#202).
     alert.addButton(withTitle: "Cancel")
     alert.addButton(withTitle: "Move to Trash").hasDestructiveAction = true

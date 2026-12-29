@@ -2126,14 +2126,14 @@ public struct LedgerAtlasRootView: View {
       LedgerFilesCard.confirm(
         older.count == 1
           ? "Move an older copy to the Trash?" : "Move \(older.count) older copies to the Trash?",
-        LedgerFilesCard.olderCopiesExplanation(older))
+        LedgerFilesCard.olderCopiesExplanation(older), listing: older)
     else { return }
     let result = LedgerFilesCard.moveToTrash(older, in: directory, keeping: updated)
     guard result.failure != nil else { return }
     let alert = NSAlert()
-    alert.messageText = "Not every older copy could be moved to the Trash"
+    alert.messageText = "Not everything could be moved to the Trash"
     alert.informativeText =
-      "The update itself worked. File > Manage Ledgers lists the copies that are left."
+      "The update itself worked. File > Manage Ledgers lists the ledgers that are left, and its folder button shows every file."
     alert.addButton(withTitle: "OK")
     alert.runModal()
   }
