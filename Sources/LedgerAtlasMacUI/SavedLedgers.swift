@@ -63,7 +63,7 @@ package final class SavedLedgers {
   }
 }
 
-/// File > Open Saved Ledger.
+/// File > Open Saved Ledger, and Manage Ledgers… for the list with sizes and Move to Trash.
 public struct SavedLedgerMenu: View {
   public init() {}
 
@@ -78,6 +78,9 @@ public struct SavedLedgerMenu: View {
       }
     }
     .disabled(ledgers.isEmpty)
+    // The list is on the Backup screen, and on Welcome while no ledger is open.
+    Button("Manage Ledgers…") { LedgerGoCommands.show(.backupRestore) }
+      .disabled(!SavedLedgers.shared.hasFiles)
   }
 }
 

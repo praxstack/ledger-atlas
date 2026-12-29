@@ -9,6 +9,8 @@ struct SplitPurchaseRow: View {
   let accountNames: [String: String]
   let categoryNames: [String: String]
   var tags: [String] = []
+  var isUnseen = false
+  var isWide = false
   @Environment(\.ledgerFormatter) private var formatter
 
   static let kindName = "Split purchase"
@@ -22,7 +24,9 @@ struct SplitPurchaseRow: View {
       .compactMap { names[$0] }
   }
 
-  static func title(_ purchase: LedgerSplitPurchase) -> String { purchase.headline ?? kindName }
+  static func title(_ purchase: LedgerSplitPurchase, formatter: LedgerDisplayFormatter) -> String {
+    LedgerEntryHeadline(note: purchase.note).name.map(formatter.figure) ?? kindName
+  }
 
   static func detail(
     _ purchase: LedgerSplitPurchase, accountNames: [String: String],
@@ -37,10 +41,11 @@ struct SplitPurchaseRow: View {
   }
 
   var body: some View {
-    let title = Self.title(purchase)
+    let title = Self.title(purchase, formatter: formatter)
     let detail = Self.detail(
       purchase, accountNames: accountNames, categoryNames: categoryNames, tags: tags)
     let total = Self.spent(purchase)
+    let names = Self.categories(of: purchase, names: categoryNames)
     let spoken = [
       title, title == Self.kindName ? nil : Self.kindName,
       ledgerCount(purchase.lines.count, "part", "parts"), detail.isEmpty ? nil : detail,
@@ -48,31 +53,20 @@ struct SplitPurchaseRow: View {
         ? LedgerDisplayFormatter.hiddenAmountLabel : formatter.parts(total, sign: .always).text,
     ].compactMap { $0 }.joined(separator: ", ")
 
-    HStack(alignment: .center, spacing: LedgerTheme.Space.m) {
-      LedgerIconTile(.symbol("square.split.2x1"), swatch: LedgerTheme.swatch(for: Self.kindName))
-      VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
-        Text(title)
-          .font(LedgerTheme.Typeface.body)
-          .ledgerRowInk(LedgerTheme.ink)
-          .lineLimit(1)
-        if !detail.isEmpty {
-          Text(detail)
-            .font(LedgerTheme.Typeface.caption)
-            .ledgerRowInk(LedgerTheme.inkSecondary)
-            .lineLimit(1)
-            .truncationMode(.tail)
-        }
-      }
-      .layoutPriority(1)
-      Spacer(minLength: LedgerTheme.Space.s)
-      MoneyText(total, size: .row, sign: .always)
-        .fixedSize()
+    TransactionRow(
+      symbol: Self.symbol, swatch: LedgerTheme.swatch(for: Self.kindName), name: title,
+      filing: ledgerCount(names.count, "category", "categories"),
+      keys: names.map(LedgerTheme.paletteColor(for:)),
+      account: accountNames[purchase.accountID] ?? "", tags: tags.map { "#\($0)" }, isUnseen: isUnseen,
+      amount: total, sign: .always, isWide: isWide
+    ) {
+      EmptyView()
     }
-    .frame(minHeight: LedgerTheme.Metrics.tableRow - 4)
-    .padding(.vertical, LedgerTheme.Space.xxs)
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel(spoken)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(isUnseen ? "\(spoken), not reviewed yet" : spoken)
   }
+
+  static let symbol = "square.split.2x1"
 
   /// A purchase is money out, shown with a minus like any expense.
   static func spent(_ purchase: LedgerSplitPurchase) -> CurrencyAmount {
@@ -88,16 +82,25 @@ struct SplitPurchaseRow: View {
 struct SplitLineRow: View {
   let line: LedgerSplitLine
   let categoryNames: [String: String]
+  /// The category goes under the description, as in the narrow inspector, not beside it.
+  var isStacked = false
   @Environment(\.ledgerFormatter) private var formatter
 
   var body: some View {
     let category = categoryNames[line.categoryID] ?? "Category"
-    let title = line.description ?? category
+    let title = line.description.map(formatter.figure) ?? category
     let detail = line.description == nil ? nil : category
     HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.s) {
-      Text(title).font(LedgerTheme.Typeface.body).ledgerRowInk(LedgerTheme.ink)
-      if let detail {
-        Text(detail).font(LedgerTheme.Typeface.caption).ledgerRowInk(LedgerTheme.inkSecondary)
+      LedgerColorKey(LedgerTheme.paletteColor(for: category))
+      let words =
+        isStacked
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: LedgerTheme.Space.xxs))
+        : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.s))
+      words {
+        Text(title).font(LedgerTheme.Typeface.body).ledgerRowInk(LedgerTheme.ink)
+        if let detail {
+          Text(detail).font(LedgerTheme.Typeface.caption).ledgerRowInk(LedgerTheme.inkSecondary)
+        }
       }
       Spacer(minLength: LedgerTheme.Space.s)
       MoneyText(line.amount, size: .row).fixedSize()

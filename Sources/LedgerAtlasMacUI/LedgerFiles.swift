@@ -7,6 +7,8 @@ package struct LedgerFile: Identifiable, Equatable, Sendable {
   package let url: URL
   /// The ledger with everything kept beside it.
   package let bytes: Int64
+  /// The last change to the ledger, or to what the person answered about it: its To Review list
+  /// and which look-alike entries are two payments, each a file of its own.
   package let changed: Date?
   /// The copy an upgrade kept of the ledger from before it, when there is one.
   package let recoveryBytes: Int64?
@@ -32,12 +34,15 @@ extension LedgerLocations {
       let url = directory.appendingPathComponent(name, isDirectory: false)
       guard let attributes = regularFile(url.path) else { return nil }
       let recoveryBytes = regularFile(url.path + recoverySuffix)?.size
+      let answered = [LedgerReviewQueue.sidecarSuffix, LedgerDistinctEntries.sidecarSuffix]
+        .compactMap { regularFile(url.path + $0)?.changed }
       return LedgerFile(
         url: url,
         bytes: companionSuffixes.reduce(attributes.size) {
           $0 + (regularFile(url.path + $1)?.size ?? 0)
         },
-        changed: attributes.changed, recoveryBytes: recoveryBytes, isLedger: isLedger(url))
+        changed: ([attributes.changed].compactMap { $0 } + answered).max(),
+        recoveryBytes: recoveryBytes, isLedger: isLedger(url))
     }
     .sorted { ($1.changed ?? .distantPast, $0.name) < ($0.changed ?? .distantPast, $1.name) }
   }
@@ -55,17 +60,24 @@ extension LedgerLocations {
   }
 
   /// Moves a ledger and everything kept beside it to the Trash, where the person can get it
-  /// back. The ledger goes first: if it can't be moved, nothing is.
+  /// back. The ledger goes first: if it can't be moved, nothing is. Returns the files kept beside
+  /// it that stayed behind.
+  @discardableResult
   package static func moveToTrash(
     _ ledger: URL, in directory: URL, openLedger: URL?, trash: (URL) throws -> Void = trashItem
-  ) throws {
+  ) throws -> [URL] {
     guard isInside(ledger, directory), !isSameFile(ledger, openLedger) else {
       throw TrashError.notRemovable
     }
     try trash(ledger)
-    for suffix in companionSuffixes {
-      let companion = URL(fileURLWithPath: ledger.path + suffix)
-      if FileManager.default.fileExists(atPath: companion.path) { try? trash(companion) }
+    return companionSuffixes.map { URL(fileURLWithPath: ledger.path + $0) }.filter { companion in
+      guard FileManager.default.fileExists(atPath: companion.path) else { return false }
+      do {
+        try trash(companion)
+        return false
+      } catch {
+        return true
+      }
     }
   }
 

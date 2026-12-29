@@ -246,6 +246,15 @@ private func captureExchangeRates(into output: URL) async throws {
   }
 }
 
+/// The list a question about more than 12 ledgers has inside it.
+private struct TrashList: NSViewRepresentable {
+  let ledgers: [LedgerFile]
+  func makeNSView(context: Context) -> NSScrollView {
+    LedgerFilesCard.scrollingList(LedgerFilesCard.longList(ledgers) ?? "")
+  }
+  func updateNSView(_ view: NSScrollView, context: Context) {}
+}
+
 /// The screens shown while no ledger is open: one being opened, one that didn't open with the other
 /// ledgers under it, and Welcome with the same list. For looking at; not part of the baseline.
 @MainActor
@@ -273,6 +282,12 @@ private func captureClosedLedgers(into output: URL) async throws {
   let access = LedgerFilesAccess(
     directory: folder, openLedger: nil, lastLedger: last, canRemoveRecoveryCopy: false,
     open: { _ in })
+  let many = (1...14).map { day in
+    LedgerFile(
+      url: folder.appendingPathComponent("Household before \(day) Nov 2026.sqlite"),
+      bytes: 1_400_000, changed: Date(timeIntervalSinceNow: -86_400 * Double(day)),
+      recoveryBytes: nil, isLedger: true)
+  }
   let screens: [(name: String, view: AnyView, expects: [String])] = [
     ("ledger-opening", AnyView(OpeningLedgerView(name: "Household")), ["Opening"]),
     (
@@ -291,6 +306,27 @@ private func captureClosedLedgers(into output: URL) async throws {
           sourceTimeZoneIdentifier: .constant("Asia/Kolkata"), failure: nil, importDisabled: false,
           importBackup: {}, createLedger: {}, openLedger: {}, trySampleData: {})),
       ["Move Household restored to the Trash", "Show all 5 ledgers"]
+    ),
+    (
+      "ledger-select",
+      AnyView(
+        LedgerFilesCard(
+          access: access,
+          selecting: Set(
+            ["Household before 20 Nov 2026", "Phone backup"].map {
+              folder.appendingPathComponent("\($0).sqlite").path
+            })
+        ).frame(maxWidth: 640)),
+      ["Select Household restored", "Kept from before an update", "2 ledgers, "]
+    ),
+    (
+      "ledger-trash-list",
+      AnyView(
+        VStack(alignment: .leading) {
+          Text("The list inside the question")
+          TrashList(ledgers: many).frame(width: 360, height: 200)
+        }),
+      ["The list inside the question"]
     ),
   ]
   for screen in screens {
@@ -315,12 +351,12 @@ private func captureClosedLedgers(into output: URL) async throws {
       window.appearance = NSAppearance(named: appearance.name)
       pump(0.6)
       let capture = try #require(windowPNG(window))
-      // The opening screen is a spinner and one line of text, so its picture is small and has few
-      // colours.
-      let isOpening = screen.name == "ledger-opening"
+      // The opening screen is a spinner and one line of text, and the list is a small box, so their
+      // pictures are small and have few colours.
+      let isSmall = ["ledger-opening", "ledger-trash-list"].contains(screen.name)
       expectUsable(
         capture.png, text: text, expecting: screen.expects, for: screen.name,
-        minimumBytes: isOpening ? 10_000 : 20_000, moreColoursThan: isOpening ? 3 : 8)
+        minimumBytes: isSmall ? 10_000 : 20_000, moreColoursThan: isSmall ? 3 : 8)
       try capture.png.write(
         to: output.appendingPathComponent("look-\(screen.name)-\(appearance.rawValue).png"))
     }
@@ -535,6 +571,7 @@ private func captureKeyStates(
       $0.currentRevision.draft.kind == .expense && LedgerJourney.splitProblem(for: $0) == nil
     })
   let toMerge = try #require(ledger.categories.first { $0.name == "Entertainment" })
+  let hints = try TransactionHintsDemo(in: ledger)
   let tidying: [(name: String, view: AnyView, size: NSSize, expects: [String])] = [
     (
       "split-entry",
@@ -555,13 +592,40 @@ private func captureKeyStates(
       NSSize(width: 1240, height: 600), ["Weekly market", "Split purchase, 2 parts", "Split: "]
     ),
     (
+      "splits-of-5-3-2",
+      // No taller: with its toolbar the window has to fit the runner's 768 pt display, or macOS
+      // can't photograph it.
+      AnyView(try demoSplitsOfManySizes(in: ledger).frame(width: 1240, height: 660)),
+      NSSize(width: 1240, height: 660), ["HyperMart", "Split purchase, 5 parts", "FreshCart"]
+    ),
+    // What the app notices, with columns and in a window too narrow for them.
+    (
+      "suggested-category",
+      AnyView(hints.list(asking: .category).frame(width: 1240, height: 600)),
+      NSSize(width: 1240, height: 600),
+      ["You filed 2 others", "File under Food", "suggested category Food"]
+    ),
+    (
+      "entered-twice",
+      AnyView(hints.list(asking: .twice).frame(width: 1240, height: 600)),
+      NSSize(width: 1240, height: 600),
+      ["Entered twice?", "Keep Both", "Delete This One", "maybe entered twice"]
+    ),
+    (
+      "suggested-category-narrow",
+      AnyView(hints.list(asking: .category).frame(width: 1000, height: 600)),
+      NSSize(width: 1000, height: 600),
+      ["You filed 2 others", "suggested category Food", "maybe entered twice"]
+    ),
+    (
       "merge-category",
       AnyView(CategoryMergeForm(category: toMerge, snapshot: ledger, onMerge: { _ in })),
       NSSize(width: 460, height: 260), ["Merge “Entertainment”", "Merge category"]
     ),
   ]
   for form in tidying {
-    let sheet = NSWindow(
+    // This class, because AppKit shortens a plain window that doesn't fit the runner's screen.
+    let sheet = FullSizeTestWindow(
       contentRect: NSRect(origin: .zero, size: form.size), styleMask: [.titled],
       backing: .buffered, defer: false)
     sheet.isReleasedWhenClosed = false
@@ -574,6 +638,9 @@ private func captureKeyStates(
       text = inProcessAccessibilityTree(of: sheet).map { "\($0.spokenName) \($0.value)" }
       if text.contains(where: { $0.contains(form.expects[0]) }) { break }
     }
+    // The list opens its inspector a moment after it measures its width.
+    try await Task.sleep(for: .milliseconds(1_000))
+    text = inProcessAccessibilityTree(of: sheet).map { "\($0.spokenName) \($0.value)" }
     for appearance in CaptureAppearance.allCases {
       sheet.appearance = NSAppearance(named: appearance.name)
       pump(0.6)
@@ -584,12 +651,16 @@ private func captureKeyStates(
       try capture.png.write(
         to: output.appendingPathComponent("look-\(form.name)-\(appearance.rawValue).png"))
     }
-    if form.name == "split-purchase" {
-      // The same purchase open and selected: only its own row should be highlighted.
-      captureLog("split purchase: \(openAndSelectFirstGroup(in: sheet))")
-      pump(0.6)
+    if form.name.hasPrefix("split-purchase") || form.name.hasPrefix("splits-") {
+      // The same list with its purchases open and one selected: only its row should be highlighted.
+      try await openGroupsAndSelectTheLargest(in: sheet)
       try #require(windowPNG(sheet)).png.write(
-        to: output.appendingPathComponent("look-split-purchase-open.png"))
+        to: output.appendingPathComponent("look-\(form.name)-open.png"))
+      // The rest of it, where it is longer than the window.
+      scroll(sheet, to: .bottom)
+      try await Task.sleep(for: .milliseconds(600))
+      try #require(windowPNG(sheet)).png.write(
+        to: output.appendingPathComponent("look-\(form.name)-open-end.png"))
     }
   }
 
@@ -1217,7 +1288,10 @@ extension MountedRoot {
 
   /// Picks an item from the pop-up button with this accessibility label (or else the n-th
   /// pop-up without a label, top to bottom), as choosing it with the mouse would, without opening the menu.
-  func chooseMenuItem(_ title: String, from label: String, orRow row: Int = -1) -> Bool {
+  func chooseMenuItem(
+    _ title: String, from label: String, orRow row: Int = -1, in target: NSWindow? = nil
+  ) -> Bool {
+    let window = target ?? self.window
     func popUps(in view: NSView) -> [NSPopUpButton] {
       ((view as? NSPopUpButton).map { [$0] } ?? []) + view.subviews.flatMap(popUps)
     }
@@ -1229,8 +1303,12 @@ extension MountedRoot {
     captureLog("pop-ups: \(described)")
     let unnamed = ordered.filter { ($0.accessibilityLabel() ?? "").isEmpty }
     // The toolbar's menus sit beside the content, under the window's own frame view.
-    // A picker's title and its accessibility label are both read, which doubles the name.
-    let names = [label, "\(label), \(label)"]
+    // A picker's title is read before its accessibility label, as "Category, Category of line 2".
+    // macOS adds the names a moment after the window opens, so they can also still be missing.
+    func isNamed(_ name: String?) -> Bool {
+      guard let name else { return false }
+      return name == label || name.hasSuffix(", \(label)")
+    }
     let frameView = content.superview ?? content
     func centre(of popUp: NSPopUpButton) -> NSPoint {
       popUp.convert(NSPoint(x: popUp.bounds.midX, y: popUp.bounds.midY), to: nil)
@@ -1245,7 +1323,7 @@ extension MountedRoot {
     // that one lands on nothing, so the copies a mouse can reach come first.
     func candidates() -> [NSPopUpButton] {
       let named = popUps(in: frameView).filter {
-        names.contains($0.accessibilityLabel() ?? "") || names.contains($0.accessibilityTitle() ?? "")
+        isNamed($0.accessibilityLabel()) || isNamed($0.accessibilityTitle())
       }
       if named.isEmpty { return unnamed.indices.contains(row) ? [unnamed[row]] : [] }
       return named.filter(isUnderThePointer) + named.filter { !isUnderThePointer($0) }
@@ -1259,7 +1337,7 @@ extension MountedRoot {
         return false
       }
       for popUp in copies {
-        switch pick(title, in: popUp, at: centre(of: popUp)) {
+        switch pick(title, in: popUp, at: centre(of: popUp), of: window) {
         case .chosen: return true
         case .missing: return false
         case .stayedShut:
@@ -1283,7 +1361,9 @@ extension MountedRoot {
   private enum MenuPick { case chosen, missing, stayedShut }
 
   /// One press on the pop-up, and the item picked while its menu is open.
-  private func pick(_ title: String, in popUp: NSPopUpButton, at location: NSPoint) -> MenuPick {
+  private func pick(
+    _ title: String, in popUp: NSPopUpButton, at location: NSPoint, of window: NSWindow
+  ) -> MenuPick {
     guard let menu = popUp.menu else { return .stayedShut }
     // SwiftUI fills the menu only while it is open, so open it with a mouse press. The
     // press runs the menu's own tracking loop; a timer in that loop picks the item.

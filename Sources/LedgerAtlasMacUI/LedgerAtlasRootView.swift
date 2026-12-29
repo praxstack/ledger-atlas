@@ -2167,15 +2167,18 @@ public struct LedgerAtlasRootView: View {
 
   /// Commits the reviewed import in the background, then keeps the new ledger's access and
   /// shows it.
-  private func approveImport() async {
+  /// Returns whether everything worked: the ledger is written, open and remembered.
+  @discardableResult
+  private func approveImport() async -> Bool {
     if let update = journey.pendingUpdate,
       let warning = LedgerUpdateWording.warning(update.summary, ledger: update.ledgerName),
       !Self.confirmUpdate(warning.title, warning.text)
     {
-      return
+      return false
     }
     guard await journey.approveInBackground(into: session) else {
-      return explainStoppedUpdate(backup: nil)
+      explainStoppedUpdate(backup: nil)
+      return false
     }
     if let url = journey.ledgerURL {
       do {
@@ -2184,7 +2187,7 @@ public struct LedgerAtlasRootView: View {
       } catch {
         recordFlowFailure(
           "Ledger access could not be retained.", publishingWidget: .reopenRequired)
-        return
+        return false
       }
     }
     // #172: show the balance-match receipt first when the import produced one.
@@ -2194,6 +2197,34 @@ public struct LedgerAtlasRootView: View {
     } else {
       selection = productSettings.startScreen
     }
+    return true
+  }
+
+  /// After an update that worked, offers to clear the copies earlier updates kept.
+  private func approveReviewedImport() async {
+    guard await approveImport(), let kept = journey.keptByUpdate, let updated = journey.ledgerURL
+    else { return }
+    let directory = updated.deletingLastPathComponent()
+    let older = await Task.detached(priority: .userInitiated) {
+      LedgerLocations.olderUpdateCopies(
+        of: updated, keeping: kept, among: LedgerLocations.ledgers(in: directory))
+    }.value
+    // Locked or changed meanwhile.
+    guard !older.isEmpty, !appLock.isLocked,
+      LedgerLocations.isSameFile(updated, journey.ledgerURL),
+      LedgerFilesCard.confirm(
+        older.count == 1
+          ? "Move an older copy to the Trash?" : "Move \(older.count) older copies to the Trash?",
+        LedgerFilesCard.olderCopiesExplanation(older), listing: older)
+    else { return }
+    let result = LedgerFilesCard.moveToTrash(older, in: directory, keeping: updated)
+    guard result.failure != nil else { return }
+    let alert = NSAlert()
+    alert.messageText = "Not everything could be moved to the Trash"
+    alert.informativeText =
+      "The update itself worked. File > Manage Ledgers lists the ledgers that are left, and its folder button shows every file."
+    alert.addButton(withTitle: "OK")
+    alert.runModal()
   }
 
   private static func confirmUpgrade(of url: URL, size: UInt64) -> Bool {
@@ -2292,7 +2323,7 @@ public struct LedgerAtlasRootView: View {
         backgroundWork: journey.backgroundWork, importStep: journey.importStep,
         canApprove: journey.phase == .reviewing,
         chooseBackup: chooseImportSource,
-        approve: { Task { await approveImport() } },
+        approve: { Task { await approveReviewedImport() } },
         balanceReceipt: shownBalanceReceipt, saveReceipt: exportBalanceReceipt,
         continueTitle: justImported ? "Continue to \(productSettings.startScreen.sidebarTitle)" : nil,
         continueAfterReceipt: {
@@ -2451,6 +2482,11 @@ public struct LedgerAtlasRootView: View {
         },
         forgetBulkEdit: { journey.forgetLastBulkEdit() },
         bulkWork: journey.backgroundWork.flatMap(BulkEditWording.working),
+        waitingIDs: selection == .ledger ? journey.waitingReviewIDs : [],
+        markReviewed: { journey.markReviewed($0) },
+        revisionHistory: journey.snapshot?.revisionHistory ?? [],
+        distinctPairs: journey.distinctEntries.pairs,
+        keepBoth: { journey.keepBoth($0, $1) },
         review: selection == .toReview
           ? LedgerReviewMode(
             waitingIDs: journey.waitingReviewIDs,

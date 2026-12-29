@@ -212,7 +212,7 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) asy
   sendKey("\u{1b}", keyCode: 53, into: form)
 }
 
-/// In a narrow window the five views side by side pushed New into the toolbar's overflow menu.
+/// In a narrow window the views side by side pushed New into the toolbar's overflow menu.
 /// 900 points is the narrowest the app allows; under 612 points of height it isn't a real window.
 @MainActor
 @Test func aNarrowWindowKeepsNewInTheToolbar() async throws {
@@ -295,6 +295,33 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) asy
   #expect(!root.shows("Show whole month"))
 }
 
+/// A month is listed under its name and figures, the arrows and the row for a month in Months go to
+/// another one, and the months the arrows pass stay as they are.
+@MainActor
+@Test func transactionsShowAMonthAtATime() async throws {
+  let root = try await MountedRoot(showing: .ledger, appWindow: true, readsInProcess: true)
+  defer { root.close() }
+  func period() -> String? {
+    inProcessAccessibilityTree(of: root.window).first { $0.spokenName == "Period" }?.value
+  }
+  let newest = try #require(period(), "no month: \(root.spoken())")
+  #expect(root.shows("Spending"), "no figures: \(root.spoken())")
+  #expect(root.click(named: "Previous month"))
+  try await root.settle()
+  let before = try #require(period())
+  #expect(before != newest)
+
+  #expect(root.click(named: "Months"), "no Months view: \(root.spoken())")
+  try await root.settle()
+  let row = try #require(
+    inProcessAccessibilityTree(of: root.window).map(\.spokenName).first {
+      $0.hasPrefix(newest) && $0.contains(" transactions")
+    }, "\(newest) has no row: \(root.spoken())")
+  #expect(root.click(named: row))
+  try await root.settle()
+  #expect(period() == newest)
+}
+
 @MainActor
 @Test func aCalendarDaySaysItsDateItsCountAndItsMoney() throws {
   let formatter = LedgerDisplayFormatter(locale: Locale(identifier: "en_IN"))
@@ -309,6 +336,20 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) asy
   let other = LedgerCalendarMonth.spokenDay(
     browsed, formatter: formatter, today: try SourceLocalDate(year: 2026, month: 11, day: 4))
   #expect(!other.contains("today"))
+}
+
+@MainActor
+@Test func aCalendarDayWithMoreRefundedThanSpentShowsIt() throws {
+  let formatter = LedgerDisplayFormatter(locale: Locale(identifier: "en_IN"))
+  func figure(in income: String, out expense: String) throws -> String? {
+    let total = LedgerBrowseTotal(
+      unitCode: "INR", income: try ExactDecimal(income), expense: try ExactDecimal(expense))
+    return LedgerCalendarMonth.figure(total, formatter: formatter)?.text
+  }
+  #expect(try figure(in: "0", out: "-450") == "\u{2212}₹450")
+  #expect(try figure(in: "90", out: "450") == "₹450")
+  #expect(try figure(in: "90", out: "0") == "+₹90")
+  #expect(try figure(in: "0", out: "0") == nil)
 }
 
 // MARK: - Accounts

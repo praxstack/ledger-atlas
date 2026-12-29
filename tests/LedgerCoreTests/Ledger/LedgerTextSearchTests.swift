@@ -37,3 +37,13 @@ import Testing
   }
   #expect(finds("closed", lifecycle: .tombstoned))
 }
+
+/// #326: some backups store 33.30 with a binary tail. The screen shows 33.30, so typing it works.
+@Test func anAmountIsFoundAsItIsShown() throws {
+  let stored = try ExactDecimal("33.299999999999997")
+  func finds(_ typed: String) -> Bool {
+    LedgerTextSearch(typed).matches("expense", amounts: [stored])
+  }
+  #expect(finds("33.30") && finds("33.3") && finds("33.299999999999997"))
+  #expect(!finds("33.29") && !finds("33"))
+}

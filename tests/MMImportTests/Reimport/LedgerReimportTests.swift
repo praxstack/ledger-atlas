@@ -33,8 +33,16 @@ struct LedgerReimportTests {
       let new = try phone.importBackup(
         "new", changes: SyntheticV19Backup.expense("tx-new", amount: "3.10", note: "lunch"))
       let imported = try new.readSnapshot()
-      let outcome = try LedgerReimport.carryForward(from: old, to: new)
+      let phoneEntry = try phone.entry("tx-expense", in: old.readSnapshot()).transactionID
+      let outcome = try LedgerReimport.carryForward(
+        from: old, to: new,
+        distinctEntries: LedgerDistinctEntries(
+          pairs: [LedgerEntryHints.pairKey(phoneEntry, added.transactionID)]))
       let result = try new.readSnapshot()
+      // Two payments stay two: the answer follows both entries.
+      let movedEntry = try phone.entry("tx-expense", in: result).transactionID
+      #expect(
+        outcome.distinctEntries.pairs == [LedgerEntryHints.pairKey(movedEntry, added.transactionID)])
 
       #expect(outcome.summary.newEntries == 1)
       #expect(outcome.summary.macEntriesKept == 1)

@@ -63,6 +63,14 @@ struct LedgerView: View {
   var forgetBulkEdit: (() -> Void)?
   /// What a bulk change being written off the main thread says, or nil when none is (#246).
   var bulkWork: String? = nil
+  /// Entries the app added that wait for a look, marked in the list, and what takes them off.
+  var waitingIDs: Set<String> = []
+  var markReviewed: (([String]) -> Void)? = nil
+  /// Every revision of the entries, for which of two look-alikes was written first.
+  var revisionHistory: [LedgerTransactionRevision] = []
+  /// Pairs of look-alike entries that are two payments, and what adds one.
+  var distinctPairs: Set<String> = []
+  var keepBoth: ((String, String) -> Void)? = nil
   /// To Review (#238): only the waiting entries show, under a bar that marks them reviewed.
   var review: LedgerReviewMode? = nil
 
@@ -114,7 +122,8 @@ struct LedgerView: View {
           }
           LedgerBrowseList(
             transactions: transactions, hiddenIDs: hiddenIDs,
-            splitLineIDs: review == nil ? splitTransactionIDs : [], accounts: accounts,
+            splitLineIDs: review == nil ? splitTransactionIDs : [],
+            purchaseLineIDs: splitTransactionIDs, accounts: accounts,
             categories: categories, splitPurchases: review == nil ? splitPurchases : [],
             selectedIDs: $selectedIDs,
             copy: copy, tombstone: isEditing ? tombstone : nil,
@@ -139,7 +148,12 @@ struct LedgerView: View {
               } : nil,
             addEntry: review == nil ? { (day: SourceLocalDate) in startEntry(on: day) } : nil,
             // Everything waiting for review is listed, whatever its date.
-            listsUpToToday: review == nil)
+            listsUpToToday: review == nil, showsPeriod: review == nil,
+            waitingIDs: waitingIDs, markReviewed: markReviewed,
+            revisionHistory: revisionHistory, distinctPairs: distinctPairs,
+            fileUnder: isEditing && planBulkEdit != nil
+              ? { (id: String, categoryID: String) in file(id, under: categoryID) } : nil,
+            keepBoth: keepBoth)
         if let lifecycleMessage {
           Text(lifecycleMessage)
             .font(LedgerTheme.Typeface.caption)
@@ -296,6 +310,7 @@ struct LedgerView: View {
     }
     .onChange(of: selectedID) { startAmountEdit() }
     .onChange(of: formatter.hidesAmounts) { startAmountEdit() }
+    .onChange(of: selectedAmount) { startAmountEdit() }
     .onChange(of: isEditing) { _, editing in
       guard editing, opensFormWhenEditing else { return }
       opensFormWhenEditing = false
@@ -450,8 +465,10 @@ struct LedgerView: View {
       .accessibilityLabel("New split purchase")
   }
 
-  /// Puts the selected entry's own amount in the correction field. It always replaces the text:
-  /// an amount left from another entry could be saved onto this one.
+  /// Watch only the amount so a note or date change leaves what the person typed alone.
+  private var selectedAmount: CurrencyAmount? { selectedRevision?.draft.movement.first?.amount }
+
+  /// Always replace the text so Save can't put back an old amount or one from another entry.
   private func startAmountEdit() {
     amountLiteral = Self.amountToCorrect(
       selectedID, in: transactions, hidesAmounts: formatter.hidesAmounts)
@@ -469,7 +486,8 @@ struct LedgerView: View {
 
   private var selectionIsDeleted: Bool { selectedRevision?.lifecycle == .tombstoned }
   private var selectedRevision: LedgerTransactionRevision? {
-    transactions.first { $0.id == selectedID }?.currentRevision
+    guard let selectedID else { return nil }
+    return transactions.first { $0.id == selectedID }?.currentRevision
   }
   /// One line of a split opens the whole split, so its lines still add up.
   private func openSplit(_ id: String) {
@@ -478,6 +496,16 @@ struct LedgerView: View {
       bulkPrompt = .refused(problem)
     } else {
       entrySheet = .split(id)
+    }
+  }
+
+  /// Files one entry under the category suggested for it. Pressing it is the answer, so nothing
+  /// asks again; the notice under the list takes it back.
+  private func file(_ id: String, under categoryID: String) {
+    switch planBulkEdit?(.category(categoryID), [id]) {
+    case .confirm(let plan): applyBulkEdit?(plan)
+    case let refused?: bulkPrompt = refused
+    case nil: break
     }
   }
 
@@ -535,7 +563,8 @@ struct LedgerView: View {
           guard let selectedID else { return }
           reopen([selectedID])
         }
-      } else {
+      } else if selectedID.map(splitTransactionIDs.contains) != true {
+        // A line of a split goes with its purchase, which is deleted from its own row.
         Button("Delete Transaction", role: .destructive) {
           guard let selectedID else { return }
           tombstone(selectedID)

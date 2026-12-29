@@ -14,6 +14,31 @@ struct LedgerTransactionInspector: View {
   /// Opens the entry's edit form; nil while the ledger is read-only.
   var edit: ((String) -> Void)? = nil
   var editSplit: ((LedgerSplitPurchase) -> Void)? = nil
+  /// The refunds of the entry, or the purchase it refunds.
+  var related: [LedgerBrowseEntry] = []
+  /// Shows a related entry in the list.
+  var show: ((String) -> Void)? = nil
+  var suggestion: Suggestion? = nil
+  var twin: Twin? = nil
+
+  /// A category for an entry without one, from the person's own entries.
+  struct Suggestion {
+    let category: String
+    /// How many entries with this name are filed there.
+    let count: Int
+    /// Nil while the ledger is read-only.
+    let accept: (() -> Void)?
+  }
+
+  /// Another entry that may be the same payment.
+  struct Twin {
+    let entry: LedgerBrowseEntry
+    let isListed: Bool
+    let keepBoth: (() -> Void)?
+    /// Deletes the entry on show, not the other. Nil while the ledger is read-only.
+    let delete: (() -> Void)?
+  }
+
   @Environment(\.ledgerFormatter) private var formatter
   @Environment(\.ledgerAttachReceipt) private var attachReceipt
 
@@ -46,26 +71,26 @@ struct LedgerTransactionInspector: View {
 
   private func details(_ entry: LedgerBrowseEntry) -> some View {
     let signed = LedgerBrowseList.signedAmount(entry)
-    let category = entry.categoryID.flatMap { categoryNames[$0] }
-    let accounts = entry.accountIDs.compactMap { accountNames[$0] }
-    let tags = entry.tagIDs.compactMap { tagNames[$0] }.sorted {
-      $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
-    }
+    let words = TransactionPresentation(
+      entry, accountNames: accountNames, categoryNames: categoryNames, tagNames: tagNames,
+      formatter: formatter)
     return VStack(alignment: .leading, spacing: LedgerTheme.Space.l) {
       VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
         // What it was, with the same tile its row has; then the amount, the one figure this
         // panel exists for.
         HStack(spacing: LedgerTheme.Space.m) {
           LedgerIconTile(
-            .symbol(LedgerCategorySymbol.name(for: category, kind: entry.reportKind)),
-            swatch: LedgerTheme.swatch(for: category ?? entry.kindName.capitalized), size: 36)
+            .symbol(LedgerCategorySymbol.name(for: words.category, kind: entry.reportKind)),
+            swatch: LedgerTheme.swatch(for: words.colourKey), size: 36)
           VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
-            Text(category ?? entry.kindName.capitalized)
+            Text(words.name)
               .font(LedgerTheme.Typeface.cardTitle)
               .foregroundStyle(LedgerTheme.ink)
               .strikethrough(entry.lifecycle == .tombstoned)
               .lineLimit(2)
-            Text(entry.kindName.capitalized)
+            Text(
+              [words.kind, words.category == words.name ? nil : words.category]
+                .compactMap { $0 }.joined(separator: " · "))
               .font(LedgerTheme.Typeface.caption)
               .foregroundStyle(LedgerTheme.inkSecondary)
           }
@@ -82,20 +107,27 @@ struct LedgerTransactionInspector: View {
       }
       .accessibilityElement(children: .combine)
 
+      if let twin { repeatQuestion(twin) }
+      if let suggestion { categoryQuestion(suggestion) }
+
       VStack(spacing: 0) {
         row("Date", formatter.date(entry.occurredAt.date, style: .full))
         Divider().overlay(LedgerTheme.hairlineSoft)
         row(
-          "Time", String(format: "%02d:%02d", entry.occurredAt.hour, entry.occurredAt.minute))
+          "Time", words.time)
         Divider().overlay(LedgerTheme.hairlineSoft)
-        row(accounts.count > 1 ? "Accounts" : "Account", accounts.joined(separator: " → "))
-        if let category {
+        row(entry.accountIDs.count > 1 ? "Accounts" : "Account", words.account)
+        if let category = words.category {
           Divider().overlay(LedgerTheme.hairlineSoft)
           row("Category", category)
         }
-        if !tags.isEmpty {
+        if !words.tags.isEmpty {
           Divider().overlay(LedgerTheme.hairlineSoft)
-          row("Tags", tags.map { "#\($0)" }.joined(separator: " "))
+          row("Tags", words.tags.joined(separator: " "))
+        }
+        if !words.labels.isEmpty {
+          Divider().overlay(LedgerTheme.hairlineSoft)
+          row("Labels", words.labels.joined(separator: ", "))
         }
         if let conversion = formatter.conversion(of: entry) {
           Divider().overlay(LedgerTheme.hairlineSoft)
@@ -104,13 +136,15 @@ struct LedgerTransactionInspector: View {
       }
       .ledgerGroupBox()
 
+      if !related.isEmpty { relatedEntries(entry) }
+
       if let edit, entry.lifecycle == .active {
         Button("Edit…") { edit(entry.id) }
           .buttonStyle(LedgerSecondaryButtonStyle())
           .accessibilityLabel("Edit this transaction")
       }
 
-      if let note = entry.note, !note.isEmpty { noteText(note) }
+      if let note = entry.note, !note.isEmpty { noteText(formatter.figure(note)) }
 
       if let attachReceipt, entry.lifecycle == .active {
         InspectorReceiptDrop { attachReceipt($0, entry.id) }
@@ -127,6 +161,135 @@ struct LedgerTransactionInspector: View {
     }
   }
 
+  private func repeatQuestion(_ twin: Twin) -> some View {
+    question("Entered twice?", "The same amount, account and day as this entry:") {
+      relatedRow(twin.entry, opens: twin.isListed)
+        .ledgerGroupBox()
+      HStack(spacing: LedgerTheme.Space.s) {
+        if let keepBoth = twin.keepBoth {
+          Button("Keep Both", action: keepBoth)
+            .help("They are two payments. You won't be asked again.")
+        }
+        if let delete = twin.delete { Button("Delete This One", action: delete) }
+      }
+      .buttonStyle(LedgerSecondaryButtonStyle())
+    }
+  }
+
+  private func categoryQuestion(_ suggestion: Suggestion) -> some View {
+    question(
+      "\(suggestion.category)?",
+      "You filed \(suggestion.count) others with this name there."
+    ) {
+      if let accept = suggestion.accept {
+        Button("File under \(suggestion.category)", action: accept)
+          .buttonStyle(LedgerSecondaryButtonStyle())
+      }
+    }
+  }
+
+  /// Something the app noticed and only the person can answer.
+  private func question(
+    _ title: String, _ text: String, @ViewBuilder answers: () -> some View
+  ) -> some View {
+    VStack(alignment: .leading, spacing: LedgerTheme.Space.s) {
+      Text(title)
+        .font(LedgerTheme.Typeface.captionEmphasis)
+        .foregroundStyle(LedgerTheme.ink)
+        .accessibilityAddTraits(.isHeader)
+      Text(text)
+        .font(LedgerTheme.Typeface.caption)
+        .foregroundStyle(LedgerTheme.inkSecondary)
+      answers()
+    }
+    .padding(LedgerTheme.Space.m)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(LedgerTheme.accentSoft, in: .rect(cornerRadius: LedgerTheme.Radius.group))
+  }
+
+  /// A purchase and its refunds, each a press away from the other.
+  private func relatedEntries(_ entry: LedgerBrowseEntry) -> some View {
+    VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
+      Text(entry.isRefund ? "Refund of" : "Refunded")
+        .font(LedgerTheme.Typeface.captionEmphasis)
+        .foregroundStyle(LedgerTheme.inkSecondary)
+        .accessibilityAddTraits(.isHeader)
+      VStack(spacing: 0) {
+        ForEach(related) { other in
+          if other.id != related.first?.id { Divider().overlay(LedgerTheme.hairlineSoft) }
+          relatedRow(other)
+        }
+      }
+      .ledgerGroupBox()
+    }
+  }
+
+  /// - Parameter opens: false for an entry the list doesn't have, which can only be read.
+  @ViewBuilder private func relatedRow(_ other: LedgerBrowseEntry, opens: Bool = true) -> some View {
+    if opens {
+      Button {
+        show?(other.id)
+      } label: {
+        relatedLabel(other, opens: true)
+      }
+      .buttonStyle(.plain)
+      .ledgerHoverHighlight(radius: LedgerTheme.Radius.group)
+      .accessibilityHint("Shows it in the list.")
+    } else {
+      relatedLabel(other, opens: false)
+        .accessibilityElement(children: .combine)
+    }
+  }
+
+  private func relatedLabel(_ other: LedgerBrowseEntry, opens: Bool) -> some View {
+    let signed = LedgerBrowseList.signedAmount(other)
+    let name = TransactionPresentation(
+      other, accountNames: accountNames, categoryNames: categoryNames, tagNames: tagNames,
+      formatter: formatter
+    ).name
+    return HStack(spacing: LedgerTheme.Space.s) {
+      VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
+        Text(name)
+          .font(LedgerTheme.Typeface.secondary)
+          .foregroundStyle(LedgerTheme.ink)
+        Text(formatter.date(other.occurredAt.date))
+          .font(LedgerTheme.Typeface.caption)
+          .foregroundStyle(LedgerTheme.inkSecondary)
+      }
+      .lineLimit(1)
+      Spacer(minLength: LedgerTheme.Space.s)
+      MoneyText(signed.amount, size: .small, sign: signed.sign)
+      if opens {
+        Image(systemName: "chevron.right")
+          .font(LedgerTheme.Typeface.captionEmphasis)
+          .foregroundStyle(LedgerTheme.inkTertiary)
+          .accessibilityHidden(true)
+      }
+    }
+    .padding(.horizontal, LedgerTheme.Space.m)
+    .padding(.vertical, LedgerTheme.Space.s)
+    .contentShape(.rect)
+  }
+
+  /// How a split payment divides over its categories: one bar, a stretch of colour per part. The
+  /// parts under it say the same in words and figures.
+  private func splitBar(_ purchase: LedgerSplitPurchase) -> some View {
+    let shares = purchase.lines.map { max(0, OverviewModel.double($0.amount.amount)) }
+    return GeometryReader { proxy in
+      let widths = TransactionPresentation.barWidths(
+        shares, in: proxy.size.width, gap: LedgerTheme.Space.xxs)
+      HStack(spacing: LedgerTheme.Space.xxs) {
+        ForEach(Array(purchase.lines.enumerated()), id: \.element.id) { index, line in
+          LedgerTheme.paletteColor(for: categoryNames[line.categoryID] ?? "Category")
+            .frame(width: CGFloat(widths[index]))
+        }
+      }
+      .clipShape(.capsule)
+    }
+    .frame(height: 8)
+    .accessibilityHidden(true)
+  }
+
   private func details(_ purchase: LedgerSplitPurchase) -> some View {
     let spent = SplitPurchaseRow.spent(purchase)
     let when = purchase.occurredAt.localDateTime
@@ -134,10 +297,10 @@ struct LedgerTransactionInspector: View {
       VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
         HStack(spacing: LedgerTheme.Space.m) {
           LedgerIconTile(
-            .symbol("square.split.2x1"), swatch: LedgerTheme.swatch(for: SplitPurchaseRow.kindName),
+            .symbol(SplitPurchaseRow.symbol), swatch: LedgerTheme.swatch(for: SplitPurchaseRow.kindName),
             size: 36)
           VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
-            Text(SplitPurchaseRow.title(purchase))
+            Text(SplitPurchaseRow.title(purchase, formatter: formatter))
               .font(LedgerTheme.Typeface.cardTitle)
               .foregroundStyle(LedgerTheme.ink)
               .lineLimit(2)
@@ -153,10 +316,11 @@ struct LedgerTransactionInspector: View {
       }
       .accessibilityElement(children: .combine)
 
+      splitBar(purchase)
       VStack(spacing: 0) {
         ForEach(purchase.lines, id: \.id) { line in
           if line.id != purchase.lines.first?.id { Divider().overlay(LedgerTheme.hairlineSoft) }
-          SplitLineRow(line: line, categoryNames: categoryNames)
+          SplitLineRow(line: line, categoryNames: categoryNames, isStacked: true)
             .padding(.horizontal, LedgerTheme.Space.m)
             .padding(.vertical, LedgerTheme.Space.s)
         }
@@ -177,7 +341,7 @@ struct LedgerTransactionInspector: View {
           .buttonStyle(LedgerSecondaryButtonStyle())
       }
 
-      if let note = purchase.note, !note.isEmpty { noteText(note) }
+      if let note = purchase.note, !note.isEmpty { noteText(formatter.figure(note)) }
     }
   }
 

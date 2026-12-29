@@ -241,6 +241,29 @@ private struct SplitFixture {
   #expect(none.transactions.isEmpty && none.splitPurchases.isEmpty)
 }
 
+/// #326: a split from before purchases had an ID is found by what it cost in all, too.
+@Test func searchFindsAnOlderSplitByWhatWasPaid() throws {
+  let fixture = try SplitFixture()
+  func line(_ digit: Character, _ amount: String) throws -> LedgerStore.CreateTransactionRequest {
+    LedgerStore.CreateTransactionRequest(
+      idempotencyKey: key(digit),
+      draft: try LedgerTransactionDraft(
+        effects: [
+          try LedgerTransactionEffect(
+            accountID: fixture.cash.id, direction: .decrease, amount: usd(amount))
+        ], categoryID: fixture.groceries.id, kind: .expense, occurredAt: fixture.when, note: nil,
+        sourceLiterals: [], origin: fixture.origin),
+      createdAt: UTCInstant(epochMilliseconds: 2))
+  }
+  _ = try fixture.app.store.createLinkedTransactions(
+    [try line("7", "20.50"), try line("8", "21.50")], linkKind: .split)
+
+  let found = LedgerApplication.searchGroupingSplitPurchases(
+    LedgerSearchQuery(textContains: "42.00"), in: try fixture.app.snapshot())
+  #expect(found.transactions.isEmpty)
+  #expect(found.splitPurchases.map(\.parentAmount) == [try usd("42.00")])
+}
+
 /// #275: a line can be added to a purchase and another taken away, in one step.
 @Test func aSplitGainsAndLosesLinesInOneEdit() throws {
   let fixture = try SplitFixture()

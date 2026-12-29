@@ -202,6 +202,11 @@ import Testing
     let destination = directory.appendingPathComponent("legacy.sqlite")
     let accountID = try writeV10Ledger(to: destination)
     let legacyBytes = try Data(contentsOf: destination)
+    // What the person answered about the ledger's entries stays with it.
+    let waiting = LedgerReviewQueue(revisionByTransaction: ["an entry": "its revision"])
+    try waiting.write(besideLedgerAt: destination)
+    let twoPayments = LedgerDistinctEntries(pairs: ["one other"])
+    try twoPayments.write(besideLedgerAt: destination)
     let (bookmarks, defaults, suite) = try makeBookmarkStore()
     defer { defaults.removePersistentDomain(forName: suite) }
     let states = WidgetStates()
@@ -219,6 +224,8 @@ import Testing
     #expect(journey.snapshot?.accounts.map(\.id) == [accountID])
     #expect(
       try Data(contentsOf: LedgerStoreLifecycle.recoveryImageURL(for: destination)) == legacyBytes)
+    #expect(LedgerReviewQueue.read(besideLedgerAt: destination) == waiting)
+    #expect(LedgerDistinctEntries.read(besideLedgerAt: destination) == twoPayments)
     #expect(bookmarks.reopen(.canonicalLedger) == .resolved(destination))
     #expect(states.values == [.ready])
   }

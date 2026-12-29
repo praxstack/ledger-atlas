@@ -289,8 +289,7 @@ struct SearchSurface: View {
   }
 }
 
-/// One search result, laid out like a Transactions row: category tile, what it was for, where
-/// the money moved, and the signed amount through `MoneyText`.
+/// One search result, laid out like a Transactions row.
 struct SearchResultRow: View {
   let entry: LedgerBrowseEntry
   let accountNames: [String: String]
@@ -299,63 +298,22 @@ struct SearchResultRow: View {
   @Environment(\.ledgerFormatter) private var formatter
 
   var body: some View {
-    let category = entry.categoryID.flatMap { categoryNames[$0] }
-    let account = entry.accountIDs.compactMap { accountNames[$0] }.joined(separator: " → ")
-    let title = category ?? entry.kindName.capitalized
+    let words = TransactionPresentation(
+      entry, accountNames: accountNames, categoryNames: categoryNames, tagNames: tagNames,
+      formatter: formatter)
     let signed = LedgerBrowseList.signedAmount(entry)
-    let tags = entry.tagIDs.compactMap { tagNames[$0] }.sorted {
-      $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
-    }.map { "#\($0)" }
-    let detail = ([account.isEmpty ? nil : account, entry.note] + tags).compactMap { $0 }
-      .joined(separator: " · ")
-    let kind = category == nil ? nil : entry.kindName.capitalized
     // A cross-currency transfer also shows what arrived and at what rate, like Transactions,
     // unless amounts are hidden.
     let conversion = formatter.conversion(of: entry)
-    let spoken = [
-      title, kind, detail.isEmpty ? nil : detail,
-      formatter.hidesAmounts
-        ? LedgerDisplayFormatter.hiddenAmountLabel : formatter.parts(signed.amount, sign: signed.sign).text,
-      conversion,
-      entry.lifecycle == .tombstoned ? "deleted" : nil,
-    ].compactMap { $0 }.joined(separator: ", ")
-
-    HStack(alignment: .center, spacing: LedgerTheme.Space.m) {
-      LedgerIconTile(
-        .symbol(LedgerCategorySymbol.name(for: category, kind: entry.kind)),
-        swatch: LedgerTheme.swatch(for: title))
-      VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
-        Text(title)
-          .font(LedgerTheme.Typeface.body)
-          .foregroundStyle(LedgerTheme.ink)
-          .strikethrough(entry.lifecycle == .tombstoned)
-          .lineLimit(1)
-        if !detail.isEmpty {
-          Text(detail)
-            .font(LedgerTheme.Typeface.caption)
-            .foregroundStyle(LedgerTheme.inkSecondary)
-            .lineLimit(1)
-            .truncationMode(.tail)
-        }
-      }
-      .layoutPriority(1)
-      Spacer(minLength: LedgerTheme.Space.s)
-      VStack(alignment: .trailing, spacing: LedgerTheme.Space.xxs) {
-        MoneyText(signed.amount, size: .row, sign: signed.sign)
-        if let conversion {
-          Text(conversion)
-            .font(LedgerTheme.Typeface.caption)
-            .monospacedDigit()
-            .foregroundStyle(LedgerTheme.inkTertiary)
-            .lineLimit(1)
-        }
-      }
-      .fixedSize()
-    }
-    .frame(minHeight: LedgerTheme.Metrics.tableRow - 4)
-    .padding(.vertical, LedgerTheme.Space.xxs)
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel(spoken)
+    TransactionRow(entry, words, conversion: conversion)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(
+        words.spoken(
+          amount: formatter.hidesAmounts
+            ? LedgerDisplayFormatter.hiddenAmountLabel
+            : formatter.parts(signed.amount, sign: signed.sign).text,
+          conversion: conversion,
+          markers: entry.lifecycle == .tombstoned ? ["deleted"] : []))
   }
 }
 

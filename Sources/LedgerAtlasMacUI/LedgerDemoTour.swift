@@ -338,21 +338,32 @@ package enum LedgerDemoTour {
         createdAt: UTCInstant(epochMilliseconds: 1_790_000_000_000 + Int64(sequence)),
         tags: try LedgerTagLinks(tag.map { [$0.id] } ?? []))
     }
-    let spending: [(LedgerCategory, LedgerAccount, [String])] = [
-      (food, card, ["420.00", "185.50", "640.00", "312.25", "275.00"]),
-      (groceries, bank, ["1840.00", "2215.75", "1390.40"]),
-      (transport, cash, ["120.00", "95.00", "260.00", "80.00"]),
-      (fun, card, ["899.00", "450.00"]),
+    // Most entries say who was paid, some with words in angle brackets; Entertainment has no notes.
+    let spending: [(LedgerCategory, LedgerAccount, [String], notes: [String])] = [
+      (
+        food, card, ["420.00", "185.50", "640.00", "312.25", "275.00"],
+        ["Corner Cafe", "Tea House", "Noodle Bar <Dining, Friends>", "Corner Cafe", "Lunch Box"]
+      ),
+      (
+        groceries, bank, ["1840.00", "2215.75", "1390.40"],
+        ["Fresh Basket", "Weekly market <Home>", "Fresh Basket"]
+      ),
+      (
+        transport, cash, ["120.00", "95.00", "260.00", "80.00"],
+        ["Metro card", "Auto", "Airport bus", "Auto"]
+      ),
+      (fun, card, ["899.00", "450.00"], []),
     ]
     try add(.income, savings, nil, "150000.00", 8, 1, note: "Opening balance")
     try add(.income, fund, nil, "220000.00", 8, 1, note: "Opening balance")
     for month in 8...10 {
       try add(.income, bank, salary, "85000.00", month, 1, note: "Monthly salary")
       try add(.expense, bank, rent, "24000.00", month, 3, note: "Flat rent")
-      for (index, (category, account, amounts)) in spending.enumerated() {
+      for (index, (category, account, amounts, notes)) in spending.enumerated() {
         for (offset, amount) in amounts.enumerated() {
           try add(
             .expense, account, category, amount, month, 4 + index * 6 + offset,
+            note: notes.indices.contains(offset) ? notes[offset] : nil,
             tag: [tags[0], tags[1], nil][(offset + index) % 3])
         }
       }

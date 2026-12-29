@@ -300,30 +300,42 @@ struct LedgerBrowserTests {
         unit: units[n % 3], note: n % 7 == 0 ? "note \(n)" : nil,
         account: n % 2 == 0 ? Self.cash : Self.bank)
     }
-    let clock = ContinuousClock()
     var browser: LedgerBrowser?
-    let build = clock.measure { browser = LedgerBrowser(transactions: transactions) }
+    let build = try Self.workingTime { browser = LedgerBrowser(transactions: transactions) }
     let ledger = try #require(browser)
     var page: LedgerBrowsePage?
-    let firstPage = clock.measure { page = ledger.page(mode: .daily, pageIndex: 0) }
-    let filtered = clock.measure {
+    let firstPage = try Self.workingTime { page = ledger.page(mode: .daily, pageIndex: 0) }
+    let filtered = try Self.workingTime {
       _ = ledger.page(mode: .monthly, filter: .init(text: "note 7"), pageIndex: 3)
     }
-    let totals = clock.measure { _ = ledger.totals(mode: .daily, filter: .init(kinds: [.income])) }
+    let totals = try Self.workingTime { _ = ledger.totals(mode: .daily, filter: .init(kinds: [.income])) }
     let target = ledger.entries[87_654].id
     var position: Int?
-    let locate = clock.measure { position = ledger.pageIndex(of: target, mode: .daily) }
+    let locate = try Self.workingTime { position = ledger.pageIndex(of: target, mode: .daily) }
 
     #expect(page?.entries.count == LedgerBrowser.defaultPageSize)
     #expect(page?.pageCount == 1_000)
     #expect(position == 876)
     // Generous ceilings for a debug build on a shared CI runner; a regression to quadratic work
-    // would blow far past them.
+    // would blow far past them. Only this test's own work counts, so tests that run beside it on a
+    // busy Mac can't push it over.
     #expect(build < .seconds(5), "build took \(build)")
     #expect(firstPage < .seconds(1), "first page took \(firstPage)")
     #expect(filtered < .seconds(1), "filtered page took \(filtered)")
     #expect(locate < .seconds(1), "locating an entry took \(locate)")
     #expect(totals < .seconds(2), "totals took \(totals)")
+  }
+
+  /// How long this thread worked on `body`, without the time it waited for a processor.
+  private static func workingTime(_ body: () throws -> Void) throws -> Duration {
+    func now() throws -> Duration {
+      var time = timespec()
+      try #require(clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time) == 0, "no processor clock")
+      return .seconds(Int64(time.tv_sec)) + .nanoseconds(Int64(time.tv_nsec))
+    }
+    let start = try now()
+    try body()
+    return try now() - start
   }
 
   @Test("a split purchase is one row on its day, and every line counts in the totals")
@@ -357,9 +369,13 @@ struct LedgerBrowserTests {
     for index in 1...2 {
       let one = browser.page(mode: .daily, pageIndex: index, pageSize: 1)
       #expect(one.pageCount == 3 && one.sections.map { spent($0.totals) } == ["127"])
+      // It holds one of the day's two rows, so the day's total doesn't just repeat that row.
+      #expect(one.sections.map(\.entries.count) == [1] && one.sections.map(\.rowCount) == [2])
     }
     #expect(browser.pageIndex(of: paid.id, mode: .daily, pageSize: 1) == 2)
     #expect(browser.pageIndex(ofSplitPurchase: Self.bank, mode: .daily, pageSize: 1) == 1)
+    #expect(browser.pageIndex(ofLastOf: [later.id, paid.id], mode: .daily, pageSize: 1) == 2)
+    #expect(browser.pageIndex(ofLastOf: [], mode: .daily) == nil)
     // Its lines can't be selected one by one.
     #expect(browser.pageIndex(of: lines[0].id, mode: .daily) == nil)
     #expect(
@@ -395,6 +411,62 @@ struct LedgerBrowserTests {
     // What was paid in all finds it, although no line has that amount.
     let byAmount = browser.page(mode: .daily, filter: .init(text: "120.00"), pageIndex: 0)
     #expect(byAmount.entries.map(\.splitPurchaseID) == [Self.bank])
+  }
+
+  @Test("months are summed newest first, whichever month is on show")
+  func summarizesMonths() throws {
+    let browser = LedgerBrowser(transactions: try Self.sample())
+    let months = browser.months()
+    #expect(months.map(\.month) == [.init(year: 2026, month: 2), .init(year: 2026, month: 1)])
+    #expect(months.map(\.count) == [4, 3])
+    #expect(months[1].totals.first?.income?.rawLiteral == "100")
+    #expect(months[1].totals.first?.expense?.rawLiteral == "6.75")
+    let looking = LedgerBrowseFilter(
+      day: try SourceLocalDate(year: 2026, month: 1, day: 1), month: .init(year: 2026, month: 1))
+    #expect(browser.months(filter: looking) == months)
+    #expect(browser.months(filter: .init(text: "coffee")).map(\.count) == [1])
+    #expect(LedgerBrowser(transactions: []).months().isEmpty)
+    for summary in months {
+      #expect(browser.totals(mode: .daily, filter: .init(month: summary.month)) == summary.totals)
+    }
+  }
+
+  @Test("a month is compared with the same days of the one before")
+  func comparesWithTheMonthBefore() throws {
+    let browser = LedgerBrowser(
+      transactions: [
+        try Self.transaction(1, year: 2025, month: 12, day: 3, amount: "10"),
+        try Self.transaction(2, year: 2025, month: 12, day: 31, amount: "5"),
+        try Self.transaction(3, year: 2026, month: 1, day: 30, amount: "8"),
+        try Self.transaction(4, year: 2026, month: 2, day: 28, amount: "4"),
+      ])
+    func spent(_ month: LedgerBrowseMonth, _ day: Int?) -> String? {
+      browser.totalsOfMonth(before: month, throughDay: day).first?.expense?.rawLiteral
+    }
+    let january = LedgerBrowseMonth(year: 2026, month: 1)
+    #expect(spent(january, nil) == "15")
+    #expect(spent(january, 20) == "10")
+    // February is shorter: its last day stands for all of it.
+    #expect(spent(.init(year: 2026, month: 3), 31) == "4")
+    #expect(spent(.init(year: 2025, month: 12), nil) == nil)
+  }
+
+  @Test("notes, split payments and a set of entries can be filtered")
+  func filtersNotesSplitsAndIDs() throws {
+    let split = [try LedgerSourceLiteral(field: "split.purchaseID", literal: Self.bank)]
+    let line = try Self.transaction(11, day: 2, amount: "100", literals: split)
+    let sample = try Self.sample()
+    let browser = LedgerBrowser(transactions: sample + [line], countingWithoutRows: [line.id])
+    func ids(_ change: (inout LedgerBrowseFilter) -> Void) -> [String] {
+      var filter = LedgerBrowseFilter()
+      change(&filter)
+      #expect(filter.isActive)
+      return browser.page(mode: .daily, filter: filter, pageIndex: 0).entries.map(\.id)
+    }
+    #expect(Set(ids { $0.withNote = true }) == [sample[0].id, sample[5].id])
+    #expect(ids { $0.splitsOnly = true } == [line.id])
+    #expect(ids { $0.onlyIDs = [sample[2].id, "gone"] } == [sample[2].id])
+    #expect(ids { $0.onlyIDs = [] }.isEmpty)
   }
 
   @Test func tagFilterAndSearchUseTheCurrentRevisionsTags() throws {
