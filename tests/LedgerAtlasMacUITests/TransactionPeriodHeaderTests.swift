@@ -229,9 +229,9 @@ func misplacedHeadings(in list: NSTableView) -> [String] {
   }
   problems += rowViews(in: scroll).filter { !$0.isFloating && abs($0.bounds.minY) > 0.1 }
     .map { "row \(list.row(for: $0)) isn't pinned and is drawn \(-$0.bounds.minY) lower" }
-  // The next heading comes up with its own rows, also where macOS already has it at the top.
-  problems += drawn.filter { $0.ownTop > 0 && abs($0.drawnTop - $0.ownTop) > 1 }
-    .map { "\($0) isn't drawn over its rows" }
+  // Its row view would cut it off, and at rest the first heading stays where macOS pins it.
+  problems += drawn.filter { $0.drawnTop > $0.top + 0.5 }
+    .map { "\($0) is drawn lower than macOS has it" }
   let bands = drawn.sorted { $0.drawnTop < $1.drawnTop }
   for (upper, lower) in zip(bands, bands.dropFirst())
   where upper.drawnTop + upper.height > lower.drawnTop + 1 {

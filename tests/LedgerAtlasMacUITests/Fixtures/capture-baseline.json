@@ -131,7 +131,7 @@
   },
   "14-accounts.account_info-existing.edit-dark.png" : {
     "lines" : 173,
-    "looks" : "82e260e3f1c966e0",
+    "looks" : "82e262e3f1c966e0",
     "text" : "ef6cbb7006426b6e7df73d283f01865f81745111c5a67f951e56541c0f87396d"
   },
   "14-accounts.account_info-existing.edit-light.png" : {
@@ -211,7 +211,7 @@
   },
   "22-accounts.account_info-savings.edit-dark.png" : {
     "lines" : 173,
-    "looks" : "82e260f3f1c966e0",
+    "looks" : "82e262f3f1c966e0",
     "text" : "a2fd75e9cc6b4c95709d9f43ef2eb174595ba077b237330ed2eeceddb2d24ac0"
   },
   "22-accounts.account_info-savings.edit-light.png" : {

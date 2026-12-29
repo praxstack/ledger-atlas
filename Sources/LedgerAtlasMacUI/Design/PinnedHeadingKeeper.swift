@@ -26,8 +26,8 @@ struct PinnedHeadingWatch: NSViewRepresentable {
 /// after a long jump.
 ///
 /// macOS leaves the pinned heading where it is until the next one is about 15 points from the top,
-/// which is then half hidden under it, and swaps the two. Here both are drawn where a push would
-/// have them.
+/// which is then half hidden under it, and swaps the two. Here the pinned one is drawn higher the
+/// closer the next one comes. The swap stays macOS's: a row view cuts off what is drawn lower.
 ///
 /// When a list jumps past a whole section in one step and the next heading lands just under the
 /// top (seen at 15 and 18 points), macOS keeps the heading that was there before: "Friday,
@@ -50,7 +50,6 @@ final class PinnedHeadingKeeper: NSObject {
   private var isMending = false
   private var isWaiting = false
   private var isPlacing = false
-  private var settling: Task<Void, Never>?
   /// Headings drawn away from the place macOS gives them.
   private let pushed = NSHashTable<NSTableRowView>.weakObjects()
   /// The person holds the scroller or has fingers on the trackpad. The list isn't moved under
@@ -91,26 +90,18 @@ final class PinnedHeadingKeeper: NSObject {
     checkSoon()
   }
 
-  /// On the next turn, when the list has laid out its rows. Which headings are pinned macOS may
-  /// only settle when it draws, so they are looked at once more after that.
+  /// On the next turn, when the list has laid out its rows.
   func headingsChanged() {
     guard !isPlacing else { return }
     isPlacing = true
     Task { [weak self] in
       self?.isPlacing = false
-      self?.table?.layoutSubtreeIfNeeded()
-      self?.placeHeadings()
-    }
-    settling?.cancel()
-    settling = Task { [weak self] in
-      try? await Task.sleep(for: .milliseconds(30))
-      guard !Task.isCancelled else { return }
       self?.placeHeadings()
     }
   }
 
-  /// Draws each pinned heading at the top or in its own place, whichever is lower, and never over
-  /// the next one. Only what the row view draws moves: its frame stays macOS's.
+  /// Draws each pinned heading where macOS has it, or higher where it would cover the next one.
+  /// Only what the row view draws moves: its frame stays macOS's.
   private func placeHeadings() {
     guard let table, let scroll = table.enclosingScrollView else { return }
     let top = scroll.contentView.bounds.minY + scroll.contentInsets.top
@@ -120,25 +111,25 @@ final class PinnedHeadingKeeper: NSObject {
         let row = table.row(for: view)
         guard row >= 0 else { continue }
         let frame = view.convert(view.bounds, to: table)
-        var place = max(top, table.rect(ofRow: row).minY)
+        var higher: CGFloat = 0
         // A heading further down than the pinned one is tall can't touch it.
         let end = Self.row(at: top + frame.height, in: table) ?? row
         if end > row, let next = (row + 1...end).first(where: { Self.isHeading($0, in: table) }) {
-          place = min(place, table.rect(ofRow: next).minY - frame.height)
+          higher = max(0, frame.maxY - table.rect(ofRow: next).minY)
         }
-        Self.draw(view, lower: place - frame.minY)
+        Self.draw(view, higher: higher)
         placed.insert(view)
         pushed.add(view)
       }
     }
     for view in pushed.allObjects where !placed.contains(view) {
-      Self.draw(view, lower: 0)
+      Self.draw(view, higher: 0)
       pushed.remove(view)
     }
   }
 
-  private static func draw(_ view: NSTableRowView, lower points: CGFloat) {
-    let origin = NSPoint(x: view.bounds.minX, y: view.isFlipped ? -points : points)
+  private static func draw(_ view: NSTableRowView, higher points: CGFloat) {
+    let origin = NSPoint(x: view.bounds.minX, y: view.isFlipped ? points : -points)
     if abs(view.bounds.minY - origin.y) > 0.1 { view.setBoundsOrigin(origin) }
   }
 
