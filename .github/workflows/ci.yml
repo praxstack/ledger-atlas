@@ -158,7 +158,7 @@ jobs:
         if: failure()
         run: |
           if [ -s "$RUNNER_TEMP/swift-test-hang.txt" ]; then
-            echo "== the tests were still running after 27 minutes; what they were doing:"
+            echo "== the tests were still running after 42 minutes; what they were doing:"
             head -c 60000 "$RUNNER_TEMP/swift-test-hang.txt"
             exit 0
           fi
