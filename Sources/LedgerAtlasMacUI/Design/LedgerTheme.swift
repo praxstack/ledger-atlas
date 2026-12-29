@@ -51,6 +51,13 @@ public enum LedgerTheme {
     light: 0x09747D, dark: 0x4FC3CE, lightAlpha: 0.11, darkAlpha: 0.16,
     highContrastLightAlpha: 0.2, highContrastDarkAlpha: 0.26)
 
+  /// The fill of a selected Transactions row, fainter than `accentSoft` because every ink of the
+  /// row is read on it (`everyInkIsReadableOnASelectedTransaction`). The bar beside it is what
+  /// says "selected" without colour.
+  public static let selectionFill = dynamic(
+    light: 0x09747D, dark: 0x4FC3CE, lightAlpha: 0.07, darkAlpha: 0.15,
+    highContrastLightAlpha: 0.04, highContrastDarkAlpha: 0.12)
+
   /// Money in. Spending stays in `ink`; colour is never the only signal (signs always show).
   public static let positive = dynamic(light: 0x1B774A, dark: 0x4CC985, highContrastLight: 0x0C5F35, highContrastDark: 0x7BE0A8)
   /// Over budget, negative balances, destructive actions and errors.
@@ -139,7 +146,7 @@ public enum LedgerTheme {
     textTokens + [
       ("canvas", canvas), ("recessed", recessed), ("card", card), ("hairline", hairline),
       ("hairlineSoft", hairlineSoft), ("fieldFill", fieldFill), ("fieldFillPressed", fieldFillPressed),
-      ("accentSoft", accentSoft), ("accentPressed", accentPressed), ("onAccent", onAccent),
+      ("accentSoft", accentSoft), ("selectionFill", selectionFill), ("accentPressed", accentPressed), ("onAccent", onAccent),
       ("track", track), ("positiveSoft", positiveSoft), ("inkSoft", inkSoft),
       ("cardShadow", cardShadow), ("hoverFill", hoverFill), ("washAccent", washAccent),
       ("washPositive", washPositive), ("washWarm", washWarm), ("washAccentEdge", washAccentEdge),

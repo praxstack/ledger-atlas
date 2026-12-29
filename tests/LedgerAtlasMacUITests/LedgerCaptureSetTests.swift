@@ -591,13 +591,21 @@ private func captureKeyStates(
       NSSize(width: 1240, height: 600), ["Weekly market", "Split purchase, 2 parts", "Split: "]
     ),
     (
+      "splits-of-5-3-2",
+      // No taller: with its toolbar the window has to fit the runner's 768 pt display, or macOS
+      // can't photograph it.
+      AnyView(try demoSplitsOfManySizes(in: ledger).frame(width: 1240, height: 660)),
+      NSSize(width: 1240, height: 660), ["HyperMart", "Split purchase, 5 parts", "FreshCart"]
+    ),
+    (
       "merge-category",
       AnyView(CategoryMergeForm(category: toMerge, snapshot: ledger, onMerge: { _ in })),
       NSSize(width: 460, height: 260), ["Merge “Entertainment”", "Merge category"]
     ),
   ]
   for form in tidying {
-    let sheet = NSWindow(
+    // This class, because AppKit shortens a plain window that doesn't fit the runner's screen.
+    let sheet = FullSizeTestWindow(
       contentRect: NSRect(origin: .zero, size: form.size), styleMask: [.titled],
       backing: .buffered, defer: false)
     sheet.isReleasedWhenClosed = false
@@ -610,6 +618,9 @@ private func captureKeyStates(
       text = inProcessAccessibilityTree(of: sheet).map { "\($0.spokenName) \($0.value)" }
       if text.contains(where: { $0.contains(form.expects[0]) }) { break }
     }
+    // The list opens its inspector a moment after it measures its width.
+    try await Task.sleep(for: .milliseconds(1_000))
+    text = inProcessAccessibilityTree(of: sheet).map { "\($0.spokenName) \($0.value)" }
     for appearance in CaptureAppearance.allCases {
       sheet.appearance = NSAppearance(named: appearance.name)
       pump(0.6)
@@ -620,12 +631,16 @@ private func captureKeyStates(
       try capture.png.write(
         to: output.appendingPathComponent("look-\(form.name)-\(appearance.rawValue).png"))
     }
-    if form.name == "split-purchase" {
-      // The same purchase open and selected: only its own row should be highlighted.
-      captureLog("split purchase: \(openAndSelectFirstGroup(in: sheet))")
-      pump(0.6)
+    if form.name.hasPrefix("split-purchase") || form.name.hasPrefix("splits-") {
+      // The same list with its purchases open and one selected: only its row should be highlighted.
+      try await openGroupsAndSelectTheLargest(in: sheet)
       try #require(windowPNG(sheet)).png.write(
-        to: output.appendingPathComponent("look-split-purchase-open.png"))
+        to: output.appendingPathComponent("look-\(form.name)-open.png"))
+      // The rest of it, where it is longer than the window.
+      scroll(sheet, to: .bottom)
+      try await Task.sleep(for: .milliseconds(600))
+      try #require(windowPNG(sheet)).png.write(
+        to: output.appendingPathComponent("look-\(form.name)-open-end.png"))
     }
   }
 
@@ -1253,7 +1268,10 @@ extension MountedRoot {
 
   /// Picks an item from the pop-up button with this accessibility label (or else the n-th
   /// pop-up without a label, top to bottom), as choosing it with the mouse would, without opening the menu.
-  func chooseMenuItem(_ title: String, from label: String, orRow row: Int = -1) -> Bool {
+  func chooseMenuItem(
+    _ title: String, from label: String, orRow row: Int = -1, in target: NSWindow? = nil
+  ) -> Bool {
+    let window = target ?? self.window
     func popUps(in view: NSView) -> [NSPopUpButton] {
       ((view as? NSPopUpButton).map { [$0] } ?? []) + view.subviews.flatMap(popUps)
     }
@@ -1265,8 +1283,12 @@ extension MountedRoot {
     captureLog("pop-ups: \(described)")
     let unnamed = ordered.filter { ($0.accessibilityLabel() ?? "").isEmpty }
     // The toolbar's menus sit beside the content, under the window's own frame view.
-    // A picker's title and its accessibility label are both read, which doubles the name.
-    let names = [label, "\(label), \(label)"]
+    // A picker's title is read before its accessibility label, as "Category, Category of line 2".
+    // macOS adds the names a moment after the window opens, so they can also still be missing.
+    func isNamed(_ name: String?) -> Bool {
+      guard let name else { return false }
+      return name == label || name.hasSuffix(", \(label)")
+    }
     let frameView = content.superview ?? content
     func centre(of popUp: NSPopUpButton) -> NSPoint {
       popUp.convert(NSPoint(x: popUp.bounds.midX, y: popUp.bounds.midY), to: nil)
@@ -1281,7 +1303,7 @@ extension MountedRoot {
     // that one lands on nothing, so the copies a mouse can reach come first.
     func candidates() -> [NSPopUpButton] {
       let named = popUps(in: frameView).filter {
-        names.contains($0.accessibilityLabel() ?? "") || names.contains($0.accessibilityTitle() ?? "")
+        isNamed($0.accessibilityLabel()) || isNamed($0.accessibilityTitle())
       }
       if named.isEmpty { return unnamed.indices.contains(row) ? [unnamed[row]] : [] }
       return named.filter(isUnderThePointer) + named.filter { !isUnderThePointer($0) }
@@ -1295,7 +1317,7 @@ extension MountedRoot {
         return false
       }
       for popUp in copies {
-        switch pick(title, in: popUp, at: centre(of: popUp)) {
+        switch pick(title, in: popUp, at: centre(of: popUp), of: window) {
         case .chosen: return true
         case .missing: return false
         case .stayedShut:
@@ -1319,7 +1341,9 @@ extension MountedRoot {
   private enum MenuPick { case chosen, missing, stayedShut }
 
   /// One press on the pop-up, and the item picked while its menu is open.
-  private func pick(_ title: String, in popUp: NSPopUpButton, at location: NSPoint) -> MenuPick {
+  private func pick(
+    _ title: String, in popUp: NSPopUpButton, at location: NSPoint, of window: NSWindow
+  ) -> MenuPick {
     guard let menu = popUp.menu else { return .stayedShut }
     // SwiftUI fills the menu only while it is open, so open it with a mouse press. The
     // press runs the menu's own tracking loop; a timer in that loop picks the item.

@@ -780,9 +780,9 @@ public struct LedgerApplication: LedgerClient {
     let transactions = Dictionary(uniqueKeysWithValues: snapshot.transactions.map { ($0.id, $0) })
     let links = snapshot.transactions.flatMap(\.links).filter { $0.kind == .split }
     let parentIDs = Set(links.map(\.fromTransactionID)).sorted()
+    let linksByParent = Dictionary(grouping: links, by: \.fromTransactionID)
     return parentIDs.map { parentID in
-      let linkedIDs = [parentID]
-        + links.filter { $0.fromTransactionID == parentID }.map(\.toTransactionID)
+      let linkedIDs = [parentID] + linksByParent[parentID, default: []].map(\.toTransactionID)
       let allIDs = Array(Set(linkedIDs)).sorted()
       let closedIDs = allIDs.filter {
         transactions[$0]?.currentRevision.lifecycle == .tombstoned
@@ -1147,14 +1147,19 @@ public struct LedgerApplication: LedgerClient {
       snapshot.categories.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
     let tagNames = Dictionary(
       snapshot.tags.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-    // A line of a split is found by what the whole purchase cost, too.
+    // A line of a split is found by what the whole purchase cost, too. Older splits use the entry
+    // at the start of the link as the purchase ID.
+    func purchaseID(of transaction: LedgerTransactionSnapshot) -> String? {
+      transaction.currentRevision.draft.splitPurchaseID
+        ?? transaction.links.first { $0.kind == .split }?.fromTransactionID
+    }
     let splitTotals =
       words.isEmpty
       ? [:]
       : LedgerTextSearch.splitTotals(
         of: snapshot.transactions.lazy.compactMap { transaction in
           let revision = transaction.currentRevision
-          guard revision.lifecycle == .active, let id = revision.draft.splitPurchaseID,
+          guard revision.lifecycle == .active, let id = purchaseID(of: transaction),
             let paid = revision.draft.effects.first?.amount.amount
           else { return nil }
           return (purchaseID: id, amount: paid)
@@ -1176,7 +1181,7 @@ public struct LedgerApplication: LedgerClient {
             categoryNames: categoryNames, tagNames: tags),
           amounts: revision.draft.effects.map(\.amount.amount)
             + (revision.lifecycle == .active
-              ? [revision.draft.splitPurchaseID.flatMap { splitTotals[$0] }].compactMap { $0 } : []))
+              ? [purchaseID(of: transaction).flatMap { splitTotals[$0] }].compactMap { $0 } : []))
     }
   }
 

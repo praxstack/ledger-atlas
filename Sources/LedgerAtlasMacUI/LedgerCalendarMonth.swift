@@ -8,14 +8,14 @@ extension EnvironmentValues {
   @Entry var ledgerFirstWeekday: Int = 1
 }
 
-/// Transactions' Calendar: a month of squares under their weekdays, each with the day's money.
+/// Transactions' Calendar: a month of squares under their weekdays, each with the day's money. The
+/// month's name and figures are in the header above it (`TransactionPeriodHeader`).
 /// Picking a day narrows the list below to it; picking it again shows the month.
 struct LedgerCalendarMonth: View {
   let month: LedgerBrowseMonth
   /// The days of the month that have entries.
   let days: [LedgerBrowseDay]
   @Binding var selectedDay: SourceLocalDate?
-  let show: (LedgerBrowseMonth) -> Void
   /// Days that went by without an entry (#174); pressing one adds an entry on it.
   var emptyDays: [SourceLocalDate] = []
   var addEntry: ((SourceLocalDate) -> Void)? = nil
@@ -32,7 +32,6 @@ struct LedgerCalendarMonth: View {
     let unit = LedgerMonthGrid.leadingUnit(of: days)
     let largest = days.compactMap { spending($0, unit) }.max() ?? 0
     return VStack(alignment: .leading, spacing: LedgerTheme.Space.s) {
-      header
       if let grid = LedgerMonthGrid(month, firstWeekday: firstWeekday) {
         LazyVGrid(columns: Self.columns, spacing: LedgerTheme.Space.xs) {
           ForEach(grid.weekdays, id: \.self) { weekday in
@@ -69,46 +68,6 @@ struct LedgerCalendarMonth: View {
 
   private static let squareHeight: CGFloat = 44
 
-  private var header: some View {
-    HStack(spacing: LedgerTheme.Space.s) {
-      monthButton("Previous month", symbol: "chevron.left", offset: -1)
-      Text(title)
-        .font(LedgerTheme.Typeface.cardTitle)
-        .foregroundStyle(LedgerTheme.ink)
-        .accessibilityAddTraits(.isHeader)
-      monthButton("Next month", symbol: "chevron.right", offset: 1)
-      Spacer(minLength: LedgerTheme.Space.s)
-      if let selectedDay {
-        Button("Show whole month") { self.selectedDay = nil }
-          .buttonStyle(LedgerSecondaryButtonStyle())
-          .accessibilityLabel("Show whole month, not only \(formatter.date(selectedDay, style: .long))")
-      }
-      if let today, !month.contains(today) {
-        Button("This month") { show(LedgerBrowseMonth(containing: today)) }
-          .buttonStyle(LedgerSecondaryButtonStyle())
-          .help("Go to \(formatter.monthTitle(today))")
-      }
-    }
-  }
-
-  private var title: String {
-    (try? SourceLocalDate(year: month.year, month: month.month, day: 1)).map(formatter.monthTitle)
-      ?? "\(month.month)/\(month.year)"
-  }
-
-  private func monthButton(_ label: String, symbol: String, offset: Int) -> some View {
-    let target = LedgerMonthGrid.month(month, movedBy: offset)
-    return Button {
-      if let target { show(target) }
-    } label: {
-      Image(systemName: symbol)
-    }
-    .buttonStyle(LedgerSecondaryButtonStyle())
-    .disabled(target == nil)
-    .accessibilityLabel(label)
-    .help(label)
-  }
-
   // MARK: Squares
 
   private func dayButton(_ day: LedgerBrowseDay, unit: String?, largest: Double) -> some View {
@@ -123,7 +82,9 @@ struct LedgerCalendarMonth: View {
         HStack(spacing: LedgerTheme.Space.xs) {
           dayNumber(day.date)
           Spacer(minLength: 0)
-          if let total { figure(total) }
+          if let total, let figure = Self.figure(total, formatter: formatter) {
+            figureText(figure.text, figure.isIncome ? LedgerTheme.positive : LedgerTheme.ink)
+          }
         }
         // How the day's spending compares with the month's costliest day.
         if share > 0 {
@@ -211,14 +172,19 @@ struct LedgerCalendarMonth: View {
 
   /// The day's spending, or its money in when nothing was spent, shortened like a chart axis.
   /// The exact figures are in the day's own list, its tooltip and what VoiceOver says.
-  @ViewBuilder private func figure(_ total: LedgerBrowseTotal) -> some View {
-    if let expense = total.expense, expense.isPositive {
-      figureText(formatter.compactAxis(InsightsSurface.double(expense), unitCode: total.unitCode), LedgerTheme.ink)
-    } else if let income = total.income, income.isPositive {
-      figureText(
-        "+" + formatter.compactAxis(InsightsSurface.double(income), unitCode: total.unitCode),
-        LedgerTheme.positive)
+  /// Spending is negative on a day with more refunded than spent.
+  static func figure(_ total: LedgerBrowseTotal, formatter: LedgerDisplayFormatter)
+    -> (text: String, isIncome: Bool)?
+  {
+    if let expense = total.expense.map(InsightsSurface.double), expense != 0 {
+      return (formatter.compactAxis(expense, unitCode: total.unitCode), false)
     }
+    if let income = total.income, income.isPositive {
+      return (
+        "+" + formatter.compactAxis(InsightsSurface.double(income), unitCode: total.unitCode), true
+      )
+    }
+    return nil
   }
 
   private func figureText(_ text: String, _ color: Color) -> some View {

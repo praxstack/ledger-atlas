@@ -34,6 +34,27 @@ private let hidden = LedgerDisplayFormatter(locale: Locale(identifier: "en_IN"),
   #expect(overspent == "In ₹100.00 · Out ₹250.00 · Net \u{2212}₹150.00")
 }
 
+/// ₹100 spent and ₹300 refunded: the spending is below zero, and both texts say so.
+@MainActor
+@Test func moreRefundedThanSpentKeepsItsMinus() throws {
+  let refunded = [try total("INR", in: "0", out: "-200")]
+  #expect(
+    LedgerBrowseList.selectionSummary(refunded, formatter: shown) == "Spending \u{2212}₹200.00")
+  #expect(
+    LedgerBrowseList.describe(refunded, formatter: shown, omittingZero: true)
+      == "Out \u{2212}₹200.00")
+}
+
+@Test func theSaveWindowSaysWhichEntriesTheFileHolds() {
+  #expect(
+    LedgerViewCSV.message(period: "December 2026", isFiltered: false, hidesLater: true)
+      == "The entries of December 2026. Entries dated after today are included, although the list hides them."
+  )
+  #expect(
+    LedgerViewCSV.message(period: nil, isFiltered: true, hidesLater: false)
+      == "The entries of all time that match this view's filters.")
+}
+
 @MainActor
 @Test func eachCurrencyIsTotalledOnItsOwn() throws {
   let summary = LedgerBrowseList.selectionSummary(
