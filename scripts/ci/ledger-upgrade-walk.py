@@ -724,8 +724,8 @@ def main():
     finally:
         subprocess.run(["pkill", "-x", APP], check=False)
         if LEDGERS.exists():
-            for file in sorted(LEDGERS.iterdir()):
-                say(f"{file.stat().st_size:>10} {file.name}")
+            for name, size in file_sizes(LEDGERS).items():
+                say(f"{size:>10} {name}")
         say_app_log()
     say(f"{name}: passed")
 
