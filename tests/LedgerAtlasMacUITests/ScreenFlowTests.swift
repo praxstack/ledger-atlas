@@ -309,16 +309,33 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) asy
       .map(\.spokenName).filter { $0.contains(" · ") }
   }
   let all = days()
-  let day = try #require(all.last, "no day among the bars: \(root.spoken())")
+  let day = try #require(all.first, "no day among the bars: \(root.spoken())")
   #expect(all.count > 1 && Set(all).count == all.count, "\(all)")
+  // Side by side, each where its bar is.
+  let elements = try all.map { try #require(inProcessElement(in: root.window, named: $0)) }
+  let frames = elements.map {
+    ($0.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue ?? .zero
+  }
+  #expect(
+    zip(frames, frames.dropFirst()).allSatisfy { $0.maxX <= $1.minX + 1 && $0.width < 12 },
+    "\(frames)")
+
   let list = try #require(mainTable(in: root.window))
   let rows = list.numberOfRows
-  #expect(root.click(named: day))
+  func listed() -> Int { mainTable(in: root.window)?.numberOfRows ?? -1 }
+  #expect(pressInProcess(elements[0]), "\(day) can't be pressed")
   try await root.settle()
-  #expect(list.numberOfRows < rows, "pressing \(day) left \(list.numberOfRows) of \(rows) rows")
-  #expect(root.click(named: day))
+  #expect(listed() < rows, "pressing \(day) left \(listed()) of \(rows) rows")
+  let again = try #require(inProcessElement(in: root.window, named: day))
+  #expect(pressInProcess(again))
   try await root.settle()
-  #expect(list.numberOfRows == rows, "pressing \(day) again left \(list.numberOfRows) rows")
+  #expect(listed() == rows, "pressing \(day) again left \(listed()) of \(rows) rows")
+
+  // The mouse does the same on the bar.
+  let bar = NSPoint(x: frames[0].midX, y: frames[0].midY)
+  #expect(sendClick(at: root.window.convertPoint(fromScreen: bar), in: root.window))
+  try await root.settle()
+  #expect(listed() < rows, "clicking at \(bar) in \(root.window.frame) left \(listed()) rows")
 }
 
 /// A month is listed under its name and figures, the arrows and the row for a month in Months go to

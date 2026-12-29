@@ -50,6 +50,7 @@ final class PinnedHeadingKeeper: NSObject {
   private var isMending = false
   private var isWaiting = false
   private var isPlacing = false
+  private var settling: Task<Void, Never>?
   /// Headings drawn away from the place macOS gives them.
   private let pushed = NSHashTable<NSTableRowView>.weakObjects()
   /// The person holds the scroller or has fingers on the trackpad. The list isn't moved under
@@ -90,12 +91,20 @@ final class PinnedHeadingKeeper: NSObject {
     checkSoon()
   }
 
-  /// On the next turn, when the list has laid out its rows.
+  /// On the next turn, when the list has laid out its rows. Which headings are pinned macOS may
+  /// only settle when it draws, so they are looked at once more after that.
   func headingsChanged() {
     guard !isPlacing else { return }
     isPlacing = true
     Task { [weak self] in
       self?.isPlacing = false
+      self?.table?.layoutSubtreeIfNeeded()
+      self?.placeHeadings()
+    }
+    settling?.cancel()
+    settling = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(30))
+      guard !Task.isCancelled else { return }
       self?.placeHeadings()
     }
   }

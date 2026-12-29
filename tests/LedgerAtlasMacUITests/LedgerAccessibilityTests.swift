@@ -763,6 +763,31 @@ func inProcessProperty(_ element: NSObject, _ getter: String) -> Any? {
   return element.perform(selector)?.takeUnretainedValue()
 }
 
+/// The first element with this label or title, outside lists.
+@MainActor
+func inProcessElement(in window: NSWindow, named name: String) -> NSObject? {
+  func find(_ element: NSObject, depth: Int) -> NSObject? {
+    guard depth < 80 else { return nil }
+    if ["accessibilityLabel", "accessibilityTitle"].contains(where: {
+      inProcessText(element, $0) == name
+    }) {
+      return element
+    }
+    let children = inProcessProperty(element, "accessibilityChildren") as? [NSObject] ?? []
+    return children.lazy.compactMap { find($0, depth: depth + 1) }.first
+  }
+  return find(window, depth: 0)
+}
+
+/// Presses an element as VoiceOver does.
+@MainActor
+func pressInProcess(_ element: NSObject) -> Bool {
+  let press = Selector(("accessibilityPerformPress"))
+  guard element.responds(to: press), let method = element.method(for: press) else { return false }
+  typealias Press = @convention(c) (NSObject, Selector) -> Bool
+  return unsafeBitCast(method, to: Press.self)(element, press)
+}
+
 @MainActor
 private func inProcessText(_ element: NSObject, _ getter: String) -> String {
   guard let value = inProcessProperty(element, getter) else { return "" }
