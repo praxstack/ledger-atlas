@@ -504,6 +504,17 @@ def make_large(old):
     return LEDGERS / ledger_files()[0], before
 
 
+def file_sizes(folder):
+    """What lies in the folder now. The app may remove a file while this looks."""
+    sizes = {}
+    for name in sorted(os.listdir(folder)):
+        try:
+            sizes[name] = os.stat(folder / name).st_size
+        except FileNotFoundError:
+            continue
+    return sizes
+
+
 def scenario_space(old, new):
     """A large ledger and too little free space for its upgrade. Then there is enough again."""
     own, before = make_large(old)
@@ -515,8 +526,20 @@ def scenario_space(old, new):
     filler = fill_disk(leaving=size * 7 // 2)
     try:
         check("there is too little space", shutil.disk_usage(HOME).free < size * 4)
+        for place in (LEDGERS, CONTAINER / "tmp"):
+            say(f"{place.name} is on device {place.stat().st_dev}")
         press("Upgrade Ledger")
-        screen = wait_for("Ledger unavailable", seconds=300)
+        end = time.time() + 300
+        while "Ledger unavailable" not in (screen := texts()):
+            # Shows whether macOS made room meanwhile, or the app's own check let it through.
+            say(
+                f"{shutil.disk_usage(HOME).free} bytes free; "
+                + ", ".join(f"{name[-24:]} {size}" for name, size in file_sizes(LEDGERS).items())
+            )
+            if time.time() > end:
+                raise Failed(f"the app did not refuse\n{screen}")
+            time.sleep(3)
+        say(f"refused with {shutil.disk_usage(HOME).free} bytes free")
     finally:
         shutil.rmtree(filler)
     picture("too-little-space")
