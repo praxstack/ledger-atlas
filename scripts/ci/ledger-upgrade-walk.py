@@ -413,8 +413,10 @@ def scenario_files(old, new):
     choose_file(package)
     wait_for("Replace open ledger")
     press("Replace open ledger")
-    wait_for("Portable package imported", seconds=120)
+    # The app opens the imported ledger on Overview. Its message about it isn't shown there.
+    wait_for("Net worth", seconds=120)
     time.sleep(2)
+    check("the package became a ledger of its own", f"{package.stem}.sqlite" in ledger_files())
     same("the imported package", before, export("package-export"))
     picture("imported-package")
     leave()
