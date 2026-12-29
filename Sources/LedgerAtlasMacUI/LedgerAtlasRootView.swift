@@ -758,7 +758,7 @@ public struct LedgerAtlasRootView: View {
 
   private func performLedgerSelection(
     _ operation: LedgerLifecycleOperation, url: URL?, removingCopyIfRefused: Bool = false,
-    upgradeAgreed: Bool = false
+    upgradeAgreed: Bool = false, saying done: String? = nil
   ) {
     guard !appLock.isLocked, let url else { return }
     // Asked again for the ledger already being opened: the opening under way is the answer.
@@ -789,28 +789,39 @@ public struct LedgerAtlasRootView: View {
         return
       }
       requestedLedger = nil
-      lifecycleMessage = outcome.message
+      lifecycleMessage = Self.messageAfterOpening(outcome, saying: done)
       lifecycleRetryOperation = outcome.retryOperation
       openedWithoutUpgrade = outcome.kind == .opened
       ledgerAwaitingKey = nil
       noteLastLedger()
       if [.created, .opened, .upgraded].contains(outcome.kind) {
-        selection = productSettings.startScreen
+        // Overview has no place for a message, so the screen that was used says what was done.
+        selection = done == nil ? productSettings.startScreen : .backupRestore
       } else if outcome.needsRecoveryKey {
         ledgerAwaitingKey = url
         await addRecoveryKey(
-          removingCopyIfRefused: removingCopyIfRefused, upgradeAgreed: upgradeAgreed)
+          removingCopyIfRefused: removingCopyIfRefused, upgradeAgreed: upgradeAgreed,
+          saying: done)
       } else if outcome.failure == .recoveryImageExists, clearOldRecoveryCopy(of: url) {
-        performLedgerSelection(.open, url: url)
+        performLedgerSelection(.open, url: url, saying: done)
       }
     }
+  }
+
+  /// What was done with a file, once the ledger it made is open. Anything else says how the
+  /// opening went.
+  package static func messageAfterOpening(
+    _ outcome: LedgerLifecycleOutcome, saying done: String?
+  ) -> String? {
+    guard let done, [.opened, .upgraded].contains(outcome.kind) else { return outcome.message }
+    return done
   }
 
   /// Asks for the recovery key of the ledger that couldn't be opened without it, and opens that
   /// ledger once the key is added. Cancelling keeps the ledger; the closed screen offers this
   /// again, also when the saved ledger couldn't reopen at launch (#225).
   private func addRecoveryKey(
-    removingCopyIfRefused: Bool = false, upgradeAgreed: Bool = false
+    removingCopyIfRefused: Bool = false, upgradeAgreed: Bool = false, saying done: String? = nil
   ) async {
     guard !appLock.isLocked, let url = ledgerAwaitingKey else { return }
     let mismatch = lifecycleMessage == Self.receiptKeyMismatchExplanation
@@ -828,7 +839,8 @@ public struct LedgerAtlasRootView: View {
     }
     guard recoveryKeyInstalled(installed) else { return }
     performLedgerSelection(
-      .open, url: url, removingCopyIfRefused: removingCopyIfRefused, upgradeAgreed: upgradeAgreed)
+      .open, url: url, removingCopyIfRefused: removingCopyIfRefused, upgradeAgreed: upgradeAgreed,
+      saying: done)
   }
 
   /// Other ledgers in app storage may have been made from the same backup and then share the
@@ -1547,8 +1559,9 @@ public struct LedgerAtlasRootView: View {
       guard try await journey.restoreBackupInBackground(from: source, to: destination) else {
         return
       }
-      performLedgerSelection(.open, url: destination)
-      lifecycleMessage = "Backup restored as a new ledger."
+      performLedgerSelection(
+        .open, url: destination,
+        saying: Self.backupRestoredMessage)
     } catch {
       journey.recordFailure("The backup could not be restored without replacing existing data.")
     }
@@ -1583,7 +1596,8 @@ public struct LedgerAtlasRootView: View {
       // Locked or closed meanwhile: the copy stays in app storage, where Open Ledger finds it.
       guard let copy else { return }
       performLedgerSelection(
-        .open, url: copy, removingCopyIfRefused: true, upgradeAgreed: true)
+        .open, url: copy, removingCopyIfRefused: true, upgradeAgreed: true,
+        saying: Self.backupRestoredMessage)
     } catch is LedgerLocations.UnfinishedSave {
       journey.recordFailure(LedgerUpgradeWording.unfinishedSave(source))
     } catch {
@@ -1672,8 +1686,9 @@ public struct LedgerAtlasRootView: View {
         restored = try await journey.restorePackageInBackground(from: source, to: destination)
       }
       guard restored else { return }
-      performLedgerSelection(.open, url: destination)
-      lifecycleMessage = "Portable package imported as a new ledger."
+      performLedgerSelection(
+        .open, url: destination,
+        saying: "Portable package imported as a new ledger.")
     } catch {
       journey.recordFailure(LedgerJourney.packageRestoreFailureMessage(for: error))
     }
@@ -1703,6 +1718,8 @@ public struct LedgerAtlasRootView: View {
     default: return .cancel
     }
   }
+
+  package static let backupRestoredMessage = "Backup restored as a new ledger."
 
   package static let restoreModesExplanation =
     "Replace switches to the backup. Merge adds what the backup has and the open ledger lacks. Either way your current ledger file is kept, so you can reopen it from Open Ledger."
@@ -1736,8 +1753,9 @@ public struct LedgerAtlasRootView: View {
       named: Self.currentLedgerName(journey) + " merged", in: directory)
     do {
       guard try await journey.mergeInBackground(preview, at: destination) else { return }
-      performLedgerSelection(.open, url: destination)
-      lifecycleMessage = "Backup merged. The ledger from before the merge is kept in Open Ledger."
+      performLedgerSelection(
+        .open, url: destination,
+        saying: "Backup merged. The ledger from before the merge is kept in Open Ledger.")
     } catch {
       journey.recordFailure(LedgerJourney.mergeFailureMessage(for: error))
     }
@@ -1773,8 +1791,9 @@ public struct LedgerAtlasRootView: View {
     Task {
       do {
         guard try await journey.resetInBackground(scope, at: destination) else { return }
-        performLedgerSelection(.open, url: destination)
-        lifecycleMessage = "Ledger reset. The ledger from before the reset is kept in Open Ledger."
+        performLedgerSelection(
+          .open, url: destination,
+          saying: "Ledger reset. The ledger from before the reset is kept in Open Ledger.")
       } catch {
         journey.recordFailure("The ledger could not be reset. Nothing was changed.")
       }
