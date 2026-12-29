@@ -2280,11 +2280,13 @@ public struct LedgerAtlasRootView: View {
         LedgerFilesCard.olderCopiesExplanation(older), listing: older)
     else { return }
     let result = LedgerFilesCard.moveToTrash(older, in: directory, keeping: updated)
-    guard result.failure != nil else { return }
+    guard let failure = result.failure else { return }
     let alert = NSAlert()
     alert.messageText = "Not everything could be moved to the Trash"
     alert.informativeText =
-      "The update itself worked. File > Manage Ledgers lists the ledgers that are left, and its folder button shows every file."
+      "The update itself worked. "
+      + [result.status, failure].compactMap { $0 }.joined(separator: " ")
+      + " The folder button is in File > Manage Ledgers."
     alert.addButton(withTitle: "OK")
     alert.runModal()
   }
