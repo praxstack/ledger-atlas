@@ -280,24 +280,24 @@
     "text" : "1318463d6e3d810d77ecbd089cbc47ed9fc19e3471a38b146790684c4bbd7c13"
   },
   "key-bulk-done-dark.png" : {
-    "lines" : 102,
+    "lines" : 119,
     "looks" : "828090999929a992",
-    "text" : "2ea2a53c6bf8c4ba4d43f7d40a2af161411a57b75a282195d99668c0d8ff3fdc"
+    "text" : "49ab7231d1588fd315d3a7c7ea8473336f519053994ff35eb612ceb700f408a6"
   },
   "key-bulk-done-light.png" : {
-    "lines" : 102,
+    "lines" : 119,
     "looks" : "cc69694240504182",
-    "text" : "2ea2a53c6bf8c4ba4d43f7d40a2af161411a57b75a282195d99668c0d8ff3fdc"
+    "text" : "49ab7231d1588fd315d3a7c7ea8473336f519053994ff35eb612ceb700f408a6"
   },
   "key-bulk-selection-dark.png" : {
-    "lines" : 107,
+    "lines" : 124,
     "looks" : "a28998b99999b1b0",
-    "text" : "8e20b6171f1693470348baedb436d455f6849ce40102297a7f84f2c948a06047"
+    "text" : "c7f48d198b6543d8fb362506b8810d46c2c3a2caec17ee54d9430845b6a8b777"
   },
   "key-bulk-selection-light.png" : {
-    "lines" : 107,
+    "lines" : 124,
     "looks" : "c8696142424041c0",
-    "text" : "8e20b6171f1693470348baedb436d455f6849ce40102297a7f84f2c948a06047"
+    "text" : "c7f48d198b6543d8fb362506b8810d46c2c3a2caec17ee54d9430845b6a8b777"
   },
   "key-empty-dark.png" : {
     "lines" : 73,

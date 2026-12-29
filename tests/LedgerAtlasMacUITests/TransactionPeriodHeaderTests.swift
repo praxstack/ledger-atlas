@@ -150,11 +150,13 @@ struct DrawnHeading: CustomStringConvertible {
   let top: CGFloat
   let height: CGFloat
   let ownTop: CGFloat
+  /// Where its text and band are drawn, which `PinnedHeadingKeeper` moves within the row.
+  let drawnTop: CGFloat
   let isFloating: Bool
 
   var isPinned: Bool { abs(top - ownTop) > 2 }
   var description: String {
-    "row \(row) '\(text)' at \(Int(top)) (own place \(Int(ownTop)), floating \(isFloating))"
+    "row \(row) '\(text)' at \(Int(top)), drawn at \(Int(drawnTop)) (own place \(Int(ownTop)), floating \(isFloating))"
   }
 }
 
@@ -187,7 +189,7 @@ func drawnHeadings(in list: NSTableView) -> [DrawnHeading] {
       let own = row >= 0 ? list.rect(ofRow: row).minY : -1
       return DrawnHeading(
         row: row, text: spokenText(of: view), top: place.minY - top, height: place.height,
-        ownTop: own - top,
+        ownTop: own - top, drawnTop: place.minY - top - view.bounds.minY,
         isFloating: view.isFloating)
     }.sorted { $0.top < $1.top }
 }
@@ -221,6 +223,19 @@ func misplacedHeadings(in list: NSTableView) -> [String] {
   let atTheTop = drawn.filter { abs($0.top) <= 4 }
   if atTheTop.count != 1 || !expected.contains(atTheTop[0].row) {
     problems.append("at the top: \(atTheTop), not row \(expected)")
+  }
+  func rowViews(in view: NSView) -> [NSTableRowView] {
+    (view as? NSTableRowView).map { [$0] } ?? view.subviews.flatMap(rowViews)
+  }
+  problems += rowViews(in: scroll).filter { !$0.isFloating && abs($0.bounds.minY) > 0.1 }
+    .map { "row \(list.row(for: $0)) isn't pinned and is drawn \(-$0.bounds.minY) lower" }
+  // Its row view would cut it off, and at rest the first heading stays where macOS pins it.
+  problems += drawn.filter { $0.drawnTop > $0.top + 0.5 }
+    .map { "\($0) is drawn lower than macOS has it" }
+  let bands = drawn.sorted { $0.drawnTop < $1.drawnTop }
+  for (upper, lower) in zip(bands, bands.dropFirst())
+  where upper.drawnTop + upper.height > lower.drawnTop + 1 {
+    problems.append("\(upper) covers \(lower)")
   }
   return problems.isEmpty ? [] : problems + ["all: \(drawn)"]
 }
@@ -319,7 +334,7 @@ func placeAtTop(of list: NSTableView) -> (row: Int, offset: CGFloat) {
     check("flick \(flick)")
   }
 
-  // Straight from the top to just before the next heading. With it 15 to 18 points below the
+  // Straight from the top to just before the next heading. With it 15 or 18 points below the
   // top, macOS alone keeps the old day.
   let headings = (1..<list.numberOfRows).filter { isHeading($0, in: list) }
   for heading in headings.dropFirst().prefix(4) {
