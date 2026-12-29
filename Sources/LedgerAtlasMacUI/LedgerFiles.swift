@@ -7,6 +7,7 @@ package struct LedgerFile: Identifiable, Equatable, Sendable {
   package let url: URL
   /// The ledger with everything kept beside it.
   package let bytes: Int64
+  /// The last change to the ledger, or to its To Review list, which is a file of its own.
   package let changed: Date?
   /// The copy an upgrade kept of the ledger from before it, when there is one.
   package let recoveryBytes: Int64?
@@ -32,12 +33,14 @@ extension LedgerLocations {
       let url = directory.appendingPathComponent(name, isDirectory: false)
       guard let attributes = regularFile(url.path) else { return nil }
       let recoveryBytes = regularFile(url.path + recoverySuffix)?.size
+      let reviewed = regularFile(url.path + LedgerReviewQueue.sidecarSuffix)?.changed
       return LedgerFile(
         url: url,
         bytes: companionSuffixes.reduce(attributes.size) {
           $0 + (regularFile(url.path + $1)?.size ?? 0)
         },
-        changed: attributes.changed, recoveryBytes: recoveryBytes, isLedger: isLedger(url))
+        changed: [attributes.changed, reviewed].compactMap { $0 }.max(),
+        recoveryBytes: recoveryBytes, isLedger: isLedger(url))
     }
     .sorted { ($1.changed ?? .distantPast, $0.name) < ($0.changed ?? .distantPast, $1.name) }
   }

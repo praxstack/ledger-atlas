@@ -181,6 +181,11 @@ struct SavedLedgersTests {
     try write("Home.sqlite", in: directory, changed: date(2026, 12, 28))
     try write("Home before 1 Dec 2026.sqlite", in: directory, changed: date(2026, 12, 2, hour: 0))
     try write("Home before 1 Nov 2026.sqlite", in: directory, changed: date(2026, 11, 1, hour: 23))
+    // Marking an entry reviewed changes only the list beside the ledger.
+    try write("Home before 5 Oct 2026.sqlite", in: directory, changed: date(2026, 10, 5))
+    try write(
+      "Home before 5 Oct 2026.sqlite" + LedgerReviewQueue.sidecarSuffix, in: directory,
+      changed: date(2026, 10, 6))
     #expect(
       older(of: "Home", keeping: "Home before 28 Dec 2026", in: directory).map(\.name)
         == ["Home before 1 Nov 2026"])
