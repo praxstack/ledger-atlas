@@ -295,6 +295,84 @@ func everyListScreenBeginsEditingFromItsToolbar(destination: AppDestination) asy
   #expect(!root.shows("Show whole month"))
 }
 
+/// VoiceOver finds each day with entries among the bars, where its bar is, and pressing one lists
+/// only that day.
+@MainActor
+@Test func eachDaysBarIsAButtonThatShowsTheDay() async throws {
+  let root = try await MountedRoot(
+    showing: .ledger, size: NSSize(width: 1_400, height: 900), appWindow: true,
+    readsInProcess: true)
+  defer { root.close() }
+  func days() -> [String] {
+    inProcessAccessibilityTree(of: root.window)
+      .filter { $0.role == "AXButton" && $0.spokenName.contains("day") }
+      .map(\.spokenName).filter { $0.contains(" · ") }
+  }
+  let all = days()
+  let day = try #require(all.first, "no day among the bars: \(root.spoken())")
+  #expect(all.count > 1 && Set(all).count == all.count, "\(all)")
+  // Side by side, each where its bar is.
+  let elements = try all.map { try #require(inProcessElement(in: root.window, named: $0)) }
+  let frames = elements.map {
+    ($0.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue ?? .zero
+  }
+  #expect(
+    zip(frames, frames.dropFirst()).allSatisfy { $0.maxX <= $1.minX + 1 && $0.width < 12 },
+    "\(frames)")
+
+  let list = try #require(mainTable(in: root.window))
+  let rows = list.numberOfRows
+  func listed() -> Int { mainTable(in: root.window)?.numberOfRows ?? -1 }
+  #expect(pressInProcess(elements[0]), "\(day) can't be pressed")
+  try await root.settle()
+  #expect(listed() < rows, "pressing \(day) left \(listed()) of \(rows) rows")
+  let again = try #require(inProcessElement(in: root.window, named: day))
+  #expect(pressInProcess(again))
+  try await root.settle()
+  #expect(listed() == rows, "pressing \(day) again left \(listed()) of \(rows) rows")
+
+  // The mouse does the same on the bar.
+  let bar = NSPoint(x: frames[0].midX, y: frames[0].midY)
+  #expect(sendClick(at: root.window.convertPoint(fromScreen: bar), in: root.window))
+  try await root.settle()
+  let under = root.window.contentView?.superview?.hitTest(bar).map { "\(type(of: $0))" }
+  #expect(
+    listed() < rows,
+    """
+    clicking at \(bar) in \(root.window.frame) left \(listed()) rows; the bar is \(frames[0]), \
+    the list \(list.convert(list.visibleRect, to: nil)), under the pointer \(under ?? "nothing")
+    """)
+}
+
+/// With months from the 15th the buttons go through the month's own days, over two calendar months.
+@MainActor
+@Test func theBarsButtonsFollowTheDayAMonthStarts() async throws {
+  let root = try await MountedRoot(
+    showing: .ledger, size: NSSize(width: 1_400, height: 900), appWindow: true,
+    readsInProcess: true, prepareLedger: PlansDemo.addCardAndBudget,
+    settings: .init(periodStartDay: 15, startScreen: .ledger))
+  defer { root.close() }
+  #expect(root.click(named: "Previous month"))
+  try await root.settle()
+  // 15 October to 14 November, in that order; the ledger has entries on both sides.
+  let days = inProcessAccessibilityTree(of: root.window)
+    .filter { $0.role == "AXButton" && $0.spokenName.contains(" · ") }
+    .map(\.spokenName).filter { $0.contains("day, October ") || $0.contains("day, November ") }
+  let october = days.filter { $0.contains("day, October ") }
+  let november = days.filter { $0.contains("day, November ") }
+  #expect(!october.isEmpty && !november.isEmpty, "\(days) in \(root.spoken())")
+  #expect(days == october + november, "\(days)")
+  #expect(Set(days).count == days.count, "\(days)")
+  #expect(!days.contains { $0.contains("October 3 ") || $0.contains("November 18 ") }, "\(days)")
+
+  let list = try #require(mainTable(in: root.window))
+  let rows = list.numberOfRows
+  let day = try #require(november.last)
+  #expect(root.click(named: day))
+  try await root.settle()
+  #expect(list.numberOfRows < rows, "pressing \(day) left \(list.numberOfRows) of \(rows) rows")
+}
+
 /// A month is listed under its name and figures, the arrows and the row for a month in Months go to
 /// another one, and the months the arrows pass stay as they are.
 @MainActor

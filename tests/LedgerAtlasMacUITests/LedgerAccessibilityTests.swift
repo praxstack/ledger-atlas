@@ -107,6 +107,29 @@ func everyControlOnEveryScreenHasAVoiceOverLabel(_ destination: AppDestination) 
   }
 }
 
+/// The same for a row or a control under the pointer, on the canvas and on a card.
+@MainActor
+@Test func everyInkIsReadableUnderThePointer() throws {
+  for (name, color) in LedgerTheme.textTokens {
+    for (normal, high) in themeAppearancePairs {
+      for (appearance, minimum) in [(normal, 4.5), (high, 7.0)] {
+        for (surfaceName, surface) in [("canvas", LedgerTheme.canvas), ("card", LedgerTheme.card)] {
+          let background = composite(
+            try resolvedThemeColor(LedgerTheme.hoverFill, appearance), strength: 1,
+            over: try resolvedThemeColor(surface, appearance))
+          let ratio = contrastRatio(try resolvedThemeColor(color, appearance), over: background)
+          #expect(
+            ratio >= minimum,
+            """
+            \(name) under the pointer on the \(surfaceName) in \(appearance.rawValue) is \
+            \(ratio):1, needs \(minimum):1
+            """)
+        }
+      }
+    }
+  }
+}
+
 /// Text stays readable over the backdrop's colour field: every text colour reaches 4.5:1 at
 /// every point of the field, glows overlapping included. The field is nothing under Increase
 /// Contrast (`themeColoursHaveIncreaseContrastValues` covers the tokens), so the 7:1 check on
@@ -738,6 +761,31 @@ func inProcessProperty(_ element: NSObject, _ getter: String) -> Any? {
   let selector = Selector(getter)
   guard element.responds(to: selector) else { return nil }
   return element.perform(selector)?.takeUnretainedValue()
+}
+
+/// The first element with this label or title, outside lists.
+@MainActor
+func inProcessElement(in window: NSWindow, named name: String) -> NSObject? {
+  func find(_ element: NSObject, depth: Int) -> NSObject? {
+    guard depth < 80 else { return nil }
+    if ["accessibilityLabel", "accessibilityTitle"].contains(where: {
+      inProcessText(element, $0) == name
+    }) {
+      return element
+    }
+    let children = inProcessProperty(element, "accessibilityChildren") as? [NSObject] ?? []
+    return children.lazy.compactMap { find($0, depth: depth + 1) }.first
+  }
+  return find(window, depth: 0)
+}
+
+/// Presses an element as VoiceOver does.
+@MainActor
+func pressInProcess(_ element: NSObject) -> Bool {
+  let press = Selector(("accessibilityPerformPress"))
+  guard element.responds(to: press), let method = element.method(for: press) else { return false }
+  typealias Press = @convention(c) (NSObject, Selector) -> Bool
+  return unsafeBitCast(method, to: Press.self)(element, press)
 }
 
 @MainActor

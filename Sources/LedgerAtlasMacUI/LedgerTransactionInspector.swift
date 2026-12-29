@@ -15,7 +15,7 @@ struct LedgerTransactionInspector: View {
   /// Opens the entry's edit form; nil while the ledger is read-only.
   var edit: ((String) -> Void)? = nil
   var editSplit: ((LedgerSplitPurchase) -> Void)? = nil
-  /// The refunds of the entry, or the purchase it refunds.
+  /// The refunds of the entry or split purchase, or the purchase the entry refunds.
   var related: [LedgerBrowseEntry] = []
   /// Shows a related entry in the list.
   var show: ((String) -> Void)? = nil
@@ -137,7 +137,7 @@ struct LedgerTransactionInspector: View {
       }
       .ledgerGroupBox()
 
-      if !related.isEmpty { relatedEntries(entry) }
+      if !related.isEmpty { relatedEntries(entry.isRefund ? "Refund of" : "Refunded") }
 
       if let edit, entry.lifecycle == .active {
         Button("Edit…") { edit(entry.id) }
@@ -209,9 +209,9 @@ struct LedgerTransactionInspector: View {
   }
 
   /// A purchase and its refunds, each a press away from the other.
-  private func relatedEntries(_ entry: LedgerBrowseEntry) -> some View {
+  private func relatedEntries(_ title: String) -> some View {
     VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
-      Text(entry.isRefund ? "Refund of" : "Refunded")
+      Text(title)
         .font(LedgerTheme.Typeface.captionEmphasis)
         .foregroundStyle(LedgerTheme.inkSecondary)
         .accessibilityAddTraits(.isHeader)
@@ -336,6 +336,8 @@ struct LedgerTransactionInspector: View {
         row("Account", accountNames[purchase.accountID] ?? "")
       }
       .ledgerGroupBox()
+
+      if !related.isEmpty { relatedEntries("Refunded") }
 
       if let editSplit {
         Button("Edit split…") { editSplit(purchase) }

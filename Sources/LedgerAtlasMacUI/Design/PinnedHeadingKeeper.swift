@@ -2,43 +2,56 @@ import AppKit
 import SwiftUI
 
 /// Sits behind a pinned list heading and has its list watched, so that the heading at the top is
-/// always the one whose rows are on show.
+/// always the one whose rows are on show, and the next one pushes it out.
 struct PinnedHeadingWatch: NSViewRepresentable {
   func makeNSView(context: Context) -> Finder { Finder() }
-  func updateNSView(_ view: Finder, context: Context) {}
+  func updateNSView(_ view: Finder, context: Context) { view.keeper?.headingsChanged() }
 
   final class Finder: NSView {
+    private(set) weak var keeper: PinnedHeadingKeeper?
+
+    // A row that is made, used again or taken away: also when the list is given other entries
+    // and stays as long and where it was.
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
-      guard window != nil, let table = enclosingScrollView?.documentView as? NSTableView else {
-        return
+      if window != nil, let table = enclosingScrollView?.documentView as? NSTableView {
+        keeper = PinnedHeadingKeeper.watch(table)
       }
-      PinnedHeadingKeeper.watch(table)
+      keeper?.headingsChanged()
     }
   }
 }
 
-/// Puts the right heading at the top of a list after a long jump.
+/// Has the next heading push the pinned one out, and puts the right heading at the top of a list
+/// after a long jump.
 ///
-/// When a list jumps past a whole section in one step and the next heading lands 15 to 18 points
-/// below the top, macOS keeps the heading that was there before: "Friday, October 23" stood over
-/// the entries of the 18th. A plain list does the same (measured on macOS 26). Going to the
-/// start of the section and back puts it right; turning `floatsGroupRows` off and on, a new
-/// layout or a scroll by one point doesn't.
+/// macOS leaves the pinned heading where it is until the next one is about 15 points from the top,
+/// which is then half hidden under it, and swaps the two. Here the pinned one is drawn higher the
+/// closer the next one comes. The swap stays macOS's: a row view cuts off what is drawn lower.
+///
+/// When a list jumps past a whole section in one step and the next heading lands just under the
+/// top (seen at 15 and 18 points), macOS keeps the heading that was there before: "Friday,
+/// October 23" stood over the entries of the 18th. A plain list does the same (measured on
+/// macOS 26). Going to the start of the section and back puts it right; turning
+/// `floatsGroupRows` off and on, a new layout or a scroll by one point doesn't.
 @MainActor
 final class PinnedHeadingKeeper: NSObject {
   private static let keepers = NSMapTable<NSTableView, PinnedHeadingKeeper>.weakToStrongObjects()
 
-  static func watch(_ table: NSTableView) {
-    guard keepers.object(forKey: table) == nil, let scroll = table.enclosingScrollView else {
-      return
-    }
-    keepers.setObject(PinnedHeadingKeeper(table, in: scroll), forKey: table)
+  static func watch(_ table: NSTableView) -> PinnedHeadingKeeper? {
+    if let keeper = keepers.object(forKey: table) { return keeper }
+    guard let scroll = table.enclosingScrollView else { return nil }
+    let keeper = PinnedHeadingKeeper(table, in: scroll)
+    keepers.setObject(keeper, forKey: table)
+    return keeper
   }
 
   private weak var table: NSTableView?
   private var isMending = false
   private var isWaiting = false
+  private var isPlacing = false
+  /// Headings drawn away from the place macOS gives them.
+  private let pushed = NSHashTable<NSTableRowView>.weakObjects()
   /// The person holds the scroller or has fingers on the trackpad. The list isn't moved under
   /// their hand; it is checked when they let go.
   private var isHeld = false
@@ -47,16 +60,77 @@ final class PinnedHeadingKeeper: NSObject {
     self.table = table
     super.init()
     scroll.contentView.postsBoundsChangedNotifications = true
+    table.postsFrameChangedNotifications = true
     let center = NotificationCenter.default
     center.addObserver(
-      self, selector: #selector(checkSoon), name: NSView.boundsDidChangeNotification,
+      self, selector: #selector(didScroll), name: NSView.boundsDidChangeNotification,
       object: scroll.contentView)
+    // Rows came, went or changed height, or the list is wider or narrower.
+    center.addObserver(
+      self, selector: #selector(rowsChanged), name: NSView.frameDidChangeNotification,
+      object: table)
     center.addObserver(
       self, selector: #selector(willHold), name: NSScrollView.willStartLiveScrollNotification,
       object: scroll)
     center.addObserver(
       self, selector: #selector(didLetGo), name: NSScrollView.didEndLiveScrollNotification,
       object: scroll)
+  }
+
+  @objc private func didScroll() {
+    // At once, so the headings move with the rows, and again when the list has chosen which
+    // headings it pins.
+    placeHeadings()
+    headingsChanged()
+    checkSoon()
+  }
+
+  @objc private func rowsChanged() {
+    headingsChanged()
+    checkSoon()
+  }
+
+  /// On the next turn, when the list has laid out its rows.
+  func headingsChanged() {
+    guard !isPlacing else { return }
+    isPlacing = true
+    Task { [weak self] in
+      self?.isPlacing = false
+      self?.placeHeadings()
+    }
+  }
+
+  /// Draws each pinned heading where macOS has it, or higher where it would cover the next one.
+  /// Only what the row view draws moves: its frame stays macOS's.
+  private func placeHeadings() {
+    guard let table, let scroll = table.enclosingScrollView else { return }
+    let top = scroll.contentView.bounds.minY + scroll.contentInsets.top
+    var placed: Set<NSTableRowView> = []
+    if table.floatsGroupRows {
+      for view in Self.rowViews(in: scroll) where view.isFloating {
+        let row = table.row(for: view)
+        guard row >= 0 else { continue }
+        let frame = view.convert(view.bounds, to: table)
+        var higher: CGFloat = 0
+        // A heading further down than the pinned one is tall can't touch it.
+        let end = Self.row(at: top + frame.height, in: table) ?? row
+        if end > row, let next = (row + 1...end).first(where: { Self.isHeading($0, in: table) }) {
+          higher = max(0, frame.maxY - table.rect(ofRow: next).minY)
+        }
+        Self.draw(view, higher: higher)
+        placed.insert(view)
+        pushed.add(view)
+      }
+    }
+    for view in pushed.allObjects where !placed.contains(view) {
+      Self.draw(view, higher: 0)
+      pushed.remove(view)
+    }
+  }
+
+  private static func draw(_ view: NSTableRowView, higher points: CGFloat) {
+    let origin = NSPoint(x: view.bounds.minX, y: view.isFlipped ? points : -points)
+    if abs(view.bounds.minY - origin.y) > 0.1 { view.setBoundsOrigin(origin) }
   }
 
   @objc private func willHold() { isHeld = true }

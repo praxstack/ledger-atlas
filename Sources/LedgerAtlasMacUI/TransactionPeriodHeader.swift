@@ -203,8 +203,8 @@ struct TransactionPeriodHeader: View {
 
   // MARK: Bars
 
-  /// Spending by day. Pressing a day shows only that day, as in Calendar, which is how the
-  /// keyboard and VoiceOver reach single days.
+  /// Spending by day. Pressing a day with entries shows only that day, and pressing it again shows
+  /// the whole month.
   private func bars(_ month: LedgerBrowseMonth) -> some View {
     let dates = month.dates
     let shares = TransactionPresentation.dailyShares(month, days: days, unitCode: unit)
@@ -213,10 +213,7 @@ struct TransactionPeriodHeader: View {
         let slot = proxy.size.width / CGFloat(max(shares.count, 1))
         HStack(alignment: .bottom, spacing: 0) {
           ForEach(Array(shares.enumerated()), id: \.offset) { index, share in
-            UnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2)
-              .fill(colour(of: dates[index]))
-              .frame(width: max(2, slot - 3), height: max(2, proxy.size.height * share))
-              .frame(width: slot)
+            bar(dates[index], share: share, slot: slot, height: proxy.size.height)
           }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
@@ -227,12 +224,6 @@ struct TransactionPeriodHeader: View {
           case .ended: pointedDay = nil
           }
         }
-        .onTapGesture { point in
-          guard let date = Self.day(at: point.x, slot: slot, in: dates),
-            days.contains(where: { $0.date == date })
-          else { return }
-          selectedDay = selectedDay == date ? nil : date
-        }
       }
       .frame(height: isCompact ? 32 : 56)
       Text(caption)
@@ -240,10 +231,44 @@ struct TransactionPeriodHeader: View {
         .monospacedDigit()
         .foregroundStyle(LedgerTheme.inkSecondary)
         .lineLimit(1)
+        .accessibilityHidden(true)
     }
-    .accessibilityElement(children: .ignore)
+    .accessibilityElement(children: .contain)
     .accessibilityLabel("Spending by day")
-    .accessibilityHint("Calendar shows each day.")
+  }
+
+  /// One day's bar, over the whole height the bars have, so there are no gaps to miss. A day with
+  /// entries is a button.
+  @ViewBuilder
+  private func bar(_ date: SourceLocalDate, share: Double, slot: CGFloat, height: CGFloat)
+    -> some View
+  {
+    let shape = UnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2)
+      .fill(colour(of: date))
+      .frame(width: max(2, slot - 3), height: max(2, height * share))
+      .frame(width: slot, height: height, alignment: .bottom)
+      .contentShape(.rect)
+    if let day = days.first(where: { $0.date == date }) {
+      let isSelected = selectedDay == date
+      Button {
+        selectedDay = isSelected ? nil : date
+      } label: {
+        shape
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(spoken(day))
+      .accessibilityHint(isSelected ? "Shows the whole month." : "Shows only this day.")
+      .accessibilityAddTraits(isSelected ? .isSelected : [])
+    } else {
+      shape.accessibilityHidden(true)
+    }
+  }
+
+  /// The day and what was spent on it, as the line under the bars says it.
+  private func spoken(_ day: LedgerBrowseDay) -> String {
+    let money = LedgerBrowseList.describe(day.totals, formatter: formatter, omittingZero: true)
+    return [formatter.dayTitle(day.date, today: today), money].filter { !$0.isEmpty }
+      .joined(separator: " · ")
   }
 
   private func colour(of day: SourceLocalDate) -> Color {
@@ -261,11 +286,8 @@ struct TransactionPeriodHeader: View {
 
   private var caption: String {
     guard let date = pointedDay ?? selectedDay else { return "Spending by day" }
-    let money = days.first { $0.date == date }.map {
-      LedgerBrowseList.describe($0.totals, formatter: formatter, omittingZero: true)
-    }
-    let title = formatter.dayTitle(date, today: today)
-    return [title, money ?? "nothing"].filter { !$0.isEmpty }.joined(separator: " · ")
+    return days.first { $0.date == date }.map(spoken)
+      ?? "\(formatter.dayTitle(date, today: today)) · nothing"
   }
 }
 
