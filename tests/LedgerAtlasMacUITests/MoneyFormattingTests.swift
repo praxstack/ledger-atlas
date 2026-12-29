@@ -55,6 +55,17 @@ import Testing
   #expect(LedgerTheme.stableHash("Groceries") != LedgerTheme.stableHash("Transport"))
 }
 
+/// Food and Entertainment share a slot, so a split of both showed one colour twice (#332).
+@Test func categoriesOfOneSplitAreColouredApart() {
+  let shared = LedgerTheme.slot(for: "Food")
+  #expect(LedgerTheme.slot(for: "Entertainment") == shared)
+  let colours = LedgerCategoryColours(splits: [["Food", "Entertainment", "Groceries"]])
+  let slots = ["Food", "Entertainment", "Groceries"].map {
+    colours.moved[$0] ?? LedgerTheme.slot(for: $0)
+  }
+  #expect(Set(slots).count == 3)
+}
+
 @Test func defaultAmountColoursKeepSpendingInInk() {
   #expect(LedgerProductSettings().amountColors == .incomeGreen)
   #expect(!LedgerProductSettings.AmountColors.incomeGreen.tintsSpending)

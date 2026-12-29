@@ -154,6 +154,7 @@ struct RecurrenceView: View {
 }
 
 private struct RecurrenceRow: View {
+  @Environment(\.ledgerCategoryColours) private var colours
   @Environment(\.ledgerFormatter) private var formatter
   let rule: LedgerRecurrenceRule
   let accountName: String?
@@ -173,7 +174,7 @@ private struct RecurrenceRow: View {
       // The category's own symbol and colour, as on Transactions and Categories.
       LedgerIconTile(
         .symbol(LedgerCategorySymbol.name(for: categoryName, kind: rule.kind)),
-        swatch: LedgerTheme.swatch(for: categoryName ?? accountName ?? rule.id))
+        swatch: colours.swatch(for: categoryName ?? accountName ?? rule.id))
       VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
         HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.s) {
           Text(categoryName ?? rule.kind.rawValue.capitalized)
@@ -339,6 +340,7 @@ private struct RecurrenceForm: View {
 }
 
 struct InstallmentsView: View {
+  @Environment(\.ledgerCategoryColours) private var colours
   @Environment(\.ledgerFormatter) private var formatter
   let state: LedgerSession.State
   let plans: [LedgerInstallmentPlan]
@@ -538,7 +540,7 @@ struct InstallmentsView: View {
     return HStack(spacing: LedgerTheme.Space.m) {
       LedgerIconTile(
         .symbol(LedgerCategorySymbol.name(for: categoryName, kind: .expense)),
-        swatch: LedgerTheme.swatch(for: title), size: 36)
+        swatch: colours.swatch(for: title), size: 36)
       VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
         Text(title)
           .font(LedgerTheme.Typeface.bodyEmphasis)
@@ -567,7 +569,7 @@ struct InstallmentsView: View {
       }
       LedgerProgressRing(
         fraction: progress?.fraction ?? Double(paid) / Double(plan.occurrenceCount),
-        tint: LedgerTheme.paletteColor(for: title), diameter: 40, lineWidth: 5)
+        tint: colours.color(for: title), diameter: 40, lineWidth: 5)
       if isEditing { actions(for: plan, title: title, progress: progress) }
     }
     .accessibilityElement(children: .combine)
@@ -1064,6 +1066,7 @@ private struct BudgetsHero: View {
 /// One bar for every budget: a segment per budget, as wide as its spending's share of the whole
 /// allowance, and a marker for today. Spending that ends left of the marker is ahead of pace.
 private struct BudgetPaceBar: View {
+  @Environment(\.ledgerCategoryColours) private var colours
   let segments: [BudgetsView.Summary.Segment]
   let elapsed: Double?
 
@@ -1076,7 +1079,7 @@ private struct BudgetPaceBar: View {
         HStack(spacing: 2) {
           ForEach(segments) { segment in
             Rectangle()
-              .fill(LedgerTheme.paletteColor(for: segment.name))
+              .fill(colours.color(for: segment.name))
               .frame(width: max(0, proxy.size.width * segment.share / scale - 2), height: 8)
           }
         }
@@ -1272,6 +1275,7 @@ private struct BudgetSuggestionRow: View {
 
 /// One budget as a card: what it is, what is left, and a ring for how much is used.
 private struct BudgetRow: View {
+  @Environment(\.ledgerCategoryColours) private var colours
   let entry: BudgetsView.Entry
   let today: SourceLocalDate?
   let isEditing: Bool
@@ -1285,7 +1289,7 @@ private struct BudgetRow: View {
     HStack(alignment: .center, spacing: LedgerTheme.Space.m) {
       LedgerIconTile(
         .symbol(LedgerCategorySymbol.name(for: entry.category, kind: .expense)),
-        swatch: LedgerTheme.swatch(for: entry.category), size: 36)
+        swatch: colours.swatch(for: entry.category), size: 36)
       VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
         Text(budget.name)
           .font(LedgerTheme.Typeface.bodyEmphasis)
@@ -1317,7 +1321,7 @@ private struct BudgetRow: View {
         }
         ZStack {
           LedgerProgressRing(
-            fraction: BudgetsView.fraction(status), tint: LedgerTheme.paletteColor(for: budget.name))
+            fraction: BudgetsView.fraction(status), tint: colours.color(for: budget.name))
           if let percent = BudgetsView.percent(status) {
             Text(percent)
               .font(LedgerTheme.Typeface.captionEmphasis)

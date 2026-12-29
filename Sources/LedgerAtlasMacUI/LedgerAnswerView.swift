@@ -5,6 +5,7 @@ import SwiftUI
 /// The answer to a question, above the entries it was added up from: how the question was read,
 /// the figure, how it compares, and where it went.
 struct LedgerAnswerView: View {
+  @Environment(\.ledgerCategoryColours) private var colours
   let answer: LedgerAnswer
   let reworded: String?
   let categoryNames: [String: String]
@@ -249,7 +250,7 @@ struct LedgerAnswerView: View {
           LedgerIconTile(
             .symbol(
               LedgerCategorySymbol.name(for: name, kind: question.isIncome ? .income : .expense)),
-            swatch: LedgerTheme.swatch(for: name))
+            swatch: colours.swatch(for: name))
           VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
             HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.s) {
               Text(name).font(LedgerTheme.Typeface.body).foregroundStyle(LedgerTheme.ink).lineLimit(1)
@@ -260,7 +261,7 @@ struct LedgerAnswerView: View {
               MoneyText(row.amount, size: .row, sign: .never, tone: .neutral)
             }
             LedgerProgressTrack(
-              fraction: row.share, tint: LedgerTheme.paletteColor(for: name), height: 4)
+              fraction: row.share, tint: colours.color(for: name), height: 4)
           }
         }
         .accessibilityElement(children: .combine)

@@ -739,6 +739,8 @@ import Testing
   #expect(journey.snapshot?.accountGroups.contains(group) == true)
   #expect(journey.snapshot?.categories.contains(childCategory) == true)
   #expect(try LedgerApplication.splitPurchases(from: try #require(journey.snapshot)).count == 1)
+  // What the colours of a split's categories are kept apart by (#332).
+  #expect(journey.splitCategories == [[sourceCategory.name, childCategory.name]])
   let secondAccount = try LedgerAccount(
     id: String(repeating: "9", count: 64), name: "Savings", currencyUnit: account.currencyUnit,
     origin: macOrigin)

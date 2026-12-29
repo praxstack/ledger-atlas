@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 /// Details of the selected transaction, beside the list: the amount, what and where, when,
 /// notes and tags, and where the entry came from.
 struct LedgerTransactionInspector: View {
+  @Environment(\.ledgerCategoryColours) private var colours
   let entry: LedgerBrowseEntry?
   /// The selected split purchase, shown whole with its lines when no entry is selected.
   var purchase: LedgerSplitPurchase? = nil
@@ -60,7 +61,7 @@ struct LedgerTransactionInspector: View {
         HStack(spacing: LedgerTheme.Space.m) {
           LedgerIconTile(
             .symbol(LedgerCategorySymbol.name(for: words.category, kind: entry.reportKind)),
-            swatch: LedgerTheme.swatch(for: words.colourKey), size: 36)
+            swatch: colours.swatch(for: words.colourKey), size: 36)
           VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
             Text(words.name)
               .font(LedgerTheme.Typeface.cardTitle)
@@ -198,7 +199,7 @@ struct LedgerTransactionInspector: View {
         shares, in: proxy.size.width, gap: LedgerTheme.Space.xxs)
       HStack(spacing: LedgerTheme.Space.xxs) {
         ForEach(Array(purchase.lines.enumerated()), id: \.element.id) { index, line in
-          LedgerTheme.paletteColor(for: categoryNames[line.categoryID] ?? "Category")
+          colours.color(for: categoryNames[line.categoryID] ?? "Category")
             .frame(width: CGFloat(widths[index]))
         }
       }

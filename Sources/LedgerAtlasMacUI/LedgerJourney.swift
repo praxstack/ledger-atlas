@@ -72,10 +72,16 @@ public final class LedgerJourney {
   public private(set) var snapshot: LedgerStore.LedgerReadSnapshot? {
     didSet {
       snapshotGeneration &+= 1
+      splitCategories =
+        snapshot.map {
+          LedgerCategoryColours.splits(in: $0.transactions, categories: $0.categories)
+        } ?? []
       syncReview()
       noteEntryChange(since: oldValue)
     }
   }
+  /// The categories each split divides over, for `LedgerCategoryColours`.
+  private(set) var splitCategories: Set<Set<String>> = []
   /// Changes whenever `snapshot` is replaced, so views can react without comparing snapshots.
   public private(set) var snapshotGeneration = 0
   public private(set) var ledgerURL: URL? {
