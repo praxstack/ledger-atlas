@@ -36,7 +36,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Select Xcode
@@ -44,7 +44,7 @@ jobs:
         env:
           XCODE_VERSION: ${{ vars.XCODE_VERSION }}
       - name: Restore SwiftPM build
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build
           key: swiftpm-${{ runner.os }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ github.sha }}
@@ -62,7 +62,7 @@ jobs:
           FILTER: ${{ inputs.filter }}
       - name: Upload the trace
         if: always() && inputs.trace_run_loop_stops
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: run-loop-stops
           path: ${{ runner.temp }}/run-loop-stops.log
@@ -93,7 +93,7 @@ jobs:
           REPEAT: ${{ inputs.repeat || '25' }}
       - name: Upload failing run logs
         if: failure()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: stress-failures
           path: ${{ runner.temp }}/stress-failures
