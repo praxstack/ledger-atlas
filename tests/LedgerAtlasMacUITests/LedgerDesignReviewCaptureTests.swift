@@ -184,7 +184,7 @@ import Testing
     note: "Budgets with two savings goals, one with a date.")
   try await plans(
     "24-weekly-budget", showing: .budgets, add: PlansDemo.addCardAndBudget,
-    expects: [PlansDemo.weeklyBudget, "₹1,104.50 left, ends Nov 22, 2026"], note: "Budgets with a weekly budget.")
+    expects: [PlansDemo.weeklyBudget, "₹1,104.50 left, ends Nov 22, 2026", "inside another one's category"], note: "Budgets with a weekly budget.")
   try await plans(
     "25-card-statement", showing: .accounts, add: PlansDemo.addCardAndBudget,
     expects: ["Pay ₹10,680.25 by", "goes on the next statement"], note: "Accounts with a card statement to pay.")

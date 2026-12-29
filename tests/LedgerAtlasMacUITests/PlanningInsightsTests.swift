@@ -301,6 +301,11 @@ struct PlanningInsightsTests {
     #expect(summary.available == available)
     #expect(summary.segments.map(\.name) == ["Food", "Rent"])
     #expect(summary.categoryIDs == [Self.food, snacks, Self.rent])
+    #expect(
+      summary.insideLine == "1 budget is inside another one's category, so it is listed but not added in")
+    // Without the one inside Food there is nothing to explain.
+    let apart = BudgetsView.summary(of: Array(all.dropFirst()), categories: categories, today: today)
+    #expect(try #require(apart).insideLine == nil)
   }
 
   @MainActor
@@ -326,6 +331,7 @@ struct PlanningInsightsTests {
     #expect(summary.spent == spent)
     #expect(summary.available == available)
     #expect(summary.overLimitLine == nil)
+    #expect(summary.insideLine == nil)
   }
 
   @MainActor
