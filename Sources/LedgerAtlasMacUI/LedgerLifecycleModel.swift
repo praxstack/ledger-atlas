@@ -24,14 +24,14 @@ package enum LedgerLifecycleGuidance: Sendable {
   package func text(retrying operation: LedgerLifecycleOperation? = nil) -> String {
     if let operation {
       return operation == .create
-        ? "Choose Create Ledger to retry. Recovery is reported only after the ledger is validated."
-        : "Choose Open Ledger to retry. Recovery is reported only after the ledger is validated."
+        ? "Choose Create Ledger to try again."
+        : "Choose Open Ledger to try again."
     }
     return switch self {
     case .noLedger:
       "Choose Open Ledger to select a ledger. If an earlier attempt failed, select it again to retry."
     case .unavailable:
-      "Choose Open Ledger to retry. Recovery is reported only after the ledger is validated."
+      "Choose Open Ledger to try again."
     }
   }
 }

@@ -87,6 +87,7 @@ import Testing
 
   index += try await captureKeyStates(into: output, snapshots: snapshots)
   try await captureExchangeRates(into: output)
+  try await captureClosedLedgers(into: output)
 
   // Sheets: opened in the real app window the way a person opens them, then the sheet
   // window itself is captured. Sheets opened from a menu go last.
@@ -239,6 +240,87 @@ private func captureExchangeRates(into output: URL) async throws {
       pump(0.6)
       let capture = try #require(windowPNG(window))
       expectUsable(capture.png, text: text, expecting: screen.expects, for: screen.name)
+      try capture.png.write(
+        to: output.appendingPathComponent("look-\(screen.name)-\(appearance.rawValue).png"))
+    }
+  }
+}
+
+/// The screens shown while no ledger is open: one being opened, one that didn't open with the other
+/// ledgers under it, and Welcome with the same list. For looking at; not part of the baseline.
+@MainActor
+private func captureClosedLedgers(into output: URL) async throws {
+  captureLog("closed ledgers")
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
+    "closed-ledgers-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: folder) }
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  let last = folder.appendingPathComponent("Household.sqlite")
+  try LedgerDemoTour.makeDemoLedger(at: last, withBalanceReceipt: false)
+  for (days, name) in ["Household before 20 Nov 2026", "Household restored", "Money Manager import"]
+    .enumerated()
+  {
+    let copy = folder.appendingPathComponent("\(name).sqlite")
+    try FileManager.default.copyItem(at: last, to: copy)
+    try FileManager.default.setAttributes(
+      [.modificationDate: Date(timeIntervalSinceNow: -86_400 * Double(days + 1))],
+      ofItemAtPath: copy.path)
+  }
+  let phone = folder.appendingPathComponent("Phone backup.sqlite")
+  try Data(count: 4_096).write(to: phone)
+  try FileManager.default.setAttributes(
+    [.modificationDate: Date(timeIntervalSinceNow: -86_400 * 9)], ofItemAtPath: phone.path)
+  let access = LedgerFilesAccess(
+    directory: folder, openLedger: nil, lastLedger: last, canRemoveRecoveryCopy: false,
+    open: { _ in })
+  let screens: [(name: String, view: AnyView, expects: [String])] = [
+    ("ledger-opening", AnyView(OpeningLedgerView(name: "Household")), ["Opening"]),
+    (
+      "ledger-unavailable",
+      AnyView(
+        LedgerLifecycleClosedSessionView(
+          title: "Ledger unavailable", guidance: .noLedger,
+          failure: "The disk could not be read or written.", retryOperation: .open, retry: { _ in },
+          importBackup: {})),
+      ["Move Household restored to the Trash", "Your last ledger", "Not a Ledger Atlas ledger"]
+    ),
+    (
+      "ledger-welcome",
+      AnyView(
+        LedgerWelcomeView(
+          sourceTimeZoneIdentifier: .constant("Asia/Kolkata"), failure: nil, importDisabled: false,
+          importBackup: {}, createLedger: {}, openLedger: {}, trySampleData: {})),
+      ["Move Household restored to the Trash", "Show all 5 ledgers"]
+    ),
+  ]
+  for screen in screens {
+    let window = FullSizeTestWindow(
+      contentRect: NSRect(origin: .zero, size: captureSize), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentViewController = NSHostingController(
+      rootView: screen.view.frame(maxWidth: .infinity, maxHeight: .infinity)
+        .environment(\.ledgerFiles, access))
+    window.setContentSize(captureSize)
+    window.makeKeyAndOrderFront(nil)
+    defer { window.close() }
+    var text: [String] = []
+    for _ in 0..<40 {
+      try await Task.sleep(for: .milliseconds(200))
+      text = inProcessAccessibilityTree(of: window).map { "\($0.spokenName) \($0.value)" }
+      if text.contains(where: { $0.contains(screen.expects[0]) }) { break }
+    }
+    #expect(!text.contains { $0.contains("Move Household to the Trash") }, "the last ledger can go")
+    for appearance in CaptureAppearance.allCases {
+      window.appearance = NSAppearance(named: appearance.name)
+      pump(0.6)
+      let capture = try #require(windowPNG(window))
+      // The opening screen is a spinner and one line of text, so its picture is small and has few
+      // colours.
+      let isOpening = screen.name == "ledger-opening"
+      expectUsable(
+        capture.png, text: text, expecting: screen.expects, for: screen.name,
+        minimumBytes: isOpening ? 10_000 : 20_000, moreColoursThan: isOpening ? 3 : 8)
       try capture.png.write(
         to: output.appendingPathComponent("look-\(screen.name)-\(appearance.rawValue).png"))
     }
@@ -880,11 +962,12 @@ private func captureDirectory() throws -> URL {
 /// that the scrolled part is in view (the scroll itself is checked where it happens). The
 /// home-folder check likewise reads that text, so a path drawn only as pixels would pass.
 private func expectUsable(
-  _ png: Data, text: [String], expecting: [String], for key: String, minimumBytes: Int = 20_000
+  _ png: Data, text: [String], expecting: [String], for key: String, minimumBytes: Int = 20_000,
+  moreColoursThan colours: Int = 8
 ) {
   #expect(png.count > minimumBytes, "\(key): capture is only \(png.count) bytes; it looks blank")
   if let image = NSBitmapImageRep(data: png) {
-    #expect(distinctColours(in: image) > 8, "\(key): capture is almost one colour")
+    #expect(distinctColours(in: image) > colours, "\(key): capture is almost one colour")
   }
   let joined = text.joined(separator: "\n")
   for expected in expecting {

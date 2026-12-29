@@ -277,6 +277,50 @@ import Testing
   }
 }
 
+/// An old ledger another request still has is asked about once that request is done with it.
+@MainActor
+@Test func anUpgradeWaitsForItsTurnBeforeItIsAskedFor() async throws {
+  try await withFlowDirectory { directory in
+    let old = directory.appendingPathComponent("legacy.sqlite")
+    _ = try writeV10Ledger(to: old)
+    let (bookmarks, defaults, suite) = try makeBookmarkStore()
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let journey = LedgerJourney()
+    let session = LedgerSession(testingScopeStarter: { _ in true })
+    let turn = await session.waitForTurn(toOpen: old)
+    var asked = 0
+    var answer = false
+
+    @MainActor func open() -> Task<LedgerLifecycleOutcome, Never> {
+      Task { @MainActor in
+        await LedgerAtlasRootView.performLedgerLifecycle(
+          .open, at: old, bookmarkStore: bookmarks, widgetPublisher: nil, journey: journey,
+          session: session, scopeStarter: { _ in true }, scopeStopper: { _ in },
+          confirmUpgrade: { _, _ in
+            asked += 1
+            return answer
+          })
+      }
+    }
+
+    let waiting = open()
+    try? await Task.sleep(for: .milliseconds(50))
+    #expect(asked == 0)
+    #expect(session.screen == .loading && session.openingLedger == old)
+    session.endTurn(turn)
+    #expect(await waiting.value.upgradeDeclined)
+    #expect(asked == 1)
+    // Saying no ends the wait on screen and gives the turn back.
+    #expect(session.screen == .noLedger && session.openingLedger == nil)
+    #expect(!session.isBeingOpened(old))
+
+    answer = true
+    #expect(await open().value.kind == .upgraded)
+    #expect(session.screen == .loaded && !session.isUpgrading)
+    #expect(!session.isBeingOpened(old))
+  }
+}
+
 @Test func theUpgradeQuestionNamesTheCopyAndWhatOlderVersionsLose() {
   let words = LedgerUpgradeWording.explanation(size: 1_000_000_000)
   #expect(words.contains("untouched copy"))
@@ -479,7 +523,9 @@ import Testing
     await Task.yield()
     #expect(events.values.filter { $0.hasPrefix("stop") }.isEmpty)
     #expect(events.values.contains("heartbeat"))
+    // Not `.noLedger`: that is Welcome, which offers to open the ledger being opened (v1.2.2).
     #expect(session.screen == .loading)
+    #expect(session.openingLedger == destination)
     #expect(journey.ledgerURL == nil)
     await gate.release()
 
@@ -500,63 +546,32 @@ import Testing
   }
 }
 
-/// Opening the ledger that is still reopening said it was unavailable, and stayed (#318).
+/// The second opening was replaced before its turn came, or the lock stopped it. The third must wait
+/// for the first all the same (#318).
 @MainActor
-@Test func openingALedgerAnEarlierOpeningStillHoldsWaitsForIt() async {
+@Test func anOpeningWaitsForEveryOpeningOfTheSameLedgerBeforeIt() async {
   let session = LedgerSession(testingScopeStarter: { _ in true })
-  let gate = LifecycleGate()
-  let earlier = Task { @MainActor in await gate.block() }
-  let busy = LedgerLifecycleOutcome(
-    kind: .failed, recoveryImageExists: false, message: "busy", retryOperation: .open,
-    failure: .busy)
-  let opened = LedgerLifecycleOutcome(kind: .opened, recoveryImageExists: false, message: nil)
-  var attempts = 0
-  let opening = Task { @MainActor in
-    await LedgerAtlasRootView.openWaiting(for: earlier, session: session, isCurrent: { true }) {
-      attempts += 1
-      return attempts == 1 ? busy : opened
+  let ledger = URL(fileURLWithPath: "/ledgers/Home.sqlite")
+  let first = await session.waitForTurn(toOpen: ledger)
+  let order = IntBox(0)
+  let later = (1...2).map { place in
+    Task { @MainActor in
+      let turn = await session.waitForTurn(toOpen: ledger)
+      #expect(order.value == place - 1)
+      order.value = place
+      session.endTurn(turn)
     }
   }
-  await gate.waitUntilStarted()
-  while attempts == 0 { await Task.yield() }
-  await Task.yield()
-  #expect(attempts == 1)
-  #expect(session.screen == .loading)
-  await gate.release()
-  #expect(await opening.value == opened)
-  #expect(attempts == 2)
-
-  // A real refusal is said once, and an opening that ends without a ledger doesn't leave the
-  // window on "Opening ledger…".
-  session.beginOpening(upgrading: false)
-  let refused = await LedgerAtlasRootView.openWaiting(
-    for: nil, session: session, isCurrent: { true }
-  ) { busy }
-  #expect(refused == busy)
-  #expect(session.screen == .noLedger)
-}
-
-/// The second opening was replaced before it waited for the first, or the lock stopped it. The third
-/// must wait for the first all the same (#318).
-@MainActor
-@Test func anOpeningWaitsForEveryOpeningBeforeIt() async {
-  let openings = LedgerOpenings()
-  let gate = LifecycleGate()
-  let first = openings.start { _ in await gate.block() }
-  await gate.waitUntilStarted()
-  await openings.start { _ in }.value
-
-  let ended = IntBox(0)
-  let third = openings.start { earlier in
-    await earlier?.value
-    ended.value = 1
-  }
   for _ in 0..<20 { await Task.yield() }
-  #expect(ended.value == 0)
-  await gate.release()
-  await third.value
-  #expect(ended.value == 1)
-  await first.value
+  #expect(order.value == 0)
+  // Another ledger doesn't wait.
+  let other = URL(fileURLWithPath: "/ledgers/Work.sqlite")
+  #expect(!session.isBeingOpened(other))
+  session.endTurn(await session.waitForTurn(toOpen: other))
+  session.endTurn(first)
+  for opening in later { await opening.value }
+  #expect(order.value == 2)
+  #expect(!session.isBeingOpened(ledger))
 }
 
 @MainActor
@@ -601,6 +616,77 @@ import Testing
     #expect(journey.ledgerURL == selected)
     #expect(session.screen == .loaded)
   }
+}
+
+/// v1.2.2: the first open after an update takes a minute, a press on Open in that time started a
+/// second open of the same file, the store refused it as busy, and the first result was dropped.
+@MainActor
+@Test func openingALedgerThatIsAlreadyOpeningWaitsAndOpensIt() async throws {
+  try await withFlowDirectory { directory in
+    let saved = directory.appendingPathComponent("saved.sqlite")
+    _ = try LedgerStoreLifecycle.create(at: saved)
+    let (bookmarks, defaults, suite) = try makeBookmarkStore()
+    defer { defaults.removePersistentDomain(forName: suite) }
+    try bookmarks.save(saved)
+    let journey = LedgerJourney()
+    let session = LedgerSession(testingScopeStarter: { _ in true })
+    let gate = BlockingLifecycleGate()
+    let current = IntBox(1)
+
+    let atLaunch = Task { @MainActor in
+      await LedgerAtlasRootView.reopenSavedLedger(
+        bookmarkStore: bookmarks, widgetPublisher: nil, journey: journey,
+        session: session, scopeStarter: { _ in true }, scopeStopper: { _ in },
+        lifecycle: { _, url in
+          // Holds the store's own lease on the file, as the long check does. On a thread of its own,
+          // so waiting here doesn't take one from the tests running beside this one.
+          let opened: OpenedLedger = try await withCheckedThrowingContinuation { done in
+            Thread.detachNewThread {
+              done.resume(
+                with: Result {
+                  OpenedLedger(
+                    result: try LedgerStoreLifecycle.open(at: url) { phase in
+                      if phase == .afterLeaseAcquired { gate.block() }
+                    })
+                })
+            }
+          }
+          return opened.result
+        }, isCurrent: { current.value == 1 })
+    }
+    for _ in 0..<5_000 where !gate.hasStarted { try? await Task.sleep(for: .milliseconds(1)) }
+    try #require(gate.hasStarted)
+    #expect(throws: LedgerStoreLifecycle.Error.busy) { try LedgerStoreLifecycle.open(at: saved) }
+
+    current.value = 2
+    atLaunch.cancel()
+    let pressed = Task { @MainActor in
+      await LedgerAtlasRootView.performLedgerLifecycle(
+        .open, at: saved, bookmarkStore: bookmarks, widgetPublisher: nil, journey: journey,
+        session: session, scopeStarter: { _ in true }, scopeStopper: { _ in },
+        isCurrent: { current.value == 2 })
+    }
+    try? await Task.sleep(for: .milliseconds(100))
+    #expect(session.screen == .loading)
+    gate.release()
+    _ = await atLaunch.value
+    let outcome = await pressed.value
+
+    #expect(outcome.kind == .opened, "\(outcome.message ?? "")")
+    #expect(session.screen == .loaded)
+    #expect(session.openingLedger == nil)
+    #expect(journey.ledgerURL == saved)
+  }
+}
+
+@MainActor
+@Test func theLoggedReasonNamesTheFailureAndNothingPrivate() {
+  #expect(LedgerAtlasRootView.lifecycleFailureReason(LedgerStoreLifecycle.Error.busy) == "busy")
+  #expect(
+    LedgerAtlasRootView.lifecycleFailureReason(LedgerStoreLifecycle.Error.ioFailure(code: 10))
+      == "ioFailure(code: 10)")
+  let other = CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: "/Home budget.sqlite"])
+  #expect(!LedgerAtlasRootView.lifecycleFailureReason(other).contains("Home"))
 }
 
 @MainActor
@@ -1100,10 +1186,10 @@ import Testing
   #expect(LedgerLifecycleOperation.open.retryButtonTitle == "Open Ledger…")
   #expect(
     LedgerLifecycleGuidance.noLedger.text(retrying: .create)
-      == "Choose Create Ledger to retry. Recovery is reported only after the ledger is validated.")
+      == "Choose Create Ledger to try again.")
   #expect(
     LedgerLifecycleGuidance.unavailable.text(retrying: .open)
-      == "Choose Open Ledger to retry. Recovery is reported only after the ledger is validated.")
+      == "Choose Open Ledger to try again.")
 }
 
 @MainActor
@@ -1151,6 +1237,11 @@ private final class BoolBox: @unchecked Sendable {
     get { lock.withLock { storage } }
     set { lock.withLock { storage = newValue } }
   }
+}
+
+/// Hands an opened ledger from the thread that opened it to the test, its only user from then on.
+private struct OpenedLedger: @unchecked Sendable {
+  let result: LedgerStoreLifecycle.Result
 }
 
 private actor LifecycleGate {

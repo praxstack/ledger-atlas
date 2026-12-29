@@ -20,7 +20,7 @@ struct LedgerLifecycleGuidanceView: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
+    VStack(spacing: LedgerTheme.Space.xs) {
       Text(guidance.text(retrying: retryOperation))
         .font(LedgerTheme.Typeface.secondary)
         .foregroundStyle(LedgerTheme.inkSecondary)
@@ -56,6 +56,7 @@ struct LedgerAddRecoveryKeyAction: Equatable {
 
 struct LedgerLifecycleClosedSessionView: View {
   @Environment(\.ledgerAddRecoveryKey) private var addRecoveryKey
+  @Environment(\.ledgerFiles) private var ledgerFiles
   let title: String
   let guidance: LedgerLifecycleGuidance
   let failure: String?
@@ -64,6 +65,28 @@ struct LedgerLifecycleClosedSessionView: View {
   var importBackup: (() -> Void)? = nil
 
   var body: some View {
+    Group {
+      if let ledgerFiles {
+        // The other ledgers are the way on when this one doesn't open.
+        ScrollView {
+          VStack(spacing: LedgerTheme.Space.xxl) {
+            notice
+            LedgerFilesCard(access: ledgerFiles).frame(maxWidth: 560)
+          }
+          .frame(maxWidth: .infinity)
+          .padding(LedgerTheme.Space.xxxl)
+        }
+      } else {
+        notice
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .padding(LedgerTheme.Space.xxxl)
+      }
+    }
+    .ledgerCanvas()
+    .accessibilityElement(children: .contain)
+  }
+
+  private var notice: some View {
     VStack(spacing: LedgerTheme.Space.m) {
       ZStack {
         RoundedRectangle(cornerRadius: LedgerTheme.Radius.tile, style: .continuous).fill(LedgerTheme.fieldFill)
@@ -98,10 +121,6 @@ struct LedgerLifecycleClosedSessionView: View {
       .padding(.top, LedgerTheme.Space.xs)
     }
     .frame(maxWidth: 420)
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .padding(LedgerTheme.Space.xxxl)
-    .ledgerCanvas()
-    .accessibilityElement(children: .contain)
   }
 }
 
@@ -148,23 +167,28 @@ struct ImportProgressView: View {
   }
 }
 
-/// Shown while a ledger opens. The first open of a large ledger checks every record and can
-/// take a minute or more; later opens of the same file skip that and take seconds.
+/// Shown while a ledger opens. The first open of a large ledger, and the first after an update of
+/// the app, checks every record and can take a minute or more; later opens take seconds.
 struct OpeningLedgerView: View {
+  var name: String?
   var upgrading = false
   @State private var started = Date()
+
+  private var title: String {
+    "\(upgrading ? "Upgrading" : "Opening") \(name.map { "“\($0)”" } ?? "ledger")…"
+  }
 
   var body: some View {
     TimelineView(.periodic(from: .now, by: 1)) { context in
       let seconds = context.date.timeIntervalSince(started)
       VStack(spacing: 8) {
-        ProgressView(upgrading ? "Upgrading ledger…" : "Opening ledger…")
+        ProgressView(title)
         if upgrading || seconds >= 3 {
           Text(
             upgrading
               ? LedgerUpgradeWording.working(
                 time: LedgerElapsedTime.text(since: started, now: context.date))
-              : "Checking every record (\(LedgerElapsedTime.text(since: started, now: context.date))). The first open of a large ledger can take a minute or more; later opens are quick."
+              : "Checking every record (\(LedgerElapsedTime.text(since: started, now: context.date))). The first open of a large ledger, and the first after an app update, can take a minute or more. Later opens are quick."
           )
           .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
           .multilineTextAlignment(.center)
