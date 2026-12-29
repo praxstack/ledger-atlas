@@ -1,0 +1,82 @@
+name: Ledger upgrade walk
+
+# Presses its way through a ledger upgrade in the packaged apps: the last release makes a ledger,
+# the build under test is asked to upgrade a copy of it, and the last release opens the original
+# again. Made-up ledgers only. It builds and publishes nothing.
+#
+# Start it by hand with the id of a Mac app (DMG) run, before that commit is released. It also runs
+# on a pull request that changes it, with the newest DMG of main.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dmg_run:
+        description: "Id of the Mac app (DMG) run to check. Empty: the newest one of main"
+        required: false
+        default: ""
+  pull_request:
+    paths:
+      - ".github/workflows/ledger-upgrade-walk.yml"
+      - "scripts/ci/ledger-upgrade-walk.py"
+
+concurrency:
+  group: ledger-upgrade-walk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read   # downloads the DMG of another run
+
+jobs:
+  walk:
+    name: ${{ matrix.scenario }} (from ${{ matrix.from }})
+    runs-on: macos-26
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scenario: copy
+            from: v1.4.0
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Download both versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DMG_RUN: ${{ inputs.dmg_run }}
+          FROM: ${{ matrix.from }}
+        run: |
+          mkdir -p dist/old dist/new
+          gh release download "$FROM" --repo "$GITHUB_REPOSITORY" --dir dist/old \
+            --pattern '*.dmg' --pattern '*.dmg.sha256'
+          (cd dist/old && shasum -a 256 -c ./*.dmg.sha256)
+          runs=$DMG_RUN
+          if [ -z "$runs" ]; then
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/mac-app.yml/runs?branch=main&per_page=10" \
+              --jq '.workflow_runs[].id')
+          fi
+          for run in $runs; do
+            if gh run download "$run" --repo "$GITHUB_REPOSITORY" --dir dist/new --pattern 'LedgerAtlas-*'; then
+              echo "the test build is from run $run"
+              break
+            fi
+          done
+          mv dist/new/LedgerAtlas-*/* dist/new/
+          (cd dist/new && shasum -a 256 -c ./*.dmg.sha256)
+
+      - name: Walk through it
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        run: python3 scripts/ci/ledger-upgrade-walk.py "$SCENARIO" dist/old/*.dmg dist/new/*.dmg
+
+      - name: Upload pictures and screen texts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: upgrade-walk-${{ matrix.scenario }}-${{ matrix.from }}
+          path: dist/upgrade-walk
+          retention-days: 30
+          if-no-files-found: ignore
