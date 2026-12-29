@@ -224,6 +224,11 @@ func misplacedHeadings(in list: NSTableView) -> [String] {
   if atTheTop.count != 1 || !expected.contains(atTheTop[0].row) {
     problems.append("at the top: \(atTheTop), not row \(expected)")
   }
+  func rowViews(in view: NSView) -> [NSTableRowView] {
+    (view as? NSTableRowView).map { [$0] } ?? view.subviews.flatMap(rowViews)
+  }
+  problems += rowViews(in: scroll).filter { !$0.isFloating && abs($0.bounds.minY) > 0.1 }
+    .map { "row \(list.row(for: $0)) isn't pinned and is drawn \(-$0.bounds.minY) lower" }
   let bands = drawn.sorted { $0.drawnTop < $1.drawnTop }
   for (upper, lower) in zip(bands, bands.dropFirst())
   where upper.drawnTop + upper.height > lower.drawnTop + 1 {

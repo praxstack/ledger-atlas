@@ -5,15 +5,19 @@ import SwiftUI
 /// always the one whose rows are on show, and the next one pushes it out.
 struct PinnedHeadingWatch: NSViewRepresentable {
   func makeNSView(context: Context) -> Finder { Finder() }
-  func updateNSView(_ view: Finder, context: Context) {}
+  func updateNSView(_ view: Finder, context: Context) { view.keeper?.headingsChanged() }
 
   final class Finder: NSView {
+    private(set) weak var keeper: PinnedHeadingKeeper?
+
+    // A row that is made, used again or taken away: also when the list is given other entries
+    // and stays as long and where it was.
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
-      guard window != nil, let table = enclosingScrollView?.documentView as? NSTableView else {
-        return
+      if window != nil, let table = enclosingScrollView?.documentView as? NSTableView {
+        keeper = PinnedHeadingKeeper.watch(table)
       }
-      PinnedHeadingKeeper.watch(table)
+      keeper?.headingsChanged()
     }
   }
 }
@@ -34,11 +38,12 @@ struct PinnedHeadingWatch: NSViewRepresentable {
 final class PinnedHeadingKeeper: NSObject {
   private static let keepers = NSMapTable<NSTableView, PinnedHeadingKeeper>.weakToStrongObjects()
 
-  static func watch(_ table: NSTableView) {
-    guard keepers.object(forKey: table) == nil, let scroll = table.enclosingScrollView else {
-      return
-    }
-    keepers.setObject(PinnedHeadingKeeper(table, in: scroll), forKey: table)
+  static func watch(_ table: NSTableView) -> PinnedHeadingKeeper? {
+    if let keeper = keepers.object(forKey: table) { return keeper }
+    guard let scroll = table.enclosingScrollView else { return nil }
+    let keeper = PinnedHeadingKeeper(table, in: scroll)
+    keepers.setObject(keeper, forKey: table)
+    return keeper
   }
 
   private weak var table: NSTableView?
@@ -55,10 +60,15 @@ final class PinnedHeadingKeeper: NSObject {
     self.table = table
     super.init()
     scroll.contentView.postsBoundsChangedNotifications = true
+    table.postsFrameChangedNotifications = true
     let center = NotificationCenter.default
     center.addObserver(
       self, selector: #selector(didScroll), name: NSView.boundsDidChangeNotification,
       object: scroll.contentView)
+    // Rows came, went or changed height, or the list is wider or narrower.
+    center.addObserver(
+      self, selector: #selector(rowsChanged), name: NSView.frameDidChangeNotification,
+      object: table)
     center.addObserver(
       self, selector: #selector(willHold), name: NSScrollView.willStartLiveScrollNotification,
       object: scroll)
@@ -71,14 +81,23 @@ final class PinnedHeadingKeeper: NSObject {
     // At once, so the headings move with the rows, and again when the list has chosen which
     // headings it pins.
     placeHeadings()
-    if !isPlacing {
-      isPlacing = true
-      Task { [weak self] in
-        self?.isPlacing = false
-        self?.placeHeadings()
-      }
-    }
+    headingsChanged()
     checkSoon()
+  }
+
+  @objc private func rowsChanged() {
+    headingsChanged()
+    checkSoon()
+  }
+
+  /// On the next turn, when the list has laid out its rows.
+  func headingsChanged() {
+    guard !isPlacing else { return }
+    isPlacing = true
+    Task { [weak self] in
+      self?.isPlacing = false
+      self?.placeHeadings()
+    }
   }
 
   /// Draws each pinned heading at the top or in its own place, whichever is lower, and never over

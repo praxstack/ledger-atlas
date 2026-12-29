@@ -88,6 +88,7 @@ import Testing
   index += try await captureKeyStates(into: output, snapshots: snapshots)
   try await captureExchangeRates(into: output)
   try await captureClosedLedgers(into: output)
+  try await captureHeadingsPushed(into: output)
 
   // Sheets: opened in the real app window the way a person opens them, then the sheet
   // window itself is captured. Sheets opened from a menu go last.
@@ -359,6 +360,35 @@ private func captureClosedLedgers(into output: URL) async throws {
         minimumBytes: isSmall ? 10_000 : 20_000, moreColoursThan: isSmall ? 3 : 8)
       try capture.png.write(
         to: output.appendingPathComponent("look-\(screen.name)-\(appearance.rawValue).png"))
+    }
+  }
+}
+
+/// The next day's heading on its way to the top, 20, 12 and 4 points below it, only for looking
+/// at: it pushes the pinned one out under the month's figures.
+@MainActor
+private func captureHeadingsPushed(into output: URL) async throws {
+  captureLog("headings pushed out")
+  let root = try await MountedRoot(
+    showing: .ledger, size: captureSize, appWindow: true, readsInProcess: true)
+  defer { root.close() }
+  let list = try #require(mainTable(in: root.window))
+  let scroll = try #require(list.enclosingScrollView)
+  let clip = scroll.contentView
+  let heading = try #require(
+    (0..<list.numberOfRows).filter { isHeading($0, in: list) }.dropFirst(2).first)
+  for gap in [20, 12, 4] {
+    let target = list.rect(ofRow: heading).minY - CGFloat(gap) - scroll.contentInsets.top
+    clip.scroll(to: NSPoint(x: clip.bounds.minX, y: target))
+    scroll.reflectScrolledClipView(clip)
+    try await Task.sleep(for: .milliseconds(600))
+    for appearance in CaptureAppearance.allCases {
+      root.window.appearance = NSAppearance(named: appearance.name)
+      pump(0.6)
+      let capture = try #require(windowPNG(root.window))
+      try capture.png.write(
+        to: output.appendingPathComponent(
+          "look-heading-\(gap)-points-\(appearance.rawValue).png"))
     }
   }
 }
