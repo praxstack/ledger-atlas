@@ -579,8 +579,8 @@ def scenario_space(old, new):
     own, before = make_large(old)
     own_was, size = digest(own), own.stat().st_size
     # The upgrade asks for four times the ledger's size. With less it is refused at once, unless
-    # macOS makes room meanwhile: then it starts, and may still run out part way. That was once
-    # reported without a reason, in about half of the tries, so there are several. The Mac itself
+    # macOS makes room meanwhile: then it starts, and may still run out part way. macOS says that
+    # as an I/O error in about half of the tries, so there are several. The Mac itself
     # needs what is left: with twice the size free, or with a disk that keeps running full,
     # GitHub lost its machine.
     for number in range(1, 5):
