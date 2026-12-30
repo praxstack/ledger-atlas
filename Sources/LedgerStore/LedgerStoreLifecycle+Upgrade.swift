@@ -63,8 +63,9 @@ extension LedgerStoreLifecycle {
           destination.parentDescriptor, temporary.leaf, destination.parentDescriptor,
           recoveryLeaf, UInt32(RENAME_EXCL)) == 0
       else {
-        if errno == EEXIST { throw Error.recoveryImageExists }
-        throw Error.publicationFailed
+        let code = errno
+        if code == EEXIST { throw Error.recoveryImageExists }
+        throw writeFailure(code, "name the recovery copy")
       }
       recoveryPublished = true
       do { try invoke(hook, .afterRecoveryRenameBeforeDirectorySync) } catch {
@@ -317,7 +318,20 @@ extension LedgerStoreLifecycle {
       try requireRecoveryStillSafe(
         recovery, source: source, leaf: recoveryLeaf,
         parentDescriptor: destination.parentDescriptor)
-      let expected = try migratedImage(from: source.descriptor, at: url)
+      let expected: MigratedImage
+      do {
+        try invoke(hook, .beforeReplacementReproduced)
+        expected = try migratedImage(from: source.descriptor, at: url)
+      } catch let error as Error where error == .insufficientSpace || error == .publicationFailed {
+        // The next opening would clear the upgraded copy, but only after making this copy, for
+        // which there is no room. This upgrade made the copy and knows it, so it is withdrawn now:
+        // first the record, then the file, which goes as soon as it doesn't count as published.
+        try requirePath(url, matches: source.identity)
+        try requireTemporaryFileStillSafe(replacement)
+        try removeUpgradeState(state, destination: destination, lease: lease)
+        replacementPublished = false
+        throw error
+      }
       guard try expected.digest() == replacement.lastAuthoredState.digest else {
         throw Error.pathChanged
       }

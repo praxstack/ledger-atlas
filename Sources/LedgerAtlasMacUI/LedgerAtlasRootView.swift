@@ -1993,12 +1993,14 @@ public struct LedgerAtlasRootView: View {
       return "A recovery copy from an earlier upgrade is in the way of this one. Nothing was changed. Choose Open Ledger and pick this ledger to clear the old copy."
     case .insufficientSpace where operation == .open:
       return "There isn't enough free space on this Mac to upgrade this ledger. For a short while the upgrade needs about four times the ledger's size, and 64 MB more. Free some space, then open it again. Nothing was changed."
+    case .publicationFailed where operation == .open:
+      return "This ledger was not opened, because a file could not be written while it was being upgraded. This can happen when the disk is nearly full. Check that there is enough free space on this Mac: for a short while the upgrade needs about four times the ledger's size, and 64 MB more. Then open the ledger again."
     case .upgradeNotAllowed:
       return "This ledger needs an upgrade before it can open, and you hadn't been asked about it yet. It was not upgraded. Choose Open Ledger and pick it again."
     case .storageFull, .insufficientSpace:
       return "The disk is full. Free some space on this Mac. \(retry)"
     case .ioFailure:
-      return "The disk could not be read or written. Check that it is still connected. \(retry)"
+      return "The disk could not be read or written. Check that it is still connected and has free space. \(retry)"
     default:
       return operation == .create
         ? "Ledger could not be created. \(retry)" : "Ledger could not be opened. \(retry)"

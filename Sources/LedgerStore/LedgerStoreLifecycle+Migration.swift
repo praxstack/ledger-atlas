@@ -179,6 +179,9 @@ extension LedgerStoreLifecycle {
     // Packing the finished copy writes it out once more.
     let packs = path.contains(where: \.freesPages)
     try requireMigrationSpace(of: descriptor, copies: packs ? 2 : 1, onVolumeOf: lock)
+    #if DEBUG
+      if scratchIsRefused?() == true { throw Error.insufficientSpace }
+    #endif
 
     var destination: OpaquePointer?
     guard
@@ -205,8 +208,7 @@ extension LedgerStoreLifecycle {
       guard step == SQLITE_DONE, finish == SQLITE_OK,
         execute(destination, "PRAGMA foreign_keys=ON"), execute(destination, "BEGIN IMMEDIATE")
       else {
-        throw step == SQLITE_FULL || sqlite3_errcode(destination) == SQLITE_FULL
-          ? Error.insufficientSpace : Error.invalidStore
+        throw scratchFailure(step == SQLITE_DONE ? sqlite3_extended_errcode(destination) : step)
       }
       // One transaction for every step, so the checks below see the finished migration only.
       do {
@@ -224,25 +226,24 @@ extension LedgerStoreLifecycle {
         }
         guard execute(destination, "COMMIT") else { throw Error.invalidStore }
       } catch {
-        let full = sqlite3_errcode(destination) == SQLITE_FULL
+        let code = sqlite3_extended_errcode(destination)
         _ = execute(destination, "ROLLBACK")
-        throw full ? Error.insufficientSpace : error
+        throw code & 0xff == SQLITE_FULL || code & 0xff == SQLITE_IOERR
+          ? scratchFailure(code) : error
       }
       if packs, !execute(destination, "VACUUM") {
-        throw sqlite3_errcode(destination) == SQLITE_FULL
-          ? Error.insufficientSpace : Error.invalidStore
+        throw scratchFailure(sqlite3_extended_errcode(destination))
       }
     }
 
     let image = Darwin.open(scratch, O_RDWR | O_CLOEXEC | O_NOFOLLOW)
     guard image >= 0 else { throw Error.invalidStore }
-    guard fchmod(image, mode_t(S_IRUSR | S_IWUSR)) == 0,
-      matchInMemoryHeader(image, source: descriptor)
-    else {
-      Darwin.close(image)
-      throw Error.invalidStore
-    }
     do {
+      guard fchmod(image, mode_t(S_IRUSR | S_IWUSR)) == 0,
+        matchInMemoryHeader(image, source: descriptor)
+      else { throw Error.invalidStore }
+      // The first sync of the scratch copy: only now does macOS say that it had no room for it.
+      guard fsync(image) == 0 else { throw writeFailure(errno, "sync the upgraded copy") }
       // The key an imported ledger's receipts were signed with is what proves them; without it the
       // finished copy of a sound ledger would be refused.
       try validate(
@@ -256,6 +257,9 @@ extension LedgerStoreLifecycle {
   }
 
   #if DEBUG
+    /// Tests only: while this says true, no scratch copy finds room, as on a disk that stays full.
+    @TaskLocal package static var scratchIsRefused: (@Sendable () -> Bool)?
+
     /// Tests only: true when the on-disk migration of the legacy ledger at `url` gives exactly
     /// the bytes the in-memory migration of builds before #180 gave.
     package static func migrationMatchesInMemoryForTesting(at url: URL) throws -> Bool {
@@ -329,7 +333,7 @@ extension LedgerStoreLifecycle {
     for range in [24..<28, 92..<100] {
       migrated.replaceSubrange(range, with: original[range])
     }
-    return pwrite(image, migrated, 100, 0) == 100 && fsync(image) == 0
+    return pwrite(image, migrated, 100, 0) == 100
   }
 
   static func requireLegacyMigrationSupported(_ descriptor: Int32) throws {

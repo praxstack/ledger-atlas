@@ -87,6 +87,7 @@ public enum LedgerStoreLifecycle {
     case afterReplacementValidated
     case beforeUpgradeStatePublication
     case afterUpgradeStatePublished
+    case beforeReplacementReproduced
     case afterSwapBeforeJournalRetarget
     case afterSwapBeforeValidation
     case afterPublication
@@ -105,6 +106,7 @@ public enum LedgerStoreLifecycle {
       .afterRecoveryPublished, .beforeRecoveryDescriptorDup, .afterReplacementCreated,
       .afterReplacementMigrated,
       .afterReplacementValidated, .beforeUpgradeStatePublication, .afterUpgradeStatePublished,
+      .beforeReplacementReproduced,
       .afterPublication,
       .afterSwapBeforeValidation, .afterPublishedStoreOpened, .beforeDisplacedTruncate,
     ]
@@ -334,12 +336,12 @@ public enum LedgerStoreLifecycle {
           let count = buffer.withUnsafeBytes {
             Darwin.write(destination, $0.baseAddress!.advanced(by: written), amount - written)
           }
-          guard count > 0 else { throw Error.publicationFailed }
+          guard count > 0 else { throw writeFailure(errno, "write a new ledger") }
           written += count
         }
         offset += off_t(amount)
       }
-      guard fsync(destination) == 0 else { throw Error.publicationFailed }
+      guard fsync(destination) == 0 else { throw writeFailure(errno, "sync a new ledger") }
       try requireTemporaryFileStillSafe(temporary)
       destinationIdentity = try identity(of: destination)
       guard safeFile(destinationIdentity), destinationIdentity.st_size == sourceIdentity.st_size,
@@ -470,18 +472,20 @@ public enum LedgerStoreLifecycle {
       var upgraded: Result
       do {
         upgraded = try upgrade(source, at: url, lease: lease, hook: hook)
-      } catch Error.insufficientSpace {
+      } catch let error as Error where error == .insufficientSpace || error == .publicationFailed {
+        // A record that couldn't be finished would keep the recovery copy until the next try.
+        try? clearUnpublishedUpgradeState(source, at: url, lease: lease, hook: nil)
         if !hadRecovery {
           removeUnneededRecovery(of: source, at: url, lease: lease, destination: destination)
         }
-        throw Error.insufficientSpace
+        throw error
       }
       upgraded.rolledBackInterruptedSave = repair == .rolledBackInterruptedSave
       return upgraded
     }
   }
 
-  /// Takes back the recovery copy of an upgrade that ran out of room, so that nothing was changed
+  /// Takes back the recovery copy of an upgrade that ran out of room or couldn't write, so that nothing was changed
   /// and the space is free again. Only while the ledger is still the untouched one that the copy
   /// was made of, byte for byte, and no upgrade under way needs it. Otherwise the copy stays.
   private static func removeUnneededRecovery(

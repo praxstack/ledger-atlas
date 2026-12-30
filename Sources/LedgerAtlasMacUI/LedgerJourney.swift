@@ -642,7 +642,7 @@ public final class LedgerJourney {
     case .storageFull:
       "\(message) The disk is full. Free some space, then try again."
     case .ioFailure:
-      "\(message) The disk could not be read or written. Check that it is still connected, then try again."
+      "\(message) The disk could not be read or written. Check that it is still connected and has free space, then try again."
     case .refundOverLimit:
       "\(message) That is more than is left to refund."
     case .refundedMoreThanCost:
@@ -1788,6 +1788,9 @@ public final class LedgerJourney {
     case .ioFailure:
       return failureMessage(
         for: LedgerStore.Error.ioFailure(code: 0), otherwise: "Nothing was merged.")
+    case .publicationFailed:
+      return
+        "A copy of this backup could not be written for the merge. Check that there is enough free space on this Mac, then try again. Nothing was changed."
     case .some:
       return
         "This backup is from an earlier version of Ledger Atlas, and a copy of it couldn't be upgraded for the merge. It may be damaged. Nothing was changed."

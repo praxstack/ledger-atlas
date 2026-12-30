@@ -203,7 +203,7 @@ func aBackupWithOtherPermissionsIsRead(mode: mode_t, older: Bool) async throws {
   let merge = LedgerJourney.mergeFailureMessage
   for error: any Error in [
     LedgerStoreLifecycle.Error.insufficientSpace, LedgerStoreLifecycle.Error.storageFull,
-    CocoaError(.fileWriteOutOfSpace),
+    LedgerStoreLifecycle.Error.publicationFailed, CocoaError(.fileWriteOutOfSpace),
   ] {
     #expect(merge(error).contains("enough free space"))
   }
