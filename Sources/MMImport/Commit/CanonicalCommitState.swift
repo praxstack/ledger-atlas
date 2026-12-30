@@ -31,6 +31,21 @@ struct OpenedCanonicalDatabase {
   let creationDescriptor: Int32?
 }
 
+/// Text that repeats, such as the ID of a row in each of its fields, kept once (#204).
+struct RepeatedText {
+  private var kept: [String: String] = [:]
+
+  /// The same text as `value`, byte for byte. Swift calls the two ways to write "é" equal, but a
+  /// source's names are kept as they were written, so another spelling isn't replaced.
+  mutating func shared(_ value: String) -> String {
+    guard let known = kept[value] else {
+      kept[value] = value
+      return value
+    }
+    return known.utf8.elementsEqual(value.utf8) ? known : value
+  }
+}
+
 struct StagingGraph {
   var tables: [String: StagedTableTarget] = [:]
   var records: [String: StagedRecordTarget] = [:]

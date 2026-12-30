@@ -33,6 +33,17 @@ private let tablesAddedAfterV11 = [
 
 @Suite("Atomic idempotent canonical commit")
 struct AtomicCanonicalCommitTests {
+  @Test("text kept once keeps the bytes of each spelling")
+  func repeatedTextKeepsItsBytes() {
+    var repeated = RepeatedText()
+    let composed = "caf\u{00E9}"
+    let decomposed = "cafe\u{0301}"
+    #expect(composed == decomposed)
+    for value in [composed, decomposed, composed, decomposed] {
+      #expect(Array(repeated.shared(value).utf8) == Array(value.utf8))
+    }
+  }
+
   @Test("first commit persists once and an identical retry is unchanged")
   func firstCommitAndRetry() throws {
     try withCommitDirectory { directory in

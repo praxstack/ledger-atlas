@@ -310,13 +310,7 @@ extension SQLiteCanonicalCommitter {
     else { throw CanonicalCommitError.unauthenticatedStaging }
 
     var graph = StagingGraph()
-    // Text that repeats, such as the ID of a row in each of its fields, is kept once.
-    var repeated: [String: String] = [:]
-    func shared(_ value: String) -> String {
-      if let kept = repeated[value] { return kept }
-      repeated[value] = value
-      return value
-    }
+    var repeated = RepeatedText()
     try readRows(
       database,
       sql: "SELECT table_id, table_name FROM staged_table ORDER BY table_id"
@@ -324,7 +318,7 @@ extension SQLiteCanonicalCommitter {
       guard let id = columnText(statement, 0), let name = columnText(statement, 1) else {
         throw CanonicalCommitError.unauthenticatedStaging
       }
-      graph.tables[shared(id)] = StagedTableTarget(name: name)
+      graph.tables[repeated.shared(id)] = StagedTableTarget(name: name)
     }
     try readRows(
       database,
@@ -333,8 +327,8 @@ extension SQLiteCanonicalCommitter {
       guard let id = columnText(statement, 0), let tableID = columnText(statement, 1),
         let recordKey = columnText(statement, 2)
       else { throw CanonicalCommitError.unauthenticatedStaging }
-      graph.records[shared(id)] = StagedRecordTarget(
-        tableID: shared(tableID), recordKey: recordKey)
+      graph.records[repeated.shared(id)] = StagedRecordTarget(
+        tableID: repeated.shared(tableID), recordKey: recordKey)
     }
     try readRows(
       database,
@@ -348,12 +342,12 @@ extension SQLiteCanonicalCommitter {
         sqlite3_column_type(statement, 7) == SQLITE_INTEGER
       else { throw CanonicalCommitError.unauthenticatedStaging }
       graph.fields[id] = StagedFieldTarget(
-        recordID: shared(recordID), ordinal: Int(sqlite3_column_int64(statement, 2)),
-        columnName: shared(columnName),
-        declaredType: columnOptionalText(statement, 4).map(shared),
+        recordID: repeated.shared(recordID), ordinal: Int(sqlite3_column_int64(statement, 2)),
+        columnName: repeated.shared(columnName),
+        declaredType: columnOptionalText(statement, 4).map { repeated.shared($0) },
         storageClass: storageClass, payload: payload,
         sidecarVersion: Int(sqlite3_column_int64(statement, 7)),
-        containerMember: columnOptionalText(statement, 8).map(shared))
+        containerMember: columnOptionalText(statement, 8).map { repeated.shared($0) })
     }
     guard
       graph.tables.allSatisfy({ tableID, table in
