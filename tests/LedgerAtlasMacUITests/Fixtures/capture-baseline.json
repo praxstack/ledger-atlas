@@ -46,7 +46,7 @@
   },
   "05-statistics.category_detail-annual.income.category-light.png" : {
     "lines" : 246,
-    "looks" : "9a1995bc30214182",
+    "looks" : "9a1995bc30216182",
     "text" : "b5c558a96f2ae267222e0083a9f344e2213ae86ac35c4f901dd688c1d2452b2f"
   },
   "06-statistics.category_detail-annual.income.capture_anomaly-dark.png" : {
@@ -56,7 +56,7 @@
   },
   "06-statistics.category_detail-annual.income.capture_anomaly-light.png" : {
     "lines" : 246,
-    "looks" : "9a1995bc30214182",
+    "looks" : "9a1995bc30216182",
     "text" : "b5c558a96f2ae267222e0083a9f344e2213ae86ac35c4f901dd688c1d2452b2f"
   },
   "07-statistics.category_detail-annual.expense.subcategory-dark.png" : {
@@ -66,7 +66,7 @@
   },
   "07-statistics.category_detail-annual.expense.subcategory-light.png" : {
     "lines" : 246,
-    "looks" : "9a1995bc30214182",
+    "looks" : "9a1995bc30216182",
     "text" : "b5c558a96f2ae267222e0083a9f344e2213ae86ac35c4f901dd688c1d2452b2f"
   },
   "08-statistics.total_balance-monthly.trend-dark.png" : {
@@ -231,33 +231,33 @@
   },
   "24-local_web_access.idle-passcode_off.service_stopped-dark.png" : {
     "lines" : 192,
-    "looks" : "82e46460d9d08080",
-    "text" : "54a2afa71b3aabbce47ff7e2321a62607ea83d827bfba550c757029ae5453f93"
+    "looks" : "82a464e0d9c09080",
+    "text" : "009050a50c7025a7a5e00d11182caaaeb014bf3df8de7e719c97862632015acd"
   },
   "24-local_web_access.idle-passcode_off.service_stopped-light.png" : {
     "lines" : 192,
-    "looks" : "9213929c20204182",
-    "text" : "54a2afa71b3aabbce47ff7e2321a62607ea83d827bfba550c757029ae5453f93"
+    "looks" : "b253921ca0a06182",
+    "text" : "009050a50c7025a7a5e00d11182caaaeb014bf3df8de7e719c97862632015acd"
   },
   "25-backup.hub-all_entries-dark.png" : {
     "lines" : 254,
-    "looks" : "8ae66660e1e6a0a0",
-    "text" : "7498b2c213a093dc0cc7776aed43cb7caa7f008172942223960a397574cb11a9"
+    "looks" : "8aa666e0e1e6a0a0",
+    "text" : "d224480eb6741142fdf9a463f26f369e09d22cb0db1ff19a28589bca3835f45b"
   },
   "25-backup.hub-all_entries-light.png" : {
     "lines" : 254,
-    "looks" : "9230b8981e305ea6",
-    "text" : "7498b2c213a093dc0cc7776aed43cb7caa7f008172942223960a397574cb11a9"
+    "looks" : "9250b8b81eb05ea6",
+    "text" : "d224480eb6741142fdf9a463f26f369e09d22cb0db1ff19a28589bca3835f45b"
   },
   "key-balance-receipt-dark.png" : {
     "lines" : 111,
-    "looks" : "86e36c6cece0a4b0",
-    "text" : "dbe0e9b6fa7d17f450b731286d4e8978375e2269ee2871be348bacaca5084b2e"
+    "looks" : "86e36ceccce0a4b0",
+    "text" : "f50b5e7370df3d4cddff13fba3b016be21ee3fb4df689ad2cf9299d37801a2d4"
   },
   "key-balance-receipt-light.png" : {
     "lines" : 111,
-    "looks" : "921ca2b2329e58ce",
-    "text" : "dbe0e9b6fa7d17f450b731286d4e8978375e2269ee2871be348bacaca5084b2e"
+    "looks" : "921ca2b232be588e",
+    "text" : "f50b5e7370df3d4cddff13fba3b016be21ee3fb4df689ad2cf9299d37801a2d4"
   },
   "key-bulk-confirm-dark.png" : {
     "lines" : 7,
