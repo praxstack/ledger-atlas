@@ -79,18 +79,29 @@ public struct StagingReconciler: Sendable {
       Self.sameIdentity(descriptorBefore, pathAfter),
       Self.hasNoSQLiteCompanions(stagingDatabaseURL)
     else { throw ReconciliationError.invalidStagingDatabase }
-    let subjectCounts = Dictionary(grouping: subjects, by: \.key).mapValues(\.count)
-    let subjectKeys = Set(subjects.map(\.key))
-    let decisionGroups = Dictionary(grouping: decisions, by: DecisionKey.init)
-    let idsByKind = Dictionary(
-      grouping: subjects, by: \.kind
-    ).mapValues { Set($0.map(\.rawID)) }
+    // Counts and positions, not groups of copies: a real backup has hundreds of thousands (#204).
+    var subjectCounts: [SubjectKey: Int] = [:]
+    var idsByKind: [ReconciliationSubjectKind: Set<String>] = [:]
+    for subject in subjects {
+      subjectCounts[subject.key, default: 0] += 1
+      // Nothing belongs to a field.
+      if subject.kind != .field { idsByKind[subject.kind, default: []].insert(subject.rawID) }
+    }
+    var decisionGroups: [SubjectKey: (first: Int, count: Int)] = [:]
+    for (index, decision) in decisions.enumerated() {
+      let key = SubjectKey(kind: decision.kind, subjectID: decision.subjectID)
+      decisionGroups[key, default: (index, 0)].count += 1
+    }
     var occurrences: [SubjectKey: Int] = [:]
     var entries: [ReconciliationEntry] = []
+    entries.reserveCapacity(subjects.count)
 
     for subject in subjects {
-      let occurrence = occurrences[subject.key, default: 0]
-      occurrences[subject.key] = occurrence + 1
+      var occurrence = 0
+      if subjectCounts[subject.key, default: 0] > 1 {
+        occurrence = occurrences[subject.key, default: 0]
+        occurrences[subject.key] = occurrence + 1
+      }
       let dispositionReasonAndEvidence:
         (
           ReconciliationDisposition, ReconciliationReasonCode, String?
@@ -104,10 +115,10 @@ public struct StagingReconciler: Sendable {
       } else if !subject.countMatches {
         dispositionReasonAndEvidence = (.blocked, .countMismatch, nil)
       } else {
-        let matching = decisionGroups[DecisionKey(subject.key), default: []]
-        if matching.count > 1 {
+        let matching = decisionGroups[subject.key]
+        if let matching, matching.count > 1 {
           dispositionReasonAndEvidence = (.blocked, .duplicateDecision, nil)
-        } else if let decision = matching.first {
+        } else if let decision = matching.map({ decisions[$0.first] }) {
           if decision.reasonCode == .invalidReasonCode {
             dispositionReasonAndEvidence = (.blocked, .invalidReasonCode, nil)
           } else if decision.disposition == .blocked {
@@ -143,8 +154,8 @@ public struct StagingReconciler: Sendable {
           evidenceToken: dispositionReasonAndEvidence.2))
     }
 
-    for (key, groupedDecisions) in decisionGroups where !subjectKeys.contains(key.subjectKey) {
-      for occurrence in groupedDecisions.indices {
+    for (key, group) in decisionGroups where subjectCounts[key] == nil {
+      for occurrence in 0..<group.count {
         entries.append(
           ReconciliationEntry(
             kind: key.kind,
@@ -615,23 +626,6 @@ private struct RawSubject: Sendable {
 private struct SubjectKey: Hashable, Sendable {
   let kind: ReconciliationSubjectKind
   let subjectID: String
-}
-
-private struct DecisionKey: Hashable, Sendable {
-  let kind: ReconciliationSubjectKind
-  let subjectID: String
-
-  init(_ decision: ReconciliationDecision) {
-    kind = decision.kind
-    subjectID = decision.subjectID
-  }
-
-  init(_ subjectKey: SubjectKey) {
-    kind = subjectKey.kind
-    subjectID = subjectKey.subjectID
-  }
-
-  var subjectKey: SubjectKey { SubjectKey(kind: kind, subjectID: subjectID) }
 }
 
 extension ReconciliationSubjectKind {

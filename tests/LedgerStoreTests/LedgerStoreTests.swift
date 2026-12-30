@@ -993,6 +993,40 @@ private func makeStoreWithAccountForRevisionTests() throws
   }
 }
 
+/// By POSIX rules, closing any descriptor of a file drops every lock the process holds on it. The
+/// app opens and closes its ledger to check it, also during a save. SQLite on macOS keeps its locks
+/// through that, so no other program can write in between (#205).
+@Test func closingAnotherDescriptorKeepsTheWritersLock() throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let fixture = try makeFileBackedMutationFixture(in: directory)
+  func anotherProgramCanWrite() throws -> Bool {
+    let writer = Process()
+    writer.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+    writer.arguments = [fixture.url.path, "PRAGMA busy_timeout=0; BEGIN IMMEDIATE; ROLLBACK;"]
+    writer.standardOutput = FileHandle.nullDevice
+    writer.standardError = FileHandle.nullDevice
+    try writer.run()
+    writer.waitUntilExit()
+    return writer.terminationStatus == 0
+  }
+  #expect(try anotherProgramCanWrite())
+  let store = try LedgerStore.openForMutation(at: fixture.url)
+  _ = try store.performAtomically { _ throws in
+    #expect(try anotherProgramCanWrite() == false)
+    for access in [O_RDONLY, O_RDWR] {
+      let descriptor = Darwin.open(fixture.url.path, access | O_CLOEXEC | O_NOFOLLOW)
+      #expect(descriptor >= 0)
+      #expect(Darwin.close(descriptor) == 0)
+      #expect(try anotherProgramCanWrite() == false)
+    }
+    #expect(LedgerStoreLifecycle.sizeIfUpgradeNeeded(at: fixture.url) == nil)
+    #expect(try anotherProgramCanWrite() == false)
+  }
+  #expect(try anotherProgramCanWrite())
+}
+
 @Test func descriptorBoundWriterRecoversAHotRollbackJournal() throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

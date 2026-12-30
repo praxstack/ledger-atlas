@@ -218,8 +218,8 @@ func onlyTheAppMayConnectOut(_ file: String) throws {
     // Which step of an upgrade couldn't write: words fixed in the code (`StaticString` takes no
     // others) and the system's or SQLite's error number. The whole call is listed, so another
     // value in it, or another call in that file, fails.
-    #"LedgerStoreLifecycle.swift: log.error("could not \(String(describing: step), privacy: .public): error \(code)")"#,
-    #"LedgerStoreLifecycle.swift: log.error("could not write the upgraded copy: SQLite error \(code)")"#,
+    #"LedgerStoreLifecycle+Files.swift: log.error("could not \(String(describing: step), privacy: .public): error \(code)")"#,
+    #"LedgerStoreLifecycle+Files.swift: log.error("could not write the upgraded copy: SQLite error \(code)")"#,
   ]
   var offenders: [String] = []
   for (file, lines) in try shippedSources() {
