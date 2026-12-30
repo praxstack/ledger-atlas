@@ -136,15 +136,20 @@ struct LedgerSidebar: View {
       }
       .listStyle(.sidebar)
       // A screen opened from the menu, or by a link, can have its row below the fold, in a
-      // folder that opens with it.
-      .onChange(of: selection, initial: true) { _, destination in
-        Task {
-          // The folder's rows join the list a moment after it opens.
-          try? await Task.sleep(for: .milliseconds(100))
-          proxy.scrollTo(destination.id)
-        }
+      // folder that opens with it. The accounts come once the ledger is open, and push down the
+      // row of a screen the app starts on.
+      .task(id: Shown(destination: selection, hasAccounts: !accounts.isEmpty)) {
+        // The folder's rows join the list a moment after it opens.
+        guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
+        proxy.scrollTo(selection.id)
       }
     }
+  }
+
+  /// What decides where the row of the screen on show is in the list.
+  private struct Shown: Hashable {
+    let destination: AppDestination
+    let hasAccounts: Bool
   }
 
   private func select(_ destination: AppDestination) {

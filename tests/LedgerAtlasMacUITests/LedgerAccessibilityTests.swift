@@ -517,6 +517,24 @@ private let screensWithDemoLists: Set<AppDestination> = [
   #expect(after != before, "Down arrow left the sidebar on row \(before)")
 }
 
+/// The accounts join the sidebar when the ledger has opened, above the row of the screen the app
+/// starts on. That row still ends up in view, however long the ledger took to open.
+@MainActor
+@Test func theSidebarShowsTheRowOfTheScreenTheAppStartsOn() async throws {
+  let mounted = try await MountedRoot(
+    showing: .backupRestore, size: NSSize(width: 1000, height: 700), appWindow: true)
+  defer { mounted.close() }
+  try await Task.sleep(for: .milliseconds(400))
+  let sidebar = try #require(mounted.sidebarList(), "no sidebar list in the window")
+  let row = sidebar.rect(ofRow: sidebar.selectedRow)
+  #expect(!row.isEmpty, "no row is chosen")
+  // The list has to be longer than its place, or there is nothing to show here.
+  #expect(sidebar.bounds.height > sidebar.visibleRect.height)
+  #expect(
+    sidebar.visibleRect.insetBy(dx: 0, dy: -1).contains(row),
+    "the chosen row is at \(row), the sidebar shows \(sidebar.visibleRect)")
+}
+
 /// The window is never shorter than what it shows: in a small window, with and without a
 /// ledger (the import card makes the sidebar tallest without one), nothing slides out of the
 /// window's top or foot. A CI recording showed the welcome screen's first rows under the toolbar.
