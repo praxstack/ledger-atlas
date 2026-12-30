@@ -19,6 +19,7 @@ import signal
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 from pathlib import Path
@@ -583,9 +584,14 @@ def scenario_space(old, new):
     # as an I/O error in about half of the tries, so there are several. The Mac itself
     # needs what is left: with twice the size free, or with a disk that keeps running full,
     # GitHub lost its machine.
+    # The last try starts with room to spare, and the disk fills up once the recovery copy is
+    # there, so that copy has to go again.
     refusals = 0
-    for number, tenths in enumerate((30, 35, 35, 35), start=1):
-        screen = refusal_with_little_space(new, leaving=size * tenths // 10)
+    tries = ((30, None), (35, None), (35, None), (60, 15))
+    for number, (tenths, later) in enumerate(tries, start=1):
+        screen = refusal_with_little_space(
+            new, leaving=size * tenths // 10, later=later and size * later // 10
+        )
         if screen is None:
             break
         refusals += 1
@@ -605,29 +611,38 @@ def scenario_space(old, new):
     leave()
 
 
-def refusal_with_little_space(new, leaving):
-    """What the app says when it can't upgrade, or None when it could."""
+def refusal_with_little_space(new, leaving, later=None):
+    """What the app says when it can't upgrade, or None when it could. With `later`, only that
+    much space is left from the moment a copy of the ledger appears."""
     launch(new)
     wait_for("Upgrade Ledger")
-    filler = fill_disk(leaving)
+    fillers = [fill_disk(leaving)]
     try:
         press("Upgrade Ledger")
         end = time.time() + 600
         while "Ledger unavailable" not in (screen := texts()):
             # Shows whether macOS made room meanwhile, and how far the upgrade came.
+            sizes = file_sizes(LEDGERS)
             say(
                 f"{shutil.disk_usage(HOME).free} bytes free; "
-                + ", ".join(f"{name[-24:]} {size}" for name, size in file_sizes(LEDGERS).items())
+                + ", ".join(f"{name[-24:]} {size}" for name, size in sizes.items())
             )
+            if later and any(name.endswith(".v10-recovery") for name in sizes):
+                say("the recovery copy is there")
+                fillers.append(fill_disk(later))
+                later = None
             if "Net worth" in screen:
                 say("there was enough space after all")
                 return None
             if time.time() > end:
                 raise Failed(f"the app did not refuse\n{screen}")
-            time.sleep(3)
+            time.sleep(1 if later else 3)
+        if later:
+            raise Failed("it was refused before the recovery copy was there")
         say(f"refused with {shutil.disk_usage(HOME).free} bytes free")
     finally:
-        shutil.rmtree(filler)
+        for filler in fillers:
+            shutil.rmtree(filler)
     said = [line.split("\t")[1] for line in screen.splitlines() if line.startswith("AXStaticText")]
     say("with too little space the app says: " + " / ".join(said)[:700])
     return screen
@@ -706,8 +721,7 @@ def stop_when(moment, reached, own, own_was):
 def fill_disk(leaving):
     """Takes the disk's free space but `leaving` bytes, without writing them (F_PREALLOCATE). The
     space macOS calls free isn't always there in one piece, so it asks for less when refused."""
-    filler = HOME / "upgrade-walk/filler"
-    filler.mkdir()
+    filler = Path(tempfile.mkdtemp(prefix="filler-", dir=HOME / "upgrade-walk"))
     take = 16 << 30
     for number in range(400):
         free = shutil.disk_usage(HOME).free
