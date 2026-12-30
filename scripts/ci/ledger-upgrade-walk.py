@@ -722,21 +722,25 @@ def fill_disk(leaving):
     """Takes the disk's free space but `leaving` bytes, without writing them (F_PREALLOCATE). The
     space macOS calls free isn't always there in one piece, so it asks for less when refused."""
     filler = Path(tempfile.mkdtemp(prefix="filler-", dir=HOME / "upgrade-walk"))
-    take = 16 << 30
-    for number in range(400):
-        free = shutil.disk_usage(HOME).free
-        take = min(take, free - leaving)
-        if take < 32 << 20:
-            break
-        with open(filler / str(number), "wb") as file:
-            # fstore_t: F_ALLOCATEALL, F_PEOFPOSMODE, offset, length, bytes allocated.
-            store = struct.pack("@Iiqqq", 4, 3, 0, take, 0)
-            try:
-                fcntl.fcntl(file.fileno(), 42, store)
-                file.truncate(take)
-            except OSError:
-                take //= 2
-        time.sleep(0.3)  # until macOS counts it
+    try:
+        take = 16 << 30
+        for number in range(400):
+            free = shutil.disk_usage(HOME).free
+            take = min(take, free - leaving)
+            if take < 32 << 20:
+                break
+            with open(filler / str(number), "wb") as file:
+                # fstore_t: F_ALLOCATEALL, F_PEOFPOSMODE, offset, length, bytes allocated.
+                store = struct.pack("@Iiqqq", 4, 3, 0, take, 0)
+                try:
+                    fcntl.fcntl(file.fileno(), 42, store)
+                    file.truncate(take)
+                except OSError:
+                    take //= 2
+            time.sleep(0.3)  # until macOS counts it
+    except BaseException:
+        shutil.rmtree(filler)  # the caller doesn't know it yet
+        raise
     say(f"free space is now {shutil.disk_usage(HOME).free} bytes")
     return filler
 

@@ -2364,6 +2364,38 @@ private func simulateSaveCutOffByACrash(at url: URL) throws -> Int {
   }
 }
 
+#if DEBUG
+/// The room can run out at the last step and stay gone. Taking the copies back must then not need
+/// any room either.
+@Test func anUpgradeTakesItsCopiesBackWhileTheDiskStaysFull() throws {
+  final class Disk: @unchecked Sendable { var isFull = false }
+  try withLifecycleDirectory { directory in
+    let url = directory.appendingPathComponent("ledger.sqlite")
+    _ = try writeV10Ledger(to: url)
+    let bytes = try Data(contentsOf: url)
+    let disk = Disk()
+    LedgerStoreLifecycle.$scratchIsRefused.withValue({ disk.isFull }) {
+      #expect(throws: LedgerStoreLifecycle.Error.insufficientSpace) {
+        try LedgerStoreLifecycle.open(at: url) {
+          if $0 == .beforeReplacementReproduced { disk.isFull = true }
+        }
+      }
+    }
+    #expect(disk.isFull)
+    #expect(try Data(contentsOf: url) == bytes)
+    #expect(
+      !FileManager.default.fileExists(
+        atPath: LedgerStoreLifecycle.recoveryImageURL(for: url).path))
+    for name in try FileManager.default.contentsOfDirectory(atPath: directory.path)
+    where name != url.lastPathComponent && !name.hasSuffix(".lifecycle-lock") {
+      let left = directory.appendingPathComponent(name)
+      #expect(try Data(contentsOf: left).isEmpty, "\(name) was left behind")
+    }
+    #expect(try LedgerStoreLifecycle.open(at: url).disposition == .upgraded)
+  }
+}
+#endif
+
 @Test func scratchMigrationsAKilledUpgradeLeftBehindAreSwept() throws {
   try withLifecycleDirectory { root in
     let fileManager = FileManager.default

@@ -481,7 +481,7 @@ public enum LedgerStoreLifecycle {
       do {
         upgraded = try upgrade(source, at: url, lease: lease, hook: hook)
       } catch let error as Error where error == .insufficientSpace || error == .publicationFailed {
-        // Once the upgraded copy is ready, a record says so, and both would stay until the next try.
+        // A record that couldn't be finished would keep the recovery copy until the next try.
         try? clearUnpublishedUpgradeState(source, at: url, lease: lease, hook: nil)
         if !hadRecovery {
           removeUnneededRecovery(of: source, at: url, lease: lease, destination: destination)
@@ -837,8 +837,20 @@ public enum LedgerStoreLifecycle {
       try requireRecoveryStillSafe(
         recovery, source: source, leaf: recoveryLeaf,
         parentDescriptor: destination.parentDescriptor)
-      try invoke(hook, .beforeReplacementReproduced)
-      let expected = try migratedImage(from: source.descriptor, at: url)
+      let expected: MigratedImage
+      do {
+        try invoke(hook, .beforeReplacementReproduced)
+        expected = try migratedImage(from: source.descriptor, at: url)
+      } catch let error as Error where error == .insufficientSpace || error == .publicationFailed {
+        // The next opening would clear the upgraded copy, but only after making this copy, for
+        // which there is no room. This upgrade made the copy and knows it, so it is withdrawn now:
+        // first the record, then the file, which goes as soon as it doesn't count as published.
+        try requirePath(url, matches: source.identity)
+        try requireTemporaryFileStillSafe(replacement)
+        try removeUpgradeState(state, destination: destination, lease: lease)
+        replacementPublished = false
+        throw error
+      }
       guard try expected.digest() == replacement.lastAuthoredState.digest else {
         throw Error.pathChanged
       }
@@ -2137,6 +2149,9 @@ public enum LedgerStoreLifecycle {
     // Packing the finished copy writes it out once more.
     let packs = path.contains(where: \.freesPages)
     try requireMigrationSpace(of: descriptor, copies: packs ? 2 : 1, onVolumeOf: lock)
+    #if DEBUG
+      if scratchIsRefused?() == true { throw Error.insufficientSpace }
+    #endif
 
     var destination: OpaquePointer?
     guard
@@ -2212,6 +2227,9 @@ public enum LedgerStoreLifecycle {
   }
 
   #if DEBUG
+    /// Tests only: while this says true, no scratch copy finds room, as on a disk that stays full.
+    @TaskLocal package static var scratchIsRefused: (@Sendable () -> Bool)?
+
     /// Tests only: true when the on-disk migration of the legacy ledger at `url` gives exactly
     /// the bytes the in-memory migration of builds before #180 gave.
     package static func migrationMatchesInMemoryForTesting(at url: URL) throws -> Bool {
