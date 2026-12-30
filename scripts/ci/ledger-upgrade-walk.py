@@ -19,6 +19,7 @@ import signal
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 from pathlib import Path
@@ -58,14 +59,18 @@ def say(text):
 
 def say_app_log():
     """What the app wrote to the Mac's log: the reason a ledger didn't open, by its own name."""
-    shown = subprocess.run(
-        ["log", "show", "--last", "1h", "--style", "compact"]
-        + ["--predicate", 'subsystem == "com.praxstack.ledgeratlas"'],
-        capture_output=True,
-        text=True,
-        timeout=300,
-        check=False,
-    )
+    try:
+        shown = subprocess.run(
+            ["log", "show", "--last", "1h", "--style", "compact"]
+            + ["--predicate", 'subsystem == "com.praxstack.ledgeratlas"'],
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        say("app log: the Mac took too long to show it")
+        return
     for line in shown.stdout.splitlines()[1:]:
         say(f"app log: {line}")
 
@@ -574,45 +579,73 @@ def scenario_space(old, new):
     """A large ledger and too little free space for its upgrade. Then there is enough again."""
     own, before = make_large(old)
     own_was, size = digest(own), own.stat().st_size
-    launch(new)
-    wait_for("Upgrade Ledger")
-    # The upgrade asks for four times the ledger's size. The Mac itself needs what is left: with
-    # twice the size free, GitHub lost its machine.
-    filler = fill_disk(leaving=size * 7 // 2)
-    try:
-        check("there is too little space", shutil.disk_usage(HOME).free < size * 4)
-        for place in (LEDGERS, CONTAINER / "tmp"):
-            say(f"{place.name} is on device {place.stat().st_dev}")
+    # The upgrade asks for four times the ledger's size. With less it is refused at once, unless
+    # macOS makes room meanwhile: then it starts, and may still run out part way. macOS says that
+    # as an I/O error in about half of the tries, so there are several. The Mac itself
+    # needs what is left: with twice the size free, or with a disk that keeps running full,
+    # GitHub lost its machine.
+    # The last try starts with room to spare, and the disk fills up once the recovery copy is
+    # there, so that copy has to go again.
+    refusals = 0
+    tries = ((30, None), (35, None), (35, None), (60, 15))
+    for number, (tenths, later) in enumerate(tries, start=1):
+        screen = refusal_with_little_space(
+            new, leaving=size * tenths // 10, later=later and size * later // 10
+        )
+        if screen is None:
+            break
+        refusals += 1
+        picture(f"too-little-space-{number}")
+        check("it names the missing space", "enough free space" in screen)
+        check("the ledger is as it was", digest(own) == own_was)
+        left = {name: size for name, size in file_sizes(LEDGERS).items() if size > 1 << 20}
+        check(f"no other copy is left behind ({left})", list(left) == [own.name])
+        leave()
+    check(f"the upgrade was refused at least once ({refusals} times)", refusals > 0)
+    if screen is not None:
+        launch(new)
+        wait_for("Upgrade Ledger")
         press("Upgrade Ledger")
-        end = time.time() + 300
-        while "Ledger unavailable" not in (screen := texts()):
-            # Shows whether macOS made room meanwhile, or the app's own check let it through.
-            say(
-                f"{shutil.disk_usage(HOME).free} bytes free; "
-                + ", ".join(f"{name[-24:]} {size}" for name, size in file_sizes(LEDGERS).items())
-            )
-            if time.time() > end:
-                raise Failed(f"the app did not refuse\n{screen}")
-            time.sleep(3)
-        say(f"refused with {shutil.disk_usage(HOME).free} bytes free")
-    finally:
-        shutil.rmtree(filler)
-    picture("too-little-space")
-    say(
-        "with too little space the app says: "
-        + " / ".join(
-            line.split("\t")[1] for line in screen.splitlines() if line.startswith("AXStaticText")
-        )[:700]
-    )
-    check("it names the missing space", "enough free space" in screen)
-    check("the ledger is as it was", digest(own) == own_was)
-    leave()
-    launch(new)
-    wait_for("Upgrade Ledger")
-    press("Upgrade Ledger")
-    wait_for("Net worth", seconds=900)
+        wait_for("Net worth", seconds=900)
     same("the ledger, upgraded with enough space", before, export("after"))
     leave()
+
+
+def refusal_with_little_space(new, leaving, later=None):
+    """What the app says when it can't upgrade, or None when it could. With `later`, only that
+    much space is left from the moment a copy of the ledger appears."""
+    launch(new)
+    wait_for("Upgrade Ledger")
+    fillers = [fill_disk(leaving)]
+    try:
+        press("Upgrade Ledger")
+        end = time.time() + 600
+        while "Ledger unavailable" not in (screen := texts()):
+            # Shows whether macOS made room meanwhile, and how far the upgrade came.
+            sizes = file_sizes(LEDGERS)
+            say(
+                f"{shutil.disk_usage(HOME).free} bytes free; "
+                + ", ".join(f"{name[-24:]} {size}" for name, size in sizes.items())
+            )
+            if later and any(name.endswith(".v10-recovery") for name in sizes):
+                say("the recovery copy is there")
+                fillers.append(fill_disk(later))
+                later = None
+            if "Net worth" in screen:
+                say("there was enough space after all")
+                return None
+            if time.time() > end:
+                raise Failed(f"the app did not refuse\n{screen}")
+            time.sleep(1 if later else 3)
+        if later:
+            raise Failed("it was refused before the recovery copy was there")
+        say(f"refused with {shutil.disk_usage(HOME).free} bytes free")
+    finally:
+        for filler in fillers:
+            shutil.rmtree(filler)
+    said = [line.split("\t")[1] for line in screen.splitlines() if line.startswith("AXStaticText")]
+    say("with too little space the app says: " + " / ".join(said)[:700])
+    return screen
 
 
 def scenario_stops(old, new):
@@ -688,23 +721,26 @@ def stop_when(moment, reached, own, own_was):
 def fill_disk(leaving):
     """Takes the disk's free space but `leaving` bytes, without writing them (F_PREALLOCATE). The
     space macOS calls free isn't always there in one piece, so it asks for less when refused."""
-    filler = HOME / "upgrade-walk/filler"
-    filler.mkdir()
-    take = 16 << 30
-    for number in range(400):
-        free = shutil.disk_usage(HOME).free
-        take = min(take, free - leaving)
-        if take < 32 << 20:
-            break
-        with open(filler / str(number), "wb") as file:
-            # fstore_t: F_ALLOCATEALL, F_PEOFPOSMODE, offset, length, bytes allocated.
-            store = struct.pack("@Iiqqq", 4, 3, 0, take, 0)
-            try:
-                fcntl.fcntl(file.fileno(), 42, store)
-                file.truncate(take)
-            except OSError:
-                take //= 2
-        time.sleep(0.3)  # until macOS counts it
+    filler = Path(tempfile.mkdtemp(prefix="filler-", dir=HOME / "upgrade-walk"))
+    try:
+        take = 16 << 30
+        for number in range(400):
+            free = shutil.disk_usage(HOME).free
+            take = min(take, free - leaving)
+            if take < 32 << 20:
+                break
+            with open(filler / str(number), "wb") as file:
+                # fstore_t: F_ALLOCATEALL, F_PEOFPOSMODE, offset, length, bytes allocated.
+                store = struct.pack("@Iiqqq", 4, 3, 0, take, 0)
+                try:
+                    fcntl.fcntl(file.fileno(), 42, store)
+                    file.truncate(take)
+                except OSError:
+                    take //= 2
+            time.sleep(0.3)  # until macOS counts it
+    except BaseException:
+        shutil.rmtree(filler)  # the caller doesn't know it yet
+        raise
     say(f"free space is now {shutil.disk_usage(HOME).free} bytes")
     return filler
 
@@ -765,8 +801,8 @@ def main():
     finally:
         subprocess.run(["pkill", "-x", APP], check=False)
         if LEDGERS.exists():
-            for name, size in file_sizes(LEDGERS).items():
-                say(f"{size:>10} {name}")
+            for file, size in file_sizes(LEDGERS).items():
+                say(f"{size:>10} {file}")
         say_app_log()
     say(f"{name}: passed")
 

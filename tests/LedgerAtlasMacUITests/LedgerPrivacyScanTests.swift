@@ -215,6 +215,11 @@ func onlyTheAppMayConnectOut(_ file: String) throws {
     // The widget status name is public; the error's description, which for a file error
     // carries the App Group container's path (with the user's name), is `privacy: .private`.
     "LedgerAtlasRootView.swift: LedgerWidgetAvailability.log.error(",
+    // Which step of an upgrade couldn't write: words fixed in the code (`StaticString` takes no
+    // others) and the system's or SQLite's error number. The whole call is listed, so another
+    // value in it, or another call in that file, fails.
+    #"LedgerStoreLifecycle.swift: log.error("could not \(String(describing: step), privacy: .public): error \(code)")"#,
+    #"LedgerStoreLifecycle.swift: log.error("could not write the upgraded copy: SQLite error \(code)")"#,
   ]
   var offenders: [String] = []
   for (file, lines) in try shippedSources() {

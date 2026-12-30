@@ -522,7 +522,8 @@ import Testing
       switch phase {
       case .afterRecoveryPublished, .beforeRecoveryDescriptorDup, .afterReplacementCreated,
         .afterReplacementMigrated,
-        .afterReplacementValidated, .beforeUpgradeStatePublication, .afterUpgradeStatePublished:
+        .afterReplacementValidated, .beforeUpgradeStatePublication, .afterUpgradeStatePublished,
+        .beforeReplacementReproduced:
         #expect(
           error == .publicationCompleted(phase: .recoveryPublished, recoveryImageExists: true),
           "phase: \(phase)")
@@ -2309,6 +2310,10 @@ private func simulateSaveCutOffByACrash(at url: URL) throws -> Int {
   try LedgerStoreLifecycle.requireMigrationSpace(ledgerBytes: gib, copies: 4, availableBytes: told)
   #expect(LedgerStoreLifecycle.writeFailure(ENOSPC) == .insufficientSpace)
   #expect(LedgerStoreLifecycle.writeFailure(EIO) == .publicationFailed)
+  // The scratch copy is SQLite's, and a disk that fails it is not a damaged ledger.
+  #expect(LedgerStoreLifecycle.scratchFailure(SQLITE_FULL) == .insufficientSpace)
+  #expect(LedgerStoreLifecycle.scratchFailure(SQLITE_IOERR | (4 << 8)) == .publicationFailed)
+  #expect(LedgerStoreLifecycle.scratchFailure(SQLITE_CORRUPT) == .invalidStore)
   #expect(
     LedgerStoreLifecycle.migrationCopiesOnLedgerVolume(
       recoveryExists: false, scratchSharesVolume: false) == 2)
@@ -2332,10 +2337,22 @@ private func simulateSaveCutOffByACrash(at url: URL) throws -> Int {
     }
     for phase in [
       LedgerStoreLifecycle.TestPhase.afterReplacementCreated, .afterReplacementMigrated,
+      .beforeReplacementReproduced,
     ] {
-      upgrade(failingAt: phase, with: LedgerStoreLifecycle.Error.insufficientSpace)
-      #expect(!FileManager.default.fileExists(atPath: recovery.path))
-      #expect(try Data(contentsOf: url) == bytes)
+      // macOS can call a disk without room an input/output error, which ends up as the second.
+      for reason in [LedgerStoreLifecycle.Error.insufficientSpace, .publicationFailed] {
+        #expect(throws: reason) {
+          try LedgerStoreLifecycle.open(at: url) { if $0 == phase { throw reason } }
+        }
+        #expect(!FileManager.default.fileExists(atPath: recovery.path))
+        #expect(try Data(contentsOf: url) == bytes)
+        // Neither the upgraded copy nor the record of it holds anything.
+        for name in try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        where name != url.lastPathComponent && !name.hasSuffix(".lifecycle-lock") {
+          let left = directory.appendingPathComponent(name)
+          #expect(try Data(contentsOf: left).isEmpty, "\(name) was left behind")
+        }
+      }
     }
     // Any other stop keeps the copy, and running out of room later doesn't take that one.
     upgrade(failingAt: .afterReplacementCreated, with: LedgerStoreLifecycle.Error.interrupted)
@@ -2346,6 +2363,38 @@ private func simulateSaveCutOffByACrash(at url: URL) throws -> Int {
     #expect(try LedgerStoreLifecycle.open(at: url).disposition == .upgraded)
   }
 }
+
+#if DEBUG
+/// The room can run out at the last step and stay gone. Taking the copies back must then not need
+/// any room either.
+@Test func anUpgradeTakesItsCopiesBackWhileTheDiskStaysFull() throws {
+  final class Disk: @unchecked Sendable { var isFull = false }
+  try withLifecycleDirectory { directory in
+    let url = directory.appendingPathComponent("ledger.sqlite")
+    _ = try writeV10Ledger(to: url)
+    let bytes = try Data(contentsOf: url)
+    let disk = Disk()
+    LedgerStoreLifecycle.$scratchIsRefused.withValue({ disk.isFull }) {
+      #expect(throws: LedgerStoreLifecycle.Error.insufficientSpace) {
+        try LedgerStoreLifecycle.open(at: url) {
+          if $0 == .beforeReplacementReproduced { disk.isFull = true }
+        }
+      }
+    }
+    #expect(disk.isFull)
+    #expect(try Data(contentsOf: url) == bytes)
+    #expect(
+      !FileManager.default.fileExists(
+        atPath: LedgerStoreLifecycle.recoveryImageURL(for: url).path))
+    for name in try FileManager.default.contentsOfDirectory(atPath: directory.path)
+    where name != url.lastPathComponent && !name.hasSuffix(".lifecycle-lock") {
+      let left = directory.appendingPathComponent(name)
+      #expect(try Data(contentsOf: left).isEmpty, "\(name) was left behind")
+    }
+    #expect(try LedgerStoreLifecycle.open(at: url).disposition == .upgraded)
+  }
+}
+#endif
 
 @Test func scratchMigrationsAKilledUpgradeLeftBehindAreSwept() throws {
   try withLifecycleDirectory { root in

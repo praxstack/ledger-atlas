@@ -4,8 +4,16 @@ import Foundation
 import LedgerAdapterSemantics
 import LedgerCore
 
+#if canImport(os)
+  import os
+#endif
+
 /// The only path-based boundary for creating, opening, and upgrading canonical ledgers.
 public enum LedgerStoreLifecycle {
+  #if canImport(os)
+    private static let log = Logger(subsystem: "com.praxstack.ledgeratlas", category: "ledger")
+  #endif
+
   /// Room an upgrade leaves free on the disk beyond the files it writes.
   private static let migrationSpaceMargin: UInt64 = 64 * 1024 * 1024
 
@@ -87,6 +95,7 @@ public enum LedgerStoreLifecycle {
     case afterReplacementValidated
     case beforeUpgradeStatePublication
     case afterUpgradeStatePublished
+    case beforeReplacementReproduced
     case afterSwapBeforeJournalRetarget
     case afterSwapBeforeValidation
     case afterPublication
@@ -105,6 +114,7 @@ public enum LedgerStoreLifecycle {
       .afterRecoveryPublished, .beforeRecoveryDescriptorDup, .afterReplacementCreated,
       .afterReplacementMigrated,
       .afterReplacementValidated, .beforeUpgradeStatePublication, .afterUpgradeStatePublished,
+      .beforeReplacementReproduced,
       .afterPublication,
       .afterSwapBeforeValidation, .afterPublishedStoreOpened, .beforeDisplacedTruncate,
     ]
@@ -334,12 +344,12 @@ public enum LedgerStoreLifecycle {
           let count = buffer.withUnsafeBytes {
             Darwin.write(destination, $0.baseAddress!.advanced(by: written), amount - written)
           }
-          guard count > 0 else { throw Error.publicationFailed }
+          guard count > 0 else { throw writeFailure(errno, "write a new ledger") }
           written += count
         }
         offset += off_t(amount)
       }
-      guard fsync(destination) == 0 else { throw Error.publicationFailed }
+      guard fsync(destination) == 0 else { throw writeFailure(errno, "sync a new ledger") }
       try requireTemporaryFileStillSafe(temporary)
       destinationIdentity = try identity(of: destination)
       guard safeFile(destinationIdentity), destinationIdentity.st_size == sourceIdentity.st_size,
@@ -470,18 +480,20 @@ public enum LedgerStoreLifecycle {
       var upgraded: Result
       do {
         upgraded = try upgrade(source, at: url, lease: lease, hook: hook)
-      } catch Error.insufficientSpace {
+      } catch let error as Error where error == .insufficientSpace || error == .publicationFailed {
+        // A record that couldn't be finished would keep the recovery copy until the next try.
+        try? clearUnpublishedUpgradeState(source, at: url, lease: lease, hook: nil)
         if !hadRecovery {
           removeUnneededRecovery(of: source, at: url, lease: lease, destination: destination)
         }
-        throw Error.insufficientSpace
+        throw error
       }
       upgraded.rolledBackInterruptedSave = repair == .rolledBackInterruptedSave
       return upgraded
     }
   }
 
-  /// Takes back the recovery copy of an upgrade that ran out of room, so that nothing was changed
+  /// Takes back the recovery copy of an upgrade that ran out of room or couldn't write, so that nothing was changed
   /// and the space is free again. Only while the ledger is still the untouched one that the copy
   /// was made of, byte for byte, and no upgrade under way needs it. Otherwise the copy stays.
   private static func removeUnneededRecovery(
@@ -570,8 +582,9 @@ public enum LedgerStoreLifecycle {
           destination.parentDescriptor, temporary.leaf, destination.parentDescriptor,
           recoveryLeaf, UInt32(RENAME_EXCL)) == 0
       else {
-        if errno == EEXIST { throw Error.recoveryImageExists }
-        throw Error.publicationFailed
+        let code = errno
+        if code == EEXIST { throw Error.recoveryImageExists }
+        throw writeFailure(code, "name the recovery copy")
       }
       recoveryPublished = true
       do { try invoke(hook, .afterRecoveryRenameBeforeDirectorySync) } catch {
@@ -824,7 +837,20 @@ public enum LedgerStoreLifecycle {
       try requireRecoveryStillSafe(
         recovery, source: source, leaf: recoveryLeaf,
         parentDescriptor: destination.parentDescriptor)
-      let expected = try migratedImage(from: source.descriptor, at: url)
+      let expected: MigratedImage
+      do {
+        try invoke(hook, .beforeReplacementReproduced)
+        expected = try migratedImage(from: source.descriptor, at: url)
+      } catch let error as Error where error == .insufficientSpace || error == .publicationFailed {
+        // The next opening would clear the upgraded copy, but only after making this copy, for
+        // which there is no room. This upgrade made the copy and knows it, so it is withdrawn now:
+        // first the record, then the file, which goes as soon as it doesn't count as published.
+        try requirePath(url, matches: source.identity)
+        try requireTemporaryFileStillSafe(replacement)
+        try removeUpgradeState(state, destination: destination, lease: lease)
+        replacementPublished = false
+        throw error
+      }
       guard try expected.digest() == replacement.lastAuthoredState.digest else {
         throw Error.pathChanged
       }
@@ -2123,6 +2149,9 @@ public enum LedgerStoreLifecycle {
     // Packing the finished copy writes it out once more.
     let packs = path.contains(where: \.freesPages)
     try requireMigrationSpace(of: descriptor, copies: packs ? 2 : 1, onVolumeOf: lock)
+    #if DEBUG
+      if scratchIsRefused?() == true { throw Error.insufficientSpace }
+    #endif
 
     var destination: OpaquePointer?
     guard
@@ -2149,8 +2178,7 @@ public enum LedgerStoreLifecycle {
       guard step == SQLITE_DONE, finish == SQLITE_OK,
         execute(destination, "PRAGMA foreign_keys=ON"), execute(destination, "BEGIN IMMEDIATE")
       else {
-        throw step == SQLITE_FULL || sqlite3_errcode(destination) == SQLITE_FULL
-          ? Error.insufficientSpace : Error.invalidStore
+        throw scratchFailure(step == SQLITE_DONE ? sqlite3_extended_errcode(destination) : step)
       }
       // One transaction for every step, so the checks below see the finished migration only.
       do {
@@ -2168,25 +2196,24 @@ public enum LedgerStoreLifecycle {
         }
         guard execute(destination, "COMMIT") else { throw Error.invalidStore }
       } catch {
-        let full = sqlite3_errcode(destination) == SQLITE_FULL
+        let code = sqlite3_extended_errcode(destination)
         _ = execute(destination, "ROLLBACK")
-        throw full ? Error.insufficientSpace : error
+        throw code & 0xff == SQLITE_FULL || code & 0xff == SQLITE_IOERR
+          ? scratchFailure(code) : error
       }
       if packs, !execute(destination, "VACUUM") {
-        throw sqlite3_errcode(destination) == SQLITE_FULL
-          ? Error.insufficientSpace : Error.invalidStore
+        throw scratchFailure(sqlite3_extended_errcode(destination))
       }
     }
 
     let image = Darwin.open(scratch, O_RDWR | O_CLOEXEC | O_NOFOLLOW)
     guard image >= 0 else { throw Error.invalidStore }
-    guard fchmod(image, mode_t(S_IRUSR | S_IWUSR)) == 0,
-      matchInMemoryHeader(image, source: descriptor)
-    else {
-      Darwin.close(image)
-      throw Error.invalidStore
-    }
     do {
+      guard fchmod(image, mode_t(S_IRUSR | S_IWUSR)) == 0,
+        matchInMemoryHeader(image, source: descriptor)
+      else { throw Error.invalidStore }
+      // The first sync of the scratch copy: only now does macOS say that it had no room for it.
+      guard fsync(image) == 0 else { throw writeFailure(errno, "sync the upgraded copy") }
       // The key an imported ledger's receipts were signed with is what proves them; without it the
       // finished copy of a sound ledger would be refused.
       try validate(
@@ -2200,6 +2227,9 @@ public enum LedgerStoreLifecycle {
   }
 
   #if DEBUG
+    /// Tests only: while this says true, no scratch copy finds room, as on a disk that stays full.
+    @TaskLocal package static var scratchIsRefused: (@Sendable () -> Bool)?
+
     /// Tests only: true when the on-disk migration of the legacy ledger at `url` gives exactly
     /// the bytes the in-memory migration of builds before #180 gave.
     package static func migrationMatchesInMemoryForTesting(at url: URL) throws -> Bool {
@@ -2273,7 +2303,7 @@ public enum LedgerStoreLifecycle {
     for range in [24..<28, 92..<100] {
       migrated.replaceSubrange(range, with: original[range])
     }
-    return pwrite(image, migrated, 100, 0) == 100 && fsync(image) == 0
+    return pwrite(image, migrated, 100, 0) == 100
   }
 
   private static func requireLegacyMigrationSupported(_ descriptor: Int32) throws {
@@ -2544,8 +2574,9 @@ public enum LedgerStoreLifecycle {
         parentDescriptor, leaf, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
         mode_t(S_IRUSR | S_IWUSR))
       guard descriptor >= 0, fchmod(descriptor, mode_t(S_IRUSR | S_IWUSR)) == 0 else {
+        let code = errno
         if descriptor >= 0 { Darwin.close(descriptor) }
-        throw Error.publicationFailed
+        throw writeFailure(code, "create a file")
       }
       do { lastAuthoredState = try authoredState(of: descriptor) } catch {
         Darwin.close(descriptor)
@@ -2564,7 +2595,7 @@ public enum LedgerStoreLifecycle {
     func beginCopy(from source: Int32) throws {
       releaseCopySource()
       let owned = dup(source)
-      guard owned >= 0 else { throw Error.publicationFailed }
+      guard owned >= 0 else { throw writeFailure(errno, "keep the source open") }
       do {
         expectedContent = .descriptor(owned, identity: try LedgerStoreLifecycle.identity(of: owned))
       } catch {
@@ -2974,7 +3005,9 @@ public enum LedgerStoreLifecycle {
     } catch let error as Error {
       if case .publicationCompleted = error { throw error }
       // The ledger is still as it was, and only this reason says what to do about it.
-      if phase == .recoveryPublished, error == .insufficientSpace { throw error }
+      if phase == .recoveryPublished, error == .insufficientSpace || error == .publicationFailed {
+        throw error
+      }
       throw Error.publicationCompleted(
         phase: phase, recoveryImageExists: recoveryImageExists())
     } catch {
@@ -3033,30 +3066,62 @@ public enum LedgerStoreLifecycle {
     try requireTemporaryFileStillSafe(temporary)
     guard ftruncate(temporary.descriptor, 0) == 0,
       lseek(temporary.descriptor, 0, SEEK_SET) == 0
-    else {
-      throw Error.publicationFailed
-    }
+    else { throw writeFailure(errno, "empty a file") }
     try data.withUnsafeBytes { bytes in
       guard let base = bytes.baseAddress else { throw Error.publicationFailed }
       var offset = 0
       while offset < bytes.count {
         let count = Darwin.write(
           temporary.descriptor, base.advanced(by: offset), bytes.count - offset)
-        guard count > 0 else { throw writeFailure(errno) }
+        guard count > 0 else { throw writeFailure(errno, "write a file") }
         offset += count
         temporary.recordAuthoredBytes(count)
       }
     }
-    guard fsync(temporary.descriptor) == 0, safeFile(try identity(of: temporary.descriptor)) else {
-      throw Error.publicationFailed
-    }
+    guard fsync(temporary.descriptor) == 0 else { throw writeFailure(errno, "sync a file") }
+    guard safeFile(try identity(of: temporary.descriptor)) else { throw Error.publicationFailed }
     try afterFsync?()
     try temporary.recordAuthoredState()
   }
 
+  /// Why the scratch copy couldn't be written. A disk that is full or refuses a write says
+  /// nothing about the ledger, so only what is left counts as a damaged ledger.
+  package static func scratchFailure(_ code: Int32) -> Error {
+    switch code & 0xff {
+    case SQLITE_FULL: return .insufficientSpace
+    case SQLITE_IOERR:
+      #if canImport(os)
+        log.error("could not write the upgraded copy: SQLite error \(code)")
+      #endif
+      return .publicationFailed
+    default: return .invalidStore
+    }
+  }
+
+  /// Sets aside `size` bytes for a file before they are written. Without this, macOS takes the
+  /// writes, finds no room for them when the file is synced, and calls that an input/output
+  /// error (EIO, seen with 3.8 GB said to be free), which doesn't tell a full disk from a broken
+  /// one. A disk that can't set space aside is written to as before.
+  private static func reserveSpace(_ size: off_t, for descriptor: Int32) throws {
+    #if os(macOS)
+      guard size > 0 else { return }
+      var store = fstore_t(
+        fst_flags: UInt32(F_ALLOCATEALL), fst_posmode: F_PEOFPOSMODE, fst_offset: 0,
+        fst_length: size, fst_bytesalloc: 0)
+      guard fcntl(descriptor, F_PREALLOCATE, &store) == -1 else { return }
+      let code = errno
+      if code == ENOSPC || code == EDQUOT { throw writeFailure(code, "set space aside") }
+    #endif
+  }
+
   /// A disk that filled up while a copy was written is said as such.
-  package static func writeFailure(_ code: Int32) -> Error {
-    code == ENOSPC || code == EDQUOT ? .insufficientSpace : .publicationFailed
+  /// The step and the system's error number go to the Mac's log, which is the only place that
+  /// keeps them. Neither names a file.
+  package static func writeFailure(_ code: Int32, _ step: StaticString = "write") -> Error {
+    #if canImport(os)
+      log.error("could not \(String(describing: step), privacy: .public): error \(code)")
+    #endif
+    return code == ENOSPC || code == EDQUOT ? .insufficientSpace : .publicationFailed
   }
 
   private static func copy(_ source: Int32, to temporary: TemporaryFile) throws {
@@ -3067,14 +3132,13 @@ public enum LedgerStoreLifecycle {
     try requireTemporaryFileStillSafe(temporary)
     guard ftruncate(temporary.descriptor, 0) == 0,
       lseek(temporary.descriptor, 0, SEEK_SET) == 0
-    else {
-      throw Error.publicationFailed
-    }
+    else { throw writeFailure(errno, "empty a file") }
+    try reserveSpace(try identity(of: source).st_size, for: temporary.descriptor)
     var offset: off_t = 0
     var buffer = [UInt8](repeating: 0, count: 64 * 1_024)
     while true {
       let count = pread(source, &buffer, buffer.count, offset)
-      guard count >= 0 else { throw Error.publicationFailed }
+      guard count >= 0 else { throw writeFailure(errno, "read the copied file") }
       if count == 0 { break }
       var written = 0
       while written < count {
@@ -3082,13 +3146,13 @@ public enum LedgerStoreLifecycle {
           Darwin.write(
             temporary.descriptor, $0.baseAddress!.advanced(by: written), count - written)
         }
-        guard result > 0 else { throw writeFailure(errno) }
+        guard result > 0 else { throw writeFailure(errno, "write a copy") }
         written += result
         temporary.recordAuthoredBytes(result)
       }
       offset += off_t(count)
     }
-    guard fsync(temporary.descriptor) == 0 else { throw writeFailure(errno) }
+    guard fsync(temporary.descriptor) == 0 else { throw writeFailure(errno, "sync a copy") }
     guard safeFile(try identity(of: temporary.descriptor)) else {
       throw Error.publicationFailed
     }
