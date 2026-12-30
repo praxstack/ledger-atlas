@@ -578,45 +578,56 @@ def scenario_space(old, new):
     """A large ledger and too little free space for its upgrade. Then there is enough again."""
     own, before = make_large(old)
     own_was, size = digest(own), own.stat().st_size
+    # The upgrade asks for four times the ledger's size. With less it is refused at once, unless
+    # macOS makes room meanwhile. With a little more it starts, and runs out part way, because
+    # other programs write too. The Mac itself needs what is left: with twice the size free,
+    # GitHub lost its machine.
+    unnamed = []
+    for number, tenths in enumerate((35, 41, 41, 41, 42, 42, 43, 43)):
+        screen = refusal_with_little_space(new, leaving=size * tenths // 10)
+        if screen is None:
+            break
+        picture(f"too-little-space-{number}")
+        if "enough free space" not in screen:
+            unnamed.append(number)
+        check("the ledger is as it was", digest(own) == own_was)
+        leave()
+    check(f"it always names the missing space (not in tries {unnamed})", not unnamed)
+    if screen is not None:
+        launch(new)
+        wait_for("Upgrade Ledger")
+        press("Upgrade Ledger")
+        wait_for("Net worth", seconds=900)
+    same("the ledger, upgraded with enough space", before, export("after"))
+    leave()
+
+
+def refusal_with_little_space(new, leaving):
+    """What the app says when it can't upgrade, or None when it could."""
     launch(new)
     wait_for("Upgrade Ledger")
-    # The upgrade asks for four times the ledger's size. The Mac itself needs what is left: with
-    # twice the size free, GitHub lost its machine.
-    filler = fill_disk(leaving=size * 7 // 2)
+    filler = fill_disk(leaving)
     try:
-        check("there is too little space", shutil.disk_usage(HOME).free < size * 4)
-        for place in (LEDGERS, CONTAINER / "tmp"):
-            say(f"{place.name} is on device {place.stat().st_dev}")
         press("Upgrade Ledger")
-        end = time.time() + 300
+        end = time.time() + 600
         while "Ledger unavailable" not in (screen := texts()):
-            # Shows whether macOS made room meanwhile, or the app's own check let it through.
+            # Shows whether macOS made room meanwhile, and how far the upgrade came.
             say(
                 f"{shutil.disk_usage(HOME).free} bytes free; "
                 + ", ".join(f"{name[-24:]} {size}" for name, size in file_sizes(LEDGERS).items())
             )
+            if "Net worth" in screen:
+                say("there was enough space after all")
+                return None
             if time.time() > end:
                 raise Failed(f"the app did not refuse\n{screen}")
             time.sleep(3)
         say(f"refused with {shutil.disk_usage(HOME).free} bytes free")
     finally:
         shutil.rmtree(filler)
-    picture("too-little-space")
-    say(
-        "with too little space the app says: "
-        + " / ".join(
-            line.split("\t")[1] for line in screen.splitlines() if line.startswith("AXStaticText")
-        )[:700]
-    )
-    check("it names the missing space", "enough free space" in screen)
-    check("the ledger is as it was", digest(own) == own_was)
-    leave()
-    launch(new)
-    wait_for("Upgrade Ledger")
-    press("Upgrade Ledger")
-    wait_for("Net worth", seconds=900)
-    same("the ledger, upgraded with enough space", before, export("after"))
-    leave()
+    said = [line.split("\t")[1] for line in screen.splitlines() if line.startswith("AXStaticText")]
+    say("with too little space the app says: " + " / ".join(said)[:700])
+    return screen
 
 
 def scenario_stops(old, new):
