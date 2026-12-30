@@ -4,8 +4,16 @@ import Foundation
 import LedgerAdapterSemantics
 import LedgerCore
 
+#if canImport(os)
+  import os
+#endif
+
 /// The only path-based boundary for creating, opening, and upgrading canonical ledgers.
 public enum LedgerStoreLifecycle {
+  #if canImport(os)
+    private static let log = Logger(subsystem: "com.praxstack.ledgeratlas", category: "ledger")
+  #endif
+
   /// Room an upgrade leaves free on the disk beyond the files it writes.
   private static let migrationSpaceMargin: UInt64 = 64 * 1024 * 1024
 
@@ -334,12 +342,12 @@ public enum LedgerStoreLifecycle {
           let count = buffer.withUnsafeBytes {
             Darwin.write(destination, $0.baseAddress!.advanced(by: written), amount - written)
           }
-          guard count > 0 else { throw Error.publicationFailed }
+          guard count > 0 else { throw writeFailure(errno, "write a new ledger") }
           written += count
         }
         offset += off_t(amount)
       }
-      guard fsync(destination) == 0 else { throw Error.publicationFailed }
+      guard fsync(destination) == 0 else { throw writeFailure(errno, "sync a new ledger") }
       try requireTemporaryFileStillSafe(temporary)
       destinationIdentity = try identity(of: destination)
       guard safeFile(destinationIdentity), destinationIdentity.st_size == sourceIdentity.st_size,
@@ -570,8 +578,9 @@ public enum LedgerStoreLifecycle {
           destination.parentDescriptor, temporary.leaf, destination.parentDescriptor,
           recoveryLeaf, UInt32(RENAME_EXCL)) == 0
       else {
-        if errno == EEXIST { throw Error.recoveryImageExists }
-        throw Error.publicationFailed
+        let code = errno
+        if code == EEXIST { throw Error.recoveryImageExists }
+        throw writeFailure(code, "name the recovery copy")
       }
       recoveryPublished = true
       do { try invoke(hook, .afterRecoveryRenameBeforeDirectorySync) } catch {
@@ -2544,8 +2553,9 @@ public enum LedgerStoreLifecycle {
         parentDescriptor, leaf, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
         mode_t(S_IRUSR | S_IWUSR))
       guard descriptor >= 0, fchmod(descriptor, mode_t(S_IRUSR | S_IWUSR)) == 0 else {
+        let code = errno
         if descriptor >= 0 { Darwin.close(descriptor) }
-        throw Error.publicationFailed
+        throw writeFailure(code, "create a file")
       }
       do { lastAuthoredState = try authoredState(of: descriptor) } catch {
         Darwin.close(descriptor)
@@ -2564,7 +2574,7 @@ public enum LedgerStoreLifecycle {
     func beginCopy(from source: Int32) throws {
       releaseCopySource()
       let owned = dup(source)
-      guard owned >= 0 else { throw Error.publicationFailed }
+      guard owned >= 0 else { throw writeFailure(errno, "keep the source open") }
       do {
         expectedContent = .descriptor(owned, identity: try LedgerStoreLifecycle.identity(of: owned))
       } catch {
@@ -3033,30 +3043,32 @@ public enum LedgerStoreLifecycle {
     try requireTemporaryFileStillSafe(temporary)
     guard ftruncate(temporary.descriptor, 0) == 0,
       lseek(temporary.descriptor, 0, SEEK_SET) == 0
-    else {
-      throw Error.publicationFailed
-    }
+    else { throw writeFailure(errno, "empty a file") }
     try data.withUnsafeBytes { bytes in
       guard let base = bytes.baseAddress else { throw Error.publicationFailed }
       var offset = 0
       while offset < bytes.count {
         let count = Darwin.write(
           temporary.descriptor, base.advanced(by: offset), bytes.count - offset)
-        guard count > 0 else { throw writeFailure(errno) }
+        guard count > 0 else { throw writeFailure(errno, "write a file") }
         offset += count
         temporary.recordAuthoredBytes(count)
       }
     }
-    guard fsync(temporary.descriptor) == 0, safeFile(try identity(of: temporary.descriptor)) else {
-      throw Error.publicationFailed
-    }
+    guard fsync(temporary.descriptor) == 0 else { throw writeFailure(errno, "sync a file") }
+    guard safeFile(try identity(of: temporary.descriptor)) else { throw Error.publicationFailed }
     try afterFsync?()
     try temporary.recordAuthoredState()
   }
 
   /// A disk that filled up while a copy was written is said as such.
-  package static func writeFailure(_ code: Int32) -> Error {
-    code == ENOSPC || code == EDQUOT ? .insufficientSpace : .publicationFailed
+  /// The step and the system's error number go to the Mac's log, which is the only place that
+  /// keeps them. Neither names a file.
+  package static func writeFailure(_ code: Int32, _ step: StaticString = "write") -> Error {
+    #if canImport(os)
+      log.error("could not \(String(describing: step), privacy: .public): error \(code)")
+    #endif
+    return code == ENOSPC || code == EDQUOT ? .insufficientSpace : .publicationFailed
   }
 
   private static func copy(_ source: Int32, to temporary: TemporaryFile) throws {
@@ -3067,14 +3079,12 @@ public enum LedgerStoreLifecycle {
     try requireTemporaryFileStillSafe(temporary)
     guard ftruncate(temporary.descriptor, 0) == 0,
       lseek(temporary.descriptor, 0, SEEK_SET) == 0
-    else {
-      throw Error.publicationFailed
-    }
+    else { throw writeFailure(errno, "empty a file") }
     var offset: off_t = 0
     var buffer = [UInt8](repeating: 0, count: 64 * 1_024)
     while true {
       let count = pread(source, &buffer, buffer.count, offset)
-      guard count >= 0 else { throw Error.publicationFailed }
+      guard count >= 0 else { throw writeFailure(errno, "read the copied file") }
       if count == 0 { break }
       var written = 0
       while written < count {
@@ -3082,13 +3092,13 @@ public enum LedgerStoreLifecycle {
           Darwin.write(
             temporary.descriptor, $0.baseAddress!.advanced(by: written), count - written)
         }
-        guard result > 0 else { throw writeFailure(errno) }
+        guard result > 0 else { throw writeFailure(errno, "write a copy") }
         written += result
         temporary.recordAuthoredBytes(result)
       }
       offset += off_t(count)
     }
-    guard fsync(temporary.descriptor) == 0 else { throw writeFailure(errno) }
+    guard fsync(temporary.descriptor) == 0 else { throw writeFailure(errno, "sync a copy") }
     guard safeFile(try identity(of: temporary.descriptor)) else {
       throw Error.publicationFailed
     }

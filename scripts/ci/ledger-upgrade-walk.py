@@ -58,14 +58,18 @@ def say(text):
 
 def say_app_log():
     """What the app wrote to the Mac's log: the reason a ledger didn't open, by its own name."""
-    shown = subprocess.run(
-        ["log", "show", "--last", "1h", "--style", "compact"]
-        + ["--predicate", 'subsystem == "com.praxstack.ledgeratlas"'],
-        capture_output=True,
-        text=True,
-        timeout=300,
-        check=False,
-    )
+    try:
+        shown = subprocess.run(
+            ["log", "show", "--last", "1h", "--style", "compact"]
+            + ["--predicate", 'subsystem == "com.praxstack.ledgeratlas"'],
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        say("app log: the Mac took too long to show it")
+        return
     for line in shown.stdout.splitlines()[1:]:
         say(f"app log: {line}")
 
@@ -765,8 +769,8 @@ def main():
     finally:
         subprocess.run(["pkill", "-x", APP], check=False)
         if LEDGERS.exists():
-            for name, size in file_sizes(LEDGERS).items():
-                say(f"{size:>10} {name}")
+            for file, size in file_sizes(LEDGERS).items():
+                say(f"{size:>10} {file}")
         say_app_log()
     say(f"{name}: passed")
 
