@@ -522,7 +522,8 @@ import Testing
       switch phase {
       case .afterRecoveryPublished, .beforeRecoveryDescriptorDup, .afterReplacementCreated,
         .afterReplacementMigrated,
-        .afterReplacementValidated, .beforeUpgradeStatePublication, .afterUpgradeStatePublished:
+        .afterReplacementValidated, .beforeUpgradeStatePublication, .afterUpgradeStatePublished,
+        .beforeReplacementReproduced:
         #expect(
           error == .publicationCompleted(phase: .recoveryPublished, recoveryImageExists: true),
           "phase: \(phase)")
@@ -2336,6 +2337,7 @@ private func simulateSaveCutOffByACrash(at url: URL) throws -> Int {
     }
     for phase in [
       LedgerStoreLifecycle.TestPhase.afterReplacementCreated, .afterReplacementMigrated,
+      .beforeReplacementReproduced,
     ] {
       // macOS can call a disk without room an input/output error, which ends up as the second.
       for reason in [LedgerStoreLifecycle.Error.insufficientSpace, .publicationFailed] {
@@ -2344,6 +2346,12 @@ private func simulateSaveCutOffByACrash(at url: URL) throws -> Int {
         }
         #expect(!FileManager.default.fileExists(atPath: recovery.path))
         #expect(try Data(contentsOf: url) == bytes)
+        // Neither the upgraded copy nor the record of it holds anything.
+        for name in try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        where name != url.lastPathComponent && !name.hasSuffix(".lifecycle-lock") {
+          let left = directory.appendingPathComponent(name)
+          #expect(try Data(contentsOf: left).isEmpty, "\(name) was left behind")
+        }
       }
     }
     // Any other stop keeps the copy, and running out of room later doesn't take that one.

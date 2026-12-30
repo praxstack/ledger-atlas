@@ -95,6 +95,7 @@ public enum LedgerStoreLifecycle {
     case afterReplacementValidated
     case beforeUpgradeStatePublication
     case afterUpgradeStatePublished
+    case beforeReplacementReproduced
     case afterSwapBeforeJournalRetarget
     case afterSwapBeforeValidation
     case afterPublication
@@ -113,6 +114,7 @@ public enum LedgerStoreLifecycle {
       .afterRecoveryPublished, .beforeRecoveryDescriptorDup, .afterReplacementCreated,
       .afterReplacementMigrated,
       .afterReplacementValidated, .beforeUpgradeStatePublication, .afterUpgradeStatePublished,
+      .beforeReplacementReproduced,
       .afterPublication,
       .afterSwapBeforeValidation, .afterPublishedStoreOpened, .beforeDisplacedTruncate,
     ]
@@ -479,6 +481,8 @@ public enum LedgerStoreLifecycle {
       do {
         upgraded = try upgrade(source, at: url, lease: lease, hook: hook)
       } catch let error as Error where error == .insufficientSpace || error == .publicationFailed {
+        // Once the upgraded copy is ready, a record says so, and both would stay until the next try.
+        try? clearUnpublishedUpgradeState(source, at: url, lease: lease, hook: nil)
         if !hadRecovery {
           removeUnneededRecovery(of: source, at: url, lease: lease, destination: destination)
         }
@@ -833,6 +837,7 @@ public enum LedgerStoreLifecycle {
       try requireRecoveryStillSafe(
         recovery, source: source, leaf: recoveryLeaf,
         parentDescriptor: destination.parentDescriptor)
+      try invoke(hook, .beforeReplacementReproduced)
       let expected = try migratedImage(from: source.descriptor, at: url)
       guard try expected.digest() == replacement.lastAuthoredState.digest else {
         throw Error.pathChanged

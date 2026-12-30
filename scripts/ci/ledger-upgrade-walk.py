@@ -583,14 +583,19 @@ def scenario_space(old, new):
     # as an I/O error in about half of the tries, so there are several. The Mac itself
     # needs what is left: with twice the size free, or with a disk that keeps running full,
     # GitHub lost its machine.
-    for number in range(1, 5):
-        screen = refusal_with_little_space(new, leaving=size * 35 // 10)
+    refusals = 0
+    for number, tenths in enumerate((30, 35, 35, 35), start=1):
+        screen = refusal_with_little_space(new, leaving=size * tenths // 10)
         if screen is None:
             break
+        refusals += 1
         picture(f"too-little-space-{number}")
         check("it names the missing space", "enough free space" in screen)
         check("the ledger is as it was", digest(own) == own_was)
+        left = {name: size for name, size in file_sizes(LEDGERS).items() if size > 1 << 20}
+        check(f"no other copy is left behind ({left})", list(left) == [own.name])
         leave()
+    check(f"the upgrade was refused at least once ({refusals} times)", refusals > 0)
     if screen is not None:
         launch(new)
         wait_for("Upgrade Ledger")
