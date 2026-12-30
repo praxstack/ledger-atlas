@@ -14,6 +14,10 @@ on:
         description: "Id of the Mac app (DMG) run to check. Empty: the newest one of main"
         required: false
         default: ""
+      scenario:
+        description: "One walk by its name, for example space. Empty: all of them"
+        required: false
+        default: ""
   pull_request:
     paths:
       - ".github/workflows/ledger-upgrade-walk.yml"
@@ -21,7 +25,7 @@ on:
       - "scripts/ci/window-reader.swift"
 
 concurrency:
-  group: ledger-upgrade-walk-${{ github.ref }}
+  group: ledger-upgrade-walk-${{ github.ref }}-${{ inputs.scenario }}
   cancel-in-progress: true
 
 permissions:
@@ -37,13 +41,18 @@ jobs:
       fail-fast: false
       max-parallel: 2   # GitHub drops Mac jobs that wait too long
       matrix:
-        include:
-          - {scenario: stops, from: v1.4.0}
-          - {scenario: space, from: v1.4.0}
-          - {scenario: files, from: v1.4.0}
-          - {scenario: copy, from: v1.4.0}
-          - {scenario: lock, from: v1.4.0}
-          - {scenario: direct, from: v1.2.2}
+        # One walk needs one Mac, and they are short.
+        include: >-
+          ${{ fromJSON(inputs.scenario
+          && format('[{{"scenario":"{0}","from":"{1}"}}]', inputs.scenario, inputs.scenario == 'direct' && 'v1.2.2' || 'v1.4.0')
+          || '[
+          {"scenario":"stops","from":"v1.4.0"},
+          {"scenario":"space","from":"v1.4.0"},
+          {"scenario":"files","from":"v1.4.0"},
+          {"scenario":"copy","from":"v1.4.0"},
+          {"scenario":"lock","from":"v1.4.0"},
+          {"scenario":"direct","from":"v1.2.2"}
+          ]') }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:

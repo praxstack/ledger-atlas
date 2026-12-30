@@ -56,6 +56,20 @@ def say(text):
         log.write(f"{line}\n")
 
 
+def say_app_log():
+    """What the app wrote to the Mac's log: the reason a ledger didn't open, by its own name."""
+    shown = subprocess.run(
+        ["log", "show", "--last", "1h", "--style", "compact"]
+        + ["--predicate", 'subsystem == "com.praxstack.ledgeratlas"'],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    for line in shown.stdout.splitlines()[1:]:
+        say(f"app log: {line}")
+
+
 def osascript(*lines):
     command = ["osascript"]
     for line in lines:
@@ -545,6 +559,17 @@ def make_large(old):
     return LEDGERS / ledger_files()[0], before
 
 
+def file_sizes(folder):
+    """What lies in the folder now. The app may remove a file while this looks."""
+    sizes = {}
+    for name in sorted(os.listdir(folder)):
+        try:
+            sizes[name] = os.stat(folder / name).st_size
+        except FileNotFoundError:
+            continue
+    return sizes
+
+
 def scenario_space(old, new):
     """A large ledger and too little free space for its upgrade. Then there is enough again."""
     own, before = make_large(old)
@@ -556,8 +581,20 @@ def scenario_space(old, new):
     filler = fill_disk(leaving=size * 7 // 2)
     try:
         check("there is too little space", shutil.disk_usage(HOME).free < size * 4)
+        for place in (LEDGERS, CONTAINER / "tmp"):
+            say(f"{place.name} is on device {place.stat().st_dev}")
         press("Upgrade Ledger")
-        screen = wait_for("Ledger unavailable", seconds=300)
+        end = time.time() + 300
+        while "Ledger unavailable" not in (screen := texts()):
+            # Shows whether macOS made room meanwhile, or the app's own check let it through.
+            say(
+                f"{shutil.disk_usage(HOME).free} bytes free; "
+                + ", ".join(f"{name[-24:]} {size}" for name, size in file_sizes(LEDGERS).items())
+            )
+            if time.time() > end:
+                raise Failed(f"the app did not refuse\n{screen}")
+            time.sleep(3)
+        say(f"refused with {shutil.disk_usage(HOME).free} bytes free")
     finally:
         shutil.rmtree(filler)
     picture("too-little-space")
@@ -728,8 +765,9 @@ def main():
     finally:
         subprocess.run(["pkill", "-x", APP], check=False)
         if LEDGERS.exists():
-            for file in sorted(LEDGERS.iterdir()):
-                say(f"{file.stat().st_size:>10} {file.name}")
+            for name, size in file_sizes(LEDGERS).items():
+                say(f"{size:>10} {name}")
+        say_app_log()
     say(f"{name}: passed")
 
 

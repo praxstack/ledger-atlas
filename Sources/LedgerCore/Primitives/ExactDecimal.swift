@@ -187,17 +187,20 @@ public struct ExactDecimal: Sendable, CustomStringConvertible, Codable, Hashable
     try adding(other.negated())
   }
 
-  /// A phone can write 12,345.75 as 12345.75000000000582. Hide only a tiny remainder
-  /// near a six-place amount. More digits alone do not mean noise. Never store the result.
+  /// A phone can write 12,345.75 as 12345.75000000000582, and the tails of many entries add up in
+  /// a balance. Hide only a tiny remainder near a six-place amount. More digits alone do not mean
+  /// noise: 1.000000001 was typed. Never store the result.
   public var withoutBinaryNoise: ExactDecimal {
     guard scale > 8, !isSliver,
       let whole = try? divided(by: ExactDecimal("1"), scale: 6, rounding: .halfEven)
     else { return self }
     if whole.sign == 0 { return whole }
-    // The error of a binary fraction grows with the amount, so the limit does too.
-    guard let tail = try? subtracting(whole), let least = try? ExactDecimal("0.00000000001") else {
-      return self
-    }
+    // Room for the tails of 8,000 entries, all to one side. A tail has 11 decimals or more, and
+    // nobody types that many. The error of a binary fraction grows with the amount, so the limit
+    // does too.
+    guard let tail = try? subtracting(whole),
+      let least = try? ExactDecimal(scale > 10 ? "0.00000005" : "0")
+    else { return self }
     let size = whole.isNegative ? whole.negated() : whole
     let share = (try? size.multiplied(by: ExactDecimal("0.00000000000001"))) ?? least
     let limit = max(share, least)

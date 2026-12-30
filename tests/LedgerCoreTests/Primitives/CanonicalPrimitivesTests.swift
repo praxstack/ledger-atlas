@@ -28,7 +28,9 @@ import Testing
     ("1234567.88999999989755451679", "1234567.89"),
     ("-1234567.88999999989755451679", "-1234567.89"),
     // More decimals than money needs, but too far from six places to be noise.
-    ("1234567.890000123", "1234567.890000123"),
+    ("1234567.890000123", "1234567.890000123"), ("10.123456789123", "10.123456789123"),
+    // Typed, however small the last digit is.
+    ("1.000000001", "1.000000001"), ("12.3400000001", "12.3400000001"),
     // Eight decimals or fewer can be typed, so they stay.
     ("0.12345678", "0.12345678"), ("-10.125", "-10.125"), ("420.00", "420"),
     // A sliver of a coin is an amount, not a tail.
@@ -40,6 +42,27 @@ import Testing
   // A clean value keeps the digits it was typed with.
   #expect(try ExactDecimal("420.00").withoutBinaryNoise.rawLiteral == "420.00")
   #expect(try !ExactDecimal("-0.00000000000582").withoutBinaryNoise.isNegative)
+}
+
+/// A balance adds up the tails of all its entries, so its own tail is longer than any one of them.
+@Test(arguments: [4, 21, 7_600])
+func binaryNoiseIsDroppedFromASumOfManyEntries(_ entries: Int) throws {
+  let stored = try ExactDecimal("0.25000000000582")
+  let sum = try stored.multiplied(by: ExactDecimal(String(entries)))
+  let meant = try ExactDecimal("0.25").multiplied(by: ExactDecimal(String(entries)))
+  #expect(sum != meant)
+  #expect(sum.withoutBinaryNoise == meant)
+  let owed = try ExactDecimal("0").subtracting(sum)
+  #expect(try owed.withoutBinaryNoise == ExactDecimal("0").subtracting(meant))
+}
+
+/// The figures of the sample ledger, which stores amounts as an iPhone backup does.
+@Test(arguments: [
+  ("1661.54999999994762", "1661.55"), ("-9545.25000000012222", "-9545.25"),
+  ("555.00000000002328", "555"),
+])
+func binaryNoiseIsDroppedFromTheSampleLedgersTotals(_ stored: String, _ meant: String) throws {
+  #expect(try ExactDecimal(stored).withoutBinaryNoise.description == meant)
 }
 
 @Test func exactDecimalBoundaryIsClosedUnderIdentityOperations() throws {
