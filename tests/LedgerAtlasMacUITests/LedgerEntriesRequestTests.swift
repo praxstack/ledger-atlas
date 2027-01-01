@@ -14,6 +14,8 @@ private final class Routing {
   var request: LedgerEntriesRequest?
   var account: String?
   var selected: Set<String> = []
+  /// What the list asked to edit.
+  var edited: [String] = []
 }
 
 /// Transactions' list, sent to by `routing` as by the root view.
@@ -29,7 +31,7 @@ private struct RoutedList: View {
       LedgerBrowseList(
         transactions: transactions, hiddenIDs: [], splitLineIDs: lineIDs,
         accounts: ledger.accounts, categories: ledger.categories, splitPurchases: purchases,
-        selectedIDs: $routing.selected, copy: { _ in })
+        selectedIDs: $routing.selected, copy: { _ in }, editEntry: { routing.edited.append($0) })
     }
     .environment(\.ledgerEntriesRequest, $routing.request)
     .environment(\.ledgerFocusedAccount, $routing.account)
@@ -53,6 +55,16 @@ extension MountedRoot {
     window.contentViewController = NSHostingController(rootView: list)
     window.setContentSize(NSSize(width: 1240, height: 740))
     try await settle()
+  }
+
+  fileprivate func pressReturn() throws {
+    let event = try #require(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false,
+        keyCode: 36))
+    window.sendEvent(event)
   }
 
   fileprivate func hasFilter(_ name: String) -> Bool {
@@ -134,6 +146,29 @@ extension MountedRoot {
   #expect(root.spoken().contains { $0.contains("Weekly market") }, "\(root.spoken())")
 }
 
+/// Return on a split purchase asks for one of its lines, which opens the purchase's own form.
+@MainActor
+@Test func returnEditsASplitPurchase() async throws {
+  let (root, ledger) = try await MountedRoot.withDemoLedger()
+  defer { root.close() }
+  let entry = try #require(
+    ledger.transactions.first {
+      $0.currentRevision.draft.kind == .expense && LedgerJourney.splitProblem(for: $0) == nil
+    })
+  let split = try DemoSplit(entry, in: ledger)
+  let lineIDs = Set(split.lines.map(\.id))
+  let routing = Routing()
+  try await root.show(
+    RoutedList(
+      ledger: ledger, transactions: split.lines, purchases: [split.purchase], lineIDs: lineIDs,
+      routing: routing))
+  try #require(selectFirstEntry(in: root.window))
+  try root.pressReturn()
+  try await root.wait { !routing.edited.isEmpty }
+  #expect(routing.edited.count == 1)
+  #expect(routing.edited.allSatisfy(lineIDs.contains))
+}
+
 /// A budget can count a week. Its entries are those days', not the month's.
 @MainActor
 @Test func aBudgetsDaysAreShownAsTheyAreCounted() async throws {
@@ -167,13 +202,7 @@ extension MountedRoot {
   let root = try await MountedRoot(showing: .ledger, appWindow: true, readsInProcess: true)
   defer { root.close() }
   try #require(selectFirstEntry(in: root.window))
-  let event = try #require(
-    NSEvent.keyEvent(
-      with: .keyDown, location: .zero, modifierFlags: [],
-      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: root.window.windowNumber,
-      context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false,
-      keyCode: 36))
-  root.window.sendEvent(event)
+  try root.pressReturn()
   try await root.wait { root.window.attachedSheet != nil }
   let form = try #require(root.window.attachedSheet, "no form: \(root.spoken())")
   #expect(root.click(named: "Cancel", in: form))

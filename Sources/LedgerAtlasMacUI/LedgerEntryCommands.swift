@@ -6,7 +6,7 @@ extension FocusedValues {
 }
 
 /// File > New Transaction… (⌘N), from any screen, and Edit > Find… (⌘F): the search field of
-/// Transactions while that is on show, otherwise the Search screen.
+/// Transactions or Search while one of them is on show, otherwise the Search screen.
 public struct LedgerEntryCommands: Commands {
   @FocusedValue(\.ledgerFind) private var find
 

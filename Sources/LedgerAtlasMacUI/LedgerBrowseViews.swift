@@ -228,6 +228,15 @@ struct LedgerBrowseList: View {
     return splitPurchases.first { $0.id == selectedSplitID }
   }
 
+  /// The entry Return edits. For a split purchase it is one of its lines: editing a line opens
+  /// the whole purchase.
+  private var returnEditsID: String? {
+    if let selectedSplit {
+      return page?.entries.first { $0.splitPurchaseID == selectedSplit.id }?.id
+    }
+    return selectedEntry?.lifecycle == .active ? selectedEntry?.id : nil
+  }
+
   /// Whether the list on screen has the purchase. In another month it hasn't, and then the
   /// inspector and the Delete key leave it alone.
   static func isShown(splitPurchase id: String, on page: LedgerBrowsePage?) -> Bool {
@@ -759,10 +768,8 @@ struct LedgerBrowseList: View {
       .scrollContentBackground(.hidden)
       .onDeleteCommand(perform: tombstone == nil ? nil : { deleteSelection() })
       .onKeyPress(.return) {
-        guard let editEntry, let selectedEntry, selectedEntry.lifecycle == .active else {
-          return .ignored
-        }
-        editEntry(selectedEntry.id)
+        guard let editEntry, let id = returnEditsID else { return .ignored }
+        editEntry(id)
         return .handled
       }
       .onChange(of: refreshes) { _, _ in
