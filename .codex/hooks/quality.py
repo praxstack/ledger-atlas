@@ -11,9 +11,10 @@ from pathlib import Path
 from typing import Any
 
 # The original evidence (EVIDENCE.md), on any machine: a path into the research checkout, or one of
-# the supplied files wherever it lies. A URL or a repository name alone doesn't match.
+# the supplied files wherever it lies. The repository's address on GitHub doesn't match.
 EVIDENCE_PATH = re.compile(
-    r"""(?:^|[\s"'=]|file:)[~./][^\s"']*money-manager-reverse-engineering\b"""
+    r"(?<!github\.com[:/]praxstack)(?<!repos/praxstack)/money-manager-reverse-engineering\b"
+    r"|(?:^|[\s\"'=]|file:)money-manager-reverse-engineering/"
 )
 PROTECTED_FILES = {
     "Money Manager_26-08-2026.xlsx",

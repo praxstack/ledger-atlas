@@ -1,5 +1,5 @@
-// Linux only. There is no Keychain: tests keep their keys in memory (LedgerKeychain), and
-// anything else is told that the item can't be stored.
+// Linux only. There is no Keychain: debug builds, the tests included, keep their keys in memory
+// (LedgerKeychain and CDarwin), and a release build is told that the item can't be stored.
 import Foundation
 import Glibc
 

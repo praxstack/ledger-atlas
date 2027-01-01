@@ -31,8 +31,8 @@ as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
 setup() {
   [ "$(uname -s)" = Linux ] || fail "this is for Linux; on a Mac use ./scripts/verify.sh"
   local package missing=()
-  for package in binutils build-essential curl libcurl4-openssl-dev libsqlite3-dev libssl-dev \
-    libxml2-dev sqlite3 util-linux zlib1g-dev; do
+  for package in binutils build-essential curl libcurl4-openssl-dev libncurses6 \
+    libsqlite3-dev libssl-dev libxml2-dev sqlite3 util-linux zlib1g-dev; do
     dpkg -s "$package" >/dev/null 2>&1 || missing+=("$package")
   done
   if [ ${#missing[@]} -gt 0 ]; then
@@ -64,21 +64,26 @@ setup() {
     rm -rf "$scratch"
   fi
   export PATH="$swift_home/usr/bin:$PATH"
+
+  # Two tests make a file unreadable, which root can still read, so root's tests run as nobody.
+  as=()
+  if [ "$(id -u)" = 0 ]; then
+    as=(setpriv --reuid=nobody --regid=nogroup --clear-groups)
+    "${as[@]}" test -r "$PWD/Package.swift" ||
+      fail "the tests run as the user nobody, who can't open $PWD; clone into /home or /opt instead"
+  fi
 }
 
-# run NAME FILTER: one group of tests, in its own process with its own temporary folder.
+# run NAME OPTIONS: one group of tests, in its own process with its own temporary folder. Tests
+# inside a group run one at a time, as on GitHub's Macs: some block a thread until another finishes.
 run() {
-  local folder="$logs/$1" as=() name skips=()
+  local folder="$logs/$1" name skips=()
   mkdir "$folder"
-  # Two tests make a file unreadable, which root can still read.
-  if [ "$(id -u)" = 0 ]; then
-    chown nobody "$folder"
-    as=(setpriv --reuid=nobody --regid=nogroup --clear-groups)
-  fi
+  [ ${#as[@]} = 0 ] || chown nobody "$folder"
   for name in "${mac_only[@]}"; do skips+=(--skip "$name"); done
   # Swift Testing's closing line must be there too: a process that stops early isn't a pass.
   if "${as[@]}" env HOME="$folder" TMPDIR="$folder" \
-    "$tests" --testing-library swift-testing --filter "$2" "${skips[@]}" > "$logs/$1.log" 2>&1 &&
+    "$tests" --testing-library swift-testing --no-parallel "${@:2}" "${skips[@]}" > "$logs/$1.log" 2>&1 &&
     grep -qE 'Test run with [0-9]+ tests? .*passed' "$logs/$1.log"; then
     echo "$1: $(grep -oE 'Test run with .*' "$logs/$1.log" | tail -1)"
   else
@@ -94,7 +99,7 @@ run_tests() {
     grep -rq "func $name(" tests || fail "$name is in the Mac-only list, but no test has that name"
   done
   echo "Checking the Mac app's syntax"
-  find Sources/LedgerAtlasMac* -name '*.swift' -print0 | xargs -0 swiftc -frontend -parse
+  find Sources/LedgerAtlasMac* Sources/LedgerAtlasWidget -name '*.swift' -print0 | xargs -0 swiftc -frontend -parse
 
   swift build --build-tests
   tests=$(swift build --show-bin-path)/LedgerAtlasPackageTests.xctest
@@ -102,11 +107,13 @@ run_tests() {
   chmod 755 "$logs"
   local status=0 job jobs=()
   if [ $# -gt 0 ]; then
-    run chosen "$1" || status=1
+    run chosen --filter "$1" || status=1
   else
-    run core '^(LedgerCore|LedgerWeb|MMFixtures)Tests\.' & jobs+=($!)
-    run store '^LedgerStoreTests\.' & jobs+=($!)
-    run import '^MMImportTests\.' & jobs+=($!)
+    # Together these are every test: each split is a name and "not that name".
+    run core --skip '^MMImportTests\.' & jobs+=($!)
+    run import --filter '^MMImportTests\.' --skip LedgerReimportTests/ & jobs+=($!)
+    run reimport-1 --filter 'LedgerReimportTests/[a-m]' & jobs+=($!)
+    run reimport-2 --filter LedgerReimportTests/ --skip 'LedgerReimportTests/[a-m]' & jobs+=($!)
     for job in "${jobs[@]}"; do wait "$job" || status=1; done
     swift run --skip-build mmctl >/dev/null || status=1
     echo "Left to GitHub's Macs: the Mac app's tests and ${mac_only[*]}"

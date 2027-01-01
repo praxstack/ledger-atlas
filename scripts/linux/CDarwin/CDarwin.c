@@ -38,9 +38,8 @@ int fstatat(int fd, const char *restrict path, struct stat *restrict value, int 
     int result = real(fd, path, value, flags);
     if (result != 0) return result;
     struct statx extra = {0};
-    int saved = errno;
-    statx(fd, path, flags, STATX_BTIME, &extra);
-    errno = saved;
+    // A volume without creation times succeeds here and always gives 0.
+    if (statx(fd, path, flags, STATX_BTIME, &extra) != 0) return -1;
     value->st_atim.tv_sec = extra.stx_btime.tv_sec;
     value->st_atim.tv_nsec = extra.stx_btime.tv_nsec;
     return 0;
@@ -57,14 +56,11 @@ int stat(const char *restrict path, struct stat *restrict value) {
 }
 
 // LedgerKeychain asks whether it runs in a test. On Linux that question ends in
-// Bundle.allBundles, which crashes (a CoreFoundation fault). `swift test` runs a program named
-// *.xctest, so answer the question the way Xcode does, before any Swift code runs.
-__attribute__((constructor)) static void mark_test_run(void) {
-    const char *name = program_invocation_short_name;
-    size_t length = strlen(name);
-    if (length > 7 && strcmp(name + length - 7, ".xctest") == 0) {
-        setenv("XCTestConfigurationFilePath", "swift-test-on-linux", 0);
-    }
+// Bundle.allBundles, which crashes (a CoreFoundation fault). So answer it the way Xcode does,
+// before any Swift code runs. It is "yes" for mmctl too: there is no Keychain here, so a debug
+// build keeps its keys in memory until it ends.
+__attribute__((constructor)) static void keep_keys_in_memory(void) {
+    setenv("XCTestConfigurationFilePath", "ledger-atlas-on-linux", 0);
 }
 
 // The app opens a database again through /dev/fd/N, so that SQLite stays on the file it has

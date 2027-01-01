@@ -51,8 +51,8 @@ uv sync --frozen && .venv/bin/ruff check scripts .codex/hooks tests/orchestratio
 
 The product's sources are the same on both. On Linux, the end of `Package.swift` leaves the Mac
 app out and adds `scripts/linux`: small stand-ins for the parts of Darwin, CryptoKit and Security
-that the sources use. The Keychain stand-in refuses every call, so only the tests' in-memory keys
-work there. A few tests check things only macOS has; `scripts/cloud-dev.sh` lists each with its
+that the sources use. There is no Keychain there: the tests and a debug `mmctl` keep their keys in
+memory until they end. A few tests check things only macOS has; `scripts/cloud-dev.sh` lists each with its
 reason, and GitHub's Macs run them. A green run on Linux is quick feedback, not a replacement for
 the macOS jobs, which decide.
 

@@ -28,11 +28,20 @@ def test_quality_hook_protects_evidence_wherever_it_is(monkeypatch) -> None:
     monkeypatch.delenv("LEDGER_ATLAS_EVIDENCE_ROOT", raising=False)
     research = "money-manager-reverse-engineering"
 
-    for root in (f"/Users/prax/Developer/{research}", f"/home/user/{research}", f"../{research}"):
+    roots = ("/Users/prax/Developer/", "/home/user/", "../", "~/", "")
+    for root in (f"{parent}{research}" for parent in roots):
         assert QUALITY.policy_reason(f"rm {root}/reference/a.zip") is not None
         assert QUALITY.policy_reason(f"sqlite3 {root}/a.sqlite .schema") is not None
         assert QUALITY.policy_reason(f"sqlite3 'file:{root}/a.sqlite?mode=rw' .schema") is not None
         assert QUALITY.policy_reason(f"cat {root}/README.md") is None
     assert QUALITY.policy_reason("rm '/mnt/data/Money Manager_26-08-2026.xlsx'") is not None
+    for command in (
+        f"rm '/home/user/Cloud Work/{research}/reference/a.zip'",
+        f"cp -t/Users/prax/Developer/{research}/x y",
+        f"rsync a host:/Users/prax/Developer/{research}/a",
+        f"rm $HOME/Developer/{research}/a",
+    ):
+        assert QUALITY.policy_reason(command) is not None
+    assert QUALITY.policy_reason(f"gh api repos/praxstack/{research} > repo.json") is None
     url = f"https://github.com/praxstack/{research}"
     assert QUALITY.policy_reason(f"curl {url} > page.html") is None
