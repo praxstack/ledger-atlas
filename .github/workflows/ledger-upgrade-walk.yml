@@ -22,6 +22,7 @@ on:
     paths:
       - ".github/workflows/ledger-upgrade-walk.yml"
       - "scripts/ci/ledger-upgrade-walk.py"
+      - "scripts/ci/make-phone-backups.py"
       - "scripts/ci/window-reader.swift"
 
 concurrency:
@@ -51,7 +52,11 @@ jobs:
           {"scenario":"files","from":"v1.4.0"},
           {"scenario":"copy","from":"v1.4.0"},
           {"scenario":"lock","from":"v1.4.0"},
-          {"scenario":"direct","from":"v1.2.2"}
+          {"scenario":"direct","from":"v1.2.2"},
+          {"scenario":"details","from":"v1.4.0"},
+          {"scenario":"android","from":"v1.4.0"},
+          {"scenario":"iphone","from":"v1.4.0"},
+          {"scenario":"keychain","from":"v1.4.0"}
           ]') }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5

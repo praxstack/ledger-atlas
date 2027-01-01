@@ -14,6 +14,7 @@ usage: ledger-upgrade-walk.py SCENARIO OLD.dmg NEW.dmg
 import fcntl
 import hashlib
 import os
+import re
 import shutil
 import signal
 import struct
@@ -22,6 +23,7 @@ import sys
 import tempfile
 import time
 import zipfile
+import zlib
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -738,10 +740,10 @@ def fill_disk(leaving):
                 except OSError:
                     take //= 2
             time.sleep(0.3)  # until macOS counts it
+        say(f"free space is now {shutil.disk_usage(HOME).free} bytes")
     except BaseException:
         shutil.rmtree(filler)  # the caller doesn't know it yet
         raise
-    say(f"free space is now {shutil.disk_usage(HOME).free} bytes")
     return filler
 
 
@@ -749,10 +751,445 @@ def go_settings():
     keys('keystroke "," using {command down}')
 
 
+def use(*args):
+    """One control of the window, through the reader. The caller checks what came of it."""
+    wanted = {"focus": "focused ", "choose": "chose ", "click": "clicked "}[args[0]]
+    answer = ""
+    for _ in range(20):
+        answer = reader(*args)
+        if answer.startswith(wanted):
+            say(answer.strip())
+            time.sleep(1)
+            return
+        time.sleep(0.5)
+    raise Failed(f"could not {' '.join(args)}: {answer or 'nothing by that name'}\n{texts()}")
+
+
+def fill(field, text):
+    """Types into a field as a person does, over what is in it."""
+    use("focus", field)
+    keys('keystroke "a" using {command down}')
+    keys(f'keystroke "{text}"')
+
+
+def choose(name, item):
+    use("choose", name, item)
+
+
+def click(text):
+    use("click", text)
+
+
+def menu(title, item):
+    osascript(
+        'tell application "System Events" to tell process "LedgerAtlas"',
+        "set frontmost to true",
+        f'click menu item "{item}" of menu "{title}" of menu bar 1',
+        "end tell",
+    )
+    time.sleep(1.5)
+
+
+def edit_mode(subject):
+    """The ledger is read-only until Edit is pressed. The button is gone once it was."""
+    if f"Edit {subject}" in texts():
+        press(f"Edit {subject}")
+
+
+def upgrade(new):
+    launch(new)
+    wait_for("Upgrade Ledger")
+    press("Upgrade Ledger")
+    wait_for("Upgrade Ledger", "Opening", "Upgrading", gone=True, seconds=120)
+
+
+def records(book, sheet):
+    """The rows of a sheet by column name. An empty cell isn't in the file."""
+
+    def column(place):
+        return place.rstrip("0123456789")
+
+    names = {column(place): text for place, text in book[sheet][0]}
+    return [{names[column(place)]: text for place, text in row} for row in book[sheet][1:]]
+
+
+def entry(book, note):
+    """The open entry with that note in an export, or None."""
+    for row in records(book, "Transactions"):
+        if row.get("note") == note and row.get("lifecycle") == "active":
+            return row
+    return None
+
+
+def category_id(book, name):
+    return next(row["id"] for row in records(book, "Categories") if row["name"] == name)
+
+
+# What the made-up household gets in the earlier version, besides what it starts with.
+PHOTO_ROW = "PNG image"
+FIGURES = ("Overview", "Accounts", "Budgets", "Transfers", "Receipts", "Transactions")
+
+
+def figures():
+    """Every amount and receipt on the screens that show them: balances, net worth, budgets, splits."""
+    found = {}
+    for screen in FIGURES:
+        go(screen)
+        time.sleep(2)
+        picture(f"figures-{screen.lower()}")
+        found[screen] = {
+            part.strip()
+            for line in texts().splitlines()
+            for part in line.split("\t", 1)[-1].split(" | ")
+            if re.search(r"[₹$]\s?[\d,]+|Linked to", part)
+        }
+        say(f"{screen}: {len(found[screen])} texts with an amount")
+    return found
+
+
+def same_figures(what, before, after):
+    """Every amount that was there still is. A newer screen may say more."""
+    lost = {name: sorted(before[name] - after[name]) for name in before}
+    for name, texts_lost in lost.items():
+        for text in texts_lost:
+            say(f"{what}: {name} no longer says {text}")
+    check(f"{what}: every figure is still there", not any(lost.values()))
+
+
+def photo(path):
+    """A small made-up picture, 32 by 32 points of one colour."""
+
+    def chunk(kind, body):
+        return (
+            struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+        )
+
+    rows = b"".join(b"\0" + bytes((40, 120, 110)) * 32 for _ in range(32))
+    path.write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", 32, 32, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
+    return path
+
+
+def add_receipt(path):
+    go("Receipts")
+    edit_mode("receipts")
+    press("Add receipt")
+    time.sleep(2)
+    choose_file(path)
+    wait_for("Receipt added to the ledger")
+
+
+def add_entry(amount, note, category):
+    press("New income or expense")
+    wait_for("New transaction")
+    fill("Amount", amount)
+    choose("Category", category)
+    fill("Note (optional)", note)
+    press("Save")
+    wait_for("Saved. Enter the next one.")
+    press("Done")
+    wait_for("New transaction", gone=True)
+
+
+def scenario_details(old, new):
+    """An expense with a receipt and a refund, a split, a transfer and a budget, all made in the
+    earlier version. Then the recovery copy is deleted."""
+    make_sample(old)
+    go("Transactions")
+    press("Edit")
+    wait_for("New split purchase")
+    picture("editing")
+    add_entry("1234.50", "Walk purchase", "Transport")
+    click("Walk purchase")
+    wait_for("Edit this transaction")
+    picture("the-entry")
+    choose("Actions for the selected transaction", "Refund")
+    wait_for("Save Refund")
+    fill("Amount", "200")
+    fill("Note (optional)", "Walk refund")
+    picture("refund-form")
+    press("Save Refund")
+    wait_for("Save Refund", gone=True)
+
+    press("New split purchase")
+    wait_for("Save split purchase")
+    fill("Total (optional)", "900")
+    fill("Purchase note (optional)", "Walk split")
+    choose("Category of line 1", "Food › Groceries")
+    fill("Amount of line 1", "600")
+    choose("Category of line 2", "Transport")
+    fill("Amount of line 2", "300")
+    picture("split-form")
+    press("Save split purchase")
+    wait_for("Save split purchase", gone=True)
+
+    go("Transfers")
+    edit_mode("transfers")
+    press("New transfer")
+    wait_for("Transfer amount sent")
+    choose("From account", "Everyday Bank (INR)")
+    choose("To account", "Cash (INR)")
+    fill("Transfer amount sent", "750")
+    picture("transfer-form")
+    press("Save")
+    wait_for("Transfer amount sent", gone=True)
+
+    go("Budgets")
+    edit_mode("budgets")
+    press("New budget")
+    wait_for("Roll unused amount forward")
+    choose("Category", "Transport")
+    fill("Name (optional)", "Walk budget")
+    fill("Limit", "4000")
+    picture("budget-form")
+    press("Create")
+    wait_for("Walk budget")
+
+    add_receipt(photo(folder("photo") / "receipt.png"))
+    fill("Search transactions to link", "Walk purchase")
+    time.sleep(2)
+    picture("linking-the-receipt")
+    button = next(
+        part
+        for line in texts().splitlines()
+        for part in line.split("\t", 1)[-1].split(" | ")
+        if part.startswith("Link to ") and "Walk purchase" in part
+    )
+    press(button)
+    press("Save link")
+    wait_for("Receipt linked")
+
+    before = export("before")
+    for note in ("Walk purchase", "Walk refund"):
+        check(f"{note} is recorded", entry(before, note) is not None)
+    shown = figures()
+    check("the split is on screen", any("Walk split" in text for text in shown["Transactions"]))
+    check("the budget is on screen", any("Walk budget" in text for text in shown["Budgets"]))
+    check("the receipt is linked", any("Walk purchase" in text for text in shown["Receipts"]))
+    leave()
+
+    upgrade(new)
+    same("the upgraded ledger", before, export("after"))
+    same_figures("after the upgrade", shown, figures())
+    go("Transactions")
+    click("Walk split")
+    wait_for("2 parts")
+    picture("the-split-after-the-upgrade")
+    leave()
+
+    launch(new)
+    time.sleep(5)
+    go("Backup & Restore")
+    press("Delete recovery copy")
+    wait_for("Move to Trash")
+    picture("deleting-the-recovery-copy")
+    press("Move to Trash")
+    wait_for("The recovery copy is in the Trash")
+    check("the recovery copy is gone", not list(LEDGERS.glob("*.v10-recovery")))
+    leave()
+    launch(new)
+    time.sleep(5)
+    check("no second question", "Upgrade Ledger" not in texts())
+    same("the ledger without its recovery copy", before, export("without-recovery-copy"))
+    same_figures("without the recovery copy", shown, figures())
+    leave()
+
+
+def phone_ledger(old, phone):
+    """A ledger imported in the earlier version. Returns it and the phone's newer backup."""
+    earlier, newer = (folder("phone") / f"{name}.mmbak" for name in ("earlier", "newer"))
+    subprocess.run(
+        ["python3", "scripts/ci/make-phone-backups.py", phone, str(earlier), str(newer)], check=True
+    )
+    subprocess.run(["sudo", "-n", "systemsetup", "-settimezone", "Asia/Calcutta"], check=True)
+    launch(old)
+    press("Choose Money Manager backup to import")
+    time.sleep(2)
+    choose_file(earlier)
+    screen = wait_for("Approve import", "nothing was imported", seconds=300)
+    check("the backup was read", "Approve import" in screen)
+    press("Approve import")
+    wait_for("Approve import", gone=True, seconds=300)
+    wait_for("Net worth", seconds=120)
+    time.sleep(3)
+    return LEDGERS / ledger_files()[0], newer
+
+
+def scenario_phone(old, new, phone):
+    """A category merge of the earlier version, taken back after the upgrade. Then an update from
+    the phone, where one of the merged entries was deleted, a backup, its restore, a receipt."""
+    own, newer = phone_ledger(old, phone)
+    go("Categories")
+    edit_mode("categories")
+    choose("Actions for Old snacks", "Merge into")
+    wait_for("Merge category")
+    choose("Into", "Snacks")
+    picture("merging")
+    press("Merge category")
+    wait_for("Merge category", gone=True)
+    add_receipt(photo(folder("photo") / "receipt.png"))
+    before = export("before")
+    snacks = category_id(before, "Snacks")
+    check(
+        "the merge moved its three entries",
+        all(entry(before, f"merged {n}")["category_id"] == snacks for n in (1, 2, 3)),
+    )
+    leave()
+
+    upgrade(new)
+    same("the upgraded ledger", before, export("after"))
+    go("Categories")
+    edit_mode("categories")
+    choose("Actions for Old snacks", "Restore category")
+    time.sleep(2)
+    picture("merge-taken-back")
+    old_snacks = category_id(before, "Old snacks")
+
+    menu("File", "Import Money Manager Backup…")
+    time.sleep(2)
+    choose_file(newer)
+    wait_for("Update This Ledger")
+    press("Update This Ledger")
+    wait_for("Update ledger", "was not updated", seconds=300)
+    picture("update-review")
+    press("Update ledger")
+    wait_for("Update ledger", "Updating your ledger", gone=True, seconds=300)
+    time.sleep(3)
+    picture("updated")
+    updated = export("updated")
+    later = entry(updated, "later in old snacks")
+    check("a later entry stays in the restored category", later["category_id"] == old_snacks)
+    check("the other new entry is there", entry(updated, "later elsewhere") is not None)
+    check("the entry deleted on the phone is gone", entry(updated, "to be deleted") is None)
+    check("the merged entry deleted on the phone is kept", entry(updated, "merged 1") is not None)
+    changed = entry(updated, "to be changed")["id"]
+    amounts = [r["amount"] for r in records(updated, "Effects") if r["transaction_id"] == changed]
+    check(f"the amount changed on the phone came over ({amounts})", amounts == ["77.25"])
+    go("To Review")
+    screen = texts()
+    picture("to-review")
+    check("the app asks about the kept entry", "merged 1" in screen)
+
+    backup = save_backup("backup")
+    backup_was = digest(backup)
+    press("Restore backup")
+    time.sleep(2)
+    choose_file(backup)
+    wait_for("Replace open ledger")
+    press("Replace open ledger")
+    restored(updated, "restored", saying="Backup restored as a new ledger")
+    check("the backup file is unchanged", digest(backup) == backup_was)
+
+    go("Receipts")
+    edit_mode("receipts")
+    click(PHOTO_ROW)
+    press("Remove receipt…")
+    wait_for("Remove this receipt?", "The file is erased from this ledger")
+    picture("removing-the-receipt")
+    press("Remove receipt")
+    wait_for("Receipt removed and its file erased")
+    same("the ledger without the receipt", updated, export("without-receipt"))
+    leave()
+    launch(new)
+    time.sleep(5)
+    same("the reopened ledger", updated, export("reopened"))
+    leave()
+    check("the upgraded ledger is still there", own.exists())
+
+
+def scenario_android(old, new):
+    scenario_phone(old, new, "android")
+
+
+def scenario_iphone(old, new):
+    scenario_phone(old, new, "iphone")
+
+
+def answer_keychain(password, *done):
+    """macOS asks once for each key before another build may read it. Answers it as a person would:
+    the password, then Return. Ends when the app shows one of the texts."""
+    asked = 0
+    end = time.time() + 180
+    while time.time() < end:
+        if any(text in texts() for text in done):
+            return asked
+        shown = subprocess.run(["pgrep", "-x", "SecurityAgent"], capture_output=True, check=False)
+        if shown.returncode == 0:
+            asked += 1
+            picture(f"macos-asks-{asked}")
+            osascript(
+                'tell application "System Events"',
+                f'keystroke "{password}"',
+                "delay 0.5",
+                "key code 36",
+                "end tell",
+            )
+        time.sleep(3)
+    picture("keychain-not-answered")
+    raise Failed(f"macOS asked {asked} times and the app did not go on")
+
+
+def scenario_keychain(old, new):
+    """The passcode and the receipt keys in the Mac's keychain, saved there by the earlier version.
+    The keychain is a throwaway one with a password made for this run."""
+    code = "walk-" + os.urandom(4).hex()
+    password = "walk" + os.urandom(6).hex()
+    keychain = "upgrade-walk.keychain-db"
+    for command in (
+        ["create-keychain", "-p", password, keychain],
+        ["set-keychain-settings", keychain],
+        ["list-keychains", "-d", "user", "-s", keychain],
+        ["default-keychain", "-d", "user", "-s", keychain],
+        ["unlock-keychain", "-p", password, keychain],
+    ):
+        subprocess.run(["security", *command], check=True, stdout=subprocess.DEVNULL)
+    phone_ledger(old, "android")
+    before = export("before")
+    go_settings()
+    choose("Keep passcode and receipt keys in", "This Mac's Keychain")
+    wait_for("Use Keychain")
+    press("Use Keychain")
+    wait_for("are now in this Mac's Keychain")
+    press("Set passcode")
+    time.sleep(1)
+    keys(f'keystroke "{code}"')
+    keys("key code 48")
+    keys(f'keystroke "{code}"')
+    keys("key code 36")
+    wait_for("App lock is on")
+    picture("keys-in-the-keychain")
+    leave()
+    items = subprocess.run(
+        ["security", "dump-keychain", keychain], capture_output=True, text=True, check=True
+    ).stdout.count("com.praxstack")
+    check(f"the throwaway keychain holds the app's keys ({items})", items > 0)
+
+    say(f"open {new}")
+    subprocess.run(["open", str(new)], check=True)
+    asked = answer_keychain(password, "Ledger Atlas is locked")
+    keys(f'keystroke "{code}"')
+    keys("key code 36")
+    asked += answer_keychain(password, "Upgrade Ledger")
+    say(f"macOS asked {asked} times")
+    press("Upgrade Ledger")
+    answer_keychain(password, "Net worth")
+    picture("upgraded")
+    same("the ledger whose key is in the keychain", before, export("after"))
+    leave()
+
+
 SCENARIOS = {
+    "android": scenario_android,
     "copy": scenario_copy,
+    "details": scenario_details,
     "direct": scenario_direct,
     "files": scenario_files,
+    "iphone": scenario_iphone,
+    "keychain": scenario_keychain,
     "lock": scenario_lock,
     "space": scenario_space,
     "stops": scenario_stops,

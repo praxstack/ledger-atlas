@@ -1,7 +1,11 @@
-// Lists what is in the windows of a running app, or presses one of its buttons, through macOS's
+// Lists what is in the windows of a running app, or uses one of its controls, through macOS's
 // accessibility interface: the same names VoiceOver reads. For scripts/ci/ledger-upgrade-walk.py.
 //
-// usage: window-reader PROCESS list | names | press LABEL
+// usage: window-reader PROCESS list | names
+//        window-reader PROCESS press LABEL          a button
+//        window-reader PROCESS focus LABEL          a text field, for typing into
+//        window-reader PROCESS choose LABEL ITEM    an item of a pop-up button or menu button
+//        window-reader PROCESS click TEXT           the middle of the first element with that text
 import AppKit
 import ApplicationServices
 
@@ -49,17 +53,111 @@ let root = AXUIElementCreateApplication(app.processIdentifier)
 AXUIElementSetMessagingTimeout(root, 5)
 let wanted = arguments.count > 3 ? plain(arguments[3]) : nil
 
-func walk(_ element: AXUIElement, depth: Int) {
-  let role = text(element, kAXRoleAttribute) ?? "?"
-  let found = names(element, role: role)
-  if arguments[2] == "press" {
-    if role == kAXButtonRole, found.contains(where: { plain($0) == wanted }) {
-      // An answer may not come before the question this opens is closed.
-      let result = AXUIElementPerformAction(element, kAXPressAction as CFString)
-      print("pressed \(wanted ?? "") \(result.rawValue)")
-      exit(0)
+/// Everything in the app's windows, each element with its names, in the order VoiceOver meets it.
+func everything(under root: AXUIElement) -> [(element: AXUIElement, role: String, names: [String])] {
+  var found: [(element: AXUIElement, role: String, names: [String])] = []
+  func walk(_ element: AXUIElement, depth: Int) {
+    let role = text(element, kAXRoleAttribute) ?? "?"
+    found.append((element, role, names(element, role: role)))
+    guard depth < 60 else { return }
+    for child in children(element) { walk(child, depth: depth + 1) }
+  }
+  walk(root, depth: 0)
+  return found
+}
+
+func frame(_ element: AXUIElement) -> CGRect? {
+  var place = CGPoint.zero
+  var size = CGSize.zero
+  guard let first = attribute(element, kAXPositionAttribute),
+    let second = attribute(element, kAXSizeAttribute),
+    AXValueGetValue(first as! AXValue, .cgPoint, &place),
+    AXValueGetValue(second as! AXValue, .cgSize, &size)
+  else { return nil }
+  return CGRect(origin: place, size: size)
+}
+
+/// A control by its name. A form may keep the name beside the control, so a text on the same line
+/// to its left counts too.
+func control(_ roles: Set<String>, called wanted: String) -> AXUIElement? {
+  let all = windows.flatMap { everything(under: $0) }
+  let controls = all.filter { roles.contains($0.role) }
+  func title(_ element: AXUIElement) -> String? {
+    guard let label = attribute(element, kAXTitleUIElementAttribute) else { return nil }
+    return names(label as! AXUIElement, role: kAXStaticTextRole).first
+  }
+  if let found = controls.first(where: {
+    let own = [title($0.element), text($0.element, kAXPlaceholderValueAttribute)].compactMap { $0 }
+    return ($0.names + own).contains { plain($0) == wanted }
+  }) {
+    return found.element
+  }
+  for label in all where label.role == kAXStaticTextRole && label.names.contains(where: { plain($0) == wanted }) {
+    guard let line = frame(label.element) else { continue }
+    let beside = controls.compactMap { item in frame(item.element).map { (item.element, $0) } }
+      .filter { abs($0.1.midY - line.midY) < 14 && $0.1.minX > line.minX }
+      .min { $0.1.minX < $1.1.minX }
+    if let beside { return beside.0 }
+  }
+  return nil
+}
+
+/// Presses a button, or nothing. The name as it is written wins over the same without its dots.
+func press(_ wanted: String, as written: String) {
+  let buttons = windows.flatMap { everything(under: $0) }.filter { $0.role == kAXButtonRole }
+  guard
+    let button = buttons.first(where: { $0.names.contains(written) })
+      ?? buttons.first(where: { $0.names.contains { plain($0) == wanted } })
+  else { return }
+  // An answer may not come before the question this opens is closed.
+  let result = AXUIElementPerformAction(button.element, kAXPressAction as CFString)
+  print("pressed \(wanted) \(result.rawValue)")
+}
+
+func choose(_ item: String, from name: String) {
+  guard let menu = control([kAXPopUpButtonRole, kAXMenuButtonRole], called: name) else { return }
+  // No answer comes while the menu is open, so this may end at the time limit.
+  AXUIElementPerformAction(menu, kAXPressAction as CFString)
+  for _ in 0..<20 {
+    let items = (everything(under: menu) + children(root).flatMap { everything(under: $0) })
+      .filter { $0.role == kAXMenuItemRole }
+    if let found = items.first(where: { $0.names.contains { plain($0) == item } }) {
+      let result = AXUIElementPerformAction(found.element, kAXPressAction as CFString)
+      print("chose \(item) \(result.rawValue)")
+      return
     }
-  } else {
+    usleep(200_000)
+  }
+  let offered = everything(under: menu).filter { $0.role == kAXMenuItemRole }.flatMap(\.names)
+  print("\(name) offers \(offered.joined(separator: ", "))")
+}
+
+func click(_ wanted: String) {
+  let all = windows.flatMap { everything(under: $0) }
+  guard let found = all.first(where: { $0.names.contains { $0.contains(wanted) } }),
+    let place = frame(found.element)
+  else { return }
+  let middle = CGPoint(x: place.midX, y: place.midY)
+  for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+    CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: middle, mouseButton: .left)?
+      .post(tap: .cghidEventTap)
+    usleep(80_000)
+  }
+  print("clicked \(wanted) at \(Int(middle.x)), \(Int(middle.y))")
+}
+
+let windows = attribute(root, kAXWindowsAttribute) as? [AXUIElement] ?? []
+switch (arguments[2], wanted) {
+case ("press", let wanted?): press(wanted, as: arguments[3])
+case ("click", let wanted?): click(wanted)
+case ("choose", let wanted?) where arguments.count > 4: choose(plain(arguments[4]), from: wanted)
+case ("focus", let wanted?):
+  guard let field = control([kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole], called: wanted)
+  else { break }
+  let result = AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+  print("focused \(wanted) \(result.rawValue)")
+case ("list", _), ("names", _):
+  for (element, role, found) in windows.flatMap({ everything(under: $0) }) {
     if arguments[2] == "names", role == kAXButtonRole || role == "AXHeading" {
       var all: CFArray?
       AXUIElementCopyAttributeNames(element, &all)
@@ -70,8 +168,5 @@ func walk(_ element: AXUIElement, depth: Int) {
       print("\(role)\t\(line)")
     }
   }
-  guard depth < 60 else { return }
-  for child in children(element) { walk(child, depth: depth + 1) }
+default: exit(64)
 }
-
-for window in attribute(root, kAXWindowsAttribute) as? [AXUIElement] ?? [] { walk(window, depth: 0) }
