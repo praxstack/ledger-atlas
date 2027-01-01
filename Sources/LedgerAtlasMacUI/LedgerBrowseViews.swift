@@ -640,10 +640,10 @@ struct LedgerBrowseList: View {
     }
     if let dates = request.dates {
       let own = LedgerBrowseMonth(containing: dates.lowerBound, startDay: monthStartDay)
-      // A budget that runs with the month on show needs no filter of its own.
-      if own.dates.first == dates.lowerBound, own.dates.last == dates.upperBound {
-        month = own
-      } else {
+      // Also for a stretch of days: Calendar shows them in their month.
+      month = own
+      // A budget that runs with that month needs no filter of its own.
+      if own.dates.first != dates.lowerBound || own.dates.last != dates.upperBound {
         filter.dates = dates
       }
     }
