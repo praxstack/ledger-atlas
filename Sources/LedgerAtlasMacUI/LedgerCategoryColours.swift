@@ -42,34 +42,49 @@ struct LedgerCategoryColours: Equatable, Sendable {
     var income: Set<String> = []
     var uses = Array(repeating: 0, count: count)
     var rootSlots: [String: Int] = [:]
-    for root in tree.children(of: nil) where root.kind == .expense {
-      // A merged or closed category has no new entries: it takes no colour from an open one.
+    // Open ones first: a closed category takes no colour from an open one, nor its name.
+    let roots = tree.children(of: nil).filter { $0.kind == .expense }
+    for root in roots.filter({ $0.lifecycle == .active }) + roots.filter({ $0.lifecycle != .active }) {
       let places = (0..<count).map { (start(root.name) + $0) % count }
       let fewest = uses.min() ?? 0
       let slot = places.first { uses[$0] == fewest } ?? 0
       if root.lifecycle == .active { uses[slot] += 1 }
       rootSlots[root.id] = slot
-      // Two categories can have one name. A main one decides what the name looks like.
-      if slots[root.name] == nil { slots[root.name] = slot }
     }
-    for category in categories.sorted(by: CategoryTree.order) {
+    // Two categories can have one name. An open one decides what it looks like, a main one first.
+    func rank(_ category: LedgerCategory) -> Int {
+      (category.lifecycle == .active ? 0 : 2) + (rootSlots[category.id] == nil ? 1 : 0)
+    }
+    var mains: [String: String] = [:]
+    let named = categories.sorted(by: CategoryTree.order)
+    for category in (0..<4).flatMap({ place in named.filter { rank($0) == place } }) {
       let label = tree.label(for: category.id) ?? category.name
       guard category.kind == .expense else {
         if category.kind == .income { income.formUnion([category.name, label]) }
         continue
       }
-      guard let slot = tree.path(to: category.id).first.flatMap({ rootSlots[$0.id] }) else { continue }
-      if slots[category.name] == nil { slots[category.name] = slot }
+      guard let main = tree.path(to: category.id).first, let slot = rootSlots[main.id] else {
+        continue
+      }
+      let isNew = slots[category.name] == nil
+      if isNew {
+        slots[category.name] = slot
+        if main.id != category.id, slots[main.name] == slot { mains[category.name] = main.name }
+      }
       if label != category.name {
         slots[label] = slot
-        labels[label] = category.name
+        labels[label] = isNew ? category.name : main.name
       }
     }
+    let splits = Set(splits.map { $0.filter { slots[$0] != nil } }.filter { $0.count > 1 })
     self.init(
-      splits: Set(splits.map { $0.filter { slots[$0] != nil } }), count: count,
+      splits: splits, count: count, mains: mains,
       slot: { slots[$0] ?? start($0) })
     for (name, slot) in moved { slots[name] = slot }
-    for (label, name) in labels { slots[label] = moved[name] ?? slots[label] }
+    // A subcategory follows its main category, unless a split has already settled its place.
+    let settled = splits.reduce(into: Set<String>()) { $0.formUnion($1) }
+    for (name, main) in mains where !settled.contains(name) { slots[name] = moved[main] ?? slots[name] }
+    for (label, name) in labels { slots[label] = slots[name] ?? slots[label] }
     self.slots = slots
     incomeNames = income
   }
@@ -84,19 +99,23 @@ struct LedgerCategoryColours: Equatable, Sendable {
   private static let moneyInKinds: Set<String> = ["Income", "Refund"]
 
   /// `splits` are the category names of each split; `slot` gives a name's own slot of `count`.
-  init(splits: Set<Set<String>>, count: Int, slot: (String) -> Int) {
+  /// `mains` names the main category of each subcategory, which starts at the place that one got.
+  init(
+    splits: Set<Set<String>>, count: Int, mains: [String: String] = [:], slot: (String) -> Int
+  ) {
     var beside: [String: Set<String>] = [:]
     for names in splits where names.count > 1 {
       for name in names { beside[name, default: []].formUnion(names.subtracting([name])) }
     }
     var given: [String: Int] = [:]
-    for name in beside.keys.sorted() {
-      let own = slot(name)
+    let names = beside.keys.sorted()
+    for name in names.filter({ mains[$0] == nil }) + names.filter({ mains[$0] != nil }) {
+      let own = mains[name].flatMap { given[$0] } ?? slot(name)
       let taken = Set(beside[name, default: []].compactMap { given[$0] })
       // Split with more categories than there are colours: it shares after all.
       let free = (0..<count).map { (own + $0) % count }.first { !taken.contains($0) } ?? own
       given[name] = free
-      if free != own { moved[name] = free }
+      if free != slot(name) { moved[name] = free }
     }
   }
 

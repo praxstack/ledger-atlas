@@ -93,6 +93,41 @@ private func category(
   #expect(split.role(of: "Food › Groceries") == .spending(2))
 }
 
+@Test func subcategoriesFollowAMainCategoryThatASplitMoved() throws {
+  // Two places for three main categories, so Food and Transport share one until a split.
+  let food = try category("Food", order: 0)
+  let rent = try category("Rent", order: 1)
+  let transport = try category("Transport", order: 2)
+  let fuel = try category("Fuel", parent: transport)
+  let tolls = try category("Tolls", parent: transport)
+  let all = [food, rent, transport, fuel, tolls]
+  #expect(colours(all, count: 2).role(of: "Fuel") == .spending(0))
+  let split = colours(all, splits: [["Food", "Transport"]], count: 2)
+  for name in ["Transport", "Fuel", "Transport › Fuel", "Tolls"] {
+    #expect(split.role(of: name) == .spending(1))
+  }
+  // One that is split with its main category still differs from it.
+  let both = colours(all, splits: [["Food", "Transport"], ["Transport", "Tolls"]], count: 2)
+  #expect(both.role(of: "Fuel") == .spending(1))
+  #expect(both.role(of: "Tolls") == .spending(0))
+}
+
+@Test func anOpenCategoryDecidesANamesColour() throws {
+  let origin = try LedgerOrigin(id: String(repeating: "0", count: 64), label: "local")
+  func gifts(_ digit: String, _ lifecycle: LedgerLifecycleState, order: Int) throws
+    -> LedgerCategory
+  {
+    try LedgerCategory(
+      id: String(repeating: digit, count: 64), name: "Gifts", kind: .expense, origin: origin,
+      lifecycle: lifecycle, displayOrder: order)
+  }
+  let all = try colours([
+    gifts("1", .tombstoned, order: 0), category("Food", order: 1), gifts("2", .active, order: 2),
+  ])
+  #expect(all.role(of: "Food") == .spending(0))
+  #expect(all.role(of: "Gifts") == .spending(1))
+}
+
 @Test func greenSaysMoneyInAndSlateSaysNotFiled() throws {
   let all = try colours([
     category("Salary", .income), category("Other", .income), category("Other expenses"),
