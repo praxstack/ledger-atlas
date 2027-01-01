@@ -14,7 +14,7 @@ from typing import Any
 # the supplied files wherever it lies. The repository's address on GitHub doesn't match.
 EVIDENCE_PATH = re.compile(
     r"(?<!github\.com[:/]praxstack)(?<!repos/praxstack)/money-manager-reverse-engineering\b"
-    r"|(?:^|[\s\"'=]|file:)money-manager-reverse-engineering/"
+    r"|(?:^|[\s\"'=]|file:)money-manager-reverse-engineering\b"
 )
 PROTECTED_FILES = {
     "Money Manager_26-08-2026.xlsx",

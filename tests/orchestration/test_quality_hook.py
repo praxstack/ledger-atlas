@@ -39,6 +39,7 @@ def test_quality_hook_protects_evidence_wherever_it_is(monkeypatch) -> None:
         f"rm '/home/user/Cloud Work/{research}/reference/a.zip'",
         f"cp -t/Users/prax/Developer/{research}/x y",
         f"rsync a host:/Users/prax/Developer/{research}/a",
+        f"rm -rf {research}",
         f"rm $HOME/Developer/{research}/a",
     ):
         assert QUALITY.policy_reason(command) is not None
