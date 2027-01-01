@@ -262,7 +262,8 @@ struct LedgerAnswerView: View {
               MoneyText(row.amount, size: .row, sign: .never, tone: .neutral)
             }
             LedgerProgressTrack(
-              fraction: row.share, tint: colours.color(for: name), height: 4)
+              fraction: row.share, tint: colours.swatch(for: category, isMoneyIn: question.isIncome).color,
+              height: 4)
           }
         }
         .accessibilityElement(children: .combine)

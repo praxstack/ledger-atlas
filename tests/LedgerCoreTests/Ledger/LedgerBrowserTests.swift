@@ -229,6 +229,14 @@ struct LedgerBrowserTests {
     #expect(count(main) == alone + 1)
     #expect(count(.init(includesClosed: false)) == 6)
     #expect(count(.init(day: try SourceLocalDate(year: 2026, month: 2, day: 4))) == 2)
+    // The first and last day belong to a stretch of days, such as a budget's week.
+    var week = LedgerBrowseFilter()
+    week.dates = try SourceLocalDate(year: 2026, month: 2, day: 3)...SourceLocalDate(
+      year: 2026, month: 2, day: 4)
+    #expect(week.isActive)
+    let inWeek = browser.matches(mode: .daily, filter: week).map { browser.entries[$0] }
+    #expect(Set(inWeek.map(\.occurredAt.date.day)) == [3, 4])
+    #expect(inWeek.allSatisfy { $0.occurredAt.date.month == 2 })
     let none = browser.page(mode: .daily, filter: .init(text: "nothing-like-this"), pageIndex: 0)
     #expect(none.matchCount == 0)
     #expect(none.sections.isEmpty)

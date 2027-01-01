@@ -67,6 +67,8 @@ public struct LedgerBrowseFilter: Equatable, Sendable {
   public var includesClosed: Bool
   /// A day picked by the person; only that day's entries match.
   public var day: SourceLocalDate?
+  /// Only entries dated in these days match, such as the week a budget counts.
+  public var dates: ClosedRange<SourceLocalDate>?
   /// The month on show; only its entries match. It is where the person is looking, not a filter
   /// they set, so it does not count as active.
   public var month: LedgerBrowseMonth?
@@ -103,6 +105,7 @@ public struct LedgerBrowseFilter: Equatable, Sendable {
   public var isActive: Bool {
     !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || accountID != nil
       || categoryID != nil || !kinds.isEmpty || !includesClosed || day != nil
+      || dates != nil
       || tagID != nil || withNote || splitsOnly || onlyIDs != nil
   }
 }
@@ -313,6 +316,7 @@ public struct LedgerBrowser: Sendable {
         continue
       }
       if let day = filter.day, entry.occurredAt.date != day { continue }
+      if let dates = filter.dates, !dates.contains(entry.occurredAt.date) { continue }
       if let last = filter.through, entry.occurredAt.date > last { continue }
       if let month = filter.month, !month.contains(entry.occurredAt.date) { continue }
       if let tagID = filter.tagID, !entry.tagIDs.contains(tagID) { continue }

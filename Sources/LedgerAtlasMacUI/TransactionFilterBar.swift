@@ -12,6 +12,7 @@ struct TransactionFilterBar: View {
   /// Entries the app added that nobody has looked at yet.
   let waitingIDs: Set<String>
 
+  @Environment(\.ledgerFormatter) private var formatter
   @FocusState private var searchIsFocused: Bool
   @FocusState private var menuIsFocused: Bool
 
@@ -210,6 +211,10 @@ struct TransactionFilterBar: View {
     if let id = filter.categoryID {
       let name = categories.first { $0.id == id }?.name ?? "Category"
       result.append(Token(id: "category", title: name) { $0.categoryID = nil })
+    }
+    if let dates = filter.dates {
+      let title = "\(formatter.date(dates.lowerBound)) – \(formatter.date(dates.upperBound))"
+      result.append(Token(id: "dates", title: title) { $0.dates = nil })
     }
     if let id = filter.tagID {
       let name = tags.first { $0.id == id }?.name ?? "Tag"

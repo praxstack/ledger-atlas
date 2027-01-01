@@ -569,7 +569,7 @@ struct InstallmentsView: View {
       }
       LedgerProgressRing(
         fraction: progress?.fraction ?? Double(paid) / Double(plan.occurrenceCount),
-        tint: colours.color(for: title), diameter: 40, lineWidth: 5)
+        tint: colours.swatch(for: categoryName).color, diameter: 40, lineWidth: 5)
       if isEditing { actions(for: plan, title: title, progress: progress) }
     }
     .accessibilityElement(children: .combine)
@@ -1311,7 +1311,9 @@ private struct BudgetRow: View {
     let unit = budget.amount.unitCode
     HStack(alignment: .center, spacing: LedgerTheme.Space.m) {
       LedgerEntriesLink(
-        request: LedgerEntriesRequest(categoryID: budget.categoryID, day: today),
+        request: LedgerEntriesRequest(
+          categoryID: budget.categoryID,
+          dates: entry.status.map { $0.periodStart...$0.periodEnd }),
         hint: "Shows the budget's entries on the Transactions screen."
       ) {
         HStack(alignment: .center, spacing: LedgerTheme.Space.m) {

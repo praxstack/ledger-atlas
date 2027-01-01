@@ -678,7 +678,7 @@ private struct BudgetsCard: View {
   private static let linkHint = "Shows the budget's entries on the Transactions screen."
 
   private func request(_ line: OverviewModel.BudgetLine) -> LedgerEntriesRequest {
-    .init(categoryID: line.categoryID, day: line.day)
+    .init(categoryID: line.categoryID, dates: line.dates)
   }
 
   private func spentOfAvailable(_ line: OverviewModel.BudgetLine) -> String {

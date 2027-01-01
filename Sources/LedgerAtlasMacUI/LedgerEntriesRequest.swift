@@ -1,3 +1,4 @@
+import AppKit
 import LedgerCore
 import SwiftUI
 
@@ -8,6 +9,8 @@ struct LedgerEntriesRequest: Equatable, Sendable {
   var categoryID: String?
   /// A day in the month to show. Nil leaves the month to the list.
   var day: SourceLocalDate?
+  /// The days to show, when a figure counts other days than one month on Transactions.
+  var dates: ClosedRange<SourceLocalDate>?
   /// An entry to select, by its ID.
   var entryID: String?
   /// A split purchase to select, by its ID.
@@ -57,14 +60,28 @@ struct LedgerEntriesRouting: ViewModifier {
       .environment(\.ledgerEntriesRequest, $request)
       .environment(\.ledgerFocusedAccount, $focusedAccountID)
       .environment(\.ledgerStartsEntry, $startsEntry)
+      .onChange(of: selection) { _, destination in
+        // What no list has shown by now must not filter a later visit.
+        guard destination != .ledger else { return }
+        request = nil
+        startsEntry = false
+      }
       .onReceive(
         NotificationCenter.default.publisher(for: LedgerAtlasRootView.newTransactionRequested)
       ) { _ in
-        guard canAdd else { return }
+        guard canAdd, !Self.hasOpenForm else { return }
         if selection != .ledger { focusedAccountID = nil }
         startsEntry = true
         selection = .ledger
       }
+  }
+}
+
+extension LedgerEntriesRouting {
+  /// A form is open over the window. Changing the screen under it would take it away, half filled.
+  @MainActor fileprivate static var hasOpenForm: Bool {
+    [NSApp.keyWindow, NSApp.mainWindow].compactMap { $0 }
+      .contains { $0.isSheet || $0.attachedSheet != nil }
   }
 }
 

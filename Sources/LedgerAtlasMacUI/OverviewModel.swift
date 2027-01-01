@@ -27,8 +27,8 @@ struct OverviewModel: Sendable {
     /// The budget's category, whose colour it wears.
     let category: String
     let categoryID: String
-    /// A day the figures count, for the month its entries are looked for in.
-    let day: SourceLocalDate
+    /// The days the figures count.
+    let dates: ClosedRange<SourceLocalDate>
     let spent: CurrencyAmount
     let available: CurrencyAmount
     let remaining: CurrencyAmount
@@ -162,7 +162,7 @@ struct OverviewModel: Sendable {
         return BudgetLine(
           id: budget.id, name: budget.name,
           category: snapshot.categories.first { $0.id == budget.categoryID }?.name ?? budget.name,
-          categoryID: budget.categoryID, day: day,
+          categoryID: budget.categoryID, dates: status.periodStart...status.periodEnd,
           spent: spent, available: available, remaining: remaining,
           fraction: limit > 0 ? Self.double(status.spent) / limit : (status.spent.isPositive ? 2 : 0))
       }

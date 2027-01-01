@@ -177,7 +177,7 @@ struct LedgerBrowseList: View {
     Dictionary(tags.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
   }
 
-  /// Text and the entries to review are looked for in every month; everything else narrows the
+  /// Text, the entries to review and a budget's days are looked for in every month; everything else narrows the
   /// month on show.
   private var isSearching: Bool { Self.isSearch(filter) }
 
@@ -188,6 +188,7 @@ struct LedgerBrowseList: View {
 
   private var period: TransactionPeriodHeader.Period {
     guard let month, !coversAllTime else {
+      if let dates = filter.dates { return .dates(dates) }
       return view == .list && isSearching ? .results : .allTime
     }
     return .month(month)
@@ -292,8 +293,7 @@ struct LedgerBrowseList: View {
     watchedLayout
       // The account chosen in the sidebar and the one in the Filter menu are the same one.
       .onChange(of: focusedAccount.wrappedValue) { _, account in
-        // To Review has every account. Leaving the chosen one behind must clear it there too.
-        if showsPeriod || account == nil { filter.accountID = account }
+        if showsPeriod { filter.accountID = account }
       }
       .onChange(of: filter.accountID) { _, account in
         if showsPeriod { focusedAccount.wrappedValue = account }
@@ -558,6 +558,7 @@ struct LedgerBrowseList: View {
     if leavesSearch {
       filter.text = ""
       filter.onlyIDs = nil
+      filter.dates = nil
     }
     filter.day = nil
     selectedIDs = []
@@ -576,10 +577,12 @@ struct LedgerBrowseList: View {
 
   private static func isSearch(_ filter: LedgerBrowseFilter) -> Bool {
     !filter.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || filter.onlyIDs != nil
+      || filter.dates != nil
   }
 
   private func showAllTime() {
     filter.day = nil
+    filter.dates = nil
     showsAllTime = true
     if view != .list { view = .list }
     rowLimit = Self.rowStep
@@ -634,6 +637,15 @@ struct LedgerBrowseList: View {
     filter = LedgerBrowseFilter(accountID: request.accountID, categoryID: request.categoryID)
     if let day = request.day {
       month = LedgerBrowseMonth(containing: day, startDay: monthStartDay)
+    }
+    if let dates = request.dates {
+      let own = LedgerBrowseMonth(containing: dates.lowerBound, startDay: monthStartDay)
+      // A budget that runs with the month on show needs no filter of its own.
+      if own.dates.first == dates.lowerBound, own.dates.last == dates.upperBound {
+        month = own
+      } else {
+        filter.dates = dates
+      }
     }
     selectedIDs = request.entryID.map { [$0] } ?? []
     selectedSplitID = request.entryID == nil ? request.splitPurchaseID : nil
