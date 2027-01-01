@@ -2,7 +2,7 @@ import LedgerCore
 import LedgerStore
 import SwiftUI
 
-/// What a sidebar row selects: a screen, or one account (shown on the Accounts screen).
+/// What a sidebar row selects: a screen, or one account, whose entries Transactions shows.
 enum SidebarItem: Hashable {
   case screen(AppDestination)
   case account(String)
@@ -72,7 +72,11 @@ struct LedgerSidebar: View {
   private var listSelection: Binding<SidebarItem?> {
     Binding(
       get: {
-        if selection == .accounts, let focusedAccountID { return .account(focusedAccountID) }
+        if selection == .ledger, let focusedAccountID,
+          accounts.contains(where: { $0.id == focusedAccountID })
+        {
+          return .account(focusedAccountID)
+        }
         return .screen(selection)
       },
       set: { item in
@@ -82,7 +86,7 @@ struct LedgerSidebar: View {
           selection = destination
         case .account(let id)?:
           focusedAccountID = id
-          selection = .accounts
+          selection = .ledger
         case nil:
           break
         }
@@ -357,7 +361,7 @@ struct LedgerSidebarAccountRow: View {
     .help(spokenLabel)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(spokenLabel)
-    .accessibilityHint("Shows this account on the Accounts screen.")
+    .accessibilityHint("Shows this account's entries on the Transactions screen.")
   }
 
   private var spokenLabel: String {

@@ -153,7 +153,7 @@ Swift Charts. One question per chart, and every chart has an accessible table or
 
 ## 8. Keyboard
 
-`⇧⌘N` new ledger · `⌘O` open ledger · `⇧⌘I` import Money Manager backup · `⌘F` search · `⌥⌘F` filters · `⌥⌘I` inspector · `⌘Z` / `⇧⌘Z` undo, redo · Return edits the selected row · Space previews · Delete asks first. Every shortcut also exists in a menu.
+`⌘N` new transaction · `⇧⌘N` new ledger · `⌘O` open ledger · `⇧⌘I` import Money Manager backup · `⌘F` find (the field on Transactions, otherwise Search) · `⌥⌘F` filters · `⌥⌘I` inspector · `⌘Z` / `⇧⌘Z` undo, redo · Return edits the selected row · Space previews · Delete asks first. Every shortcut also exists in a menu.
 
 ## 9. Motion
 
@@ -214,3 +214,4 @@ Every surface defines: no ledger (the welcome, saying why the picked screen is e
 | 2026-12-28 | Transactions draws its own selection | The system fill is the person's accent colour at full strength, which can be any colour and shouts over figures. |
 | 2027-01-01 | One colour per main category; green only for money in; slate for not filed | A colour was picked from the name alone, so Food and Entertainment shared one while others stood free, and a spending category could be the green of income. |
 | 2027-01-01 | The sidebar draws its own selection | The system fill is the colour chosen in System Settings, blue for most people: a second, louder accent beside the app's teal. |
+| 2027-01-01 | A figure leads to its entries | An account, a search result, a budget and the rows of Overview looked like the way to their entries and did nothing. Each now opens Transactions, filtered or with the entry selected. A category's entries include its subcategories', as its figures do. |

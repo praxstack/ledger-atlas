@@ -413,29 +413,36 @@ struct AccountRow: View {
 
   var body: some View {
     HStack(spacing: LedgerTheme.Space.m) {
-      LedgerIconTile(
-        .symbol(Self.symbol(for: account)), swatch: swatch ?? LedgerTheme.swatch(for: account.name))
-      VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
-        Text(account.name)
-          .font(LedgerTheme.Typeface.body)
-          .foregroundStyle(LedgerTheme.ink)
-        Text(Self.detail(for: account))
-          .font(LedgerTheme.Typeface.caption)
-          .foregroundStyle(LedgerTheme.inkTertiary)
-        if let status = card?.status {
-          Text(cardText(status))
-            .font(LedgerTheme.Typeface.caption)
-            .foregroundStyle(status.isOverdue ? LedgerTheme.negative : LedgerTheme.inkSecondary)
+      LedgerEntriesLink(
+        request: LedgerEntriesRequest(accountID: account.id),
+        hint: "Shows this account's entries on the Transactions screen."
+      ) {
+        HStack(spacing: LedgerTheme.Space.m) {
+          LedgerIconTile(
+            .symbol(Self.symbol(for: account)), swatch: swatch ?? LedgerTheme.swatch(for: account.name))
+          VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
+            Text(account.name)
+              .font(LedgerTheme.Typeface.body)
+              .foregroundStyle(LedgerTheme.ink)
+            Text(Self.detail(for: account))
+              .font(LedgerTheme.Typeface.caption)
+              .foregroundStyle(LedgerTheme.inkTertiary)
+            if let status = card?.status {
+              Text(cardText(status))
+                .font(LedgerTheme.Typeface.caption)
+                .foregroundStyle(status.isOverdue ? LedgerTheme.negative : LedgerTheme.inkSecondary)
+            }
+          }
+          Spacer()
+          if account.hidden { LedgerBadge("Hidden", systemImage: "eye.slash") }
+          if !account.includeInTotals { LedgerBadge("Excluded from totals", systemImage: "minus.circle") }
+          if account.lifecycle == .tombstoned { LedgerBadge("Closed", systemImage: "archivebox") }
+          if let balance {
+            MoneyText(
+              balance, size: .row, tone: account.countsInTotals ? .automatic : .secondary,
+              negativeIsAlert: account.accountClass == .asset)
+          }
         }
-      }
-      Spacer()
-      if account.hidden { LedgerBadge("Hidden", systemImage: "eye.slash") }
-      if !account.includeInTotals { LedgerBadge("Excluded from totals", systemImage: "minus.circle") }
-      if account.lifecycle == .tombstoned { LedgerBadge("Closed", systemImage: "archivebox") }
-      if let balance {
-        MoneyText(
-          balance, size: .row, tone: account.countsInTotals ? .automatic : .secondary,
-          negativeIsAlert: account.accountClass == .asset)
       }
       Menu {
         Button("Edit account") { edit(account) }

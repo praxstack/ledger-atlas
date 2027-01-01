@@ -222,6 +222,11 @@ struct LedgerBrowserTests {
     #expect(count(.init(accountID: Self.bank)) == 2)
     #expect(count(.init(categoryID: Self.salary)) == 1)
     #expect(count(.init(kinds: [.income, .transfer])) == 2)
+    // A main category stands for its subcategories too, and only for its own.
+    var main = LedgerBrowseFilter(categoryID: Self.food)
+    let alone = count(main)
+    main.subcategoryIDs = [Self.salary]
+    #expect(count(main) == alone + 1)
     #expect(count(.init(includesClosed: false)) == 6)
     #expect(count(.init(day: try SourceLocalDate(year: 2026, month: 2, day: 4))) == 2)
     let none = browser.page(mode: .daily, filter: .init(text: "nothing-like-this"), pageIndex: 0)

@@ -182,6 +182,9 @@ struct OverviewSurface: View {
 /// The "see all" links in the card headers.
 enum OverviewLink: Hashable {
   case insights, budgets, transactions
+  case category(String)
+  case budget(String)
+  case entry(String)
 }
 
 /// A card header's "see all" link: named for VoiceOver and Full Keyboard Access, and
@@ -572,28 +575,36 @@ private struct SpendingCard: View {
       }
       ForEach(model.spending) { line in
         // The same tile a category has on every other screen: its symbol in its colour.
-        HStack(spacing: LedgerTheme.Space.m) {
-          LedgerIconTile(
-            .symbol(LedgerCategorySymbol.name(for: line.name, kind: .expense)),
-            swatch: colours.swatch(for: line.name))
-          VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
-            HStack(spacing: LedgerTheme.Space.s) {
-              Text(line.name).font(LedgerTheme.Typeface.body).foregroundStyle(LedgerTheme.ink).lineLimit(1)
-              Spacer(minLength: LedgerTheme.Space.s)
-              if let amount = try? CurrencyAmount(unitCode: model.unitCode, amount: line.amount) {
-                MoneyText(amount, size: .small, sign: .never, tone: .neutral)
+        LedgerEntriesLink(
+          request: line.id == LedgerPeriodStatistics.uncategorizedID
+            ? nil : LedgerEntriesRequest(categoryID: line.id, day: model.month.period.start),
+          hint: "Shows these entries on the Transactions screen."
+        ) {
+          HStack(spacing: LedgerTheme.Space.m) {
+            LedgerIconTile(
+              .symbol(LedgerCategorySymbol.name(for: line.name, kind: .expense)),
+              swatch: colours.swatch(for: line.name))
+            VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
+              HStack(spacing: LedgerTheme.Space.s) {
+                Text(line.name).font(LedgerTheme.Typeface.body).foregroundStyle(LedgerTheme.ink).lineLimit(1)
+                Spacer(minLength: LedgerTheme.Space.s)
+                if let amount = try? CurrencyAmount(unitCode: model.unitCode, amount: line.amount) {
+                  MoneyText(amount, size: .small, sign: .never, tone: .neutral)
+                }
               }
+              LedgerProgressTrack(
+                fraction: line.share, tint: colours.color(for: line.name), height: 4)
             }
-            LedgerProgressTrack(
-              fraction: line.share, tint: colours.color(for: line.name), height: 4)
+            Text(line.share.formatted(.percent.precision(.fractionLength(0))))
+              .font(LedgerTheme.Typeface.caption)
+              .monospacedDigit()
+              .foregroundStyle(LedgerTheme.inkTertiary)
+              .frame(minWidth: 36, alignment: .trailing)
           }
-          Text(line.share.formatted(.percent.precision(.fractionLength(0))))
-            .font(LedgerTheme.Typeface.caption)
-            .monospacedDigit()
-            .foregroundStyle(LedgerTheme.inkTertiary)
-            .frame(minWidth: 36, alignment: .trailing)
+          .accessibilityElement(children: .combine)
         }
-        .accessibilityElement(children: .combine)
+        .focused(focus, equals: .category(line.id))
+        .id(OverviewLink.category(line.id))
       }
     }
     .ledgerCard()
@@ -619,41 +630,55 @@ private struct BudgetsCard: View {
       // The budget closest to its limit leads, as a ring with what is left; the rest follow
       // as thin tracks.
       if let lead = lines.first {
-        HStack(spacing: LedgerTheme.Space.m) {
-          LedgerProgressRing(
-            fraction: lead.fraction, tint: colours.color(for: lead.category))
-          VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
-            Text(lead.name).font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
-              .lineLimit(1)
-            HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.xs) {
-              MoneyText(lead.remaining, size: .figure, sign: .never, tone: .neutral)
-              Text(lead.isOver ? "over" : "left")
-                .font(LedgerTheme.Typeface.secondary)
-                .foregroundStyle(lead.isOver ? LedgerTheme.negative : LedgerTheme.inkSecondary)
+        LedgerEntriesLink(request: request(lead), hint: Self.linkHint) {
+          HStack(spacing: LedgerTheme.Space.m) {
+            LedgerProgressRing(
+              fraction: lead.fraction, tint: colours.color(for: lead.category))
+            VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
+              Text(lead.name).font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
+                .lineLimit(1)
+              HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.xs) {
+                MoneyText(lead.remaining, size: .figure, sign: .never, tone: .neutral)
+                Text(lead.isOver ? "over" : "left")
+                  .font(LedgerTheme.Typeface.secondary)
+                  .foregroundStyle(lead.isOver ? LedgerTheme.negative : LedgerTheme.inkSecondary)
+              }
+              Text(spentOfAvailable(lead))
+                .font(LedgerTheme.Typeface.caption)
+                .foregroundStyle(LedgerTheme.inkTertiary)
             }
-            Text(spentOfAvailable(lead))
-              .font(LedgerTheme.Typeface.caption)
-              .foregroundStyle(LedgerTheme.inkTertiary)
           }
+          .accessibilityElement(children: .combine)
         }
-        .accessibilityElement(children: .combine)
+        .focused(focus, equals: .budget(lead.id))
+        .id(OverviewLink.budget(lead.id))
       }
       ForEach(lines.dropFirst()) { line in
-        VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
-          HStack(alignment: .firstTextBaseline) {
-            Text(line.name).font(LedgerTheme.Typeface.body).foregroundStyle(LedgerTheme.ink).lineLimit(1)
-            Spacer(minLength: LedgerTheme.Space.s)
-            Text(status(line))
-              .font(LedgerTheme.Typeface.caption)
-              .foregroundStyle(line.isOver ? LedgerTheme.negative : LedgerTheme.inkTertiary)
+        LedgerEntriesLink(request: request(line), hint: Self.linkHint) {
+          VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
+            HStack(alignment: .firstTextBaseline) {
+              Text(line.name).font(LedgerTheme.Typeface.body).foregroundStyle(LedgerTheme.ink).lineLimit(1)
+              Spacer(minLength: LedgerTheme.Space.s)
+              Text(status(line))
+                .font(LedgerTheme.Typeface.caption)
+                .foregroundStyle(line.isOver ? LedgerTheme.negative : LedgerTheme.inkTertiary)
+            }
+            LedgerProgressTrack(
+              fraction: line.fraction, tint: colours.color(for: line.category), height: 6)
           }
-          LedgerProgressTrack(
-            fraction: line.fraction, tint: colours.color(for: line.category), height: 6)
+          .accessibilityElement(children: .combine)
         }
-        .accessibilityElement(children: .combine)
+        .focused(focus, equals: .budget(line.id))
+        .id(OverviewLink.budget(line.id))
       }
     }
     .ledgerCard()
+  }
+
+  private static let linkHint = "Shows the budget's entries on the Transactions screen."
+
+  private func request(_ line: OverviewModel.BudgetLine) -> LedgerEntriesRequest {
+    .init(categoryID: line.categoryID, day: line.day)
   }
 
   private func spentOfAvailable(_ line: OverviewModel.BudgetLine) -> String {
@@ -692,25 +717,31 @@ private struct RecentCard: View {
           .foregroundStyle(LedgerTheme.inkTertiary)
       }
       ForEach(lines) { line in
-        HStack(spacing: LedgerTheme.Space.m) {
-          LedgerIconTile(
-            .symbol(LedgerCategorySymbol.name(for: line.category, kind: line.kind)),
-            swatch: colours.swatch(for: line.category ?? line.kind.rawValue.capitalized))
-          VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
-            Text(line.title).font(LedgerTheme.Typeface.body).foregroundStyle(LedgerTheme.ink).lineLimit(1)
-            Text(line.detail).font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkTertiary)
-              .lineLimit(1)
+        LedgerEntriesLink(
+          request: LedgerEntriesRequest(entryID: line.id), hint: "Shows it on the Transactions screen."
+        ) {
+          HStack(spacing: LedgerTheme.Space.m) {
+            LedgerIconTile(
+              .symbol(LedgerCategorySymbol.name(for: line.category, kind: line.kind)),
+              swatch: colours.swatch(for: line.category ?? line.kind.rawValue.capitalized))
+            VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
+              Text(line.title).font(LedgerTheme.Typeface.body).foregroundStyle(LedgerTheme.ink).lineLimit(1)
+              Text(line.detail).font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkTertiary)
+                .lineLimit(1)
+            }
+            Spacer(minLength: LedgerTheme.Space.s)
+            VStack(alignment: .trailing, spacing: LedgerTheme.Space.xxs) {
+              MoneyText(line.amount, size: .row, sign: line.sign)
+              Text(formatter.date(line.day, style: .medium))
+                .font(LedgerTheme.Typeface.caption)
+                .foregroundStyle(LedgerTheme.inkTertiary)
+            }
           }
-          Spacer(minLength: LedgerTheme.Space.s)
-          VStack(alignment: .trailing, spacing: LedgerTheme.Space.xxs) {
-            MoneyText(line.amount, size: .row, sign: line.sign)
-            Text(formatter.date(line.day, style: .medium))
-              .font(LedgerTheme.Typeface.caption)
-              .foregroundStyle(LedgerTheme.inkTertiary)
-          }
+          .frame(minHeight: LedgerTheme.Metrics.tableRow)
+          .accessibilityElement(children: .combine)
         }
-        .frame(minHeight: LedgerTheme.Metrics.tableRow)
-        .accessibilityElement(children: .combine)
+        .focused(focus, equals: .entry(line.id))
+        .id(OverviewLink.entry(line.id))
         if line.id != lines.last?.id { Divider().overlay(LedgerTheme.hairlineSoft) }
       }
     }

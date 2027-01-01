@@ -61,6 +61,8 @@ public struct LedgerBrowseFilter: Equatable, Sendable {
   public var text: String
   public var accountID: String?
   public var categoryID: String?
+  /// The subcategories of `categoryID`, whose entries match too: a category's figures count them.
+  public var subcategoryIDs: Set<String> = []
   public var kinds: Set<LedgerTransactionKind>
   public var includesClosed: Bool
   /// A day picked by the person; only that day's entries match.
@@ -305,7 +307,11 @@ public struct LedgerBrowser: Sendable {
       if !filter.includesClosed, entry.lifecycle == .tombstoned { continue }
       if !filter.kinds.isEmpty, !filter.kinds.contains(entry.reportKind) { continue }
       if let accountID = filter.accountID, !entry.accountIDs.contains(accountID) { continue }
-      if let categoryID = filter.categoryID, entry.categoryID != categoryID { continue }
+      if let categoryID = filter.categoryID, entry.categoryID != categoryID,
+        !(entry.categoryID.map(filter.subcategoryIDs.contains) ?? false)
+      {
+        continue
+      }
       if let day = filter.day, entry.occurredAt.date != day { continue }
       if let last = filter.through, entry.occurredAt.date > last { continue }
       if let month = filter.month, !month.contains(entry.occurredAt.date) { continue }

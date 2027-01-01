@@ -58,6 +58,7 @@ struct TransactionFilterBar: View {
       // itself, which washed this row out to white in light mode.
       .hidingScrollEdgeEffect()
     }
+    .focusedSceneValue(\.ledgerFind, { searchIsFocused = true })
   }
 
   private var searchField: some View {
@@ -116,14 +117,31 @@ struct TransactionFilterBar: View {
   }
 
   @ViewBuilder private var belongsTo: some View {
-    choice("Account", "All accounts", $filter.accountID, accounts.map { ($0.id, $0.name) })
-    choice("Category", "All categories", $filter.categoryID, categories.map { ($0.id, $0.name) })
+    choice("Account", "All accounts", $filter.accountID, accountOptions)
+    choice("Category", "All categories", $filter.categoryID, categoryOptions)
     if !tags.isEmpty { choice("Tag", "All tags", $filter.tagID, tagOptions) }
     Menu("Kind") {
       ForEach(LedgerTransactionKind.allCases, id: \.self) { kind in
         Toggle(kind.rawValue.capitalized, isOn: kindBinding(kind))
       }
     }
+  }
+
+  /// Open accounts in their own order, then the closed ones, whose entries are still here.
+  private var accountOptions: [(String, String)] {
+    accounts.filter { $0.lifecycle == .active }.map { ($0.id, $0.name) }
+      + accounts.filter { $0.lifecycle != .active }.map { ($0.id, "\($0.name) (closed)") }
+  }
+
+  /// Like the accounts, by full name. A merged category has no entries left to show.
+  private var categoryOptions: [(String, String)] {
+    let tree = CategoryTree(categories)
+    func named(_ isOpen: Bool) -> [(String, String)] {
+      categories.filter { ($0.lifecycle == .active) == isOpen && !$0.isMergedAway }
+        .map { ($0.id, tree.label(for: $0.id) ?? $0.name) }
+        .sorted { $0.1.localizedStandardCompare($1.1) == .orderedAscending }
+    }
+    return named(true) + named(false).map { ($0.0, "\($0.1) (closed)") }
   }
 
   private var tagOptions: [(String, String)] {
