@@ -97,6 +97,8 @@ struct LedgerCalendarMonth: View {
       }
       .padding(.horizontal, LedgerTheme.Space.s)
       .frame(maxWidth: .infinity, minHeight: Self.squareHeight)
+      // Before the card's fill, which is solid: laid after it, the hover would sit behind it.
+      .ledgerHoverHighlight(radius: LedgerTheme.Radius.control)
       // A soft accent fill and a solid accent outline, so the chosen day stays clear with
       // Increase Contrast on.
       .background(
@@ -107,7 +109,6 @@ struct LedgerCalendarMonth: View {
           .strokeBorder(
             isSelected ? LedgerTheme.accent : LedgerTheme.hairline, lineWidth: isSelected ? 2 : 1)
       }
-      .ledgerHoverHighlight(radius: LedgerTheme.Radius.control)
       .contentShape(.rect)
     }
     .buttonStyle(.plain)

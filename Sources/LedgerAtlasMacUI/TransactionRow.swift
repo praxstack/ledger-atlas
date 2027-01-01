@@ -182,8 +182,11 @@ struct TransactionSuggestion: View {
 /// A list row's background: a soft accent fill and a bar at its leading edge while it is
 /// selected. The system's own fill is the person's accent colour at full strength, which on a
 /// list of figures shouts over them.
-struct TransactionRowBackground: View {
+struct LedgerSelectedRowBackground: View {
   let isSelected: Bool
+  /// The arrow keys move this selection: an accent line goes round it.
+  var hasFocus = false
+  var barInset = LedgerTheme.Space.s
 
   var body: some View {
     if isSelected {
@@ -191,9 +194,14 @@ struct TransactionRowBackground: View {
         .fill(LedgerTheme.selectionFill)
         .overlay(alignment: .leading) {
           Capsule().fill(LedgerTheme.accent).frame(width: 3)
-            .padding(.vertical, LedgerTheme.Space.s)
+            .padding(.vertical, barInset)
         }
-        .padding(.horizontal, LedgerTheme.Space.s)
+        .overlay {
+          if hasFocus {
+            RoundedRectangle(cornerRadius: LedgerTheme.Radius.row)
+              .strokeBorder(LedgerTheme.accent, lineWidth: 1)
+          }
+        }
     }
   }
 }

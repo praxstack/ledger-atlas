@@ -726,7 +726,8 @@ struct LedgerBrowseList: View {
     .modifier(QuietRowInks(isQuiet: hasQuietSelection))
     .background { QuietTableSelection { hasQuietSelection = true } }
     .listRowBackground(
-      TransactionRowBackground(isSelected: hasQuietSelection && selectedIDs.contains(entry.id)))
+      LedgerSelectedRowBackground(isSelected: hasQuietSelection && selectedIDs.contains(entry.id))
+        .padding(.horizontal, LedgerTheme.Space.s))
     .tag(entry.id)
     .id(entry.id)
     .contextMenu {
@@ -967,8 +968,10 @@ struct LedgerBrowseList: View {
         .background { QuietTableSelection { hasQuietSelection = true } }
     }
     .listRowBackground(
-      TransactionRowBackground(
-        isSelected: hasQuietSelection && selectedIDs.isEmpty && selectedSplitID == purchase.id))
+      LedgerSelectedRowBackground(
+        isSelected: hasQuietSelection && selectedIDs.isEmpty && selectedSplitID == purchase.id
+      )
+      .padding(.horizontal, LedgerTheme.Space.s))
     .contextMenu {
       if let editSplit {
         Button("Edit split…") { editSplit(purchase) }

@@ -76,12 +76,17 @@ public final class LedgerJourney {
         snapshot.map {
           LedgerCategoryColours.splits(in: $0.transactions, categories: $0.categories)
         } ?? []
+      categoryColours =
+        snapshot.map { LedgerCategoryColours(categories: $0.categories, splits: splitCategories) }
+        ?? LedgerCategoryColours()
       syncReview()
       noteEntryChange(since: oldValue)
     }
   }
   /// The categories each split divides over, for `LedgerCategoryColours`.
   private(set) var splitCategories: Set<Set<String>> = []
+  /// The open ledger's category colours, worked out once per snapshot.
+  private(set) var categoryColours = LedgerCategoryColours()
   /// Changes whenever `snapshot` is replaced, so views can react without comparing snapshots.
   public private(set) var snapshotGeneration = 0
   public private(set) var ledgerURL: URL? {

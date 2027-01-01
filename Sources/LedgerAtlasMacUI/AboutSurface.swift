@@ -41,7 +41,7 @@ enum LedgerAbout {
       symbol: "doc.text", address: "\(repository)/blob/main/LICENSE", colour: 4),
     WebLink(
       id: "source", title: "Source code", detail: "praxstack/ledger-atlas",
-      symbol: "curlybraces", address: repository, colour: 2),
+      symbol: "curlybraces", address: repository, colour: 3),
   ]
 
   /// "Version 1.0.0 (build 7)" from the app's Info.plist. Anything but the packaged app (a test

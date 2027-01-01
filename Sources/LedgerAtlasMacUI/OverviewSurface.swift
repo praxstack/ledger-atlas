@@ -621,7 +621,7 @@ private struct BudgetsCard: View {
       if let lead = lines.first {
         HStack(spacing: LedgerTheme.Space.m) {
           LedgerProgressRing(
-            fraction: lead.fraction, tint: colours.color(for: lead.name))
+            fraction: lead.fraction, tint: colours.color(for: lead.category))
           VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
             Text(lead.name).font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
               .lineLimit(1)
@@ -648,7 +648,7 @@ private struct BudgetsCard: View {
               .foregroundStyle(line.isOver ? LedgerTheme.negative : LedgerTheme.inkTertiary)
           }
           LedgerProgressTrack(
-            fraction: line.fraction, tint: colours.color(for: line.name), height: 6)
+            fraction: line.fraction, tint: colours.color(for: line.category), height: 6)
         }
         .accessibilityElement(children: .combine)
       }
@@ -695,7 +695,7 @@ private struct RecentCard: View {
         HStack(spacing: LedgerTheme.Space.m) {
           LedgerIconTile(
             .symbol(LedgerCategorySymbol.name(for: line.category, kind: line.kind)),
-            swatch: colours.swatch(for: line.category ?? line.title))
+            swatch: colours.swatch(for: line.category ?? line.kind.rawValue.capitalized))
           VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
             Text(line.title).font(LedgerTheme.Typeface.body).foregroundStyle(LedgerTheme.ink).lineLimit(1)
             Text(line.detail).font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkTertiary)

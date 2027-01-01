@@ -174,7 +174,7 @@ private struct RecurrenceRow: View {
       // The category's own symbol and colour, as on Transactions and Categories.
       LedgerIconTile(
         .symbol(LedgerCategorySymbol.name(for: categoryName, kind: rule.kind)),
-        swatch: colours.swatch(for: categoryName ?? accountName ?? rule.id))
+        swatch: colours.swatch(for: categoryName ?? rule.kind.rawValue.capitalized))
       VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
         HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.s) {
           Text(categoryName ?? rule.kind.rawValue.capitalized)
@@ -867,7 +867,8 @@ struct BudgetsView: View {
     /// One budget's spending as a share of everything the budgets allow.
     struct Segment: Identifiable {
       let id: String
-      let name: String
+      /// The budget's category, whose colour it wears.
+      let category: String
       let share: Double
     }
 
@@ -975,6 +976,7 @@ struct BudgetsView: View {
     let segments = counted.map { item in
       Summary.Segment(
         id: item.budget.id, name: item.budget.name,
+        category: categories.first { $0.id == item.budget.categoryID }?.name ?? item.budget.name,
         share: limit > 0 ? max(0, (Double(item.status.spent.description) ?? 0) / limit) : 0)
     }
     var day: Int?
@@ -1099,7 +1101,7 @@ private struct BudgetPaceBar: View {
         HStack(spacing: 2) {
           ForEach(segments) { segment in
             Rectangle()
-              .fill(colours.color(for: segment.name))
+              .fill(colours.color(for: segment.category))
               .frame(width: max(0, proxy.size.width * segment.share / scale - 2), height: 8)
           }
         }
@@ -1342,7 +1344,7 @@ private struct BudgetRow: View {
         }
         ZStack {
           LedgerProgressRing(
-            fraction: BudgetsView.fraction(status), tint: colours.color(for: budget.name))
+            fraction: BudgetsView.fraction(status), tint: colours.color(for: entry.category))
           if let percent = BudgetsView.percent(status) {
             Text(percent)
               .font(LedgerTheme.Typeface.captionEmphasis)

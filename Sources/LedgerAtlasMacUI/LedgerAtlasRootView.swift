@@ -352,7 +352,7 @@ public struct LedgerAtlasRootView: View {
       LedgerAppearance.apply(productSettings.appearance)
     }
     .environment(\.ledgerFormatter, LedgerDisplayFormatter(settings: productSettings))
-    .environment(\.ledgerCategoryColours, LedgerCategoryColours(splits: journey.splitCategories))
+    .environment(\.ledgerCategoryColours, journey.categoryColours)
     .environment(\.ledgerToday, balanceDay)
     .environment(\.ledgerFirstWeekday, productSettings.periodRule.firstWeekday)
     .environment(\.ledgerMonthStartDay, productSettings.periodRule.monthStartDay)

@@ -24,6 +24,8 @@ struct OverviewModel: Sendable {
   struct BudgetLine: Identifiable, Sendable {
     let id: String
     let name: String
+    /// The budget's category, whose colour it wears.
+    let category: String
     let spent: CurrencyAmount
     let available: CurrencyAmount
     let remaining: CurrencyAmount
@@ -155,6 +157,7 @@ struct OverviewModel: Sendable {
         let limit = Self.double(status.available)
         return BudgetLine(
           id: budget.id, name: budget.name,
+          category: snapshot.categories.first { $0.id == budget.categoryID }?.name ?? budget.name,
           spent: spent, available: available, remaining: remaining,
           fraction: limit > 0 ? Self.double(status.spent) / limit : (status.spent.isPositive ? 2 : 0))
       }

@@ -1,3 +1,4 @@
+import LedgerCore
 import Testing
 
 @testable import LedgerAtlasMacUI
@@ -30,4 +31,84 @@ private func colours(_ splits: Set<Set<String>>) -> LedgerCategoryColours {
   let slots = names.sorted().map { crowded.moved[$0] ?? 1 }
   #expect(Set(slots.prefix(4)).count == 4)
   #expect(slots[4] == 1)
+}
+
+// MARK: - Main categories
+
+/// Every category starts at the first place, so what moves it is only what came before.
+private func colours(
+  _ categories: [LedgerCategory], splits: Set<Set<String>> = [], count: Int = 4
+) -> LedgerCategoryColours {
+  LedgerCategoryColours(categories: categories, splits: splits, count: count) { _ in 0 }
+}
+
+private func category(
+  _ name: String, _ kind: LedgerCategoryKind = .expense, parent: LedgerCategory? = nil,
+  order: Int = 0, lifecycle: LedgerLifecycleState = .active
+) throws -> LedgerCategory {
+  let origin = try LedgerOrigin(id: String(repeating: "0", count: 64), label: "local")
+  let key = name.utf8.map { String($0, radix: 16) }.joined()
+  return try LedgerCategory(
+    id: String((key + String(repeating: "0", count: 64)).prefix(64)), name: name, kind: kind,
+    origin: origin, lifecycle: lifecycle, parentID: parent?.id, displayOrder: order)
+}
+
+@Test func mainCategoriesShareNoColourWhileThereAreFreeOnes() throws {
+  let names = ["Food", "Rent", "Transport", "Fun", "Health"]
+  let roles = try names.enumerated().map { try category($0.element, order: $0.offset) }
+  let all = colours(roles)
+  #expect(names.map(all.role(of:)) == [0, 1, 2, 3, 0].map { .spending($0) })
+}
+
+@Test func aNewCategoryRecoloursNoOther() throws {
+  let before = try [category("Food", order: 0), category("Rent", order: 1)]
+  let after = try before + [category("Art", order: 2)]
+  for name in ["Food", "Rent"] {
+    #expect(colours(before).role(of: name) == colours(after).role(of: name))
+  }
+  #expect(colours(after).role(of: "Art") == .spending(2))
+}
+
+@Test func aClosedCategoryTakesNoColourFromAnOpenOne() throws {
+  let all = try colours([
+    category("Old", order: 0, lifecycle: .tombstoned), category("Food", order: 1),
+    category("Rent", order: 2),
+  ], count: 2)
+  #expect(all.role(of: "Food") == .spending(0))
+  #expect(all.role(of: "Rent") == .spending(1))
+}
+
+@Test func subcategoriesWearTheirMainCategorysColour() throws {
+  let rent = try category("Rent", order: 0)
+  let food = try category("Food", order: 1)
+  let groceries = try category("Groceries", parent: food)
+  let all = colours([rent, food, groceries])
+  #expect(all.role(of: "Food") == .spending(1))
+  #expect(all.role(of: "Groceries") == .spending(1))
+  #expect(all.role(of: "Food › Groceries") == .spending(1))
+  // Split together, they have to differ, under either name.
+  let split = colours([rent, food, groceries], splits: [["Food", "Groceries"]])
+  #expect(split.role(of: "Food") == .spending(1))
+  #expect(split.role(of: "Groceries") == .spending(2))
+  #expect(split.role(of: "Food › Groceries") == .spending(2))
+}
+
+@Test func greenSaysMoneyInAndSlateSaysNotFiled() throws {
+  let all = try colours([
+    category("Salary", .income), category("Other", .income), category("Other expenses"),
+  ])
+  #expect(all.role(of: "Salary") == .moneyIn)
+  #expect(all.role(of: "Income") == .moneyIn)
+  #expect(all.role(of: "Refund") == .moneyIn)
+  for name in ["Transfer", "Expense", "Uncategorized", "Split purchase"] {
+    #expect(all.role(of: name) == .neutral)
+  }
+  // Spending and income categories of one name: green is never spending.
+  let origin = try LedgerOrigin(id: String(repeating: "0", count: 64), label: "local")
+  let both = try [LedgerCategoryKind.income, .expense].enumerated().map {
+    try LedgerCategory(
+      id: String(repeating: "\($0.offset + 1)", count: 64), name: "Gifts", kind: $0.element,
+      origin: origin)
+  }
+  #expect(colours(both).role(of: "Gifts") == .spending(0))
 }
