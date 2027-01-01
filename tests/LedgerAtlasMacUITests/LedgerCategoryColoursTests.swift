@@ -57,7 +57,7 @@ private func category(
   let names = ["Food", "Rent", "Transport", "Fun", "Health"]
   let roles = try names.enumerated().map { try category($0.element, order: $0.offset) }
   let all = colours(roles)
-  #expect(names.map(all.role(of:)) == [0, 1, 2, 3, 0].map { .spending($0) })
+  #expect(names.map { all.role(of: $0) } == [0, 1, 2, 3, 0].map { .spending($0) })
 }
 
 @Test func aNewCategoryRecoloursNoOther() throws {
@@ -112,6 +112,21 @@ private func category(
   #expect(both.role(of: "Tolls") == .spending(0))
 }
 
+@Test func twoSubcategoriesOfOneNameLookAlikeOnEveryScreen() throws {
+  // Some screens show the name and some the full label. Each must be the same colour on all.
+  let origin = try LedgerOrigin(id: String(repeating: "0", count: 64), label: "local")
+  let food = try category("Food", order: 0)
+  let rent = try category("Rent", order: 1)
+  let others = try [food, rent].enumerated().map {
+    try LedgerCategory(
+      id: String(repeating: "\($0.offset + 1)", count: 64), name: "Other", kind: .expense,
+      origin: origin, parentID: $0.element.id)
+  }
+  let all = colours([food, rent] + others)
+  #expect(all.role(of: "Food › Other") == all.role(of: "Other"))
+  #expect(all.role(of: "Rent › Other") == all.role(of: "Other"))
+}
+
 @Test func anOpenCategoryDecidesANamesColour() throws {
   let origin = try LedgerOrigin(id: String(repeating: "0", count: 64), label: "local")
   func gifts(_ digit: String, _ lifecycle: LedgerLifecycleState, order: Int) throws
@@ -133,11 +148,14 @@ private func category(
     category("Salary", .income), category("Other", .income), category("Other expenses"),
   ])
   #expect(all.role(of: "Salary") == .moneyIn)
-  #expect(all.role(of: "Income") == .moneyIn)
-  #expect(all.role(of: "Refund") == .moneyIn)
-  for name in ["Transfer", "Expense", "Uncategorized", "Split purchase"] {
-    #expect(all.role(of: name) == .neutral)
-  }
+  #expect(all.role(of: nil, isMoneyIn: true) == .moneyIn)
+  #expect(all.role(of: nil) == .neutral)
+  #expect(all.role(of: "Uncategorized") == .neutral)
+  // A category named like a kind of entry says nothing about entries without one.
+  let named = try colours([category("Income"), category("Transfer")])
+  #expect(named.role(of: "Transfer") == .spending(1))
+  #expect(named.role(of: nil, isMoneyIn: true) == .moneyIn)
+  #expect(named.role(of: nil) == .neutral)
   // Spending and income categories of one name: green is never spending.
   let origin = try LedgerOrigin(id: String(repeating: "0", count: 64), label: "local")
   let both = try [LedgerCategoryKind.income, .expense].enumerated().map {

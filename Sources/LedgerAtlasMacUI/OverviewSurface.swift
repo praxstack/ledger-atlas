@@ -723,7 +723,7 @@ private struct RecentCard: View {
           HStack(spacing: LedgerTheme.Space.m) {
             LedgerIconTile(
               .symbol(LedgerCategorySymbol.name(for: line.category, kind: line.kind)),
-              swatch: colours.swatch(for: line.category ?? line.kind.rawValue.capitalized))
+              swatch: colours.swatch(for: line.category, isMoneyIn: line.kind == .income || line.isRefund))
             VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
               Text(line.title).font(LedgerTheme.Typeface.body).foregroundStyle(LedgerTheme.ink).lineLimit(1)
               Text(line.detail).font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkTertiary)

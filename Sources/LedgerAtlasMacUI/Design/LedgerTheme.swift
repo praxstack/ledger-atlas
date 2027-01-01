@@ -413,10 +413,10 @@ extension LedgerCategoryColours {
       start: LedgerTheme.hueSlot(for:))
   }
 
-  /// The colour of a category by its name or its full label, or of the kind an entry without a
-  /// category shows in its place.
-  func swatch(for name: String) -> LedgerTheme.Swatch {
-    switch role(of: name) {
+  /// The colour of a category by its name or its full label. Nil is an entry without one: green
+  /// for money in, otherwise slate.
+  func swatch(for category: String?, isMoneyIn: Bool = false) -> LedgerTheme.Swatch {
+    switch role(of: category, isMoneyIn: isMoneyIn) {
     case .spending(let slot): LedgerTheme.palette[LedgerTheme.keyHues[slot]]
     case .moneyIn: LedgerTheme.moneyInSwatch
     case .neutral: LedgerTheme.neutralSwatch

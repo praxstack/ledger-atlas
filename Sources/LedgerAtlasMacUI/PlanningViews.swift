@@ -174,7 +174,7 @@ private struct RecurrenceRow: View {
       // The category's own symbol and colour, as on Transactions and Categories.
       LedgerIconTile(
         .symbol(LedgerCategorySymbol.name(for: categoryName, kind: rule.kind)),
-        swatch: colours.swatch(for: categoryName ?? rule.kind.rawValue.capitalized))
+        swatch: colours.swatch(for: categoryName, isMoneyIn: rule.kind == .income))
       VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
         HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.s) {
           Text(categoryName ?? rule.kind.rawValue.capitalized)
@@ -540,7 +540,7 @@ struct InstallmentsView: View {
     return HStack(spacing: LedgerTheme.Space.m) {
       LedgerIconTile(
         .symbol(LedgerCategorySymbol.name(for: categoryName, kind: .expense)),
-        swatch: colours.swatch(for: title), size: 36)
+        swatch: colours.swatch(for: categoryName), size: 36)
       VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
         Text(title)
           .font(LedgerTheme.Typeface.bodyEmphasis)
@@ -975,7 +975,7 @@ struct BudgetsView: View {
     let limit = Double(available.description) ?? 0
     let segments = counted.map { item in
       Summary.Segment(
-        id: item.budget.id, name: item.budget.name,
+        id: item.budget.id,
         category: categories.first { $0.id == item.budget.categoryID }?.name ?? item.budget.name,
         share: limit > 0 ? max(0, (Double(item.status.spent.description) ?? 0) / limit) : 0)
     }

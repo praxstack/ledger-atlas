@@ -66,15 +66,12 @@ struct LedgerCategoryColours: Equatable, Sendable {
       guard let main = tree.path(to: category.id).first, let slot = rootSlots[main.id] else {
         continue
       }
-      let isNew = slots[category.name] == nil
-      if isNew {
+      if slots[category.name] == nil {
         slots[category.name] = slot
         if main.id != category.id, slots[main.name] == slot { mains[category.name] = main.name }
       }
-      if label != category.name {
-        slots[label] = slot
-        labels[label] = isNew ? category.name : main.name
-      }
+      // The label looks like the name, also when another category decided the name's colour.
+      if label != category.name { labels[label] = category.name }
     }
     let splits = Set(splits.map { $0.filter { slots[$0] != nil } }.filter { $0.count > 1 })
     self.init(
@@ -84,19 +81,19 @@ struct LedgerCategoryColours: Equatable, Sendable {
     // A subcategory follows its main category, unless a split has already settled its place.
     let settled = splits.reduce(into: Set<String>()) { $0.formUnion($1) }
     for (name, main) in mains where !settled.contains(name) { slots[name] = moved[main] ?? slots[name] }
-    for (label, name) in labels { slots[label] = slots[name] ?? slots[label] }
+    for (label, name) in labels { slots[label] = slots[name] }
     self.slots = slots
     incomeNames = income
   }
 
   /// A spending category wins over an income one of the same name, so green is never spending.
-  func role(of name: String) -> Role {
-    if let slot = slots[name] { return .spending(slot) }
-    return incomeNames.contains(name) || Self.moneyInKinds.contains(name) ? .moneyIn : .neutral
+  /// Nil is an entry without a category. Its kind decides, and never its kind's name: a spending
+  /// category can be called Transfer.
+  func role(of category: String?, isMoneyIn: Bool = false) -> Role {
+    guard let category else { return isMoneyIn ? .moneyIn : .neutral }
+    if let slot = slots[category] { return .spending(slot) }
+    return incomeNames.contains(category) ? .moneyIn : .neutral
   }
-
-  /// What an entry of money in without a category shows in the category's place.
-  private static let moneyInKinds: Set<String> = ["Income", "Refund"]
 
   /// `splits` are the category names of each split; `slot` gives a name's own slot of `count`.
   /// `mains` names the main category of each subcategory, which starts at the place that one got.
