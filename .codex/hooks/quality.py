@@ -4,20 +4,25 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import sys
 from pathlib import Path
 from typing import Any
 
-DEFAULT_EVIDENCE_ROOT = "/Users/prax/Developer/money-manager-reverse-engineering"
+# The original evidence (EVIDENCE.md), on any machine: a path into the research checkout, or one of
+# the supplied files wherever it lies. A URL or a repository name alone doesn't match.
+EVIDENCE_PATH = re.compile(
+    r"""(?:^|[\s"'=]|file:)[~./][^\s"']*money-manager-reverse-engineering\b"""
+)
 PROTECTED_FILES = {
-    "/Users/prax/Downloads/Money Manager_26-08-2026.xlsx",
-    "/Users/prax/Downloads/25-12-2024_24-12-2025.xlsx",
-    "/Users/prax/Downloads/25-12-2025_24-12-2026.xlsx",
-    "/Users/prax/Downloads/25-07-2026_24-08-2026.xlsx",
-    "/Users/prax/Downloads/25-08-2026_24-09-2026.xlsx",
-    "/Users/prax/Downloads/money_android.sqlite",
-    "/Users/prax/Downloads/Money Manager Backup 26 Aug 2026.zip",
+    "Money Manager_26-08-2026.xlsx",
+    "25-12-2024_24-12-2025.xlsx",
+    "25-12-2025_24-12-2026.xlsx",
+    "25-07-2026_24-08-2026.xlsx",
+    "25-08-2026_24-09-2026.xlsx",
+    "money_android.sqlite",
+    "Money Manager Backup 26 Aug 2026.zip",
 }
 MUTATORS = {"cp", "dd", "install", "mv", "rm", "rsync", "tee", "touch", "truncate"}
 
@@ -65,8 +70,12 @@ def policy_reason(command: str) -> str | None:
         return "The command could not be parsed safely."
 
     lowered = [token.lower() for token in tokens]
-    evidence_root = os.environ.get("LEDGER_ATLAS_EVIDENCE_ROOT", DEFAULT_EVIDENCE_ROOT)
-    mentions_evidence = evidence_root in command or any(path in command for path in PROTECTED_FILES)
+    evidence_root = os.environ.get("LEDGER_ATLAS_EVIDENCE_ROOT")
+    mentions_evidence = (
+        bool(evidence_root and evidence_root in command)
+        or EVIDENCE_PATH.search(command) is not None
+        or any(name in command for name in PROTECTED_FILES)
+    )
     executables = {Path(token).name.lower() for token in tokens}
 
     if (

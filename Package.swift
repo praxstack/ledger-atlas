@@ -70,3 +70,37 @@ if Context.environment["LEDGER_ATLAS_SANDBOX_PROBE"] == "1" {
       name: "SandboxProbe", dependencies: ["LedgerCore", "LedgerStore"],
       path: "scripts/ci/SandboxProbe"))
 }
+
+#if os(Linux)
+  // The cloud machine: everything but the Mac app itself builds and runs its tests here, with
+  // small stand-ins for the Apple modules (scripts/linux). On a Mac nothing below exists.
+  let macOnly: Set = ["LedgerAtlasMacUI", "LedgerAtlasMac", "LedgerAtlasMacUITests"]
+  package.products.removeAll { macOnly.contains($0.name) }
+  package.targets.removeAll { macOnly.contains($0.name) }
+  for target in package.targets where target.name != "CSQLite" {
+    target.dependencies += ["LinuxDarwin", "CryptoKit", "Security"]
+    target.linkerSettings = nil
+    // "Darwin" in these sources means the stand-in. It can't have that name itself: the test
+    // runner that SwiftPM writes would take it for a Mac. Foundation brings Darwin along there.
+    target.swiftSettings = [
+      .unsafeFlags([
+        "-module-alias", "Darwin=LinuxDarwin", "-Xfrontend", "-import-module", "-Xfrontend",
+        "LinuxDarwin",
+      ] + (target.type == .test ? [] : ["-O"]))
+    ]
+    // SwiftPM looks for "Tests"; only a Mac's disk takes "tests" for the same folder.
+    if target.type == .test { target.path = "tests/\(target.name)" }
+  }
+  package.targets += [
+    .target(
+      name: "CDarwin", path: "scripts/linux/CDarwin", linkerSettings: [.linkedLibrary("sqlite3")]),
+    .target(name: "LinuxDarwin", dependencies: ["CDarwin"], path: "scripts/linux/LinuxDarwin"),
+    .target(
+      name: "CCrypto", path: "scripts/linux/CCrypto", linkerSettings: [.linkedLibrary("crypto")]),
+    .target(name: "CryptoKit", dependencies: ["CCrypto"], path: "scripts/linux/CryptoKit"),
+    .target(name: "Security", path: "scripts/linux/Security"),
+  ]
+  package.targets.first { $0.name == "CSQLite" }?.cSettings = [
+    .define("st_birthtimespec", to: "st_atim")
+  ]
+#endif

@@ -22,3 +22,17 @@ def test_quality_hook_protects_evidence_but_allows_normal_commits(monkeypatch) -
     assert QUALITY.policy_reason(f"rm {evidence}/money.sqlite") is not None
     assert QUALITY.policy_reason("rm '/Users/prax/Downloads/money_android.sqlite'") is not None
     assert QUALITY.policy_reason("git reset --hard HEAD~1") is not None
+
+
+def test_quality_hook_protects_evidence_wherever_it_is(monkeypatch) -> None:
+    monkeypatch.delenv("LEDGER_ATLAS_EVIDENCE_ROOT", raising=False)
+    research = "money-manager-reverse-engineering"
+
+    for root in (f"/Users/prax/Developer/{research}", f"/home/user/{research}", f"../{research}"):
+        assert QUALITY.policy_reason(f"rm {root}/reference/a.zip") is not None
+        assert QUALITY.policy_reason(f"sqlite3 {root}/a.sqlite .schema") is not None
+        assert QUALITY.policy_reason(f"sqlite3 'file:{root}/a.sqlite?mode=rw' .schema") is not None
+        assert QUALITY.policy_reason(f"cat {root}/README.md") is None
+    assert QUALITY.policy_reason("rm '/mnt/data/Money Manager_26-08-2026.xlsx'") is not None
+    url = f"https://github.com/praxstack/{research}"
+    assert QUALITY.policy_reason(f"curl {url} > page.html") is None
