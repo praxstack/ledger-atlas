@@ -14,6 +14,7 @@ usage: ledger-upgrade-walk.py SCENARIO OLD.dmg NEW.dmg
 import fcntl
 import hashlib
 import os
+import plistlib
 import re
 import shutil
 import signal
@@ -776,24 +777,25 @@ def scenario_crawl(old, new):
     time_writes("a nearly full disk")
     shutil.rmtree(filler)
 
-    def scratch():
-        return any(
-            p.stat().st_size > 1 << 20
-            for p in (CONTAINER / "tmp").glob("ledger-atlas-migration-*/migration.sqlite")
-        )
+    def copies():
+        found = (CONTAINER / "tmp").glob("ledger-atlas-migration-*/migration.sqlite")
+        return {p for p in found if p.stat().st_size > 1 << 20}
 
     for quits in (False, True):
         launch(new)
         wait_for("Upgrade Ledger")
-        fillers = [fill_disk(size * 6)]
+        fillers, older = [fill_disk(size * 6)], copies()
         pressing = subprocess.Popen([str(READER), APP, "press", "Upgrade Ledger"])
-        while not scratch():
+        end = time.time() + 300
+        while not copies() - older:
+            if time.time() > end:
+                raise Failed(f"no upgraded copy was started\n{texts()}")
             time.sleep(0.02)
         say("the upgraded copy is being written")
         fillers.append(fill_disk(size * 15 // 100))
         started = looked = time.time()
         what_it_does()
-        while running() and time.time() < started + (120 if quits else 20 * 60):
+        while running() and time.time() < started + (5 if quits else 20 * 60):
             say(f"{shutil.disk_usage(CONTAINER).free} bytes free; {scratch_sizes()}")
             if time.time() > looked + 90:
                 looked = time.time()
@@ -897,28 +899,33 @@ def stop_when(moment, reached, own, own_was):
 
 
 def own_disk(size):
-    """Moves the app's storage to a disk of its own, mounted where the storage was. That one can be
-    filled: with its main disk full, GitHub's Mac refuses writes it has room for, and goes away with
-    the log (runs 53238749409 and 53245922187)."""
-    image, moved = folder("disk") / "storage.dmg", folder("disk") / "mounted"
-    aside = folder("disk") / "storage-before"
+    """Moves the app's storage to a volume of its own with a size limit, mounted where the storage
+    was. That one can be filled: with its main disk full, GitHub's Mac refuses writes it has room
+    for, and goes away with the log (runs 53238749409 and 53245922187). It is a volume of the Mac's
+    own disk and not a disk image, where each scattered read took 5 ms and the upgrade that takes
+    three minutes wasn't done after 20 (run 53257968139)."""
+    moved, aside = folder("disk") / "mounted", folder("disk") / "storage-before"
+    moved.mkdir(exist_ok=True)
 
     def run(*command):
-        done = subprocess.run(command, capture_output=True, text=True, check=False)
+        done = subprocess.run(["sudo", "-n", *command], capture_output=True, check=False)
         if done.returncode:
-            raise Failed(f"{' '.join(map(str, command))}\n{done.stdout}{done.stderr}")
+            raise Failed(f"{' '.join(map(str, command))}\n{done.stdout}\n{done.stderr}")
+        return done.stdout
 
-    attach = ["hdiutil", "attach", image, "-nobrowse", "-owners", "on", "-mountpoint"]
     say(f"the Mac has {shutil.disk_usage(HOME).free} bytes free")
-    run("hdiutil", "create", "-size", f"{size >> 20}m", "-fs", "APFS", "-volname", "Storage", image)
-    run(*attach, moved)
-    run("sudo", "-n", "ditto", CONTAINER, moved)
-    run("hdiutil", "detach", moved)
+    disk = plistlib.loads(run("diskutil", "info", "-plist", HOME))["APFSContainerReference"]
+    run("diskutil", "apfs", "addVolume", disk, "APFS", "Storage", "-nomount", "-quota", f"{size}b")
+    run("diskutil", "mount", "nobrowse", "-mountPoint", moved, "Storage")
+    run("diskutil", "enableOwnership", moved)
+    run("ditto", CONTAINER, moved)
+    run("diskutil", "unmount", moved)
     CONTAINER.rename(aside)
     CONTAINER.mkdir(mode=0o700)
-    run(*attach, CONTAINER)
-    check("the app's storage is on a disk of its own", os.path.ismount(CONTAINER))
-    say(f"that disk has {shutil.disk_usage(CONTAINER).free} bytes free")
+    run("diskutil", "mount", "nobrowse", "-mountPoint", CONTAINER, "Storage")
+    check("the app's storage is on a volume of its own", os.path.ismount(CONTAINER))
+    free = shutil.disk_usage(CONTAINER).free
+    check(f"its limit counts ({free} bytes free)", free < size)
 
 
 def fill_disk(leaving):
