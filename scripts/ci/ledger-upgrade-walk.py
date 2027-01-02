@@ -850,6 +850,22 @@ def scenario_larger(old, new):
     leave()
 
 
+def scenario_copytest(old, new):
+    """Rehearses scripts/upgrade-copy-test on a made-up ledger: the test that a real ledger gets on
+    its own Mac, without the app."""
+    own, _ = make_large(old)
+    tools = Path("scripts/upgrade-copy-test")
+    programs = []
+    for commit in (os.environ["OLD_COMMIT"], os.environ["NEW_COMMIT"]):
+        programs.append(HOME / f"upgrade-walk/copytest-{commit[:8]}")
+        subprocess.run(["bash", tools / "build.sh", commit, programs[-1]], check=True)
+    done = subprocess.run(
+        ["python3", "-I", tools / "run.py", own, *programs, HOME / "upgrade-walk/copytest"],
+        check=False,
+    )
+    check("the test of a copy says all is the same", done.returncode == 0)
+
+
 def scenario_stops(old, new):
     """A large ledger, and the app stopped hard at three moments of its upgrade."""
     own, before = make_large(old)
@@ -1448,6 +1464,7 @@ def scenario_keychain(old, new):
 SCENARIOS = {
     "android": scenario_android,
     "copy": scenario_copy,
+    "copytest": scenario_copytest,
     "crawl": scenario_crawl,
     "details": scenario_details,
     "direct": scenario_direct,

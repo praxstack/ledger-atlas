@@ -90,6 +90,8 @@ jobs:
       - name: Walk through it
         env:
           SCENARIO: ${{ matrix.scenario }}
+          OLD_COMMIT: b392447b22e334bbfd724452f73dd3a5a84edae5   # v1.4.0
+          NEW_COMMIT: 49dcc5236c1fa0750b529278e511596a6608bc9e   # v1.5.0
         run: python3 scripts/ci/ledger-upgrade-walk.py "$SCENARIO" dist/old/*.dmg dist/new/*.dmg
 
       - name: Upload pictures and screen texts
