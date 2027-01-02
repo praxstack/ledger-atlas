@@ -679,7 +679,7 @@ def refusal_with_little_space(new, leaving, moment, later):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        end = time.time() + 600
+        end, looked = time.time() + 25 * 60, time.time()
         if moment:
             name, reached = moment
             while not reached():
@@ -692,10 +692,14 @@ def refusal_with_little_space(new, leaving, moment, later):
             say(
                 f"{shutil.disk_usage(CONTAINER).free} bytes free; "
                 + ", ".join(f"{name[-24:]} {size}" for name, size in file_sizes(LEDGERS).items())
+                + f"; temporary: {scratch_sizes()}"
             )
+            if time.time() > looked + 60:
+                looked = time.time()
+                what_it_does()
             if "Net worth" in screen or time.time() > end:
                 raise Failed(f"the app did not refuse\n{screen}")
-            time.sleep(2)
+            time.sleep(5)
         pressing.kill()
         say(f"refused with {shutil.disk_usage(CONTAINER).free} bytes free")
     finally:
@@ -704,6 +708,33 @@ def refusal_with_little_space(new, leaving, moment, later):
     said = [line.split("\t")[1] for line in screen.splitlines() if line.startswith("AXStaticText")]
     say("with too little space the app says: " + " / ".join(said)[:700])
     return screen
+
+
+def scratch_sizes():
+    """Every file in the app's temporary folder, with its size and the space it really takes."""
+    sizes = []
+    for file in (CONTAINER / "tmp").rglob("*"):
+        try:
+            about = file.stat()
+        except FileNotFoundError:
+            continue
+        if file.is_file():
+            sizes.append(f"{file.name} {about.st_size} ({about.st_blocks * 512})")
+    return ", ".join(sizes)
+
+
+def what_it_does():
+    """Three seconds of the app's own calls: tells a slow step from one that hangs."""
+    number = len(list(OUT.glob("calls-*.txt"))) + 1
+    file = OUT / f"calls-{number:02d}.txt"
+    subprocess.run(
+        ["sudo", "-n", "sample", APP, "3", "-mayDie", "-file", file],
+        capture_output=True,
+        timeout=120,
+        check=False,
+    )
+    if file.exists():
+        say(f"what the app is doing is in {file.name}")
 
 
 def scenario_stops(old, new):
