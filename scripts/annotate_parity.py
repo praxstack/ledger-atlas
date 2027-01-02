@@ -10,14 +10,18 @@ Legacy commit-gate phrases below are exact source strings that this script repla
 they are never emitted into the generated tracker.
 """
 
+import os
 import re
 import sys
 from pathlib import Path
 
-SRC = Path(
-    "/Users/prax/Developer/money-manager-reverse-engineering/research/feature-parity-report.html"
+ROOT = Path(__file__).resolve().parents[1]
+# The research checkout (EVIDENCE.md): beside this repository unless the variable names it.
+EVIDENCE = Path(
+    os.environ.get("LEDGER_ATLAS_EVIDENCE_ROOT", ROOT.parent / "money-manager-reverse-engineering")
 )
-DST = Path("/Users/prax/Developer/ledger-atlas/feature-parity-tracker.html")
+SRC = EVIDENCE / "research/feature-parity-report.html"
+DST = ROOT / "feature-parity-tracker.html"
 BASE = "https://github.com/praxstack/ledger-atlas"
 
 
@@ -173,6 +177,8 @@ A = {
     "Platform": L(19) + " " + L(20) + " " + L(29) + " " + L(31),
 }
 
+if not SRC.is_file():
+    sys.exit(f"{SRC} is missing. It is private and not in Git; see EVIDENCE.md.")
 html = SRC.read_text(encoding="utf-8")
 fails = []
 

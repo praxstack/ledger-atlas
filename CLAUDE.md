@@ -2,6 +2,8 @@
 
 Local-first personal-finance app for macOS (Swift, SwiftUI) that imports Money Manager backups losslessly. See `README.md` for development setup and `docs/INSTALL.md` for the app.
 
+Cloud (Linux) sessions: `./scripts/cloud-dev.sh` installs Swift, builds, and runs the core tests; the Mac app itself builds on GitHub's Macs. Nothing may depend on a personal Mac. See `docs/development/cloud-and-dmg.md`.
+
 ## Agent skills
 
 ### Issue tracker
