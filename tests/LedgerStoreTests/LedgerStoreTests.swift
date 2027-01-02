@@ -2,6 +2,7 @@ import CSQLite
 import CryptoKit
 import Foundation
 import LedgerCore
+import Security
 import Testing
 
 @testable import LedgerStore
@@ -1636,6 +1637,65 @@ func defaultDeviceKeysAreInMemory() async throws {
   try LedgerReceiptTrust.moveKeys(to: .deviceKeychain, keychain: keys, directory: directory)
   #expect(try keys.read(account) == values.first)
   try keys.delete(account)
+}
+
+#if DEBUG
+@Test("a receipt key in the Keychain is read once per start, and again after a change (#354)")
+func receiptKeyIsReadOnce() async throws {
+  try #require(LedgerKeychain.usesMemory)
+  let service = LedgerReceiptTrust.service
+  let identity = CanonicalReceiptDigest.sha256(Data(UUID().uuidString.utf8))
+  let account = CanonicalReceiptDigest.sha256(Data("ledger-atlas/receipt-key/v3\n\(identity)".utf8))
+  let nowhere = URL(fileURLWithPath: "/dev/null")
+  let first = Data(repeating: 1, count: 32)
+  let second = Data(repeating: 2, count: 32)
+  func key() throws -> Data? {
+    try LedgerReceiptTrust.key(for: nowhere, create: false, stableIdentity: identity)
+  }
+
+  // Nothing found is not remembered.
+  #expect(try key() == nil)
+  #expect(try LedgerReceiptTrust.installKeyForTesting(first, account: account))
+  let before = LedgerKeychain.memoryReads(service: service, account: account)
+  try await withThrowingTaskGroup(of: Data?.self) { group in
+    for _ in 0..<8 {
+      group.addTask {
+        try LedgerReceiptTrust.key(for: nowhere, create: false, stableIdentity: identity)
+      }
+    }
+    for try await value in group { #expect(value == first) }
+  }
+  // `key` also looks for an iCloud item, which is counted apart.
+  #expect(LedgerKeychain.memoryReads(service: service, account: account) == before + 1)
+
+  try LedgerReceiptTrust.replaceKeys([first], with: second, account: account)
+  #expect(try key() == second)
+  // A move deletes a copy, so it asks the Keychain itself.
+  let asked = LedgerKeychain.memoryReads(service: service, account: account)
+  #expect(try LedgerReceiptTrust.DeviceKeys.live.read(account) == second)
+  #expect(LedgerKeychain.memoryReads(service: service, account: account) == asked + 1)
+  try LedgerReceiptTrust.removeKeyForTesting(account: account)
+  #expect(try key() == nil)
+}
+#endif
+
+@Test("replacing a Keychain item leaves one item with the new value (#354)")
+func keychainItemIsReplaced() throws {
+  try #require(LedgerKeychain.usesMemory)
+  let query: [String: Any] = [
+    kSecClass as String: kSecClassGenericPassword,
+    kSecAttrService as String: LedgerKeychain.lockService,
+    kSecAttrAccount as String: UUID().uuidString,
+  ]
+  for byte in UInt8(1)...3 {
+    let attributes = query.merging([kSecValueData as String: Data([byte])]) { $1 }
+    #expect(LedgerKeychain.replace(attributes) == errSecSuccess)
+    var item: CFTypeRef?
+    let read = query.merging([kSecReturnData as String: true]) { $1 }
+    #expect(LedgerKeychain.copyMatching(read, &item) == errSecSuccess)
+    #expect(item as? Data == Data([byte]))
+  }
+  #expect(LedgerKeychain.delete(query) == errSecSuccess)
 }
 
 /// An in-memory stand-in for the device-only Keychain.

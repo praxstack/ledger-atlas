@@ -231,7 +231,7 @@ struct SettingsSurface: View {
         .accessibilityIdentifier("settings.secretStorage")
         Text(
           secretStorage == .deviceKeychain
-            ? "Keychain: macOS asks for your Mac password after each Ledger Atlas update, because each free build is signed differently."
+            ? "Keychain: macOS asks for your Mac password after each Ledger Atlas update, because each free build is signed differently. Choose Always Allow each time it asks. After Allow, it asks again the next time the app starts."
             : "Private files only your Mac account can read, inside the app's storage. No password prompts after updates."
         )
         .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
@@ -363,7 +363,7 @@ struct SettingsSurface: View {
     } message: { choice in
       Text(
         choice == .deviceKeychain
-          ? "After each update, macOS will ask for your Mac password before Ledger Atlas can read them."
+          ? "After each update, macOS will ask for your Mac password before Ledger Atlas can read them. Choose Always Allow each time it asks."
           : "macOS may ask for your Mac password once, to move them out of the Keychain."
       )
     }

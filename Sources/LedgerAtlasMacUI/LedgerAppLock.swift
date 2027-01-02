@@ -470,6 +470,12 @@ public final class LedgerAppLock {
         kSecValueData as String: data,
         kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
       ]) { _, new in new }
+      if account == stateAccount {
+        // Written at every lock and unlock. Losing it only forgets wrong tries; the passcode is
+        // the other item, and that one is never deleted to change it.
+        guard LedgerKeychain.replace(attributes) == errSecSuccess else { throw Error.storageFailure }
+        return
+      }
       let status = LedgerKeychain.add(attributes)
       if status == errSecDuplicateItem {
         guard LedgerKeychain.update(query, data: data) == errSecSuccess else {

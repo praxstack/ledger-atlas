@@ -128,7 +128,9 @@ package enum LedgerReceiptTrust {
 
     package static var live: DeviceKeys {
       DeviceKeys(
-        accounts: localAccounts, read: { try LedgerReceiptTrust.read(account: $0, synchronizable: false) },
+        accounts: localAccounts,
+        // A move deletes the other copy, so it goes by what the Keychain holds now.
+        read: { try LedgerReceiptTrust.read(account: $0, synchronizable: false, again: true) },
         add: { try storeLocal($0, account: $1) }, delete: deleteLocal)
     }
   }
@@ -327,7 +329,10 @@ package enum LedgerReceiptTrust {
     }
   #endif
 
-  private static func read(account: String, synchronizable: Bool?) throws -> Data? {
+  /// A device-only key is read from the Keychain once per start, unless `again` is true.
+  private static func read(
+    account: String, synchronizable: Bool?, again: Bool = false
+  ) throws -> Data? {
     var query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: service,
@@ -342,7 +347,9 @@ package enum LedgerReceiptTrust {
       query[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny
     }
     var item: CFTypeRef?
-    let status = LedgerKeychain.copyMatching(query, &item)
+    let status =
+      synchronizable == false && !again
+      ? LedgerKeychain.copyMatchingOnce(query, &item) : LedgerKeychain.copyMatching(query, &item)
     // A build without the Keychain entitlement can hold no item there, so there is none to read.
     if status == errSecItemNotFound || status == errSecMissingEntitlement { return nil }
     guard status == errSecSuccess else { throw LedgerReceiptTrustError.keychain(status) }

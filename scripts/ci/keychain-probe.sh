@@ -90,6 +90,7 @@ run() {
   [ "$status" -eq 0 ] || echo "| $2 | exited with $status (142 = timed out, likely a prompt) | |" >> "$work/result.md"
 }
 run "$work/first" write adhoc
+run "$work/second" replace adhoc
 run "$work/second" read adhoc
 run "$work/first" remove adhoc
 echo "| | **self-signed certificate builds** | |" >> "$work/result.md"

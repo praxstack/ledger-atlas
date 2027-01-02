@@ -59,9 +59,10 @@ if mode == "write" {
   row("add device-only (app lock style)", add("local", synchronizable: nil))
   row("read device-only", read("local", synchronizable: nil))
   row("read device-only, synchronizable any", read("local", synchronizable: kSecAttrSynchronizableAny))
+  row("add a second device-only item", add("state", synchronizable: nil))
   row("add device-only, data protection keychain", add("dp", synchronizable: nil, dataProtection: true))
 } else if mode == "remove" {
-  for account in ["sync", "local", "dp"] {
+  for account in ["sync", "local", "state", "dp"] {
     var query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: service,
@@ -71,6 +72,17 @@ if mode == "write" {
     if account == "dp" { query[kSecUseDataProtectionKeychain as String] = true }
     row("remove \(account)", SecItemDelete(query as CFDictionary))
   }
+} else if mode == "replace" {
+  // What LedgerKeychain.replace does with the app-lock state after an update (#354): deleting an
+  // item that another build made, and adding it again, must not ask for the password.
+  let query: [String: Any] = [
+    kSecClass as String: kSecClassGenericPassword,
+    kSecAttrService as String: service,
+    kSecAttrAccount as String: "state",
+  ]
+  row("delete device-only (other build)", SecItemDelete(query as CFDictionary))
+  row("add it again", add("state", synchronizable: nil))
+  row("read it back", read("state", synchronizable: nil))
 } else {
   row("read synchronizable (other build)", read("sync", synchronizable: true))
   row("read device-only (other build)", read("local", synchronizable: nil))

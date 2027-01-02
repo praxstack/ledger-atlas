@@ -113,7 +113,9 @@ passcode itself) and the keys that let the app check its own import receipts.
   storage (`…/Application Support/Ledger Atlas/Keys` and `…/AppLock`).
 - **Settings › Privacy › Keep passcode and receipt keys in** can move them to this Mac's
   Keychain instead. Because the free app is signed differently in every version, macOS then
-  asks for your Mac password after each update before Ledger Atlas can read them.
+  asks for your Mac password after each update before Ledger Atlas can read them. Choose
+  **Always Allow** each time it asks: two questions in a row for the same key are normal. After
+  **Allow**, macOS asks again the next time the app starts.
 - Either way they stay on this Mac. They are never inside a ledger or a backup file.
 - The app lock hides the open ledger. It does not encrypt ledger files on disk.
 
