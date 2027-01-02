@@ -21,6 +21,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zipfile
 import zlib
@@ -60,21 +61,21 @@ def say(text):
 
 
 def say_app_log():
-    """What the app wrote to the Mac's log: the reason a ledger didn't open, by its own name."""
-    try:
-        shown = subprocess.run(
-            ["log", "show", "--last", "1h", "--style", "compact"]
-            + ["--predicate", 'subsystem == "com.praxstack.ledgeratlas"'],
-            capture_output=True,
-            text=True,
-            timeout=300,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        say("app log: the Mac took too long to show it")
-        return
-    for line in shown.stdout.splitlines()[1:]:
-        say(f"app log: {line}")
+    """Repeats what the app writes to the Mac's log as it comes: why a ledger didn't open, by its
+    own name. A Mac with a full disk may keep nothing that could be read later."""
+    stream = subprocess.Popen(
+        ["log", "stream", "--style", "compact"]
+        + ["--predicate", 'subsystem == "com.praxstack.ledgeratlas"'],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+
+    def repeat():
+        for line in stream.stdout:
+            if "ledgeratlas:" in line:
+                say(f"app log: {line.strip()}")
+
+    threading.Thread(target=repeat, daemon=True).start()
 
 
 def osascript(*lines):
@@ -639,9 +640,11 @@ def scenario_space(old, new):
     # needs what is left: with twice the size free, or with a disk that keeps running full,
     # GitHub lost its machine.
     # The last try starts with room to spare, and the disk fills up once the recovery copy is
-    # there, so that copy has to go again.
+    # there, so that copy has to go again. GitHub's Mac can refuse to write before that, although
+    # it says there is room (run 53238749409, 4.4 GB free). That is one more refusal to check, and
+    # the last try is made once more, with more room.
     refusals = 0
-    tries = ((30, None), (35, None), (35, None), (60, 15))
+    tries = [(30, None), (35, None), (35, None), (60, 15)]
     for number, (tenths, later) in enumerate(tries, start=1):
         screen = refusal_with_little_space(
             new, leaving=size * tenths // 10, later=later and size * later // 10
@@ -649,6 +652,9 @@ def scenario_space(old, new):
         if screen is None:
             break
         refusals += 1
+        if later and not refusal_with_little_space.copy_was_there:
+            check("only once before the recovery copy was there", len(tries) == 4)
+            tries.append((80, 15))
         picture(f"too-little-space-{number}")
         check("it names the missing space", "enough free space" in screen)
         check("the ledger is as it was", digest(own) == own_was)
@@ -671,6 +677,7 @@ def refusal_with_little_space(new, leaving, later=None):
     launch(new)
     wait_for("Upgrade Ledger")
     fillers = [fill_disk(leaving)]
+    refusal_with_little_space.copy_was_there = False
     try:
         press("Upgrade Ledger")
         end = time.time() + 600
@@ -685,6 +692,7 @@ def refusal_with_little_space(new, leaving, later=None):
                 say("the recovery copy is there")
                 fillers.append(fill_disk(later))
                 later = None
+                refusal_with_little_space.copy_was_there = True
             if "Net worth" in screen:
                 say("there was enough space after all")
                 return None
@@ -692,7 +700,7 @@ def refusal_with_little_space(new, leaving, later=None):
                 raise Failed(f"the app did not refuse\n{screen}")
             time.sleep(1 if later else 3)
         if later:
-            raise Failed("it was refused before the recovery copy was there")
+            say("it was refused before the recovery copy was there")
         say(f"refused with {shutil.disk_usage(HOME).free} bytes free")
     finally:
         for filler in fillers:
@@ -1298,6 +1306,7 @@ def main():
     subprocess.run(["swiftc", "-O", "scripts/ci/window-reader.swift", "-o", READER], check=True)
     signal.signal(signal.SIGALRM, out_of_time)
     signal.alarm(LONGEST)
+    say_app_log()
     try:
         SCENARIOS[name](app_from(old, "old version"), app_from(new, "test build"))
     except Failed as problem:
@@ -1310,7 +1319,6 @@ def main():
         if LEDGERS.exists():
             for file, size in file_sizes(LEDGERS).items():
                 say(f"{size:>10} {file}")
-        say_app_log()
     say(f"{name}: passed")
 
 
