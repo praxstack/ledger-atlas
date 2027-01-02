@@ -70,6 +70,7 @@ public enum LedgerStoreLifecycle {
 
   package enum TestPhase: Equatable, Sendable {
     case afterLeaseAcquired
+    case afterSourceInspected
     case beforeCreatePublication
     case beforeCreateRename
     case afterCreateRenameBeforeDirectorySync
@@ -408,13 +409,19 @@ public enum LedgerStoreLifecycle {
       }
       try lease.requireBound(destination)
     }
-    let source = try openPinned(
+    let firstRead = try openPinned(
       at: url, allowingUpgradeTransitionCompanions: allowsUpgradeTransitionCompanions)
-    defer { Darwin.close(source.descriptor) }
+    defer { Darwin.close(firstRead.descriptor) }
     let trustKey = try LedgerReceiptTrust.key(for: url, create: false)
     // A current-schema file is fully checked once, by `openPublished` on the pinned connection
     // the store keeps. Checking it here as well doubled the time to open a large ledger.
-    switch try inspect(source, trustKey: trustKey, checkingCurrent: false) {
+    let inspection = try inspect(firstRead, trustKey: trustKey, checkingCurrent: false)
+    try invoke(hook, .afterSourceInspected)
+    let secondRead = try readAgainIfOnlyTouched(
+      firstRead, at: url, allowingUpgradeTransitionCompanions: allowsUpgradeTransitionCompanions)
+    defer { if let secondRead { Darwin.close(secondRead.descriptor) } }
+    let source = secondRead ?? firstRead
+    switch inspection {
     case .current:
       // Finishing an interrupted upgrade checks the receipts, so a missing key is said as such
       // and not as a damaged ledger.

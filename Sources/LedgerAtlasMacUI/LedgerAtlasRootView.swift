@@ -1997,6 +1997,8 @@ public struct LedgerAtlasRootView: View {
       return "This ledger was not opened, because a file could not be written while it was being upgraded. This can happen when the disk is nearly full. Check that there is enough free space on this Mac: for a short while the upgrade needs about four times the ledger's size, and 64 MB more. Then open the ledger again."
     case .upgradeNotAllowed:
       return "This ledger needs an upgrade before it can open, and you hadn't been asked about it yet. It was not upgraded. Choose Open Ledger and pick it again."
+    case .pathChanged where operation == .open:
+      return "This ledger was not opened, because its file, or a file beside it, was not as Ledger Atlas expected. Another program, such as a backup or sync tool, may be using it. Wait a moment. \(retry) If that doesn't help, leave all its files where they are: one of them can be from an upgrade that stopped halfway."
     case .storageFull, .insufficientSpace:
       return "The disk is full. Free some space on this Mac. \(retry)"
     case .ioFailure:

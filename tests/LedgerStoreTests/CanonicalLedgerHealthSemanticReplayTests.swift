@@ -356,6 +356,60 @@ func anUpgradeStoppedHalfwayLosesNothing() throws {
   }
 }
 
+// The first open after an app update was refused because the file's change time moved between two
+// checks. Setting the same permissions again moves that time and nothing else.
+@Test("a ledger whose change time moves during the open still opens", arguments: [13, 14])
+func aLedgerOnlyTouchedDuringTheOpenStillOpens(version: Int) throws {
+  try withPersistedV19Ledger(version: version) { url, _ in
+    let before = try Data(contentsOf: url)
+    let opened = try LedgerStoreLifecycle.open(at: url) { phase in
+      guard phase == .afterSourceInspected else { return }
+      var old = stat()
+      var new = stat()
+      #expect(lstat(url.path, &old) == 0)
+      usleep(20_000)
+      #expect(chmod(url.path, mode_t(S_IRUSR | S_IWUSR)) == 0)
+      #expect(lstat(url.path, &new) == 0)
+      #expect(
+        old.st_ctimespec.tv_sec != new.st_ctimespec.tv_sec
+          || old.st_ctimespec.tv_nsec != new.st_ctimespec.tv_nsec)
+    }
+    #expect(opened.disposition == (version == 13 ? .upgraded : .opened))
+    #expect(try !opened.store.readSnapshot().transactions.isEmpty)
+    if version == 13 {
+      #expect(try Data(contentsOf: LedgerStoreLifecycle.recoveryImageURL(for: url)) == before)
+    }
+  }
+}
+
+@Test("a ledger whose contents change during the open is refused", arguments: [13, 14])
+func aLedgerChangedDuringTheOpenIsRefused(version: Int) throws {
+  try withPersistedV19Ledger(version: version) { url, _ in
+    var changed = Data()
+    #expect(throws: LedgerStoreLifecycle.Error.pathChanged) {
+      _ = try LedgerStoreLifecycle.open(at: url) { phase in
+        guard phase == .afterSourceInspected else { return }
+        // One byte differs; the size and the modification time are put back.
+        var value = stat()
+        #expect(lstat(url.path, &value) == 0)
+        let file = open(url.path, O_RDWR)
+        defer { close(file) }
+        var byte: UInt8 = 0
+        #expect(pread(file, &byte, 1, value.st_size - 1) == 1)
+        byte ^= 0xff
+        #expect(pwrite(file, &byte, 1, value.st_size - 1) == 1)
+        var times = [value.st_mtimespec, value.st_mtimespec]
+        #expect(futimens(file, &times) == 0)
+        changed = (try? Data(contentsOf: url)) ?? Data()
+      }
+    }
+    let after = try Data(contentsOf: url)
+    #expect(after == changed)
+    let copy = LedgerStoreLifecycle.recoveryImageURL(for: url)
+    #expect(!FileManager.default.fileExists(atPath: copy.path))
+  }
+}
+
 /// Two files made by an earlier version, as it leaves them when it is stopped.
 private func writeEarlierUpgradeRecord(
   ledger url: URL, replacementLeaf: String, replacement: URL, displaced: URL
