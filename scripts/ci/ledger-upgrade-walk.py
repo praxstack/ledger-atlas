@@ -1052,6 +1052,8 @@ def scenario_phone(old, new, phone):
     same("the upgraded ledger", before, export("after"))
     go("Categories")
     edit_mode("categories")
+    press("Open subcategories of Snacks")
+    picture("merged-categories")
     choose("Actions for Old snacks", "Restore category")
     time.sleep(2)
     picture("merge-taken-back")
