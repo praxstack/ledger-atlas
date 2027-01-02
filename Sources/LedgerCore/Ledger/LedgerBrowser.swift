@@ -277,6 +277,11 @@ public struct LedgerBrowser: Sendable {
     positionByID[id].map { entries[$0] }
   }
 
+  /// What the whole purchase cost, for a line of a split one.
+  public func splitTotal(of entry: LedgerBrowseEntry) -> ExactDecimal? {
+    entry.splitPurchaseID.flatMap { splitTotals[$0] }
+  }
+
   /// Indexes into `entries` of the entries that match and can be selected, in display order. Split
   /// purchases aren't among them: their lines are changed together, by editing the split.
   public func matches(mode: LedgerBrowseMode, filter: LedgerBrowseFilter) -> [Int] {
@@ -313,8 +318,7 @@ public struct LedgerBrowser: Sendable {
       if !words.isEmpty,
         !words.matches(
           entry.searchText,
-          amounts: [entry.amount.amount, entry.splitPurchaseID.flatMap { splitTotals[$0] }]
-            .compactMap { $0 })
+          amounts: [entry.amount.amount, splitTotal(of: entry)].compactMap { $0 })
       {
         continue
       }

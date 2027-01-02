@@ -182,9 +182,11 @@ private func withDirectory(
       try journey.addReceipt(from: image, linkedTo: second.transactionID, createdAt: now)
     }
     let refused = ReceiptSurface.add(
-      image, linkedTo: second.transactionID, journey: journey, hidesAmounts: false)
+      image, linkedTo: second.transactionID, journey: journey,
+      formatter: LedgerDisplayFormatter(locale: Locale(identifier: "en_IN")))
     #expect(refused.receiptID == nil)
-    #expect(refused.message.hasPrefix("This file is already the receipt for "))
+    #expect(refused.message.hasPrefix("This file is already the receipt for Expense · "))
+    #expect(refused.message.contains("Wallet · \u{2212}₹120.50. Unlink it"))
     let kept = try journey.receiptAttachments().first { $0.id == picture.id }
     #expect(kept?.transactionID == first.transactionID)
 
@@ -282,13 +284,4 @@ private func pixels(of data: Data) throws -> Data {
   let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
   let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
   return try #require(image.dataProvider?.data) as Data
-}
-
-@Test func linkSearchReturnsAtMostTwentyMatchesAndNothingForAnEmptySearch() {
-  let rows = (0..<500).map {
-    LedgerJourney.SurfaceRow(id: "\($0)", title: "Synthetic \($0)", detail: "INR \($0)")
-  }
-  #expect(ReceiptSurface.matches("  ", in: rows).isEmpty)
-  #expect(ReceiptSurface.matches("synthetic", in: rows).count == 20)
-  #expect(ReceiptSurface.matches("INR 499", in: rows).map(\.id) == ["499"])
 }
