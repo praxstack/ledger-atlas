@@ -889,6 +889,21 @@ def marks(path, when):
     return numbers, names
 
 
+def wait_for_open(ledger, seconds=900):
+    """Until the app holds this ledger and no other. 1.2.2 says so on no screen."""
+    end = time.time() + seconds
+    held = set()
+    while time.time() < end:
+        files = subprocess.run(
+            ["lsof", "-c", APP, "-Fn"], capture_output=True, text=True, check=False
+        ).stdout.splitlines()
+        held = {Path(f[1:]).name for f in files if f.startswith("n") and f.endswith(".sqlite")}
+        if held == {ledger.name}:
+            return
+        time.sleep(1)
+    raise Failed(f"{ledger.name} is not open. The app holds {held}")
+
+
 def first_open(app, ledger, version, *ready):
     """Opens the ledger with another build for the first time and says what that did to the file.
     A refused open is tried once more, as a person would, and fails the walk at its end."""
@@ -902,6 +917,8 @@ def first_open(app, ledger, version, *ready):
     now = marks(ledger, f"after the first open in {version}")
     say(f"the file was {'left as it was' if was == now else 'touched'}")
     if not any(text in screen for text in REFUSED):
+        if "Upgrade Ledger" not in ready:
+            wait_for_open(ledger)
         return True
     say(f"REFUSED by {version}, the reason is in the app log above. Trying once more")
     press(f"Open {ledger.stem}")
@@ -924,10 +941,10 @@ def scenario_older(old, new, rows=300):
     choose_file(backup)
     wait_for("Replace open ledger", seconds=900)
     press("Replace open ledger")
-    wait_for("Backup restored", seconds=900)
+    ledger = LEDGERS / f"{BACKUP} restored.sqlite"
+    wait_for_open(ledger)
     same("the restored ledger", before, export("restored"))
     leave()
-    ledger = LEDGERS / f"{BACKUP} restored.sqlite"
 
     opened = first_open(between, ledger, "1.4.0", "Net worth")
     same("the ledger in 1.4.0", before, export("in-1.4.0"))
