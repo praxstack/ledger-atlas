@@ -1998,7 +1998,7 @@ public struct LedgerAtlasRootView: View {
     case .upgradeNotAllowed:
       return "This ledger needs an upgrade before it can open, and you hadn't been asked about it yet. It was not upgraded. Choose Open Ledger and pick it again."
     case .pathChanged where operation == .open:
-      return "This ledger was not opened, because its file changed while Ledger Atlas was reading it. Another program, such as a backup or sync tool, may be using it. Wait a moment. \(retry)"
+      return "This ledger was not opened, because its file, or a file beside it, was not as Ledger Atlas expected. Another program, such as a backup or sync tool, may be using it. Wait a moment. \(retry) If that doesn't help, leave all its files where they are: one of them can be from an upgrade that stopped halfway."
     case .storageFull, .insufficientSpace:
       return "The disk is full. Free some space on this Mac. \(retry)"
     case .ioFailure:

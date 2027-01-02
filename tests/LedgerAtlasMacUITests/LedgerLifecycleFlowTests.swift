@@ -1415,7 +1415,7 @@ private enum FlowTestError: Error { case sqlite, injected }
       == "Ledger could not be created. Choose Create Ledger to retry.")
   #expect(
     LedgerAtlasRootView.lifecycleFailureMessage(.open, LedgerStoreLifecycle.Error.pathChanged)
-      .hasPrefix("This ledger was not opened, because its file changed while"))
+      .hasPrefix("This ledger was not opened, because its file, or a file beside it,"))
   #expect(
     LedgerAtlasRootView.lifecycleFailureMessage(.open, FlowTestError.injected)
       == "Ledger could not be opened. Choose Open Ledger to retry.")
