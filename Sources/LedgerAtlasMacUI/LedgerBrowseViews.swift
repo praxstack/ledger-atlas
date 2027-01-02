@@ -643,6 +643,9 @@ struct LedgerBrowseList: View {
     entriesRequest.wrappedValue = nil
     view = .list
     showsAllTime = false
+    // A budget and a month's spending count the whole period, later entries included. An account's
+    // balance stops at today.
+    showsLater = request.day != nil || request.dates != nil
     filter = LedgerBrowseFilter(accountID: request.accountID, categoryID: request.categoryID)
     if let day = request.day {
       month = LedgerBrowseMonth(containing: day, startDay: monthStartDay)

@@ -196,6 +196,38 @@ extension MountedRoot {
   #expect(!root.spoken().contains { $0.contains("Remove filter:") }, "\(root.spoken())")
 }
 
+/// A budget and a month's spending count entries dated after today, so their entries are all
+/// shown. A balance doesn't, so an account's list still stops at today.
+@MainActor
+@Test func aPeriodsLaterEntriesAreShownWithIt() async throws {
+  let (root, ledger) = try await MountedRoot.withDemoLedger()
+  defer { root.close() }
+  let november = LedgerBrowser(transactions: ledger.transactions).entries
+    .map(\.occurredAt.date)
+    .filter { $0.year == 2026 && $0.month == 11 }.sorted()
+  let (today, last) = (try #require(november.first), try #require(november.last))
+  try #require(today < last)
+  let routing = Routing()
+  let list = RoutedList(ledger: ledger, transactions: ledger.transactions, routing: routing)
+  root.window.contentViewController = NSHostingController(
+    rootView: list.environment(\.ledgerToday, today))
+  root.window.setContentSize(NSSize(width: 1240, height: 740))
+  try await root.settle()
+  func says(_ words: String) -> Bool { root.spoken().contains { $0.contains(words) } }
+
+  routing.request = LedgerEntriesRequest(day: today)
+  try await root.wait { says("Hide entries dated after today") }
+  #expect(says("Hide entries dated after today"), "\(root.spoken())")
+
+  routing.request = LedgerEntriesRequest()
+  try await root.wait { says("Show entries dated after today") }
+  #expect(says("Show entries dated after today"), "\(root.spoken())")
+
+  routing.request = LedgerEntriesRequest(dates: today...last)
+  try await root.wait { says("Hide entries dated after today") }
+  #expect(says("Hide entries dated after today"), "\(root.spoken())")
+}
+
 /// Return on an entry while the ledger is read-only begins editing and opens the form, once.
 @MainActor
 @Test func returnEditsAnEntryFromReadOnly() async throws {
