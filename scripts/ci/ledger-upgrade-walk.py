@@ -767,6 +767,20 @@ def time_writes(what):
     )
 
 
+def journal_watch():
+    """Notes every rollback journal beside an upgraded copy, until the answer's event is set."""
+    seen, stop = set(), threading.Event()
+
+    def look():
+        while not stop.wait(0.02):
+            seen.update(
+                (CONTAINER / "tmp").glob("ledger-atlas-migration-*/migration.sqlite-journal")
+            )
+
+    threading.Thread(target=look, daemon=True).start()
+    return seen, stop
+
+
 def scenario_crawl(old, new):
     """Not a check but a measurement: why the app needs minutes to say that the disk filled up part
     way (run 53253060921). Then the app is quit in the middle of that, and the ledger opened again."""
@@ -783,6 +797,8 @@ def scenario_crawl(old, new):
         found = (CONTAINER / "tmp").glob("ledger-atlas-migration-*/migration.sqlite")
         return {p for p in found if p.stat().st_size > 1 << 20}
 
+    asked = False
+    journals, stop = journal_watch()
     for quits in (False, True):
         launch(new)
         wait_for("Upgrade Ledger")
@@ -809,10 +825,20 @@ def scenario_crawl(old, new):
         picture("quitting" if quits else "end-of-the-wait")
         pressing.kill()
         keys('keystroke "q" using {command down}')
-        end = time.time() + 60
+        # Builds with #360 ask first when an upgrade is under way. Earlier ones only wait.
+        end, question = time.time() + 60, False
         while running() and time.time() < end:
+            if not question and "Stop and Quit" in texts():
+                question = True
+                picture("stop-and-quit")
+                press("Stop and Quit")
             time.sleep(0.5)
         say(f"the app {'is still running after' if running() else 'quit within'} a minute")
+        if question:
+            asked = True
+            check("Stop and Quit ends the app", not running())
+            left = [p.name for p in (CONTAINER / "tmp").glob("ledger-atlas-migration-*")]
+            check(f"no half-made copy is left: {left}", not left)
         subprocess.run(["pkill", "-KILL", "-x", APP], check=False)
         for filler in fillers:
             shutil.rmtree(filler)
@@ -826,6 +852,10 @@ def scenario_crawl(old, new):
         say(f"{shutil.disk_usage(CONTAINER).free} bytes free; {scratch_sizes()}")
         time.sleep(5)
     say(f"with enough space the upgrade took {time.time() - started:.0f} s")
+    stop.set()
+    say(f"the quit question was {'' if asked else 'not '}shown; {len(journals)} journals were seen")
+    if asked:
+        check("no upgraded copy had a rollback journal", not journals)
     same("the ledger, after being quit half way", before, export("after"))
     leave()
 
