@@ -792,8 +792,12 @@ def menu(title, item):
 
 def edit_mode(subject):
     """The ledger is read-only until Edit is pressed. The button is gone once it was."""
-    if f"Edit {subject}" in texts():
-        press(f"Edit {subject}")
+    buttons = [line.split("\t", 1)[-1] for line in texts().splitlines() if "AXButton" in line]
+    offered = {name for line in buttons for name in line.split(" | ")}
+    for name in (f"Edit {subject}", "Edit"):
+        if name in offered:
+            press(name)
+            return
 
 
 def upgrade(new):
