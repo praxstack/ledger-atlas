@@ -905,7 +905,7 @@ def scenario_details(old, new):
     picture("editing")
     add_entry("1234.50", "Walk purchase", "Transport")
     click("Walk purchase")
-    wait_for("Edit this transaction")
+    wait_for("for the selected transaction | 1234.50")
     picture("the-entry")
     choose("Actions for the selected transaction", "Refund")
     wait_for("Save Refund")
@@ -977,6 +977,8 @@ def scenario_details(old, new):
     same_figures("after the upgrade", shown, figures())
     go("Transactions")
     click("Walk split")
+    if "Show Inspector" in texts():  # Closed in a narrow window.
+        press("Show Inspector")
     wait_for("2 parts")
     picture("the-split-after-the-upgrade")
     leave()
