@@ -527,6 +527,38 @@ def scenario_files(old, new):
     leave()
 
 
+def scenario_restore(old, new):
+    """Whether VoiceOver's press reaches the Backup & Restore buttons straight after a restore
+    (#356), in both versions. Says what it found; only a button that is dead to the mouse fails."""
+    make_sample(old)
+    for app, version in ((None, "old version"), (new, "test build")):
+        if app:
+            launch(app)
+            wait_for("Upgrade Ledger")
+            press("Upgrade Ledger")
+            wait_for("Upgrade Ledger", "Opening", "Upgrading", gone=True, seconds=120)
+        backup = save_backup(version)
+        press("Restore backup")
+        time.sleep(2)
+        choose_file(backup)
+        wait_for("Replace open ledger")
+        press("Replace open ledger")
+        wait_for("Replace open ledger", "Copying", "Opening", gone=True, seconds=120)
+        wait_for("Backup restored")
+        time.sleep(3)
+        press("Save 1:1 backup")
+        time.sleep(5)
+        works = "Continue" in texts()
+        say(f"{version}: a press straight after a restore {'works' if works else 'does nothing'}")
+        picture(version.replace(" ", "-"))
+        if not works:
+            click("Save 1:1 backup")
+            time.sleep(2)
+            check(f"{version}: the mouse works", "Continue" in texts())
+        press("Cancel")
+        leave()
+
+
 def scenario_lock(old, new):
     """An app lock set in the earlier version still opens in the new one, which then upgrades."""
     code = "walk-" + os.urandom(4).hex()  # made up for this run, never printed
@@ -1223,6 +1255,7 @@ SCENARIOS = {
     "files": scenario_files,
     "iphone": scenario_iphone,
     "keychain": scenario_keychain,
+    "restore": scenario_restore,
     "lock": scenario_lock,
     "space": scenario_space,
     "stops": scenario_stops,
