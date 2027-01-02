@@ -940,6 +940,8 @@ def move_to_own_disk():
     CONTAINER.rename(HOME / "upgrade-walk/storage-before")
     CONTAINER.mkdir(mode=0o700)
     mount_storage(CONTAINER)
+    as_root("chown", f"{os.getuid()}:{os.getgid()}", CONTAINER)
+    as_root("chmod", "700", CONTAINER)
     check("the app's storage is on a volume of its own", os.path.ismount(CONTAINER))
     say(f"it has {shutil.disk_usage(CONTAINER).free} bytes free")
 
