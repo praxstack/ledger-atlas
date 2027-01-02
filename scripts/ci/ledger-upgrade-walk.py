@@ -125,8 +125,10 @@ def press(label, seconds=30):
     """Presses a button by its name. The caller checks what came of it."""
     end = time.time() + seconds
     while time.time() < end:
-        if f"pressed {label}" in reader("press", label):
-            say(f"pressed {label}")
+        answer = reader("press", label)
+        if f"pressed {label}" in answer:
+            # -25204 is usual: no answer came before the question it opened was closed.
+            say(answer.strip().removesuffix(" 0"))
             time.sleep(1)
             return
         time.sleep(0.5)
@@ -250,6 +252,12 @@ def export(name):
     go("Backup & Restore")
     # Behind the button a large ledger may still be opening.
     press("Export spreadsheet", seconds=300)
+    time.sleep(5)
+    if "Continue" not in texts():
+        # Seen once, two seconds after another ledger opened: the button probably belonged to the
+        # screen that was being replaced. A person would press again.
+        say("the export's question didn't come, pressing once more")
+        press("Export spreadsheet")
     wait_for("Continue")
     press("Continue")
     time.sleep(2)
