@@ -982,7 +982,7 @@ def scenario_details(old, new):
     offered = [
         part for line in texts().splitlines() for part in line.split("\t", 1)[-1].split(" | ")
     ]
-    button = next((part for part in offered if part.startswith("Link to Expense")), None)
+    button = next((part for part in offered if part.startswith("Link to expense, 1234.50")), None)
     check("the purchase can be linked", button is not None)
     press(button)
     press("Save link")
@@ -994,7 +994,7 @@ def scenario_details(old, new):
     shown = figures()
     check("the split is on screen", any("Walk split" in text for text in shown["Transactions"]))
     check("the budget is on screen", any("Walk budget" in text for text in shown["Budgets"]))
-    check("the receipt is linked", any("Linked to Expense" in text for text in shown["Receipts"]))
+    check("the receipt is linked", any("Linked to expense" in text for text in shown["Receipts"]))
     leave()
 
     upgrade(new)
