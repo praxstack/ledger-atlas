@@ -123,6 +123,7 @@ def wait_for(*wanted, seconds=60, gone=False):
 
 def press(label, seconds=30):
     """Presses a button by its name. The caller checks what came of it."""
+    label = label.replace("…", "")  # as the reader answers
     end = time.time() + seconds
     while time.time() < end:
         answer = reader("press", label)
@@ -1118,7 +1119,7 @@ def scenario_phone(old, new, phone):
     go("Receipts")
     edit_mode("receipts")
     click(PHOTO_ROW)
-    press("Remove receipt…")
+    press("Remove receipt")
     wait_for("Remove this receipt?", "The file is erased from this ledger")
     picture("removing-the-receipt")
     press("Remove receipt")
