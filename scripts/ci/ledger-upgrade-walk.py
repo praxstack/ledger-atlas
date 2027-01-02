@@ -1015,7 +1015,9 @@ def phone_ledger(old, phone):
     screen = wait_for("Approve import", "nothing was imported", seconds=300)
     check("the backup was read", "Approve import" in screen)
     press("Approve import")
-    wait_for("Approve import", gone=True, seconds=300)
+    wait_for("Continue to Overview", seconds=300)
+    picture("imported")
+    press("Continue to Overview")
     wait_for("Net worth", seconds=120)
     time.sleep(3)
     return LEDGERS / ledger_files()[0], newer
