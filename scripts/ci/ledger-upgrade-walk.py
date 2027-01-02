@@ -167,14 +167,14 @@ def choose_file(path):
     keys("key code 36")
 
 
-def save_into(folder, name):
+def save_into(folder, name, seconds=120):
     """In a macOS save window: the folder, then Save. Returns the file once it is complete."""
     keys('keystroke "g" using {command down, shift down}')
     keys(f'keystroke "{folder}"')
     keys("key code 36")
     keys("key code 36")
     path, size = folder / name, -1
-    for _ in range(120):
+    for _ in range(seconds):
         if path.exists() and path.stat().st_size == size > 0:
             return path
         size = path.stat().st_size if path.exists() else -1
@@ -315,7 +315,7 @@ def save_backup(name, seconds=60):
     wait_for("Continue")
     press("Continue")
     time.sleep(2)
-    path = save_into(folder(name), f"{BACKUP}.sqlite")
+    path = save_into(folder(name), f"{BACKUP}.sqlite", seconds=max(seconds, 120))
     wait_for("Backup saved", seconds=seconds)
     return path
 
