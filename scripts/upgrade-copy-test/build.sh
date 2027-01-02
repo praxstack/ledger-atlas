@@ -53,6 +53,16 @@ else:
         "import Foundation\nimport LedgerStore\n"
         "func useKeys(_ folder: URL) { LedgerReceiptTrust.keyDirectory = { folder } }\n"
     )
+# The upgrade's scratch copy goes into the test's own folder, which is deleted at the end. macOS gives
+# a program the user's temporary folder whatever TMPDIR says.
+upgrade = Path("Sources/LedgerStore/LedgerStoreLifecycle+Migration.swift")
+if upgrade.exists():  # since 1.5.0; the earlier version only reads here
+    text = upgrade.read_text()
+    place = "FileManager.default.temporaryDirectory.path"
+    assert text.count(place) == 1
+    upgrade.write_text(
+        text.replace(place, 'ProcessInfo.processInfo.environment["COPY_TEST_SCRATCH"]!')
+    )
 Path("Sources/CopyTest/Keys.swift").write_text("import Foundation\n" + keys)
 P
 swift build -c release --product CopyTest > "$work/build.log" 2>&1 || {

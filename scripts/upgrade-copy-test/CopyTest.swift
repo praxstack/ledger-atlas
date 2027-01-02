@@ -39,6 +39,7 @@ func write(_ snapshot: LedgerStore.LedgerReadSnapshot, to path: String) throws {
       [$0.accountID, $0.direction.rawValue, $0.amount.amount.description, $0.amount.unitCode]
     }
     row["tags"] = snapshot.tags(forRevision: current.id).tagIDs
+    row["whole draft"] = digest([draft])["digest"]
     row["links"] = entry.links.map { $0.kind.rawValue }.sorted()
     row["literals"] = draft.sourceLiterals.map { "\($0.field)=\($0.literal)" }.sorted()
     entries.append(row)
@@ -71,11 +72,13 @@ func write(_ snapshot: LedgerStore.LedgerReadSnapshot, to path: String) throws {
   }
   out["groups"] = digest(snapshot.accountGroups)
   out["history"] = digest(
-    snapshot.revisionHistory.map { "\($0.id) \($0.lifecycle) \($0.draft.note ?? "")" })
+    snapshot.revisionHistory.map { "\($0.id) \($0.lifecycle) \($0.draft)" })
   out["tag names"] = digest(snapshot.tags)
   out["recurring rules"] = digest(snapshot.recurrenceRules)
   out["budgets"] = digest(
-    snapshot.budgets.map { "\($0.id) \($0.categoryID ?? "") \($0.amount.amount)" })
+    snapshot.budgets.map {
+      "\($0.id) \($0.name) \($0.categoryID) \($0.amount) \($0.period) \($0.rollover) \($0.start) \($0.lifecycle)"
+    })
   out["instalments"] = digest(snapshot.installmentPlans)
   out["templates"] = digest(snapshot.transactionTemplates)
   out["memos"] = digest(snapshot.memos)
@@ -89,6 +92,7 @@ let arguments = CommandLine.arguments
 guard arguments.count == 4 else { exit(2) }
 useKeys(URL(fileURLWithPath: ProcessInfo.processInfo.environment["COPY_TEST_KEYS"]!))
 let ledger = URL(fileURLWithPath: arguments[2])
+print("scratch copies go to \(ProcessInfo.processInfo.environment["COPY_TEST_SCRATCH"]!)")
 let started = Date()
 do {
   let store: LedgerStore

@@ -309,14 +309,14 @@ def make_sample(old):
     return LEDGERS / f"{SAMPLE}.sqlite"
 
 
-def save_backup(name):
+def save_backup(name, seconds=60):
     go("Backup & Restore")
     press("Save 1:1 backup")
     wait_for("Continue")
     press("Continue")
     time.sleep(2)
     path = save_into(folder(name), f"{BACKUP}.sqlite")
-    wait_for("Backup saved", seconds=60)
+    wait_for("Backup saved", seconds=seconds)
     return path
 
 
@@ -859,11 +859,66 @@ def scenario_copytest(old, new):
     for commit in (os.environ["OLD_COMMIT"], os.environ["NEW_COMMIT"]):
         programs.append(HOME / f"upgrade-walk/copytest-{commit[:8]}")
         subprocess.run(["bash", tools / "build.sh", commit, programs[-1]], check=True)
-    done = subprocess.run(
-        ["python3", "-I", tools / "run.py", own, *programs, HOME / "upgrade-walk/copytest"],
-        check=False,
-    )
-    check("the test of a copy says all is the same", done.returncode == 0)
+    for more in ([], ["--spoil"]):
+        done = subprocess.run(
+            ["/usr/bin/python3", "-I", tools / "run.py", own, *programs]
+            + [HOME / "upgrade-walk/copytest", *more],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        say(done.stdout + done.stderr)
+        if more:
+            found = "DIFFERENT entries" in done.stdout and "['effects']" in done.stdout
+            check("a changed amount is found", found and done.returncode == 1)
+        else:
+            check("the test of a copy says all is the same", done.returncode == 0)
+
+
+def scenario_older(old, new, large=False):
+    """A ledger made by a restore in 1.2.2, opened by 1.4.0 after the update, then upgraded."""
+    between = app_from(next(Path("dist/between").glob("*.dmg")), "release between")
+    if large:
+        _, before = make_large(old, rows=13_000)
+        launch(old)
+        wait_for("Net worth", seconds=900)
+    else:
+        make_sample(old)
+        before = export("before")
+    backup = save_backup("backup", seconds=900)
+    press("Restore backup")
+    time.sleep(2)
+    choose_file(backup)
+    wait_for("Replace open ledger", seconds=900)
+    press("Replace open ledger")
+    wait_for("Backup restored", seconds=900)
+    same("the restored ledger", before, export("restored"))
+    leave()
+    for file, size in file_sizes(LEDGERS).items():
+        say(f"{size:>10} {file}")
+
+    launch(between)
+    started = time.time()
+    screen = wait_for("Net worth", "could not be opened", "unavailable", seconds=900)
+    say(f"1.4.0 answered after {time.time() - started:.0f} s")
+    picture("first-open-after-the-update")
+    check("1.4.0 opens the restored ledger", "unavailable" not in screen)
+    same("the ledger in 1.4.0", before, export("in-1.4.0"))
+    leave()
+
+    launch(new)
+    wait_for("Upgrade Ledger", seconds=300)
+    press("Upgrade Ledger")
+    started = time.time()
+    wait_for("Net worth", seconds=1500)
+    say(f"the upgrade took {time.time() - started:.0f} s")
+    same("the upgraded ledger", before, export("upgraded"))
+    leave()
+
+
+def scenario_older_large(old, new):
+    """The same with a ledger of about 1.5 GB."""
+    scenario_older(old, new, large=True)
 
 
 def scenario_stops(old, new):
@@ -1465,6 +1520,8 @@ SCENARIOS = {
     "android": scenario_android,
     "copy": scenario_copy,
     "copytest": scenario_copytest,
+    "older": scenario_older,
+    "older-large": scenario_older_large,
     "crawl": scenario_crawl,
     "details": scenario_details,
     "direct": scenario_direct,
