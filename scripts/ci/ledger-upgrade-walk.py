@@ -884,6 +884,7 @@ def category_id(book, name):
 # What the made-up household gets in the earlier version, besides what it starts with.
 PHOTO_ROW = "PNG image"
 FIGURES = ("Overview", "Accounts", "Budgets", "Transfers", "Receipts", "Transactions")
+LINKED = "a receipt linked to its entry"
 
 
 def figures():
@@ -897,8 +898,11 @@ def figures():
             part.strip()
             for line in texts().splitlines()
             for part in line.split("\t", 1)[-1].split(" | ")
-            if re.search(r"[₹$]\s?[\d,]+|Linked to", part)
+            if re.search(r"[₹$]\s?[\d,]+", part)
         }
+        # Versions name the entry in their own words, so only that there is a link is kept.
+        if screen == "Receipts" and "Linked to " in texts():
+            found[screen].add(LINKED)
         say(f"{screen}: {len(found[screen])} texts with an amount")
     return found
 
@@ -1015,7 +1019,7 @@ def scenario_details(old, new):
     offered = [
         part for line in texts().splitlines() for part in line.split("\t", 1)[-1].split(" | ")
     ]
-    button = next((part for part in offered if part.startswith("Link to expense, 1234.50")), None)
+    button = next((part for part in offered if re.match(r"Link to .*1,?234\.50", part)), None)
     check("the purchase can be linked", button is not None)
     press(button)
     press("Save link")
@@ -1027,7 +1031,7 @@ def scenario_details(old, new):
     shown = figures()
     check("the split is on screen", any("Walk split" in text for text in shown["Transactions"]))
     check("the budget is on screen", any("Walk budget" in text for text in shown["Budgets"]))
-    check("the receipt is linked", any("Linked to expense" in text for text in shown["Receipts"]))
+    check("the receipt is linked", LINKED in shown["Receipts"])
     leave()
 
     upgrade(new)
