@@ -6,6 +6,7 @@
 //        window-reader PROCESS focus LABEL          a text field, for typing into
 //        window-reader PROCESS choose LABEL ITEM    an item of a pop-up button or menu button
 //        window-reader PROCESS click TEXT           the middle of the first element with that text
+//        window-reader PROCESS prompt               the password field of macOS's keychain question
 import AppKit
 import ApplicationServices
 
@@ -132,22 +133,42 @@ func choose(_ item: String, from name: String) {
   print("\(name) offers \(offered.joined(separator: ", "))")
 }
 
+func click(at place: CGPoint) {
+  for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+    CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: place, mouseButton: .left)?
+      .post(tap: .cghidEventTap)
+    usleep(80_000)
+  }
+}
+
 func click(_ wanted: String) {
   let all = windows.flatMap { everything(under: $0) }
   guard let found = all.first(where: { $0.names.contains { $0.contains(wanted) } }),
     let place = frame(found.element)
   else { return }
   let middle = CGPoint(x: place.midX, y: place.midY)
-  for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-    CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: middle, mouseButton: .left)?
-      .post(tap: .cghidEventTap)
-    usleep(80_000)
-  }
+  click(at: middle)
   print("clicked \(wanted) at \(Int(middle.x)), \(Int(middle.y))")
+}
+
+/// macOS draws its question in a process whose controls no other may read, so the field is found by
+/// its place in the window: 75 points above the lower edge, right of the middle.
+func prompt() {
+  let shown =
+    CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+  for window in shown where window[kCGWindowOwnerName as String] as? String == "SecurityAgent" {
+    guard let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+      let place = CGRect(dictionaryRepresentation: bounds), place.width > 300, place.height > 100
+    else { continue }
+    click(at: CGPoint(x: place.minX + place.width * 2 / 3, y: place.maxY - 75))
+    print("asked in \(Int(place.minX)), \(Int(place.minY)), \(Int(place.width)) by \(Int(place.height))")
+    return
+  }
 }
 
 let windows = attribute(root, kAXWindowsAttribute) as? [AXUIElement] ?? []
 switch (arguments[2], wanted) {
+case ("prompt", _): prompt()
 case ("press", let wanted?): press(wanted, as: arguments[3])
 case ("click", let wanted?): click(wanted)
 case ("choose", let wanted?) where arguments.count > 4: choose(plain(arguments[4]), from: wanted)

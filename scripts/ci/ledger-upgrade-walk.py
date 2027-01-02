@@ -1121,13 +1121,14 @@ def answer_keychain(password, *done):
     """macOS asks once for each key before another build may read it. Answers it as a person would:
     the password, then Return. Ends when the app shows one of the texts."""
     asked = 0
-    end = time.time() + 180
+    end = time.time() + 300
     while time.time() < end:
         if any(text in texts() for text in done):
             return asked
-        shown = subprocess.run(["pgrep", "-x", "SecurityAgent"], capture_output=True, check=False)
-        if shown.returncode == 0:
+        question = reader("prompt")
+        if question.startswith("asked"):
             asked += 1
+            say(question.strip())
             picture(f"macos-asks-{asked}")
             osascript(
                 'tell application "System Events"',
