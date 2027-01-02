@@ -43,7 +43,8 @@ public struct LedgerAtlasRootView: View {
   /// Keeps a dropped file as a receipt of a transaction; nil while the ledger is read-only.
   private var attachReceipt: LedgerReceiptAttacher? {
     journey.isEditing
-      ? LedgerReceiptAttacher(journey: journey, hidesAmounts: productSettings.hidesAmounts) : nil
+      ? LedgerReceiptAttacher(
+        journey: journey, formatter: LedgerDisplayFormatter(settings: productSettings)) : nil
   }
   /// macOS Reduce Motion, or always on when Settings says so.
   private var effectiveReduceMotion: Bool {

@@ -393,15 +393,16 @@ extension EnvironmentValues {
 /// A value rather than a closure, so views that read it update only when it really changes.
 struct LedgerReceiptAttacher: Equatable {
   let journey: LedgerJourney
-  let hidesAmounts: Bool
+  let formatter: LedgerDisplayFormatter
 
   static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.journey === rhs.journey && lhs.hidesAmounts == rhs.hidesAmounts
+    lhs.journey === rhs.journey && lhs.formatter.hidesAmounts == rhs.formatter.hidesAmounts
+      && lhs.formatter.locale == rhs.formatter.locale
   }
 
   @MainActor func callAsFunction(_ source: URL, _ transactionID: String) -> String {
     ReceiptSurface.add(
-      source, linkedTo: transactionID, journey: journey, hidesAmounts: hidesAmounts
+      source, linkedTo: transactionID, journey: journey, formatter: formatter
     ).message
   }
 }

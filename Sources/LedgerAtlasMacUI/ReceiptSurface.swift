@@ -15,9 +15,9 @@ struct ReceiptSurface: View {
   @State private var draft: ReceiptOCRDraft?
   @State private var linkTarget: String?
   @State private var linkSearch = ""
-  /// Built once per ledger change, so a large ledger isn't re-listed on every redraw.
-  @State private var transactionRows: [LedgerJourney.SurfaceRow] = []
-  @State private var rowsByID: [String: LedgerJourney.SurfaceRow] = [:]
+  /// Built once per ledger change, so a large ledger isn't re-listed on every redraw. Nil until
+  /// it is built the first time.
+  @State private var entries: ReceiptEntries?
   @State private var amount = ""
   @State private var accountID = ""
   @State private var categoryID: String?
@@ -138,7 +138,11 @@ struct ReceiptSurface: View {
       )
     }
     .task(id: journey.snapshotGeneration) { reload() }
-    .onChange(of: formatter.hidesAmounts) { reload() }
+    .task(
+      id: EntriesKey(
+        generation: journey.snapshotGeneration, hidesAmounts: formatter.hidesAmounts,
+        locale: formatter.locale)
+    ) { await loadEntries() }
   }
 
   static let privacyNote =
@@ -319,38 +323,53 @@ struct ReceiptSurface: View {
           Button("Unlink") { linkTarget = nil }.buttonStyle(LedgerSecondaryButtonStyle())
         }
       }
-      let matches = Self.matches(linkSearch, in: transactionRows)
-      if !matches.isEmpty {
-        ForEach(matches, id: \.id) { row in
-          Button("\(row.title) · \(row.detail)") { linkTarget = row.id }
-            .buttonStyle(LedgerLinkButtonStyle())
-            .accessibilityLabel("Link to \(row.title), \(row.detail)")
+      if let entries, FormText.trimmed(linkSearch) != nil {
+        let matches = entries.matches(linkSearch)
+        if matches.isEmpty {
+          Text("No matching entry")
+            .font(LedgerTheme.Typeface.caption)
+            .foregroundStyle(LedgerTheme.inkSecondary)
         }
+        ForEach(matches) { entry in linkChoice(entry, entries.words(for: entry)) }
       }
     }
   }
 
-  /// At most 20 rows whose title or detail contains the search text.
-  static func matches(_ search: String, in rows: [LedgerJourney.SurfaceRow])
-    -> [LedgerJourney.SurfaceRow]
-  {
-    let needle = search.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !needle.isEmpty else { return [] }
-    var found: [LedgerJourney.SurfaceRow] = []
-    for row in rows
-    where row.title.localizedCaseInsensitiveContains(needle)
-      || row.detail.localizedCaseInsensitiveContains(needle)
-    {
-      found.append(row)
-      if found.count == 20 { break }
+  /// One entry to link to: its name and amount, with the date, category and account below.
+  private func linkChoice(_ entry: LedgerBrowseEntry, _ words: ReceiptEntries.Words) -> some View {
+    let isChosen = entry.id == linkTarget
+    return Button {
+      linkTarget = entry.id
+    } label: {
+      VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
+        HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.s) {
+          Text(words.name).lineLimit(1)
+          Spacer(minLength: LedgerTheme.Space.s)
+          Text(words.amount).monospacedDigit().fixedSize()
+        }
+        .font(LedgerTheme.Typeface.body)
+        .foregroundStyle(LedgerTheme.ink)
+        Text(words.detail)
+          .font(LedgerTheme.Typeface.caption)
+          .foregroundStyle(LedgerTheme.inkSecondary)
+          .lineLimit(1)
+      }
+      .padding(.vertical, LedgerTheme.Space.xs)
+      .padding(.horizontal, LedgerTheme.Space.s)
+      .background(
+        isChosen ? LedgerTheme.accentSoft : LedgerTheme.fieldFill,
+        in: .rect(cornerRadius: LedgerTheme.Radius.row)
+      )
+      .contentShape(.rect)
     }
-    return found
+    .buttonStyle(.plain)
+    .accessibilityLabel("Link to \(words.spoken)")
+    .accessibilityAddTraits(isChosen ? .isSelected : [])
   }
 
   private func label(for transactionID: String?) -> String {
     guard let transactionID else { return "none" }
-    guard let row = rowsByID[transactionID] else { return "a transaction" }
-    return "\(row.title) · \(row.detail)"
+    return entries?.words(for: transactionID)?.line ?? "a transaction"
   }
 
   @ViewBuilder
@@ -404,8 +423,7 @@ struct ReceiptSurface: View {
   private func linkText(for receipt: LedgerReceiptAttachment) -> String {
     if receipt.lifecycle == .tombstoned { return "Removed" }
     guard let transactionID = receipt.transactionID else { return "Not linked" }
-    guard let row = rowsByID[transactionID] else { return "Linked" }
-    return "Linked to \(row.title) · \(row.detail)"
+    return entries?.words(for: transactionID).map { "Linked to \($0.line)" } ?? "Linked"
   }
 
   private static func title(for receipt: LedgerReceiptAttachment) -> String {
@@ -423,12 +441,32 @@ struct ReceiptSurface: View {
   private func reload() {
     receipts = (try? journey.receiptAttachments()) ?? []
     leftover = (try? journey.removedReceiptsStillStored()) ?? (0, 0)
-    transactionRows = journey.rows(for: .ledger, hidesAmounts: formatter.hidesAmounts)
-    rowsByID = Dictionary(transactionRows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     if let selectedID, !receipts.contains(where: { $0.id == selectedID }) {
       self.selectedID = nil
     }
     linkTarget = selected?.transactionID
+  }
+
+  private struct EntriesKey: Equatable {
+    let generation: Int
+    let hidesAmounts: Bool
+    let locale: Locale
+  }
+
+  /// A large ledger is listed off the main thread, like Transactions does. The list before stays
+  /// until then, except that hidden amounts never stay on screen.
+  private func loadEntries() async {
+    let snapshot = journey.snapshot
+    let formatter = formatter
+    guard (snapshot?.transactions.count ?? 0) > LedgerBrowseList.backgroundIndexThreshold else {
+      entries = ReceiptEntries(snapshot, formatter: formatter)
+      return
+    }
+    if entries?.hidesAmounts != formatter.hidesAmounts { entries = nil }
+    let built = await Task.detached(priority: .userInitiated) {
+      ReceiptEntries(snapshot, formatter: formatter)
+    }.value
+    if !Task.isCancelled { entries = built }
   }
 
   private func resetForm() {
@@ -459,7 +497,7 @@ struct ReceiptSurface: View {
 
   private func add(_ source: URL) {
     let result = Self.add(
-      source, linkedTo: nil, journey: journey, hidesAmounts: formatter.hidesAmounts)
+      source, linkedTo: nil, journey: journey, formatter: formatter)
     status = result.message
     if let id = result.receiptID {
       reload()
@@ -470,7 +508,8 @@ struct ReceiptSurface: View {
   /// Keeps a picked or dropped file in the ledger, linked to `transactionID` when there is one.
   /// Says what happened either way.
   static func add(
-    _ source: URL, linkedTo transactionID: String?, journey: LedgerJourney, hidesAmounts: Bool
+    _ source: URL, linkedTo transactionID: String?, journey: LedgerJourney,
+    formatter: LedgerDisplayFormatter
   ) -> (receiptID: String?, message: String) {
     let scoped = source.startAccessingSecurityScopedResource()
     defer { if scoped { source.stopAccessingSecurityScopedResource() } }
@@ -488,8 +527,9 @@ struct ReceiptSurface: View {
           : added
       )
     } catch ReceiptAttachmentError.linkedToAnotherTransaction(let other) {
-      let row = journey.rows(for: .ledger, hidesAmounts: hidesAmounts).first { $0.id == other }
-      let name = row.map { "\($0.title) · \($0.detail)" } ?? "another transaction"
+      let entries = ReceiptEntries(
+        journey.snapshot, only: [other], formatter: formatter)
+      let name = entries.words(for: other)?.line ?? "another transaction"
       return (nil, "This file is already the receipt for \(name). Unlink it in Receipts first.")
     } catch ReceiptAttachmentError.sourceIsTooLarge {
       return (nil, "The receipt is larger than the 25 MB limit.")

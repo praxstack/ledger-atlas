@@ -82,8 +82,6 @@ public struct LedgerProductSettings: Codable, Equatable, Sendable {
   public var periodStartDay: Int
   public var startScreen: AppDestination
   public var amountColors: AmountColors
-  /// Carry a period's unspent budget and balance into the next period.
-  public var carryOverEnabled: Bool
   public var motion: Motion
   public var remindersEnabled: Bool
   public var reminderHour: Int
@@ -106,7 +104,7 @@ public struct LedgerProductSettings: Codable, Equatable, Sendable {
     timeZoneIdentifier: String? = nil,
     firstWeekday: Int = 1, periodStartDay: Int = 1,
     startScreen: AppDestination = .overview, amountColors: AmountColors = .incomeGreen,
-    carryOverEnabled: Bool = false, motion: Motion = .followSystem,
+    motion: Motion = .followSystem,
     remindersEnabled: Bool = false, reminderHour: Int = 9, hidesAmounts: Bool = false,
     exchangeRates: ExchangeRates = .off
   ) {
@@ -117,7 +115,6 @@ public struct LedgerProductSettings: Codable, Equatable, Sendable {
     self.periodStartDay = min(max(periodStartDay, Self.periodStartDays.lowerBound), Self.periodStartDays.upperBound)
     self.startScreen = startScreen
     self.amountColors = amountColors
-    self.carryOverEnabled = carryOverEnabled
     self.motion = motion
     self.remindersEnabled = remindersEnabled
     self.reminderHour = min(max(reminderHour, Self.reminderHours.lowerBound), Self.reminderHours.upperBound)
@@ -201,7 +198,7 @@ public struct LedgerProductSettings: Codable, Equatable, Sendable {
 
   private enum CodingKeys: String, CodingKey {
     case appearance, localeIdentifier, timeZoneIdentifier, firstWeekday, periodStartDay
-    case startScreen, amountColors, carryOverEnabled, motion, remindersEnabled, reminderHour
+    case startScreen, amountColors, motion, remindersEnabled, reminderHour
     case hidesAmounts, exchangeRates
   }
 
@@ -223,7 +220,6 @@ public struct LedgerProductSettings: Codable, Equatable, Sendable {
     periodStartDay = value(.periodStartDay, defaults.periodStartDay) { Self.periodStartDays.contains($0) }
     startScreen = value(.startScreen, defaults.startScreen) { Self.startScreenChoices.contains($0) }
     amountColors = value(.amountColors, defaults.amountColors)
-    carryOverEnabled = value(.carryOverEnabled, defaults.carryOverEnabled)
     motion = value(.motion, defaults.motion)
     remindersEnabled = value(.remindersEnabled, defaults.remindersEnabled)
     reminderHour = value(.reminderHour, defaults.reminderHour) { Self.reminderHours.contains($0) }

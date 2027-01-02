@@ -1,8 +1,6 @@
 import Foundation
 import Security
-#if DEBUG || LEDGER_KEYCHAIN_TESTS
-  import Synchronization
-#endif
+import Synchronization
 
 /// The only path to Security for receipt keys and the app lock.
 package enum LedgerKeychain {
@@ -79,6 +77,16 @@ package enum LedgerKeychain {
     }
 
     private static let items = Mutex<[Item: Data]>([:])
+    private static let reads = Mutex<[Item: Int]>([:])
+    /// Tests only: runs inside an in-memory read, where macOS would be asking for the password.
+    @TaskLocal package static var duringMemoryRead: (@Sendable () -> Void)?
+
+    /// Tests only: how often the in-memory store was asked for this device-only item's data. On a
+    /// Mac each of these can be a password question.
+    package static func memoryReads(service: String, account: String) -> Int {
+      let item = Item([kSecAttrService as String: service, kSecAttrAccount as String: account])
+      return reads.withLock { $0[item, default: 0] }
+    }
   #else
     package static let usesMemory = false
     package static let testDirectory: URL? = nil
@@ -98,7 +106,72 @@ package enum LedgerKeychain {
     return query as CFDictionary
   }
 
+  // MARK: Asking once (#354)
+
+  private struct KeptKey: Hashable, Sendable {
+    let service: String
+    let account: String
+
+    init(_ query: [String: Any]) {
+      service = query[kSecAttrService as String] as? String ?? ""
+      account = query[kSecAttrAccount as String] as? String ?? ""
+    }
+  }
+
+  private static let keptKeys = Mutex<[KeptKey: Data]>([:])
+
+  /// `copyMatching` for a device-only receipt key, which asks the Keychain once per start.
+  ///
+  /// Each free build is signed differently, so after an update macOS asks for the Mac password at
+  /// every read until the person chooses Always Allow. An upgrade reads the same key many times.
+  /// The key stays in this process until the app quits, also behind the app lock: it only proves
+  /// that the app wrote its import receipts, and opens nothing. Only a key that was found is kept,
+  /// never a refusal, and every change through this type drops it.
+  ///
+  /// The lock is held while macOS asks, so a second reader waits for the answer instead of
+  /// bringing up a question of its own.
+  package static func copyMatchingOnce(
+    _ query: [String: Any], _ result: inout CFTypeRef?
+  ) -> OSStatus {
+    let (status, data) = keptKeys.withLock { kept -> (OSStatus, Data?) in
+      let key = KeptKey(query)
+      if let data = kept[key] { return (errSecSuccess, data) }
+      var item: CFTypeRef?
+      let status = copyMatching(query, &item)
+      let data = item as? Data
+      if status == errSecSuccess, let data { kept[key] = data }
+      return (status, data)
+    }
+    result = data.map { $0 as NSData }
+    return status
+  }
+
+  private static func forget(_ query: [String: Any]) {
+    // Nothing else is ever kept, and the app lock must not wait here while macOS asks for a key:
+    // it locks the window on the main thread.
+    guard query[kSecAttrService as String] as? String == receiptService else { return }
+    _ = keptKeys.withLock { $0.removeValue(forKey: KeptKey(query)) }
+  }
+
+  /// Puts an item in the place of the one with the same account, as a new item of this build.
+  ///
+  /// Changing an item that another build made brings up three password questions each time, and it
+  /// stays the other build's item, so the next change asks again. Deleting it asks nothing, and
+  /// the new item belongs to this build. Only for an item the app can do without: if the app is
+  /// stopped between the two steps, the item is gone.
+  package static func replace(_ attributes: [String: Any]) -> OSStatus {
+    let status = add(attributes)
+    guard status == errSecDuplicateItem, let data = attributes[kSecValueData as String] as? Data
+    else { return status }
+    let query = attributes.filter {
+      [kSecClass as String, kSecAttrService as String, kSecAttrAccount as String].contains($0.key)
+    }
+    guard delete(query) == errSecSuccess else { return update(query, data: data) }
+    return add(attributes)
+  }
+
   package static func add(_ attributes: [String: Any]) -> OSStatus {
+    defer { forget(attributes) }
     #if DEBUG || LEDGER_KEYCHAIN_TESTS
       if useMemory(for: attributes) {
         let item = Item(attributes)
@@ -130,6 +203,8 @@ package enum LedgerKeychain {
         }
         let item = Item(query)
         let matchBoth = Item.matchesAnySync(query)
+        reads.withLock { $0[item, default: 0] += 1 }
+        duringMemoryRead?()
         let value = items.withLock { values in
           if !matchBoth { return values[item] }
           var synced = item
@@ -145,6 +220,7 @@ package enum LedgerKeychain {
   }
 
   package static func update(_ query: [String: Any], data: Data) -> OSStatus {
+    defer { forget(query) }
     #if DEBUG || LEDGER_KEYCHAIN_TESTS
       if useMemory(for: query) {
         let item = Item(query)
@@ -159,6 +235,7 @@ package enum LedgerKeychain {
   }
 
   package static func delete(_ query: [String: Any]) -> OSStatus {
+    defer { forget(query) }
     #if DEBUG || LEDGER_KEYCHAIN_TESTS
       if useMemory(for: query) {
         let item = Item(query)
