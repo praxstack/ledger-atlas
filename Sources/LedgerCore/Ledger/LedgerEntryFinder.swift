@@ -7,6 +7,10 @@ public struct LedgerEntryFinder: Sendable {
   private let browser: LedgerBrowser
   /// Every way to write a day that has entries, as `phrase(_:)` reads it, between bars.
   private let days: [SourceLocalDate: String]
+  /// The words with letters in each month's names, folded.
+  private let monthNames: Set<String>
+  /// How many words a date can have: a day, a year and the longest month's name.
+  private let longestDate: Int
 
   /// `locale` names the months and puts the day or the month first in "5/8/2026".
   public init(_ browser: LedgerBrowser, locale: Locale) {
@@ -20,6 +24,9 @@ public struct LedgerEntryFinder: Sendable {
         names.shortMonthSymbols, names.monthSymbols, names.shortStandaloneMonthSymbols,
         names.standaloneMonthSymbols,
       ].map { $0 ?? [] } + [(names.monthSymbols ?? []).map { String($0.prefix(3)) }]
+    let phrases = months.joined().map(Self.phrase)
+    monthNames = Set(phrases.map(Self.letters))
+    longestDate = 2 + (phrases.map { $0.split(separator: " ").count }.max() ?? 1)
     let monthFirst =
       DateFormatter.dateFormat(fromTemplate: "dM", options: 0, locale: locale)
       .map { ($0.firstIndex(of: "M") ?? $0.endIndex) < ($0.firstIndex(of: "d") ?? $0.endIndex) }
@@ -66,11 +73,11 @@ public struct LedgerEntryFinder: Sendable {
   /// "coffee 5 aug" is the 5th of August and "coffee", so the 15th isn't found.
   private func day(in words: [String]) -> (days: Set<SourceLocalDate>, rest: String)? {
     let phrases = words.map(Self.phrase)
-    for length in stride(from: words.count, to: 0, by: -1) {
+    for length in stride(from: min(longestDate, words.count), to: 0, by: -1) {
       for start in 0...(words.count - length) {
         let run = phrases[start..<(start + length)]
-        guard !run.contains(""), Self.namesADay(run.joined(separator: " ")) else { continue }
-        let phrase = run.joined(separator: " ")
+        guard !run.contains(""), case let phrase = run.joined(separator: " "), namesADay(phrase)
+        else { continue }
         // A month may be half typed, but "aug 1" isn't the 10th.
         let wanted = " " + phrase + (phrase.last?.isLetter == true ? "" : " ")
         let matching = Set(days.lazy.filter { $0.value.contains(wanted) }.map(\.key))
@@ -82,13 +89,19 @@ public struct LedgerEntryFinder: Sendable {
     return nil
   }
 
-  /// A month, a year or a date in numbers. "5" or "1,250" alone is more likely an amount.
-  private static func namesADay(_ phrase: String) -> Bool {
+  /// A month, a year or a date in numbers. "5" or "1,250" alone is more likely an amount. Checked
+  /// before looking through the days, so other words cost nothing.
+  private func namesADay(_ phrase: String) -> Bool {
     let parts = phrase.split(separator: " ")
-    if parts.contains(where: { $0.first?.isLetter == true }) {
-      return parts.count > 1 || phrase.count >= 3
+    let letters = Self.letters(phrase)
+    if !letters.isEmpty {
+      return (parts.count > 1 || phrase.count >= 3) && monthNames.contains { $0.hasPrefix(letters) }
     }
     return parts.count == 3 || parts.count == 1 && phrase.count == 4
+  }
+
+  private static func letters(_ phrase: String) -> String {
+    phrase.split(separator: " ").filter { !$0.allSatisfy(\.isNumber) }.joined(separator: " ")
   }
 
   private static func phrases(

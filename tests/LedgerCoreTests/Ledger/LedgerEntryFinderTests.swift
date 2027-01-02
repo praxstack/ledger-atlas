@@ -83,6 +83,8 @@ struct LedgerEntryFinderTests {
     }
     #expect(found("coffee 5 aug") == ["510"])
     #expect(found("5 aug 11") == ["11"])
+    #expect(found("paid for coffee on the 5 aug").isEmpty)
+    #expect(found("coffee axis eating out expense inr 5 aug 2026") == ["510"])
     #expect(found("august") == ["510", "11", "512"])
     #expect(found("aug 2026") == ["510", "11", "512"])
     #expect(found("2025") == ["13"])

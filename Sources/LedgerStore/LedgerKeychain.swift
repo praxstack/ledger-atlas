@@ -78,6 +78,8 @@ package enum LedgerKeychain {
 
     private static let items = Mutex<[Item: Data]>([:])
     private static let reads = Mutex<[Item: Int]>([:])
+    /// Tests only: runs inside an in-memory read, where macOS would be asking for the password.
+    @TaskLocal package static var duringMemoryRead: (@Sendable () -> Void)?
 
     /// Tests only: how often the in-memory store was asked for this device-only item's data. On a
     /// Mac each of these can be a password question.
@@ -122,9 +124,9 @@ package enum LedgerKeychain {
   ///
   /// Each free build is signed differently, so after an update macOS asks for the Mac password at
   /// every read until the person chooses Always Allow. An upgrade reads the same key many times.
-  /// The key stays in this process until the app quits, also behind the app lock: the open ledger
-  /// is in memory then too, and the key only proves that the app wrote its import receipts. Only a
-  /// key that was found is kept, never a refusal, and every change through this type drops it.
+  /// The key stays in this process until the app quits, also behind the app lock: it only proves
+  /// that the app wrote its import receipts, and opens nothing. Only a key that was found is kept,
+  /// never a refusal, and every change through this type drops it.
   ///
   /// The lock is held while macOS asks, so a second reader waits for the answer instead of
   /// bringing up a question of its own.
@@ -145,6 +147,9 @@ package enum LedgerKeychain {
   }
 
   private static func forget(_ query: [String: Any]) {
+    // Nothing else is ever kept, and the app lock must not wait here while macOS asks for a key:
+    // it locks the window on the main thread.
+    guard query[kSecAttrService as String] as? String == receiptService else { return }
     _ = keptKeys.withLock { $0.removeValue(forKey: KeptKey(query)) }
   }
 
@@ -199,6 +204,7 @@ package enum LedgerKeychain {
         let item = Item(query)
         let matchBoth = Item.matchesAnySync(query)
         reads.withLock { $0[item, default: 0] += 1 }
+        duringMemoryRead?()
         let value = items.withLock { values in
           if !matchBoth { return values[item] }
           var synced = item

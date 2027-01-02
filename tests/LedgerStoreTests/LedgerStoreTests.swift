@@ -1677,6 +1677,37 @@ func receiptKeyIsReadOnce() async throws {
   try LedgerReceiptTrust.removeKeyForTesting(account: account)
   #expect(try key() == nil)
 }
+
+/// "Lock now" is pressed while macOS asks for a receipt key. The write runs inside the read, so
+/// one that waited for the read would stop this test.
+@Test("the app lock writes its state while a receipt key is being read (#354)")
+func appLockWritesDuringAKeyRead() throws {
+  try #require(LedgerKeychain.usesMemory)
+  let identity = CanonicalReceiptDigest.sha256(Data(UUID().uuidString.utf8))
+  let account = CanonicalReceiptDigest.sha256(Data("ledger-atlas/receipt-key/v3\n\(identity)".utf8))
+  #expect(try LedgerReceiptTrust.installKeyForTesting(Data(repeating: 1, count: 32), account: account))
+  let state = UUID().uuidString
+  @Sendable func write(_ byte: UInt8) -> OSStatus {
+    LedgerKeychain.replace([
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: LedgerKeychain.lockService,
+      kSecAttrAccount as String: state, kSecValueData as String: Data([byte]),
+    ])
+  }
+  #expect(write(1) == errSecSuccess)
+  let key = try LedgerKeychain.$duringMemoryRead.withValue({ #expect(write(2) == errSecSuccess) }) {
+    try LedgerReceiptTrust.key(
+      for: URL(fileURLWithPath: "/dev/null"), create: false, stableIdentity: identity)
+  }
+  #expect(key != nil)
+  #expect(LedgerKeychain.memoryReads(service: LedgerReceiptTrust.service, account: account) == 1)
+  #expect(
+    LedgerKeychain.delete([
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: LedgerKeychain.lockService, kSecAttrAccount as String: state,
+    ]) == errSecSuccess)
+  try LedgerReceiptTrust.removeKeyForTesting(account: account)
+}
 #endif
 
 @Test("replacing a Keychain item leaves one item with the new value (#354)")
