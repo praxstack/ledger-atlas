@@ -875,6 +875,9 @@ def scenario_copytest(old, new):
             check("the test of a copy says all is the same", done.returncode == 0)
 
 
+REFUSED = ("could not be opened", "was not opened")  # the second since v1.5.1
+
+
 def marks(path, when):
     """What macOS keeps about a file besides its bytes: id, size, both times to the nanosecond,
     links, mode and the names of its extended attributes."""
@@ -893,12 +896,12 @@ def first_open(app, ledger, version, *ready):
     was = marks(ledger, f"before {version}")
     launch(app)
     started = time.time()
-    screen = wait_for(*ready, "could not be opened", seconds=900)
+    screen = wait_for(*ready, *REFUSED, seconds=900)
     say(f"{version} answered after {time.time() - started:.0f} s")
     picture(f"first-open-{version}")
     now = marks(ledger, f"after the first open in {version}")
     say(f"the file was {'left as it was' if was == now else 'touched'}")
-    if "could not be opened" not in screen:
+    if not any(text in screen for text in REFUSED):
         return True
     say(f"REFUSED by {version}, the reason is in the app log above. Trying once more")
     press(f"Open {ledger.stem}")
@@ -933,11 +936,11 @@ def scenario_older(old, new, rows=300):
     asked = first_open(new, ledger, "1.5.0", "Upgrade Ledger")
     press("Upgrade Ledger")
     started = time.time()
-    wait_for("Net worth", "could not be opened", seconds=1500)
+    screen = wait_for("Net worth", *REFUSED, seconds=1500)
     say(f"the upgrade took {time.time() - started:.0f} s")
     picture("upgraded")
     marks(ledger, "after the upgrade")
-    check("the upgrade was not refused", "could not be opened" not in texts())
+    check("the upgrade was not refused", not any(text in screen for text in REFUSED))
     same("the upgraded ledger", before, export("upgraded"))
     leave()
     check("1.4.0 opens the ledger at the first try", opened)
