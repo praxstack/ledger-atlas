@@ -24,7 +24,7 @@ private func day(_ year: Int, _ month: Int, _ day: Int) -> SourceLocalDate {
     let original = LedgerProductSettings(
       appearance: .dark, localeIdentifier: "de_DE", timeZoneIdentifier: "Asia/Kolkata",
       firstWeekday: 2, periodStartDay: 25, startScreen: .insights,
-      amountColors: .monochrome, carryOverEnabled: true, motion: .reduced,
+      amountColors: .monochrome, motion: .reduced,
       remindersEnabled: true, reminderHour: 21)
     original.save(to: defaults)
     let loaded = LedgerProductSettings.load(from: defaults)
@@ -47,7 +47,7 @@ private func day(_ year: Int, _ month: Int, _ day: Int) -> SourceLocalDate {
 }
 
 @Test func productSettingsDecodeOlderAndDamagedValuesFieldByField() throws {
-  // A v1 payload (before start screen, colours, carry-over…) keeps its values.
+  // A v1 payload (before start screen, colours…) keeps its values.
   let v1 = Data(
     #"{"appearance":"dark","localeIdentifier":"en_GB","firstWeekday":2,"periodStartDay":25,"remindersEnabled":true}"#
       .utf8)
@@ -56,12 +56,13 @@ private func day(_ year: Int, _ month: Int, _ day: Int) -> SourceLocalDate {
   #expect(upgraded.firstWeekday == 2 && upgraded.periodStartDay == 25 && upgraded.remindersEnabled)
   #expect(upgraded.startScreen == .overview && upgraded.reminderHour == 9 && upgraded.timeZoneIdentifier == nil)
 
-  // One bad field falls back alone; the others survive.
+  // One bad field falls back alone; the others survive. `carryOverEnabled` was a switch that did
+  // nothing (removed since); a stored value of it is ignored.
   let damaged = Data(
-    #"{"appearance":"neon","localeIdentifier":"xx_NOPE","timeZoneIdentifier":"Mars/Base","firstWeekday":9,"periodStartDay":40,"startScreen":"settings","reminderHour":30,"carryOverEnabled":true}"#
+    #"{"appearance":"neon","localeIdentifier":"xx_NOPE","timeZoneIdentifier":"Mars/Base","firstWeekday":9,"periodStartDay":40,"startScreen":"settings","reminderHour":30,"remindersEnabled":true,"carryOverEnabled":true}"#
       .utf8)
   let repaired = try JSONDecoder().decode(LedgerProductSettings.self, from: damaged)
-  #expect(repaired == LedgerProductSettings(carryOverEnabled: true))
+  #expect(repaired == LedgerProductSettings(remindersEnabled: true))
 }
 
 @Test func invalidSettingsKeepTheLastKnownGoodValueAndNameTheFieldToFocus() {

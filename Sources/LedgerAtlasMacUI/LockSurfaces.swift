@@ -316,9 +316,10 @@ struct SettingsSurface: View {
         .focused($focusedField, equals: .periodStartDay)
         fieldError(.periodStartDay)
         LabeledContent("This month", value: currentPeriod)
-        Toggle("Carry over unspent budget and balance", isOn: $draft.carryOverEnabled)
-        Text("A month shorter than the start day begins on its last day.")
-          .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
+        Text(
+          "A month shorter than the start day begins on its last day. To carry what is left of a budget into the next period, turn on “Roll unused amount forward” in that budget."
+        )
+        .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkSecondary)
       }
       Section("Notifications") {
         Toggle("Daily reminder", isOn: $draft.remindersEnabled)
