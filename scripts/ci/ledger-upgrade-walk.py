@@ -590,11 +590,11 @@ def scenario_lock(old, new):
     leave()
 
 
-def make_large(old):
+def make_large(old, rows=7500):
     """A ledger the size of a real one, from a made-up phone. Returns it and what it holds."""
     source = folder("phone") / "MM(walk).mmbak"
     made = subprocess.run(
-        ["python3", "scripts/ci/make-synthetic-backup.py", str(source), "7500"],
+        ["python3", "scripts/ci/make-synthetic-backup.py", str(source), str(rows)],
         check=True,
         capture_output=True,
         text=True,
@@ -605,12 +605,12 @@ def make_large(old):
     press("Choose Money Manager backup to import")
     time.sleep(2)
     choose_file(source)
-    screen = wait_for("Approve import", "nothing was imported", seconds=900)
+    screen = wait_for("Approve import", "nothing was imported", seconds=1500)
     check("the backup was read", "Approve import" in screen)
     picture("import-review")
     press("Approve import")
-    wait_for("Approve import", gone=True, seconds=900)
-    end = time.time() + 900
+    wait_for("Approve import", gone=True, seconds=1500)
+    end = time.time() + 1500
     while not ledger_files() and time.time() < end:
         time.sleep(1)
     time.sleep(5)
@@ -827,6 +827,26 @@ def scenario_crawl(old, new):
         time.sleep(5)
     say(f"with enough space the upgrade took {time.time() - started:.0f} s")
     same("the ledger, after being quit half way", before, export("after"))
+    leave()
+
+
+def scenario_larger(old, new):
+    """A ledger of about 1.5 GB: how long its upgrade takes, and that every entry stays."""
+    own, before = make_large(old, rows=13_000)
+    say(f"the ledger has {own.stat().st_size} bytes")
+    launch(new)
+    wait_for("Upgrade Ledger")
+    press("Upgrade Ledger")
+    started = time.time()
+    wait_for("Net worth", seconds=1500)
+    say(f"the upgrade took {time.time() - started:.0f} s")
+    picture("upgraded")
+    same("the larger ledger, upgraded", before, export("after"))
+    leave()
+    launch(new)
+    started = time.time()
+    check("no second question", "Upgrade Ledger" not in wait_for("Net worth", seconds=600))
+    say(f"opening it again took {time.time() - started:.0f} s")
     leave()
 
 
@@ -1435,6 +1455,7 @@ SCENARIOS = {
     "iphone": scenario_iphone,
     "keychain": scenario_keychain,
     "restore": scenario_restore,
+    "larger": scenario_larger,
     "lock": scenario_lock,
     "space": scenario_space,
     "stops": scenario_stops,
