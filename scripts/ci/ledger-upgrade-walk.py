@@ -724,17 +724,106 @@ def scratch_sizes():
 
 
 def what_it_does():
-    """Three seconds of the app's own calls: tells a slow step from one that hangs."""
-    number = len(list(OUT.glob("calls-*.txt"))) + 1
-    file = OUT / f"calls-{number:02d}.txt"
-    subprocess.run(
-        ["sudo", "-n", "sample", APP, "3", "-mayDie", "-file", file],
-        capture_output=True,
-        timeout=120,
-        check=False,
+    """Starts two records of the app that don't hold up the walk: its stacks, and its file calls
+    for a few seconds. On a full disk both tools can take minutes."""
+    number = len(list(OUT.glob("state-*.txt"))) + 1
+    with open(OUT / f"state-{number:02d}.txt", "w") as file:
+        subprocess.run(["ps", "-M", "-x", "-o", "pid,state,time,command"], stdout=file, check=False)
+    for name, command in {
+        "stacks": ["sample", APP, "3"],
+        "files": ["fs_usage", "-w", "-t", "4", "-f", "filesys", APP],
+    }.items():
+        with open(OUT / f"{name}-{number:02d}.txt", "w") as file:
+            subprocess.Popen(["sudo", "-n", *command], stdout=file, stderr=subprocess.STDOUT)
+    say(f"record {number} of what the app is doing was started")
+
+
+def time_writes(what):
+    """How fast this disk takes a plain file in SQLite's small pieces, without the app."""
+    file = CONTAINER / "speed"
+    page, pages = os.urandom(4096), 0
+    started, slowest = time.monotonic(), 0.0
+    with open(file, "wb", buffering=0) as out:
+        try:
+            while pages < 50_000 and time.monotonic() - started < 120:
+                before = time.monotonic()
+                out.write(page)
+                slowest = max(slowest, time.monotonic() - before)
+                pages += 1
+        except OSError as error:
+            say(f"{what}: {error}")
+        written = time.monotonic() - started
+        try:
+            os.fsync(out.fileno())
+        except OSError as error:
+            say(f"{what}, when synced: {error}")
+    synced = time.monotonic() - started
+    file.unlink()
+    say(
+        f"{what}: {pages * 4096} bytes in {written:.1f} s, the slowest piece {slowest:.2f} s, "
+        f"synced after {synced:.1f} s"
     )
-    if file.exists():
-        say(f"what the app is doing is in {file.name}")
+
+
+def scenario_crawl(old, new):
+    """Not a check but a measurement: why the app needs minutes to say that the disk filled up part
+    way (run 53253060921). Then the app is quit in the middle of that, and the ledger opened again."""
+    own, before = make_large(old)
+    own_was, size = digest(own), own.stat().st_size
+    own_disk(size * 12)
+    time_writes("a roomy disk")
+    filler = fill_disk(size * 15 // 100)
+    time_writes("a nearly full disk")
+    shutil.rmtree(filler)
+
+    def scratch():
+        return any(
+            p.stat().st_size > 1 << 20
+            for p in (CONTAINER / "tmp").glob("ledger-atlas-migration-*/migration.sqlite")
+        )
+
+    for quits in (False, True):
+        launch(new)
+        wait_for("Upgrade Ledger")
+        fillers = [fill_disk(size * 6)]
+        pressing = subprocess.Popen([str(READER), APP, "press", "Upgrade Ledger"])
+        while not scratch():
+            time.sleep(0.02)
+        say("the upgraded copy is being written")
+        fillers.append(fill_disk(size * 15 // 100))
+        started = looked = time.time()
+        what_it_does()
+        while running() and time.time() < started + (120 if quits else 20 * 60):
+            say(f"{shutil.disk_usage(CONTAINER).free} bytes free; {scratch_sizes()}")
+            if time.time() > looked + 90:
+                looked = time.time()
+                what_it_does()
+            if "Ledger unavailable" in texts():
+                say(f"refused {time.time() - started:.0f} s after the disk was full")
+                break
+            time.sleep(5)
+        picture("quitting" if quits else "end-of-the-wait")
+        pressing.kill()
+        keys('keystroke "q" using {command down}')
+        end = time.time() + 60
+        while running() and time.time() < end:
+            time.sleep(0.5)
+        say(f"the app {'is still running after' if running() else 'quit within'} a minute")
+        subprocess.run(["pkill", "-KILL", "-x", APP], check=False)
+        for filler in fillers:
+            shutil.rmtree(filler)
+        check("the ledger is as it was", digest(own) == own_was)
+        say(", ".join(f"{name} {size}" for name, size in file_sizes(LEDGERS).items()))
+    launch(new)
+    wait_for("Upgrade Ledger")
+    press("Upgrade Ledger")
+    started = time.time()
+    while "Net worth" not in texts() and time.time() < started + 900:
+        say(f"{shutil.disk_usage(CONTAINER).free} bytes free; {scratch_sizes()}")
+        time.sleep(5)
+    say(f"with enough space the upgrade took {time.time() - started:.0f} s")
+    same("the ledger, after being quit half way", before, export("after"))
+    leave()
 
 
 def scenario_stops(old, new):
@@ -1314,6 +1403,7 @@ def scenario_keychain(old, new):
 SCENARIOS = {
     "android": scenario_android,
     "copy": scenario_copy,
+    "crawl": scenario_crawl,
     "details": scenario_details,
     "direct": scenario_direct,
     "files": scenario_files,
