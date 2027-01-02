@@ -918,9 +918,11 @@ def scenario_details(old, new):
     picture("refund-form")
     press("Save Refund")
     wait_for("Save Refund", gone=True)
+    wait_for("+₹200.00")
 
     press("New split purchase")
     wait_for("Save split purchase")
+    choose("Account", "Everyday Bank (INR)")
     fill("Total (optional)", "900")
     fill("Purchase note (optional)", "Walk split")
     choose("Category of line 1", "Food › Groceries")

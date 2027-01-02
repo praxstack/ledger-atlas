@@ -67,6 +67,15 @@ func everything(under root: AXUIElement) -> [(element: AXUIElement, role: String
   return found
 }
 
+/// What a person can use now: only the sheet, in a window that has one.
+func inReach() -> [(element: AXUIElement, role: String, names: [String])] {
+  windows.flatMap { window in
+    let all = everything(under: window)
+    guard let sheet = all.last(where: { $0.role == kAXSheetRole }) else { return all }
+    return everything(under: sheet.element)
+  }
+}
+
 func frame(_ element: AXUIElement) -> CGRect? {
   var place = CGPoint.zero
   var size = CGSize.zero
@@ -81,7 +90,7 @@ func frame(_ element: AXUIElement) -> CGRect? {
 /// A control by its name. A form may keep the name beside the control, so a text on the same line
 /// to its left counts too.
 func control(_ roles: Set<String>, called wanted: String) -> AXUIElement? {
-  let all = windows.flatMap { everything(under: $0) }
+  let all = inReach()
   let controls = all.filter { roles.contains($0.role) }
   func title(_ element: AXUIElement) -> String? {
     guard let label = attribute(element, kAXTitleUIElementAttribute) else { return nil }
@@ -89,7 +98,8 @@ func control(_ roles: Set<String>, called wanted: String) -> AXUIElement? {
   }
   if let found = controls.first(where: {
     let own = [title($0.element), text($0.element, kAXPlaceholderValueAttribute)].compactMap { $0 }
-    return ($0.names + own).contains { plain($0) == wanted }
+    // A field with a label of its own inside a labelled row goes by both, with a comma between.
+    return ($0.names + own).contains { plain($0) == wanted || plain($0).hasSuffix(", " + wanted) }
   }) {
     return found.element
   }
@@ -105,7 +115,7 @@ func control(_ roles: Set<String>, called wanted: String) -> AXUIElement? {
 
 /// Presses a button, or nothing. The name as it is written wins over the same without its dots.
 func press(_ wanted: String, as written: String) {
-  let buttons = windows.flatMap { everything(under: $0) }.filter { $0.role == kAXButtonRole }
+  let buttons = inReach().filter { $0.role == kAXButtonRole }
   guard
     let button = buttons.first(where: { $0.names.contains(written) })
       ?? buttons.first(where: { $0.names.contains { plain($0) == wanted } })
@@ -142,7 +152,7 @@ func click(at place: CGPoint) {
 }
 
 func click(_ wanted: String) {
-  let all = windows.flatMap { everything(under: $0) }
+  let all = inReach()
   guard let found = all.first(where: { $0.names.contains { $0.contains(wanted) } }),
     let place = frame(found.element)
   else { return }
