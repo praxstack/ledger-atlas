@@ -285,6 +285,8 @@ public struct LedgerPrimaryButtonStyle: ButtonStyle {
       )
       .contentShape(.rect)
       .modifier(LedgerPressFeedback(isPressed: configuration.isPressed))
+      // Further out than on the quiet buttons: the ring has the colour of this fill.
+      .modifier(LedgerFocusRing(radius: large ? 9 : LedgerTheme.Radius.control, outset: 4))
   }
 }
 
@@ -305,6 +307,7 @@ public struct LedgerSecondaryButtonStyle: ButtonStyle {
           radius: LedgerTheme.Radius.control)
       )
       .modifier(LedgerPressFeedback(isPressed: configuration.isPressed))
+      .modifier(LedgerFocusRing(radius: LedgerTheme.Radius.control))
       .contentShape(.rect)
   }
 }
@@ -335,14 +338,16 @@ public struct LedgerDestructiveButtonStyle: ButtonStyle {
 /// A visible keyboard-focus ring for custom button styles, which lose the system one.
 struct LedgerFocusRing: ViewModifier {
   var radius: CGFloat
+  /// How far outside the control the ring reaches. It is 2 pt wide, so 3 leaves a 1 pt gap.
+  var outset: CGFloat = 3
   @Environment(\.isFocused) private var isFocused
 
   func body(content: Content) -> some View {
     content.overlay {
       if isFocused {
-        RoundedRectangle(cornerRadius: radius)
+        RoundedRectangle(cornerRadius: radius + outset)
           .strokeBorder(LedgerTheme.accent, lineWidth: 2)
-          .padding(-3)
+          .padding(-outset)
           .allowsHitTesting(false)
       }
     }

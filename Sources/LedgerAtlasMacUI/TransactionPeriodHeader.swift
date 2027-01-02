@@ -9,6 +9,8 @@ struct TransactionPeriodHeader: View {
     case allTime
     /// A search or a review list, which looks at every month.
     case results
+    /// The days of a budget, which aren't a month's.
+    case dates(ClosedRange<SourceLocalDate>)
   }
 
   let period: Period
@@ -127,6 +129,8 @@ struct TransactionPeriodHeader: View {
     case .month(let month): formatter.monthTitle(month)
     case .allTime: "All time"
     case .results: "Results from all time"
+    case .dates(let dates):
+      "\(formatter.date(dates.lowerBound)) – \(formatter.date(dates.upperBound))"
     }
   }
 

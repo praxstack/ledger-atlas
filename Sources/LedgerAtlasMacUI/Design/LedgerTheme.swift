@@ -1,4 +1,5 @@
 import AppKit
+import LedgerCore
 import SwiftUI
 
 /// The design tokens for the Ledger Atlas look. See DESIGN.md for the rules behind them.
@@ -178,8 +179,8 @@ public enum LedgerTheme {
     public let soft: Color
   }
 
-  /// Category and account colours: clear, distinct hues, used only as small keys, thin bars
-  /// and soft tiles (never as text on their own). Each stands out 3:1 from the canvas, cards
+  /// Category, account and other key colours: clear, distinct hues, used only as small keys, thin
+  /// bars and soft tiles (never as text on their own). Each stands out 3:1 from the canvas, cards
   /// and the backdrop's colour field (`paletteColoursStandOutFromEverySurface`).
   public static let palette: [Swatch] = paletteHex.map { light, dark in
     Swatch(
@@ -191,12 +192,28 @@ public enum LedgerTheme {
 
   public static var categoryPalette: [Color] { palette.map(\.color) }
 
-  /// A stable palette swatch for any name, so a category keeps its colour everywhere.
-  /// Categories go through `ledgerCategoryColours`, which keeps those of one split apart.
-  public static func swatch(for key: String) -> Swatch { palette[slot(for: key)] }
+  /// A stable swatch for any name that isn't a category's (a tag, a goal, a receipt).
+  /// Categories go through `ledgerCategoryColours`.
+  public static func swatch(for key: String) -> Swatch { palette[keyHues[hueSlot(for: key)]] }
 
-  /// The palette index a name has on its own.
-  static func slot(for key: String) -> Int { Int(stableHash(key) % UInt64(palette.count)) }
+  /// The palette indices that stand for a category or any other name. Green is left out because it
+  /// says money in, rose because it reads as a warning beside red figures, and slate because it
+  /// says that an entry has no category.
+  static let keyHues = [0, 1, 3, 4, 5, 8, 9]
+
+  /// The place in `keyHues` a name starts at.
+  static func hueSlot(for key: String) -> Int { Int(stableHash(key) % UInt64(keyHues.count)) }
+
+  /// Income categories, and money in without one: the green of their amounts.
+  static let moneyInSwatch = Swatch(
+    color: positive,
+    soft: dynamic(
+      light: 0x1B774A, dark: 0x4CC985, highContrastLight: 0x0C5F35, highContrastDark: 0x7BE0A8,
+      lightAlpha: 0.16, darkAlpha: 0.26, highContrastLightAlpha: 0.28, highContrastDarkAlpha: 0.38))
+  /// Transfers, split purchases and entries without a category.
+  static let neutralSwatch = palette[slateIndex]
+  /// The app's own marks: a finished step.
+  static let accentSwatch = Swatch(color: accent, soft: accentSoft)
 
   public static func paletteColor(for key: String) -> Color { swatch(for: key).color }
 
@@ -210,7 +227,7 @@ public enum LedgerTheme {
 
   /// The palette index behind each account's colour (see `accountSwatches`).
   static func accountPaletteIndices(for names: [String]) -> [String: Int] {
-    let slots = palette.indices.filter { $0 != roseIndex }
+    let slots = (0..<accountHueCount).filter { $0 != roseIndex }
     var taken = Set<Int>()
     var result: [String: Int] = [:]
     for name in Set(names).sorted() {
@@ -229,7 +246,14 @@ public enum LedgerTheme {
   static let paletteHex: [(light: UInt32, dark: UInt32)] = [
     (0x3E73E0, 0x6C9BFF), (0xCC6A12, 0xF59A4C), (0x289458, 0x5DCB8A), (0xA87C00, 0xE6B93F),
     (0x7C5CE0, 0xA98CF5), (0x118E98, 0x39BFC8), (0xD9487A, 0xF06C92), (0x6E7885, 0x95A0AE),
+    (0xB04FA8, 0xDD8AD6), (0x8C5A3C, 0xC99A78),
   ]
+
+  /// Accounts choose from the first eight, so a colour added at the end recolours none of them.
+  private static let accountHueCount = 8
+
+  /// The palette's slate, which stands for "no category".
+  static let slateIndex = paletteHex.firstIndex { $0.light == 0x6E7885 } ?? 7
 
   /// The palette's rose, kept off account keys because it reads as a warning beside red figures.
   static let roseIndex = paletteHex.firstIndex { $0.light == 0xD9487A } ?? 6
@@ -383,13 +407,20 @@ public enum LedgerTheme {
 }
 
 extension LedgerCategoryColours {
-  init(splits: Set<Set<String>>) {
-    self.init(splits: splits, count: LedgerTheme.palette.count, slot: LedgerTheme.slot(for:))
+  init(categories: [LedgerCategory], splits: Set<Set<String>>) {
+    self.init(
+      categories: categories, splits: splits, count: LedgerTheme.keyHues.count,
+      start: LedgerTheme.hueSlot(for:))
   }
 
-  /// The colour of a category, or of any other name shown in its place.
-  func swatch(for name: String) -> LedgerTheme.Swatch {
-    LedgerTheme.palette[moved[name] ?? LedgerTheme.slot(for: name)]
+  /// The colour of a category by its name or its full label. Nil is an entry without one: green
+  /// for money in, otherwise slate.
+  func swatch(for category: String?, isMoneyIn: Bool = false) -> LedgerTheme.Swatch {
+    switch role(of: category, isMoneyIn: isMoneyIn) {
+    case .spending(let slot): LedgerTheme.palette[LedgerTheme.keyHues[slot]]
+    case .moneyIn: LedgerTheme.moneyInSwatch
+    case .neutral: LedgerTheme.neutralSwatch
+    }
   }
 
   func color(for name: String) -> Color { swatch(for: name).color }

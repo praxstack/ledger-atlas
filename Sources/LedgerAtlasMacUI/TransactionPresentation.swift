@@ -38,6 +38,7 @@ struct TransactionPresentation: Equatable, Sendable {
     tags = Self.tags(entry.tagIDs, names: tagNames)
     time = String(format: "%02d:%02d", entry.occurredAt.hour, entry.occurredAt.minute)
     furtherNote = entry.note == headline.name ? nil : entry.note.map(formatter.figure)
+    isMoneyIn = entry.kind == .income || entry.isRefund
     isTransfer = entry.kind == .transfer
     isUnfiled = category == nil && (entry.kind == .expense || entry.kind == .income)
   }
@@ -45,8 +46,8 @@ struct TransactionPresentation: Equatable, Sendable {
   private let isTransfer: Bool
   private let isUnfiled: Bool
 
-  /// What a tile is coloured by, so a category has one colour everywhere.
-  var colourKey: String { category ?? kind }
+  /// Income or a refund: its tile is green when it has no category.
+  let isMoneyIn: Bool
 
   /// What the row says in the category's place. Nil when the name says it already.
   var filing: String? {

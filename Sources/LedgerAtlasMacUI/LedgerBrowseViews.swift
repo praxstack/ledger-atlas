@@ -81,6 +81,8 @@ struct LedgerBrowseList: View {
   var distinctPairs: Set<String> = []
   /// Files an entry under the category suggested for it. Nil while the ledger is read-only.
   var fileUnder: ((String, String) -> Void)?
+  /// Files an entry under any category, or none. Read-only, it begins editing first.
+  var setCategory: ((String, String?) -> Void)?
   /// Two entries that look alike are two payments.
   var keepBoth: ((String, String) -> Void)?
 
@@ -88,6 +90,8 @@ struct LedgerBrowseList: View {
   @Environment(\.ledgerToday) private var today
   @Environment(\.ledgerMonthStartDay) private var monthStartDay
   @Environment(\.ledgerWindowWidth) private var windowWidth
+  @Environment(\.ledgerEntriesRequest) private var entriesRequest
+  @Environment(\.ledgerFocusedAccount) private var focusedAccount
   /// The inspector as the person last left it, kept across visits and launches: -1 until they
   /// touch it, then 0 hidden or 1 shown. Until then the first settled layout picks a default by
   /// width, so a small display is not left with a cramped table (see `body`).
@@ -97,6 +101,8 @@ struct LedgerBrowseList: View {
   @State private var browser = LedgerBrowser(transactions: [])
   /// What the person's own entries suggest: a category, or that a payment was written twice.
   @State private var hints = LedgerEntryHints.none
+  /// What an entry of each kind can be filed under, sorted once and not for every row.
+  @State private var categoryChoices: [LedgerTransactionKind: [(id: String, label: String)]] = [:]
   @State private var view: TransactionsView = .list
   @State private var filter = LedgerBrowseFilter()
   /// The month on show, unless the list covers all time.
@@ -171,7 +177,7 @@ struct LedgerBrowseList: View {
     Dictionary(tags.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
   }
 
-  /// Text and the entries to review are looked for in every month; everything else narrows the
+  /// Text, the entries to review and a budget's days are looked for in every month; everything else narrows the
   /// month on show.
   private var isSearching: Bool { Self.isSearch(filter) }
 
@@ -182,6 +188,7 @@ struct LedgerBrowseList: View {
 
   private var period: TransactionPeriodHeader.Period {
     guard let month, !coversAllTime else {
+      if let dates = filter.dates { return .dates(dates) }
       return view == .list && isSearching ? .results : .allTime
     }
     return .month(month)
@@ -189,9 +196,17 @@ struct LedgerBrowseList: View {
 
   /// What the view asks the browser for: the person's filter in the period on show.
   private var query: LedgerBrowseFilter {
-    var query = filter
+    var query = filterWithSubcategories
     query.month = coversAllTime ? nil : month
     return query
+  }
+
+  /// The person's filter, where a category stands for its subcategories too, as in every figure.
+  private var filterWithSubcategories: LedgerBrowseFilter {
+    guard let id = filter.categoryID else { return filter }
+    var whole = filter
+    whole.subcategoryIDs = CategoryTree(categories).descendantIDs(of: id)
+    return whole
   }
 
   /// The one selected entry; nil when none or several are selected.
@@ -211,6 +226,15 @@ struct LedgerBrowseList: View {
       Self.isShown(splitPurchase: selectedSplitID, on: page)
     else { return nil }
     return splitPurchases.first { $0.id == selectedSplitID }
+  }
+
+  /// The entry Return edits. For a split purchase it is one of its lines: editing a line opens
+  /// the whole purchase.
+  private var returnEditsID: String? {
+    if let selectedSplit {
+      return page?.entries.first { $0.splitPurchaseID == selectedSplit.id }?.id
+    }
+    return selectedEntry?.lifecycle == .active ? selectedEntry?.id : nil
   }
 
   /// Whether the list on screen has the purchase. In another month it hasn't, and then the
@@ -257,9 +281,9 @@ struct LedgerBrowseList: View {
   }
 
   var body: some View {
-    // In three parts, because one chain is more than the type checker can handle in reasonable
+    // In four parts, because one chain is more than the type checker can handle in reasonable
     // time.
-    watchedLayout
+    routedLayout
       .onChange(of: selectedIDs) { _, picked in
         if !picked.isEmpty { selectedSplitID = nil }
         refreshSelection()
@@ -273,10 +297,26 @@ struct LedgerBrowseList: View {
       }
   }
 
+  /// Follows what other screens ask this one to show.
+  private var routedLayout: some View {
+    watchedLayout
+      // The account chosen in the sidebar and the one in the Filter menu are the same one.
+      .onChange(of: focusedAccount.wrappedValue) { _, account in
+        if showsPeriod { filter.accountID = account }
+      }
+      .onChange(of: filter.accountID) { _, account in
+        if showsPeriod { focusedAccount.wrappedValue = account }
+      }
+      .onChange(of: entriesRequest.wrappedValue) { _, _ in showRequestedEntries() }
+  }
+
   private var watchedLayout: some View {
     layout
       .focusedSceneValue(\.ledgerViewCSV, csvExport)
-      .onAppear { rebuild() }
+      .onAppear {
+        if showsPeriod, let account = focusedAccount.wrappedValue { filter.accountID = account }
+        rebuild()
+      }
       .onChange(of: transactions) { _, _ in rebuild() }
       .onChange(of: hiddenIDs) { _, _ in rebuild() }
       .onChange(of: splitLineIDs) { _, _ in rebuild() }
@@ -527,6 +567,7 @@ struct LedgerBrowseList: View {
     if leavesSearch {
       filter.text = ""
       filter.onlyIDs = nil
+      filter.dates = nil
     }
     filter.day = nil
     selectedIDs = []
@@ -545,10 +586,12 @@ struct LedgerBrowseList: View {
 
   private static func isSearch(_ filter: LedgerBrowseFilter) -> Bool {
     !filter.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || filter.onlyIDs != nil
+      || filter.dates != nil
   }
 
   private func showAllTime() {
     filter.day = nil
+    filter.dates = nil
     showsAllTime = true
     if view != .list { view = .list }
     rowLimit = Self.rowStep
@@ -584,12 +627,40 @@ struct LedgerBrowseList: View {
   private func reveal(_ id: String) {
     guard browser.entry(id: id) != nil else { return }
     let purchaseID = browser.entry(id: id)?.splitPurchaseID
+    let current = filterWithSubcategories
     let place =
-      purchaseID.map { browser.pageIndex(ofSplitPurchase: $0, mode: .daily, filter: filter) }
-      ?? browser.pageIndex(of: id, mode: .daily, filter: filter)
+      purchaseID.map { browser.pageIndex(ofSplitPurchase: $0, mode: .daily, filter: current) }
+      ?? browser.pageIndex(of: id, mode: .daily, filter: current)
     if place == nil { filter = LedgerBrowseFilter() }
     selectedSplitID = nil
     selectedIDs = [id]
+    refresh(following: true)
+  }
+
+  /// Shows what another screen sent the person here for, once the ledger has been read.
+  private func showRequestedEntries() {
+    guard showsPeriod, !isLoading, let request = entriesRequest.wrappedValue else { return }
+    entriesRequest.wrappedValue = nil
+    view = .list
+    showsAllTime = false
+    // A budget and a month's spending count the whole period, later entries included. An account's
+    // balance stops at today.
+    showsLater = request.day != nil || request.dates != nil
+    filter = LedgerBrowseFilter(accountID: request.accountID, categoryID: request.categoryID)
+    if let day = request.day {
+      month = LedgerBrowseMonth(containing: day, startDay: monthStartDay)
+    }
+    if let dates = request.dates {
+      let own = LedgerBrowseMonth(containing: dates.lowerBound, startDay: monthStartDay)
+      // Also for a stretch of days: Calendar shows them in their month.
+      month = own
+      // A budget that runs with that month needs no filter of its own.
+      if own.dates.first != dates.lowerBound || own.dates.last != dates.upperBound {
+        filter.dates = dates
+      }
+    }
+    selectedIDs = request.entryID.map { [$0] } ?? []
+    selectedSplitID = request.entryID == nil ? request.splitPurchaseID : nil
     refresh(following: true)
   }
 
@@ -699,6 +770,11 @@ struct LedgerBrowseList: View {
       }
       .scrollContentBackground(.hidden)
       .onDeleteCommand(perform: tombstone == nil ? nil : { deleteSelection() })
+      .onKeyPress(.return) {
+        guard let editEntry, let id = returnEditsID else { return .ignored }
+        editEntry(id)
+        return .handled
+      }
       .onChange(of: refreshes) { _, _ in
         if let selectedID, page?.entries.contains(where: { $0.id == selectedID }) == true {
           proxy.scrollTo(selectedID)
@@ -726,12 +802,24 @@ struct LedgerBrowseList: View {
     .modifier(QuietRowInks(isQuiet: hasQuietSelection))
     .background { QuietTableSelection { hasQuietSelection = true } }
     .listRowBackground(
-      TransactionRowBackground(isSelected: hasQuietSelection && selectedIDs.contains(entry.id)))
+      LedgerSelectedRowBackground(isSelected: hasQuietSelection && selectedIDs.contains(entry.id))
+        .padding(.horizontal, LedgerTheme.Space.s))
     .tag(entry.id)
     .id(entry.id)
     .contextMenu {
       if let editEntry, entry.lifecycle == .active {
         Button("Edit…") { editEntry(entry.id) }
+      }
+      if let setCategory, entry.lifecycle == .active, !purchaseLineIDs.contains(entry.id),
+        let choices = categoryChoices[entry.reportKind], !choices.isEmpty
+      {
+        Menu("Set Category") {
+          Button("No Category") { setCategory(entry.id, nil) }
+          Divider()
+          ForEach(choices, id: \.id) { choice in
+            Button(choice.label) { setCategory(entry.id, choice.id) }
+          }
+        }
       }
       if let refund, entry.lifecycle == .active, entry.kind == .expense {
         Button("Refund…") { refund(entry.id) }
@@ -739,7 +827,7 @@ struct LedgerBrowseList: View {
       if let splitEntry, entry.lifecycle == .active, entry.kind == .expense {
         Button("Split…") { splitEntry(entry.id) }
       }
-      Button("Copy transaction") { copy(entry.id) }
+      Button("Duplicate") { copy(entry.id) }
       if let changeDate, entry.lifecycle == .active {
         Button("Change date…") { changeDate(entry.id) }
       }
@@ -895,7 +983,7 @@ struct LedgerBrowseList: View {
           if let editEntry {
             rowAction("Edit transaction", symbol: "pencil") { editEntry(entry.id) }
           }
-          rowAction("Copy transaction", symbol: "doc.on.doc") { copy(entry.id) }
+          rowAction("Duplicate transaction", symbol: "plus.square.on.square") { copy(entry.id) }
           if let editTags {
             rowAction("Edit tags", symbol: "tag") { editTags(entry.id) }
           }
@@ -967,8 +1055,10 @@ struct LedgerBrowseList: View {
         .background { QuietTableSelection { hasQuietSelection = true } }
     }
     .listRowBackground(
-      TransactionRowBackground(
-        isSelected: hasQuietSelection && selectedIDs.isEmpty && selectedSplitID == purchase.id))
+      LedgerSelectedRowBackground(
+        isSelected: hasQuietSelection && selectedIDs.isEmpty && selectedSplitID == purchase.id
+      )
+      .padding(.horizontal, LedgerTheme.Space.s))
     .contextMenu {
       if let editSplit {
         Button("Edit split…") { editSplit(purchase) }
@@ -1173,6 +1263,10 @@ struct LedgerBrowseList: View {
     let revisionHistory = revisionHistory
     let categories = categories
     let distinctPairs = distinctPairs
+    categoryChoices = Dictionary(
+      uniqueKeysWithValues: [LedgerTransactionKind.expense, .income].map {
+        ($0, CategoryPresentation.choices(for: $0, in: categories))
+      })
     let build: @Sendable () -> (LedgerBrowser, LedgerEntryHints) = {
       (
         browserBuild(),
@@ -1233,6 +1327,7 @@ struct LedgerBrowseList: View {
       selectedSplitID = nil
     }
     refresh(following: true)
+    showRequestedEntries()
   }
 
   /// The day of the entries that are new in `built`. Nil without any, or when they are dated on
@@ -1308,7 +1403,7 @@ struct LedgerBrowseList: View {
       rowLimit = max(rowLimit, (stretch + 1) * Self.rowStep)
     }
     totals = browser.totals(mode: .daily, filter: shown)
-    var everyMonth = filter
+    var everyMonth = filterWithSubcategories
     everyMonth.through = hidesLater && coversAllTime ? today : nil
     months = browser.months(startDay: monthStartDay, filter: everyMonth)
     refreshSelection()
@@ -1411,7 +1506,7 @@ struct LedgerBrowseList: View {
     else { return nil }
     return MonthBefore(
       totals: browser.totalsOfMonth(
-        before: month, through: isRunning ? today : nil, filter: filter),
+        before: month, through: isRunning ? today : nil, filter: filterWithSubcategories),
       month: previous, upToSameDay: isRunning)
   }
 

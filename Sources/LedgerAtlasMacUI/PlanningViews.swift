@@ -174,7 +174,7 @@ private struct RecurrenceRow: View {
       // The category's own symbol and colour, as on Transactions and Categories.
       LedgerIconTile(
         .symbol(LedgerCategorySymbol.name(for: categoryName, kind: rule.kind)),
-        swatch: colours.swatch(for: categoryName ?? accountName ?? rule.id))
+        swatch: colours.swatch(for: categoryName, isMoneyIn: rule.kind == .income))
       VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
         HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.s) {
           Text(categoryName ?? rule.kind.rawValue.capitalized)
@@ -540,7 +540,7 @@ struct InstallmentsView: View {
     return HStack(spacing: LedgerTheme.Space.m) {
       LedgerIconTile(
         .symbol(LedgerCategorySymbol.name(for: categoryName, kind: .expense)),
-        swatch: colours.swatch(for: title), size: 36)
+        swatch: colours.swatch(for: categoryName), size: 36)
       VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
         Text(title)
           .font(LedgerTheme.Typeface.bodyEmphasis)
@@ -569,7 +569,7 @@ struct InstallmentsView: View {
       }
       LedgerProgressRing(
         fraction: progress?.fraction ?? Double(paid) / Double(plan.occurrenceCount),
-        tint: colours.color(for: title), diameter: 40, lineWidth: 5)
+        tint: colours.swatch(for: categoryName).color, diameter: 40, lineWidth: 5)
       if isEditing { actions(for: plan, title: title, progress: progress) }
     }
     .accessibilityElement(children: .combine)
@@ -867,7 +867,8 @@ struct BudgetsView: View {
     /// One budget's spending as a share of everything the budgets allow.
     struct Segment: Identifiable {
       let id: String
-      let name: String
+      /// The budget's category, whose colour it wears.
+      let category: String
       let share: Double
     }
 
@@ -974,7 +975,8 @@ struct BudgetsView: View {
     let limit = Double(available.description) ?? 0
     let segments = counted.map { item in
       Summary.Segment(
-        id: item.budget.id, name: item.budget.name,
+        id: item.budget.id,
+        category: categories.first { $0.id == item.budget.categoryID }?.name ?? item.budget.name,
         share: limit > 0 ? max(0, (Double(item.status.spent.description) ?? 0) / limit) : 0)
     }
     var day: Int?
@@ -1099,7 +1101,7 @@ private struct BudgetPaceBar: View {
         HStack(spacing: 2) {
           ForEach(segments) { segment in
             Rectangle()
-              .fill(colours.color(for: segment.name))
+              .fill(colours.color(for: segment.category))
               .frame(width: max(0, proxy.size.width * segment.share / scale - 2), height: 8)
           }
         }
@@ -1308,53 +1310,62 @@ private struct BudgetRow: View {
     let budget = entry.budget
     let unit = budget.amount.unitCode
     HStack(alignment: .center, spacing: LedgerTheme.Space.m) {
-      LedgerIconTile(
-        .symbol(LedgerCategorySymbol.name(for: entry.category, kind: .expense)),
-        swatch: colours.swatch(for: entry.category), size: 36)
-      VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
-        Text(budget.name)
-          .font(LedgerTheme.Typeface.bodyEmphasis)
-          .foregroundStyle(budget.lifecycle == .active ? LedgerTheme.ink : LedgerTheme.inkTertiary)
-          .strikethrough(budget.lifecycle == .tombstoned)
-          .lineLimit(1)
-        Text(
-          [entry.category, budget.cycleLabel, budget.rollover ? "Rolls over" : nil]
-            .compactMap { $0 }.joined(separator: " · ")
-        )
-        .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkTertiary)
-        .lineLimit(1)
-      }
-      Spacer(minLength: LedgerTheme.Space.m)
-      if let status = entry.status {
-        VStack(alignment: .trailing, spacing: LedgerTheme.Space.xxs) {
-          HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.xs) {
-            if let figure = try? CurrencyAmount(unitCode: unit, amount: status.overspent ?? status.remaining) {
-              MoneyText(figure, size: .figure, sign: .never, tone: .neutral)
-            }
-            Text(status.isOverBudget ? "over" : "left")
-              .font(LedgerTheme.Typeface.secondary)
-              .foregroundStyle(status.isOverBudget ? LedgerTheme.negative : LedgerTheme.inkSecondary)
-          }
-          Text(detail(status, unit: unit))
-            .font(LedgerTheme.Typeface.caption)
-            .foregroundStyle(LedgerTheme.inkTertiary)
-            .lineLimit(1)
-        }
-        ZStack {
-          LedgerProgressRing(
-            fraction: BudgetsView.fraction(status), tint: colours.color(for: budget.name))
-          if let percent = BudgetsView.percent(status) {
-            Text(percent)
-              .font(LedgerTheme.Typeface.captionEmphasis)
-              .foregroundStyle(LedgerTheme.ink)
+      LedgerEntriesLink(
+        request: LedgerEntriesRequest(
+          categoryID: budget.categoryID,
+          dates: entry.status.map { $0.periodStart...$0.periodEnd }),
+        hint: "Shows the budget's entries on the Transactions screen."
+      ) {
+        HStack(alignment: .center, spacing: LedgerTheme.Space.m) {
+          LedgerIconTile(
+            .symbol(LedgerCategorySymbol.name(for: entry.category, kind: .expense)),
+            swatch: colours.swatch(for: entry.category), size: 36)
+          VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
+            Text(budget.name)
+              .font(LedgerTheme.Typeface.bodyEmphasis)
+              .foregroundStyle(budget.lifecycle == .active ? LedgerTheme.ink : LedgerTheme.inkTertiary)
+              .strikethrough(budget.lifecycle == .tombstoned)
               .lineLimit(1)
-              .minimumScaleFactor(0.7)
-              .padding(.horizontal, LedgerTheme.Space.s)
+            Text(
+              [entry.category, budget.cycleLabel, budget.rollover ? "Rolls over" : nil]
+                .compactMap { $0 }.joined(separator: " · ")
+            )
+            .font(LedgerTheme.Typeface.caption).foregroundStyle(LedgerTheme.inkTertiary)
+            .lineLimit(1)
+          }
+          Spacer(minLength: LedgerTheme.Space.m)
+          if let status = entry.status {
+            VStack(alignment: .trailing, spacing: LedgerTheme.Space.xxs) {
+              HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.xs) {
+                if let figure = try? CurrencyAmount(unitCode: unit, amount: status.overspent ?? status.remaining) {
+                  MoneyText(figure, size: .figure, sign: .never, tone: .neutral)
+                }
+                Text(status.isOverBudget ? "over" : "left")
+                  .font(LedgerTheme.Typeface.secondary)
+                  .foregroundStyle(status.isOverBudget ? LedgerTheme.negative : LedgerTheme.inkSecondary)
+              }
+              Text(detail(status, unit: unit))
+                .font(LedgerTheme.Typeface.caption)
+                .foregroundStyle(LedgerTheme.inkTertiary)
+                .lineLimit(1)
+            }
+            ZStack {
+              LedgerProgressRing(
+                fraction: BudgetsView.fraction(status), tint: colours.color(for: entry.category))
+              if let percent = BudgetsView.percent(status) {
+                Text(percent)
+                  .font(LedgerTheme.Typeface.captionEmphasis)
+                  .foregroundStyle(LedgerTheme.ink)
+                  .lineLimit(1)
+                  .minimumScaleFactor(0.7)
+                  .padding(.horizontal, LedgerTheme.Space.s)
+              }
+            }
+            .frame(width: 52, height: 52)
+          } else {
+            MoneyText(budget.amount, size: .row, sign: .never, tone: .secondary)
           }
         }
-        .frame(width: 52, height: 52)
-      } else {
-        MoneyText(budget.amount, size: .row, sign: .never, tone: .secondary)
       }
       Menu {
         if budget.lifecycle == .active { Button("Edit budget…", action: edit) }

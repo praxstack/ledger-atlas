@@ -245,12 +245,13 @@ struct LedgerAnswerView: View {
     VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
       LedgerCardHeader(question.isIncome ? "Where it came from" : "Where it went")
       ForEach(answer.categories) { row in
-        let name = row.categoryID.flatMap { categoryNames[$0] } ?? "Uncategorized"
+        let category = row.categoryID.flatMap { categoryNames[$0] }
+        let name = category ?? "Uncategorized"
         HStack(spacing: LedgerTheme.Space.m) {
           LedgerIconTile(
             .symbol(
               LedgerCategorySymbol.name(for: name, kind: question.isIncome ? .income : .expense)),
-            swatch: colours.swatch(for: name))
+            swatch: colours.swatch(for: category, isMoneyIn: question.isIncome))
           VStack(alignment: .leading, spacing: LedgerTheme.Space.xs) {
             HStack(alignment: .firstTextBaseline, spacing: LedgerTheme.Space.s) {
               Text(name).font(LedgerTheme.Typeface.body).foregroundStyle(LedgerTheme.ink).lineLimit(1)
@@ -261,7 +262,8 @@ struct LedgerAnswerView: View {
               MoneyText(row.amount, size: .row, sign: .never, tone: .neutral)
             }
             LedgerProgressTrack(
-              fraction: row.share, tint: colours.color(for: name), height: 4)
+              fraction: row.share, tint: colours.swatch(for: category, isMoneyIn: question.isIncome).color,
+              height: 4)
           }
         }
         .accessibilityElement(children: .combine)

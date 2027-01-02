@@ -116,9 +116,11 @@ struct SearchSurface: View {
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
             ForEach(answered) { entry in
-              SearchResultRow(
-                entry: entry, accountNames: accountNames, categoryNames: categoryNames,
-                tagNames: tagNames)
+              LedgerEntriesLink(request: Self.request(for: entry), hint: Self.linkHint) {
+                SearchResultRow(
+                  entry: entry, accountNames: accountNames, categoryNames: categoryNames,
+                  tagNames: tagNames)
+              }
             }
           }
           .listStyle(.plain)
@@ -159,12 +161,18 @@ struct SearchSurface: View {
               ForEach(day.entries) { result in
                 switch result {
                 case .entry(let entry):
-                  SearchResultRow(
-                    entry: entry, accountNames: accountNames, categoryNames: categoryNames,
-                    tagNames: tagNames)
+                  LedgerEntriesLink(request: Self.request(for: entry), hint: Self.linkHint) {
+                    SearchResultRow(
+                      entry: entry, accountNames: accountNames, categoryNames: categoryNames,
+                      tagNames: tagNames)
+                  }
                 case .split(let purchase):
-                  SplitPurchaseRow(
-                    purchase: purchase, accountNames: accountNames, categoryNames: categoryNames)
+                  LedgerEntriesLink(
+                    request: LedgerEntriesRequest(splitPurchaseID: purchase.id), hint: Self.linkHint
+                  ) {
+                    SplitPurchaseRow(
+                      purchase: purchase, accountNames: accountNames, categoryNames: categoryNames)
+                  }
                 }
               }
             } header: {
@@ -189,9 +197,17 @@ struct SearchSurface: View {
     // After the first layout, not during it: the field's outline reads the focus, so taking the
     // focus while the screen was still being put together made it depend on itself (#256).
     .task { fieldIsFocused = true }
+    // Edit > Find… while Search is already open, and the cursor is somewhere else.
+    .focusedSceneValue(\.ledgerFind, { fieldIsFocused = true })
     .onChange(of: results.isEmpty, initial: true) { _, isEmpty in hasTextMatches = !isEmpty }
     // Runs again for a new wording or a changed ledger, and stops the one before.
     .task(id: Asking(text: draft, generation: ledgerGeneration)) { await ask() }
+  }
+
+  private static let linkHint = "Shows it on the Transactions screen."
+
+  private static func request(for entry: LedgerBrowseEntry) -> LedgerEntriesRequest {
+    .init(entryID: entry.id)
   }
 
   private struct Asking: Equatable {

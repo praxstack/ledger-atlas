@@ -243,7 +243,7 @@ struct InsightsRecapView: View {
         HStack(spacing: LedgerTheme.Space.m) {
           LedgerIconTile(
             .symbol(LedgerCategorySymbol.name(for: category, kind: .expense)),
-            swatch: colours.swatch(for: category ?? expense.note ?? "Expense"))
+            swatch: colours.swatch(for: category))
           VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
             Text(category ?? expense.note ?? "Expense")
             .font(LedgerTheme.Typeface.body)

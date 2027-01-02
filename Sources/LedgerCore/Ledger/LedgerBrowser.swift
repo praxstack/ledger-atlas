@@ -61,10 +61,14 @@ public struct LedgerBrowseFilter: Equatable, Sendable {
   public var text: String
   public var accountID: String?
   public var categoryID: String?
+  /// The subcategories of `categoryID`, whose entries match too: a category's figures count them.
+  public var subcategoryIDs: Set<String> = []
   public var kinds: Set<LedgerTransactionKind>
   public var includesClosed: Bool
   /// A day picked by the person; only that day's entries match.
   public var day: SourceLocalDate?
+  /// Only entries dated in these days match, such as the week a budget counts.
+  public var dates: ClosedRange<SourceLocalDate>?
   /// The month on show; only its entries match. It is where the person is looking, not a filter
   /// they set, so it does not count as active.
   public var month: LedgerBrowseMonth?
@@ -101,6 +105,7 @@ public struct LedgerBrowseFilter: Equatable, Sendable {
   public var isActive: Bool {
     !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || accountID != nil
       || categoryID != nil || !kinds.isEmpty || !includesClosed || day != nil
+      || dates != nil
       || tagID != nil || withNote || splitsOnly || onlyIDs != nil
   }
 }
@@ -305,8 +310,13 @@ public struct LedgerBrowser: Sendable {
       if !filter.includesClosed, entry.lifecycle == .tombstoned { continue }
       if !filter.kinds.isEmpty, !filter.kinds.contains(entry.reportKind) { continue }
       if let accountID = filter.accountID, !entry.accountIDs.contains(accountID) { continue }
-      if let categoryID = filter.categoryID, entry.categoryID != categoryID { continue }
+      if let categoryID = filter.categoryID, entry.categoryID != categoryID,
+        !(entry.categoryID.map(filter.subcategoryIDs.contains) ?? false)
+      {
+        continue
+      }
       if let day = filter.day, entry.occurredAt.date != day { continue }
+      if let dates = filter.dates, !dates.contains(entry.occurredAt.date) { continue }
       if let last = filter.through, entry.occurredAt.date > last { continue }
       if let month = filter.month, !month.contains(entry.occurredAt.date) { continue }
       if let tagID = filter.tagID, !entry.tagIDs.contains(tagID) { continue }

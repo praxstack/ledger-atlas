@@ -2,7 +2,7 @@ import LedgerCore
 import LedgerStore
 import SwiftUI
 
-/// What a sidebar row selects: a screen, or one account (shown on the Accounts screen).
+/// What a sidebar row selects: a screen, or one account, whose entries Transactions shows.
 enum SidebarItem: Hashable {
   case screen(AppDestination)
   case account(String)
@@ -64,11 +64,19 @@ struct LedgerSidebar: View {
   /// is showing, so the selected row is never hidden.
   @AppStorage("LedgerAtlas.sidebar.organiseOpen") private var organiseOpen = false
   @AppStorage("LedgerAtlas.sidebar.ledgerOpen") private var ledgerOpen = false
+  /// The system's fill for the selected row is off, so the sidebar draws its own.
+  @State private var hasQuietSelection = false
+  /// The arrow keys move the selection.
+  @FocusState private var hasFocus: Bool
 
   private var listSelection: Binding<SidebarItem?> {
     Binding(
       get: {
-        if selection == .accounts, let focusedAccountID { return .account(focusedAccountID) }
+        if selection == .ledger, let focusedAccountID,
+          accounts.contains(where: { $0.id == focusedAccountID })
+        {
+          return .account(focusedAccountID)
+        }
         return .screen(selection)
       },
       set: { item in
@@ -78,7 +86,7 @@ struct LedgerSidebar: View {
           selection = destination
         case .account(let id)?:
           focusedAccountID = id
-          selection = .accounts
+          selection = .ledger
         case nil:
           break
         }
@@ -125,6 +133,7 @@ struct LedgerSidebar: View {
             LedgerSidebarAccountRow(
               account: account,
               key: swatches[account.name]?.color ?? LedgerTheme.paletteColor(for: account.name))
+              .modifier(quietSelection(.account(account.id)))
               .tag(SidebarItem.account(account.id))
           }
         } header: {
@@ -135,6 +144,7 @@ struct LedgerSidebar: View {
         folder(.ledger, isOpen: $ledgerOpen)
       }
       .listStyle(.sidebar)
+      .focused($hasFocus)
       // A screen opened from the menu, or by a link, can have its row below the fold, in a
       // folder that opens with it. The accounts come once the ledger is open, and push down the
       // row of a screen the app starts on.
@@ -157,9 +167,16 @@ struct LedgerSidebar: View {
     selection = destination
   }
 
+  private func quietSelection(_ item: SidebarItem) -> LedgerSidebarSelection {
+    LedgerSidebarSelection(
+      isSelected: listSelection.wrappedValue == item, hasFocus: hasFocus,
+      hasQuietSelection: $hasQuietSelection)
+  }
+
   private func row(_ destination: AppDestination, title: String? = nil) -> some View {
     Label(title ?? destination.sidebarTitle, systemImage: destination.systemImageName)
       .badge(destination == .toReview ? reviewCount : 0)
+      .modifier(quietSelection(.screen(destination)))
       .tag(SidebarItem.screen(destination))
       .accessibilityLabel(
         destination == .toReview && reviewCount > 0
@@ -180,6 +197,27 @@ struct LedgerSidebar: View {
     } header: {
       LedgerSidebarFolderHeader(title: section.rawValue, isOpen: expanded, locked: holdsSelection)
     }
+  }
+}
+
+/// The sidebar's selected row: the same faint accent fill and bar as in Transactions, in place of
+/// the system's fill, which is the colour chosen in System Settings at full strength and so a
+/// second accent next to the app's own.
+private struct LedgerSidebarSelection: ViewModifier {
+  let isSelected: Bool
+  let hasFocus: Bool
+  @Binding var hasQuietSelection: Bool
+
+  func body(content: Content) -> some View {
+    content
+      .modifier(QuietRowInks(isQuiet: hasQuietSelection))
+      .background { QuietTableSelection { hasQuietSelection = true } }
+      .listRowBackground(
+        LedgerSelectedRowBackground(
+          isSelected: isSelected && hasQuietSelection, hasFocus: hasFocus,
+          barInset: LedgerTheme.Space.xs
+        )
+        .padding(.horizontal, LedgerTheme.Space.s))
   }
 }
 
@@ -260,8 +298,11 @@ private struct LedgerSidebarPinnedRow: View {
     }
     .buttonStyle(.plain)
     .ledgerHoverHighlight(radius: LedgerTheme.Radius.row)
+    .background {
+      LedgerSelectedRowBackground(isSelected: isSelected, barInset: LedgerTheme.Space.xs)
+    }
     .background(
-      isSelected ? LedgerTheme.accentSoft : (looksLikeField ? LedgerTheme.fieldFill : .clear),
+      looksLikeField && !isSelected ? LedgerTheme.fieldFill : .clear,
       in: .rect(cornerRadius: LedgerTheme.Radius.row)
     )
     .accessibilityLabel(destination.accessibilityLabel)
@@ -286,7 +327,9 @@ private struct LedgerSidebarCredit: View {
     }
     .buttonStyle(.plain)
     .ledgerHoverHighlight(radius: LedgerTheme.Radius.row)
-    .background(isSelected ? LedgerTheme.accentSoft : .clear, in: .rect(cornerRadius: LedgerTheme.Radius.row))
+    .background {
+      LedgerSelectedRowBackground(isSelected: isSelected, barInset: LedgerTheme.Space.xs)
+    }
     // "About" first, so VoiceOver and Voice Control name the screen it opens.
     .accessibilityLabel("\(AppDestination.about.accessibilityLabel). \(LedgerMakerCredit.spoken)")
     .accessibilityHint(AppDestination.about.accessibilityHint)
@@ -318,7 +361,7 @@ struct LedgerSidebarAccountRow: View {
     .help(spokenLabel)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(spokenLabel)
-    .accessibilityHint("Shows this account on the Accounts screen.")
+    .accessibilityHint("Shows this account's entries on the Transactions screen.")
   }
 
   private var spokenLabel: String {

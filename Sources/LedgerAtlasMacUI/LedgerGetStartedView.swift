@@ -126,7 +126,7 @@ struct LedgerGetStartedView: View {
     HStack(alignment: .center, spacing: LedgerTheme.Space.m) {
       LedgerIconTile(
         .symbol(historyImported ? "checkmark" : "square.and.arrow.down"),
-        swatch: historyImported ? LedgerTheme.palette[2] : LedgerTheme.palette[5])
+        swatch: LedgerTheme.accentSwatch)
       VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
         Text("Bring over your Money Manager history")
           .font(LedgerTheme.Typeface.bodyEmphasis)
@@ -167,7 +167,7 @@ struct LedgerGetStartedView: View {
     return HStack(alignment: .center, spacing: LedgerTheme.Space.m) {
       LedgerIconTile(
         .symbol(isDone ? "checkmark" : step.symbol),
-        swatch: isDone ? LedgerTheme.palette[2] : LedgerTheme.swatch(for: step.id))
+        swatch: isDone ? LedgerTheme.accentSwatch : LedgerTheme.swatch(for: step.id))
       VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
         Text(step.title)
           .font(LedgerTheme.Typeface.bodyEmphasis)

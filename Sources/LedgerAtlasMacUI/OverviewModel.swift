@@ -24,6 +24,11 @@ struct OverviewModel: Sendable {
   struct BudgetLine: Identifiable, Sendable {
     let id: String
     let name: String
+    /// The budget's category, whose colour it wears.
+    let category: String
+    let categoryID: String
+    /// The days the figures count.
+    let dates: ClosedRange<SourceLocalDate>
     let spent: CurrencyAmount
     let available: CurrencyAmount
     let remaining: CurrencyAmount
@@ -42,6 +47,7 @@ struct OverviewModel: Sendable {
     /// The category's name, nil for transfers and uncategorised entries. Picks the icon.
     let category: String?
     let kind: LedgerTransactionKind
+    var isRefund = false
   }
 
   let unitCode: String
@@ -155,6 +161,8 @@ struct OverviewModel: Sendable {
         let limit = Self.double(status.available)
         return BudgetLine(
           id: budget.id, name: budget.name,
+          category: snapshot.categories.first { $0.id == budget.categoryID }?.name ?? budget.name,
+          categoryID: budget.categoryID, dates: status.periodStart...status.periodEnd,
           spent: spent, available: available, remaining: remaining,
           fraction: limit > 0 ? Self.double(status.spent) / limit : (status.spent.isPositive ? 2 : 0))
       }
@@ -213,7 +221,8 @@ struct OverviewModel: Sendable {
       let detail = [category == title ? nil : category, account].compactMap { $0 }.joined(separator: " · ")
       return RecentLine(
         id: transaction.id, title: title, detail: detail, day: draft.occurredAt.localDateTime.date,
-        amount: amount, sign: .always, isIncome: signed.isPositive, category: category, kind: draft.kind)
+        amount: amount, sign: .always, isIncome: signed.isPositive, category: category, kind: draft.kind,
+        isRefund: draft.isRefund)
     }
   }
 

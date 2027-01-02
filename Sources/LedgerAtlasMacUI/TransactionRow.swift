@@ -7,8 +7,9 @@ import SwiftUI
 /// columns on one line; without it the category and account go under the name.
 struct TransactionRow<Actions: View>: View {
   let symbol: String
-  /// The name the tile is coloured by.
-  let colourKey: String
+  /// The category the tile is coloured by. Nil for none, or for several.
+  let category: String?
+  var isMoneyIn = false
   let name: String
   /// The category, or what stands in its place.
   var filing: String? = nil
@@ -38,7 +39,7 @@ struct TransactionRow<Actions: View>: View {
 
   var body: some View {
     HStack(alignment: .center, spacing: LedgerTheme.Space.m) {
-      LedgerIconTile(.symbol(symbol), swatch: colours.swatch(for: colourKey))
+      LedgerIconTile(.symbol(symbol), swatch: colours.swatch(for: category, isMoneyIn: isMoneyIn))
       VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
         nameLine
         if !isWide, suggestion != nil || !detail.isEmpty {
@@ -145,7 +146,7 @@ extension TransactionRow {
     let signed = LedgerBrowseList.signedAmount(entry)
     self.init(
       symbol: LedgerCategorySymbol.name(for: words.category, kind: entry.reportKind),
-      colourKey: words.colourKey, name: words.name, filing: words.filing,
+      category: words.category, isMoneyIn: words.isMoneyIn, name: words.name, filing: words.filing,
       suggestion: suggestion, account: words.account, tags: words.tags,
       badge: looksRepeated
         ? "Twice?" : entry.isRefund && words.name != words.kind ? words.kind : nil, isUnseen: isUnseen,
@@ -182,8 +183,11 @@ struct TransactionSuggestion: View {
 /// A list row's background: a soft accent fill and a bar at its leading edge while it is
 /// selected. The system's own fill is the person's accent colour at full strength, which on a
 /// list of figures shouts over them.
-struct TransactionRowBackground: View {
+struct LedgerSelectedRowBackground: View {
   let isSelected: Bool
+  /// The arrow keys move this selection: an accent line goes round it.
+  var hasFocus = false
+  var barInset = LedgerTheme.Space.s
 
   var body: some View {
     if isSelected {
@@ -191,9 +195,14 @@ struct TransactionRowBackground: View {
         .fill(LedgerTheme.selectionFill)
         .overlay(alignment: .leading) {
           Capsule().fill(LedgerTheme.accent).frame(width: 3)
-            .padding(.vertical, LedgerTheme.Space.s)
+            .padding(.vertical, barInset)
         }
-        .padding(.horizontal, LedgerTheme.Space.s)
+        .overlay {
+          if hasFocus {
+            RoundedRectangle(cornerRadius: LedgerTheme.Radius.row)
+              .strokeBorder(LedgerTheme.accent, lineWidth: 1)
+          }
+        }
     }
   }
 }

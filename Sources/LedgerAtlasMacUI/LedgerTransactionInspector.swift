@@ -82,7 +82,7 @@ struct LedgerTransactionInspector: View {
         HStack(spacing: LedgerTheme.Space.m) {
           LedgerIconTile(
             .symbol(LedgerCategorySymbol.name(for: words.category, kind: entry.reportKind)),
-            swatch: colours.swatch(for: words.colourKey), size: 36)
+            swatch: colours.swatch(for: words.category, isMoneyIn: words.isMoneyIn), size: 36)
           VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
             Text(words.name)
               .font(LedgerTheme.Typeface.cardTitle)
@@ -298,7 +298,7 @@ struct LedgerTransactionInspector: View {
       VStack(alignment: .leading, spacing: LedgerTheme.Space.m) {
         HStack(spacing: LedgerTheme.Space.m) {
           LedgerIconTile(
-            .symbol(SplitPurchaseRow.symbol), swatch: LedgerTheme.swatch(for: SplitPurchaseRow.kindName),
+            .symbol(SplitPurchaseRow.symbol), swatch: LedgerTheme.neutralSwatch,
             size: 36)
           VStack(alignment: .leading, spacing: LedgerTheme.Space.xxs) {
             Text(SplitPurchaseRow.title(purchase, formatter: formatter))

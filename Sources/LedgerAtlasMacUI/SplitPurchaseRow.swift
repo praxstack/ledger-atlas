@@ -54,7 +54,7 @@ struct SplitPurchaseRow: View {
     ].compactMap { $0 }.joined(separator: ", ")
 
     TransactionRow(
-      symbol: Self.symbol, colourKey: Self.kindName, name: title,
+      symbol: Self.symbol, category: nil, name: title,
       filing: ledgerCount(names.count, "category", "categories"),
       keys: names,
       account: accountNames[purchase.accountID] ?? "", tags: tags.map { "#\($0)" }, isUnseen: isUnseen,

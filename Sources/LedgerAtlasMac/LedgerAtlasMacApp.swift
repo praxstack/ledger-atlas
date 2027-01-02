@@ -39,6 +39,7 @@ struct LedgerAtlasMacApp: App {
             name: LedgerAtlasRootView.importBankFileRequested, object: nil)
         }
       }
+      LedgerEntryCommands()
       LedgerGoCommands()
       LedgerHideAmountsCommands()
       LedgerViewExportCommands()

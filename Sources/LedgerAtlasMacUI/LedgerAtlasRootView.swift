@@ -73,7 +73,7 @@ public struct LedgerAtlasRootView: View {
   /// Starts as this Mac's zone, which is where a phone backup was usually made; the import
   /// screen shows it and it can be changed before the backup is read.
   @State private var sourceTimeZoneIdentifier = TimeZone.current.identifier
-  /// The account picked in the sidebar, shown on the Accounts screen.
+  /// The account picked in the sidebar or in the Filter menu: Transactions shows its entries.
   @State private var focusedAccountID: String?
   /// Sidebar accounts with balances, rebuilt once per snapshot rather than on every render.
   @State private var sidebarAccounts: [LedgerSidebarAccount] = []
@@ -153,7 +153,10 @@ public struct LedgerAtlasRootView: View {
         }.value
         guard !Task.isCancelled else { return }
         sidebarAccounts = listed
-        if let focused = focusedAccountID, !listed.contains(where: { $0.id == focused }) {
+        // A hidden or closed account isn't in the sidebar, but its entries can still be on show.
+        if let focused = focusedAccountID,
+          snapshot?.accounts.contains(where: { $0.id == focused }) != true
+        {
           focusedAccountID = nil
         }
       }
@@ -352,7 +355,11 @@ public struct LedgerAtlasRootView: View {
       LedgerAppearance.apply(productSettings.appearance)
     }
     .environment(\.ledgerFormatter, LedgerDisplayFormatter(settings: productSettings))
-    .environment(\.ledgerCategoryColours, LedgerCategoryColours(splits: journey.splitCategories))
+    .environment(\.ledgerCategoryColours, journey.categoryColours)
+    .modifier(
+      LedgerEntriesRouting(
+        selection: $selection, focusedAccountID: $focusedAccountID,
+        canAdd: !appLock.isLocked && session.screen == .loaded))
     .environment(\.ledgerToday, balanceDay)
     .environment(\.ledgerFirstWeekday, productSettings.periodRule.firstWeekday)
     .environment(\.ledgerMonthStartDay, productSettings.periodRule.monthStartDay)
@@ -433,6 +440,8 @@ public struct LedgerAtlasRootView: View {
   public static let importBackupRequested = Notification.Name("LedgerAtlas.importBackupRequested")
   /// File > New Ledger… and File > Open Ledger… (the app's menu commands post these).
   public static let createLedgerRequested = Notification.Name("LedgerAtlas.createLedgerRequested")
+  /// Posted by File > New Transaction….
+  static let newTransactionRequested = Notification.Name("LedgerAtlas.newTransactionRequested")
   /// Posted with the URL of a ledger in app storage.
   public static let openSavedLedgerRequested = Notification.Name(
     "LedgerAtlas.openSavedLedgerRequested")

@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 
 struct LedgerView: View {
   @Environment(\.ledgerFormatter) private var formatter
+  @Environment(\.ledgerStartsEntry) private var startsEntry
   let state: LedgerSession.State
   let isEditing: Bool
   let accounts: [LedgerAccount]
@@ -89,10 +90,15 @@ struct LedgerView: View {
   @State private var entryForm: EntryFormRequest?
   /// Upcoming as it was when the reminder opened the form; kept while the form stays open.
   @State private var showingSplitForm = false
-  /// + New was pressed while read-only: the form opens once editing has begun.
-  @State private var opensFormWhenEditing = false
-  /// The day that form starts on, when it was asked for on an empty day of the calendar.
-  @State private var formDay: SourceLocalDate?
+  /// What was asked for while the ledger was read-only. It happens once editing has begun.
+  @State private var pending: Pending?
+
+  private enum Pending: Equatable {
+    /// The entry form, on a day asked for in the calendar.
+    case form(SourceLocalDate?)
+    case edit(String)
+    case file(String, categoryID: String?)
+  }
 
   /// In To Review, every entry that isn't waiting is hidden. A line of a split purchase that
   /// waits is a row there, so it can be looked at and marked reviewed.
@@ -128,8 +134,8 @@ struct LedgerView: View {
             selectedIDs: $selectedIDs,
             copy: copy, tombstone: isEditing ? tombstone : nil,
             reopen: isEditing ? reopen : nil, tags: tags, revisionTags: revisionTags,
-            editEntry: isEditing && saveEdit != nil
-              ? { (id: String) in openEdit(id) } : nil,
+            editEntry: saveEdit != nil
+              ? { (id: String) in whenEditing(.edit(id)) } : nil,
             refund: isEditing && saveRefund != nil
               ? { (id: String) in entrySheet = .refund(id) } : nil,
             splitEntry: isEditing && saveSplit != nil
@@ -153,6 +159,10 @@ struct LedgerView: View {
             revisionHistory: revisionHistory, distinctPairs: distinctPairs,
             fileUnder: isEditing && planBulkEdit != nil
               ? { (id: String, categoryID: String) in file(id, under: categoryID) } : nil,
+            setCategory: planBulkEdit != nil
+              ? { (id: String, categoryID: String?) in
+                whenEditing(.file(id, categoryID: categoryID))
+              } : nil,
             keepBoth: keepBoth)
         if let lifecycleMessage {
           Text(lifecycleMessage)
@@ -312,12 +322,16 @@ struct LedgerView: View {
     .onChange(of: formatter.hidesAmounts) { startAmountEdit() }
     .onChange(of: selectedAmount) { startAmountEdit() }
     .onChange(of: isEditing) { _, editing in
-      guard editing, opensFormWhenEditing else { return }
-      opensFormWhenEditing = false
-      entryForm = EntryFormRequest(day: formDay)
+      guard editing, let asked = pending else { return }
+      pending = nil
+      perform(asked)
     }
-    .onDisappear { opensFormWhenEditing = false }
-    .onAppear { presentIntentIfNeeded() }
+    .onDisappear { pending = nil }
+    .onAppear {
+      presentIntentIfNeeded()
+      startEntryIfAsked()
+    }
+    .onChange(of: startsEntry.wrappedValue) { _, _ in startEntryIfAsked() }
     .onChange(of: intentRequest) { _, _ in presentIntentIfNeeded() }
     .onChange(of: accounts.count) { _, _ in presentIntentIfNeeded() }
   }
@@ -352,19 +366,36 @@ struct LedgerView: View {
   /// Opens the entry form. Read-only, it begins editing first.
   private func startEntry() { startEntry(on: nil) }
 
-  private func startEntry(on day: SourceLocalDate?) {
+  private func startEntry(on day: SourceLocalDate?) { whenEditing(.form(day)) }
+
+  /// File > New Transaction…. Without an account there is nothing to enter; the screen says so.
+  private func startEntryIfAsked() {
+    guard startsEntry.wrappedValue else { return }
+    startsEntry.wrappedValue = false
+    if !accounts.isEmpty, entryForm == nil { startEntry() }
+  }
+
+  private func perform(_ asked: Pending) {
+    switch asked {
+    case .form(let day): entryForm = EntryFormRequest(day: day)
+    case .edit(let id): openEdit(id)
+    case .file(let id, let categoryID): file(id, under: categoryID)
+    }
+  }
+
+  /// Does it now, or read-only once editing has begun.
+  private func whenEditing(_ asked: Pending) {
     if isEditing {
-      entryForm = EntryFormRequest(day: day)
+      perform(asked)
       return
     }
-    formDay = day
-    opensFormWhenEditing = true
+    pending = asked
     beginEditing()
     // If editing can't begin (ledger busy or locked), forget the request, so a later Edit
     // never pops the form up unasked.
     Task {
       try? await Task.sleep(for: .seconds(3))
-      opensFormWhenEditing = false
+      if pending == asked { pending = nil }
     }
   }
 
@@ -499,9 +530,9 @@ struct LedgerView: View {
     }
   }
 
-  /// Files one entry under the category suggested for it. Pressing it is the answer, so nothing
+  /// Files one entry under a category. Pressing it is the answer, so nothing
   /// asks again; the notice under the list takes it back.
-  private func file(_ id: String, under categoryID: String) {
+  private func file(_ id: String, under categoryID: String?) {
     switch planBulkEdit?(.category(categoryID), [id]) {
     case .confirm(let plan): applyBulkEdit?(plan)
     case let refused?: bulkPrompt = refused
@@ -545,7 +576,7 @@ struct LedgerView: View {
         Button("Refund…") { entrySheet = selectedID.map(EntrySheet.refund) }
           .disabled(!canRefundSelected)
       }
-      Button("Copy") {
+      Button("Duplicate") {
         guard let selectedID else { return }
         copy(selectedID)
       }
