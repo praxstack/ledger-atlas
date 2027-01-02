@@ -86,6 +86,28 @@ extension LedgerStoreLifecycle {
     }
   }
 
+  /// Reads the ledger once more when only its change time moved since `source` was read, or
+  /// returns nil when nothing moved. Another program, or macOS itself, can mark a file without
+  /// touching its contents, and the first open after an app update was refused for that. Only the
+  /// same file with the same bytes is accepted. Anything else is still refused.
+  static func readAgainIfOnlyTouched(
+    _ source: PinnedFile, at url: URL, allowingUpgradeTransitionCompanions: Bool
+  ) throws -> PinnedFile? {
+    var now = stat()
+    guard lstat(url.path, &now) == 0, safeFile(now), sameContentIdentity(now, source.identity)
+    else { throw Error.pathChanged }
+    if sameFile(now, source.identity) { return nil }
+    let again = try openPinned(
+      at: url, allowingUpgradeTransitionCompanions: allowingUpgradeTransitionCompanions)
+    guard sameContentIdentity(again.identity, source.identity),
+      again.contentDigest == source.contentDigest
+    else {
+      Darwin.close(again.descriptor)
+      throw Error.pathChanged
+    }
+    return again
+  }
+
   static func openPinnedLeaf(
     _ leaf: String, parentDescriptor: Int32, url: URL? = nil, writable: Bool = false
   ) throws -> PinnedFile {
