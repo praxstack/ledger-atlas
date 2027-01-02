@@ -247,6 +247,20 @@ def workbook(path):
     return sheets
 
 
+def other_way_to_export(name):
+    """After a restore that stays on this screen, macOS answers -25202 (no such control) for its
+    buttons, so VoiceOver's press does nothing. The mouse has to work, and so has coming back."""
+    say("the press did nothing, now with the mouse")
+    click("Save 1:1 backup")
+    time.sleep(2)
+    picture(f"{name}-with-the-mouse")
+    check("a click works where the press did nothing", "Continue" in texts())
+    press("Cancel")
+    go("Overview")
+    go("Backup & Restore")
+    press("Export spreadsheet")
+
+
 def export(name):
     """What the open ledger holds, through the app's own spreadsheet export."""
     go("Backup & Restore")
@@ -254,10 +268,7 @@ def export(name):
     press("Export spreadsheet", seconds=300)
     time.sleep(5)
     if "Continue" not in texts():
-        # Seen once, two seconds after another ledger opened: the button probably belonged to the
-        # screen that was being replaced. A person would press again.
-        say("the export's question didn't come, pressing once more")
-        press("Export spreadsheet")
+        other_way_to_export(name)
     wait_for("Continue")
     press("Continue")
     time.sleep(2)
