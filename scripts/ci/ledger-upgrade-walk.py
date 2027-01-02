@@ -634,74 +634,70 @@ def scenario_space(old, new):
     """A large ledger and too little free space for its upgrade. Then there is enough again."""
     own, before = make_large(old)
     own_was, size = digest(own), own.stat().st_size
-    # The upgrade asks for four times the ledger's size. With less it is refused at once, unless
-    # macOS makes room meanwhile: then it starts, and may still run out part way. macOS says that
-    # as an I/O error in about half of the tries, so there are several. The Mac itself
-    # needs what is left: with twice the size free, or with a disk that keeps running full,
-    # GitHub lost its machine.
-    # The last try starts with room to spare, and the disk fills up once the recovery copy is
-    # there, so that copy has to go again. GitHub's Mac can refuse to write before that, although
-    # it says there is room (run 53238749409, 4.4 GB free). That is one more refusal to check, and
-    # the last try is made once more, with more room.
-    refusals = 0
-    tries = [(30, None), (35, None), (35, None), (60, 15)]
-    for number, (tenths, later) in enumerate(tries, start=1):
-        screen = refusal_with_little_space(
-            new, leaving=size * tenths // 10, later=later and size * later // 10
-        )
-        if screen is None:
-            break
-        refusals += 1
-        if later and not refusal_with_little_space.copy_was_there:
-            check("only once before the recovery copy was there", len(tries) == 4)
-            tries.append((80, 15))
+    own_disk(size * 12)
+    check("the ledger came along", digest(own) == own_was)
+    # The upgrade asks for four times the ledger's size. With less it is refused at once. Then it
+    # starts with room to spare, and the disk fills up part way: while the upgraded copy is
+    # written, and once the recovery copy is there, so that one has to go again.
+    upgraded_copy = (
+        "the upgraded copy is being written",
+        lambda: any(
+            p.stat().st_size > 1 << 20
+            for p in (CONTAINER / "tmp").glob("ledger-atlas-migration-*/migration.sqlite")
+        ),
+    )
+    recovery_copy = "the recovery copy is there", Path(f"{own}.v10-recovery").exists
+    tries = [(30, None), (60, upgraded_copy), (60, recovery_copy)]
+    for number, (tenths, moment) in enumerate(tries, start=1):
+        screen = refusal_with_little_space(new, size * tenths // 10, moment, size * 15 // 100)
         picture(f"too-little-space-{number}")
         check("it names the missing space", "enough free space" in screen)
         check("the ledger is as it was", digest(own) == own_was)
         left = {name: size for name, size in file_sizes(LEDGERS).items() if size > 1 << 20}
         check(f"no other copy is left behind ({left})", list(left) == [own.name])
+        scratch = [p.name for p in (CONTAINER / "tmp").glob("ledger-atlas-migration-*")]
+        check(f"nor in the temporary folder ({scratch})", not scratch)
         leave()
-    check(f"the upgrade was refused at least once ({refusals} times)", refusals > 0)
-    if screen is not None:
-        launch(new)
-        wait_for("Upgrade Ledger")
-        press("Upgrade Ledger")
-        wait_for("Net worth", seconds=900)
+    launch(new)
+    wait_for("Upgrade Ledger")
+    press("Upgrade Ledger")
+    wait_for("Net worth", seconds=900)
     same("the ledger, upgraded with enough space", before, export("after"))
     leave()
 
 
-def refusal_with_little_space(new, leaving, later=None):
-    """What the app says when it can't upgrade, or None when it could. With `later`, only that
-    much space is left from the moment a copy of the ledger appears."""
+def refusal_with_little_space(new, leaving, moment, later):
+    """What the app says when it can't upgrade. With a moment, only `later` bytes are left from
+    then on."""
     launch(new)
     wait_for("Upgrade Ledger")
     fillers = [fill_disk(leaving)]
-    refusal_with_little_space.copy_was_there = False
     try:
-        press("Upgrade Ledger")
+        # Not waited for: the press may return only when the question closes.
+        pressing = subprocess.Popen(
+            [str(READER), APP, "press", "Upgrade Ledger"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         end = time.time() + 600
+        if moment:
+            name, reached = moment
+            while not reached():
+                if time.time() > end:
+                    raise Failed(f"not seen: {name}\n{texts()}")
+                time.sleep(0.02)
+            say(name)
+            fillers.append(fill_disk(later))
         while "Ledger unavailable" not in (screen := texts()):
-            # Shows whether macOS made room meanwhile, and how far the upgrade came.
-            sizes = file_sizes(LEDGERS)
             say(
-                f"{shutil.disk_usage(HOME).free} bytes free; "
-                + ", ".join(f"{name[-24:]} {size}" for name, size in sizes.items())
+                f"{shutil.disk_usage(CONTAINER).free} bytes free; "
+                + ", ".join(f"{name[-24:]} {size}" for name, size in file_sizes(LEDGERS).items())
             )
-            if later and any(name.endswith(".v10-recovery") for name in sizes):
-                say("the recovery copy is there")
-                fillers.append(fill_disk(later))
-                later = None
-                refusal_with_little_space.copy_was_there = True
-            if "Net worth" in screen:
-                say("there was enough space after all")
-                return None
-            if time.time() > end:
+            if "Net worth" in screen or time.time() > end:
                 raise Failed(f"the app did not refuse\n{screen}")
-            time.sleep(1 if later else 3)
-        if later:
-            say("it was refused before the recovery copy was there")
-        say(f"refused with {shutil.disk_usage(HOME).free} bytes free")
+            time.sleep(2)
+        pressing.kill()
+        say(f"refused with {shutil.disk_usage(CONTAINER).free} bytes free")
     finally:
         for filler in fillers:
             shutil.rmtree(filler)
@@ -780,14 +776,39 @@ def stop_when(moment, reached, own, own_was):
     return halfway
 
 
+def own_disk(size):
+    """Moves the app's storage to a disk of its own, mounted where the storage was. That one can be
+    filled: with its main disk full, GitHub's Mac refuses writes it has room for, and goes away with
+    the log (runs 53238749409 and 53245922187)."""
+    image, moved = folder("disk") / "storage.dmg", folder("disk") / "mounted"
+    aside = folder("disk") / "storage-before"
+
+    def run(*command):
+        done = subprocess.run(command, capture_output=True, text=True, check=False)
+        if done.returncode:
+            raise Failed(f"{' '.join(map(str, command))}\n{done.stdout}{done.stderr}")
+
+    attach = ["hdiutil", "attach", image, "-nobrowse", "-owners", "on", "-mountpoint"]
+    say(f"the Mac has {shutil.disk_usage(HOME).free} bytes free")
+    run("hdiutil", "create", "-size", f"{size >> 20}m", "-fs", "APFS", "-volname", "Storage", image)
+    run(*attach, moved)
+    run("sudo", "-n", "ditto", CONTAINER, moved)
+    run("hdiutil", "detach", moved)
+    CONTAINER.rename(aside)
+    CONTAINER.mkdir(mode=0o700)
+    run(*attach, CONTAINER)
+    check("the app's storage is on a disk of its own", os.path.ismount(CONTAINER))
+    say(f"that disk has {shutil.disk_usage(CONTAINER).free} bytes free")
+
+
 def fill_disk(leaving):
-    """Takes the disk's free space but `leaving` bytes, without writing them (F_PREALLOCATE). The
+    """Takes the small disk's free space but `leaving` bytes, without writing them (F_PREALLOCATE). The
     space macOS calls free isn't always there in one piece, so it asks for less when refused."""
-    filler = Path(tempfile.mkdtemp(prefix="filler-", dir=HOME / "upgrade-walk"))
+    filler = Path(tempfile.mkdtemp(prefix="filler-", dir=CONTAINER))
     try:
         take = 16 << 30
         for number in range(400):
-            free = shutil.disk_usage(HOME).free
+            free = shutil.disk_usage(CONTAINER).free
             take = min(take, free - leaving)
             if take < 32 << 20:
                 break
@@ -800,7 +821,7 @@ def fill_disk(leaving):
                 except OSError:
                     take //= 2
             time.sleep(0.3)  # until macOS counts it
-        say(f"free space is now {shutil.disk_usage(HOME).free} bytes")
+        say(f"free space is now {shutil.disk_usage(CONTAINER).free} bytes")
     except BaseException:
         shutil.rmtree(filler)  # the caller doesn't know it yet
         raise
