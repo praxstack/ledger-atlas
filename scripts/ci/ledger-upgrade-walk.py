@@ -875,16 +875,46 @@ def scenario_copytest(old, new):
             check("the test of a copy says all is the same", done.returncode == 0)
 
 
-def scenario_older(old, new, large=False):
+def marks(path, when):
+    """What macOS keeps about a file besides its bytes: id, size, both times to the nanosecond,
+    links, mode and the names of its extended attributes."""
+    numbers = subprocess.run(
+        ["stat", "-f", "%i %z %Fm %Fc %l %Sp", path], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    names = subprocess.run(["xattr", path], capture_output=True, text=True, check=False).stdout
+    say(f"{when}: {numbers} {names.split()}")
+    return numbers, names
+
+
+def first_open(app, ledger, version, *ready):
+    """Opens the ledger with another build for the first time and says what that did to the file.
+    A refused open is tried once more, as a person would, and fails the walk at its end."""
+    subprocess.run(["xattr", "-l", app], check=False)
+    was = marks(ledger, f"before {version}")
+    launch(app)
+    started = time.time()
+    screen = wait_for(*ready, "could not be opened", seconds=900)
+    say(f"{version} answered after {time.time() - started:.0f} s")
+    picture(f"first-open-{version}")
+    now = marks(ledger, f"after the first open in {version}")
+    say(f"the file was {'left as it was' if was == now else 'touched'}")
+    if "could not be opened" not in screen:
+        return True
+    say(f"REFUSED by {version}, the reason is in the app log above. Trying once more")
+    press(f"Open {ledger.stem}")
+    wait_for(*ready, seconds=900)
+    marks(ledger, f"after the second open in {version}")
+    return False
+
+
+def scenario_older(old, new, rows=300):
     """A ledger made by a restore in 1.2.2, opened by 1.4.0 after the update, then upgraded."""
     between = app_from(next(Path("dist/between").glob("*.dmg")), "release between")
-    if large:
-        _, before = make_large(old, rows=13_000)
-        launch(old)
-        wait_for("Net worth", seconds=900)
-    else:
-        make_sample(old)
-        before = export("before")
+    subprocess.run(["sw_vers"], check=False)
+    subprocess.run(["csrutil", "status"], check=False)
+    _, before = make_large(old, rows=rows)
+    launch(old)
+    wait_for("Net worth", seconds=900)
     backup = save_backup("backup", seconds=900)
     press("Restore backup")
     time.sleep(2)
@@ -894,31 +924,29 @@ def scenario_older(old, new, large=False):
     wait_for("Backup restored", seconds=900)
     same("the restored ledger", before, export("restored"))
     leave()
-    for file, size in file_sizes(LEDGERS).items():
-        say(f"{size:>10} {file}")
+    ledger = LEDGERS / f"{BACKUP} restored.sqlite"
 
-    launch(between)
-    started = time.time()
-    screen = wait_for("Net worth", "could not be opened", "unavailable", seconds=900)
-    say(f"1.4.0 answered after {time.time() - started:.0f} s")
-    picture("first-open-after-the-update")
-    check("1.4.0 opens the restored ledger", "unavailable" not in screen)
+    opened = first_open(between, ledger, "1.4.0", "Net worth")
     same("the ledger in 1.4.0", before, export("in-1.4.0"))
     leave()
 
-    launch(new)
-    wait_for("Upgrade Ledger", seconds=300)
+    asked = first_open(new, ledger, "1.5.0", "Upgrade Ledger")
     press("Upgrade Ledger")
     started = time.time()
-    wait_for("Net worth", seconds=1500)
+    wait_for("Net worth", "could not be opened", seconds=1500)
     say(f"the upgrade took {time.time() - started:.0f} s")
+    picture("upgraded")
+    marks(ledger, "after the upgrade")
+    check("the upgrade was not refused", "could not be opened" not in texts())
     same("the upgraded ledger", before, export("upgraded"))
     leave()
+    check("1.4.0 opens the ledger at the first try", opened)
+    check("1.5.0 opens the ledger at the first try", asked)
 
 
 def scenario_older_large(old, new):
     """The same with a ledger of about 1.5 GB."""
-    scenario_older(old, new, large=True)
+    scenario_older(old, new, rows=13_000)
 
 
 def scenario_stops(old, new):
