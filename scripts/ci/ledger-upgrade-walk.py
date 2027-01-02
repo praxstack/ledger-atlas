@@ -633,9 +633,10 @@ def file_sizes(folder):
 
 def scenario_space(old, new):
     """A large ledger and too little free space for its upgrade. Then there is enough again."""
+    make_own_disk()
     own, before = make_large(old)
     own_was, size = digest(own), own.stat().st_size
-    own_disk(size * 12)
+    move_to_own_disk()
     check("the ledger came along", digest(own) == own_was)
     # The upgrade asks for four times the ledger's size. With less it is refused at once. Then it
     # starts with room to spare, and the disk fills up part way: while the upgraded copy is
@@ -769,9 +770,10 @@ def time_writes(what):
 def scenario_crawl(old, new):
     """Not a check but a measurement: why the app needs minutes to say that the disk filled up part
     way (run 53253060921). Then the app is quit in the middle of that, and the ledger opened again."""
+    make_own_disk()
     own, before = make_large(old)
     own_was, size = digest(own), own.stat().st_size
-    own_disk(size * 12)
+    move_to_own_disk()
     time_writes("a roomy disk")
     filler = fill_disk(size * 15 // 100)
     time_writes("a nearly full disk")
@@ -898,34 +900,48 @@ def stop_when(moment, reached, own, own_was):
     return halfway
 
 
-def own_disk(size):
-    """Moves the app's storage to a volume of its own with a size limit, mounted where the storage
-    was. That one can be filled: with its main disk full, GitHub's Mac refuses writes it has room
-    for, and goes away with the log (runs 53238749409 and 53245922187). It is a volume of the Mac's
-    own disk and not a disk image, where each scattered read took 5 ms and the upgrade that takes
-    three minutes wasn't done after 20 (run 53257968139)."""
-    moved, aside = folder("disk") / "mounted", folder("disk") / "storage-before"
-    moved.mkdir(exist_ok=True)
+STORAGE = 10 << 30  # about twelve times the large ledger
 
-    def run(*command):
-        done = subprocess.run(["sudo", "-n", *command], capture_output=True, check=False)
-        if done.returncode:
-            raise Failed(f"{' '.join(map(str, command))}\n{done.stdout}\n{done.stderr}")
-        return done.stdout
 
+def as_root(*command):
+    done = subprocess.run(["sudo", "-n", *command], capture_output=True, text=True, check=False)
+    if done.returncode:
+        raise Failed(f"{' '.join(map(str, command))}\n{done.stdout}\n{done.stderr}")
+    return done.stdout
+
+
+def mount_storage(place):
+    as_root("diskutil", "mount", "nobrowse", "-mountPoint", place, "Storage")
+
+
+def make_own_disk():
+    """A volume with a size limit, for the app's storage. That one can be filled: with its main
+    disk full, GitHub's Mac refuses writes it has room for, and goes away with the log (runs
+    53238749409 and 53245922187). It is a volume of the Mac's own disk and not a disk image, where
+    each scattered read took 5 ms and the upgrade that takes three minutes wasn't done after 15
+    (run 53257968139)."""
     say(f"the Mac has {shutil.disk_usage(HOME).free} bytes free")
-    disk = plistlib.loads(run("diskutil", "info", "-plist", HOME))["APFSContainerReference"]
-    run("diskutil", "apfs", "addVolume", disk, "APFS", "Storage", "-nomount", "-quota", f"{size}b")
-    run("diskutil", "mount", "nobrowse", "-mountPoint", moved, "Storage")
-    run("diskutil", "enableOwnership", moved)
-    run("ditto", CONTAINER, moved)
-    run("diskutil", "unmount", moved)
-    CONTAINER.rename(aside)
+    about = as_root("diskutil", "info", "-plist", "/System/Volumes/Data")
+    disk = plistlib.loads(about.encode())["APFSContainerReference"]
+    new = ["diskutil", "apfs", "addVolume", disk, "APFS", "Storage", "-nomount"]
+    as_root(*new, "-quota", f"{STORAGE}b")
+    place = folder("storage")
+    mount_storage(place)
+    as_root("diskutil", "enableOwnership", place)
+    free = shutil.disk_usage(place).free
+    check(f"the volume's limit counts ({free} bytes free)", free < STORAGE)
+
+
+def move_to_own_disk():
+    """Moves the app's storage there, and the volume to where the storage was."""
+    place = folder("storage")
+    as_root("ditto", CONTAINER, place)
+    as_root("diskutil", "unmount", place)
+    CONTAINER.rename(HOME / "upgrade-walk/storage-before")
     CONTAINER.mkdir(mode=0o700)
-    run("diskutil", "mount", "nobrowse", "-mountPoint", CONTAINER, "Storage")
+    mount_storage(CONTAINER)
     check("the app's storage is on a volume of its own", os.path.ismount(CONTAINER))
-    free = shutil.disk_usage(CONTAINER).free
-    check(f"its limit counts ({free} bytes free)", free < size)
+    say(f"it has {shutil.disk_usage(CONTAINER).free} bytes free")
 
 
 def fill_disk(leaving):
