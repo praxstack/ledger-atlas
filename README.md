@@ -34,7 +34,8 @@ Its last version is commit `0ea0ba4` on `main`.
 
 CI runs the Python checks on every pull request, and the Swift checks on
 pull requests that touch Swift, Xcode, or scripts. The `Mac app (DMG)` workflow
-builds an installable DMG on GitHub's macOS runners. See
+builds an installable DMG on GitHub's macOS runners. On a Linux cloud machine,
+`./scripts/cloud-dev.sh` builds and tests everything but the Mac app itself. See
 [docs/development/cloud-and-dmg.md](docs/development/cloud-and-dmg.md).
 
 ## Agent skills

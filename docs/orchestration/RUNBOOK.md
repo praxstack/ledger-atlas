@@ -7,8 +7,8 @@ bar without creating a separate permission system for commits.
 
 | Location | Use |
 |---|---|
-| `/Users/prax/Developer/money-manager-reverse-engineering` | Read-only original backups, exports, screenshots, and research. |
-| `/Users/prax/Developer/ledger-atlas` | Product code, synthetic fixtures, tests, specifications, and generated reports. |
+| `money-manager-reverse-engineering`, checked out beside this repository | Read-only original backups, exports, screenshots, and research. |
+| `ledger-atlas` (this repository) | Product code, synthetic fixtures, tests, specifications, and generated reports. |
 
 Original financial evidence stays unmodified and outside Git. Product tools and
 private reconciliation tests may read explicitly named originals in read-only mode.

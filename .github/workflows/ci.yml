@@ -2,6 +2,7 @@ name: CI
 
 # Runs on every pull request, every push to main, and every v* tag.
 # - checks (Linux, cheap): Python lint/tests and JSON parse checks
+# - core-linux (pull requests): the cloud machine's build and tests (scripts/cloud-dev.sh)
 # - swift (macOS): swift build, swift test, mmctl smoke
 # The Swift job skips docs-only PRs. A newer push to a PR cancels its older run; runs on main
 # and on tags always finish, so every main commit gets its own result and a release can check
@@ -75,6 +76,20 @@ jobs:
               - '.xcode-version'
               - 'scripts/**'
               - '.github/workflows/**'
+
+  # The same command a Linux cloud machine uses, so that working without a Mac can't quietly break.
+  # Only on pull requests: the macOS jobs decide about main and releases.
+  core-linux:
+    name: Core build + test (Linux)
+    needs: changes
+    if: needs.changes.outputs.swift == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./scripts/cloud-dev.sh
 
   # The shipped app is a release build, and some Keychain fallbacks exist only in debug builds.
   # Import a synthetic Money Manager backup through a release build so a debug-only path can't
